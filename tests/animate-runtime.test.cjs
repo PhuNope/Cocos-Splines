@@ -91,7 +91,7 @@ try {
     lease.releaseFollowerController(animate,owner);animate.restart();animate.update(.5);assert.equal(target.worldPosition.x,2.5);
     // Opt-in speed curve, capped combined rate and time-average ramp.
     const {SplineSpeedProfile}=require(path.join(out,'Components','SplineSpeedProfile.js'));
-    const {compileSpeedProfile,sampleSpeedProfile,rampPlaybackRate,lookaheadSpeedZoneLimit,SpeedProfileInterpolation}=require(path.join(out,'Core','SplineSpeedProfileMath.js'));
+    const {compileSpeedProfile,sampleSpeedProfile,rampPlaybackRate,lookaheadSpeedZoneLimit,speedZoneTraversal,playbackRampTime,SpeedProfileInterpolation}=require(path.join(out,'Core','SplineSpeedProfileMath.js'));
     const curve=compileSpeedProfile([{progress:1,multiplier:2},{progress:0,multiplier:1}],[{start:.8,end:.2,maxMultiplier:.5}],SpeedProfileInterpolation.Linear);
     assert.equal(sampleSpeedProfile(curve,.5,true).multiplier,1.5);
     assert.equal(sampleSpeedProfile(curve,.9,true).limit,.5);assert.equal(sampleSpeedProfile(curve,1,true).limit,.5);
@@ -112,6 +112,16 @@ try {
     assert.equal(ahead(.3,1,false,0),Infinity);
     assert.equal(ahead(.5,1,false,4,10,[...limits,{start:.5,end:.7,maxMultiplier:.25}]),.25);
     assert.throws(()=>ahead(.5,1,false,-1),/Invalid/);
+    const thin=[{start:.2,end:.21,maxMultiplier:.1}];
+    assert.deepEqual(speedZoneTraversal(thin,.2,1,x=>x),{limit:.1,nextRaw:.21});
+    assert.deepEqual(speedZoneTraversal(thin,.21,-1,x=>x),{limit:.1,nextRaw:.2});
+    assert.deepEqual(speedZoneTraversal(thin,.2,-1,x=>x),{limit:Infinity,nextRaw:null});
+    assert.deepEqual(speedZoneTraversal(thin,.21,1,x=>x),{limit:Infinity,nextRaw:null});
+    assert.deepEqual(speedZoneTraversal([{start:.9,end:.1,maxMultiplier:.4}],1,-1,x=>x),{limit:.4,nextRaw:.9});
+    assert.deepEqual(speedZoneTraversal([{start:.9,end:.1,maxMultiplier:.4}],0,1,x=>x),{limit:.4,nextRaw:.1});
+    assert.deepEqual(speedZoneTraversal([...thin,{start:.19,end:.22,maxMultiplier:.05}],.2,1,x=>x),{limit:.05,nextRaw:.21});
+    assert(Math.abs(playbackRampTime(0,2,1,4,4,.125)-.25)<1e-10);
+    assert(Math.abs(playbackRampTime(0,2,1,4,4,1)-.75)<1e-10);
     const profile=new SplineSpeedProfile();profile.node=new Node('speed-profile');profile.spline=source;
     profile.keys=[{progress:0,multiplier:2}];profile.acceleration=2;profile.deceleration=2;
     animate.speedProfile=profile;animate.method=AnimateMethod.Time;animate.duration=4;animate.restart();animate.update(1);
@@ -130,7 +140,18 @@ try {
     assert(animate.currentProfileRate<2);
     profile.zoneLookaheadDistance=0;profile.zones=[];
     profile.spline={};animate.restart();animate.update(1);assert.equal(target.worldPosition.x,2.5);
-    animate.speedProfile=null;animate.restart();
+    profile.spline=source;profile.keys=[];profile.zones=thin;profile.deceleration=0;
+    animate.duration=.1;animate.loopMode=LoopMode.Once;animate.restart();animate.update(.05);
+    assert(Math.abs(animate.currentProgress-.41)<1e-8,'narrow zone must consume real time');
+    animate.seek(.5);animate.reverseTravel();animate.update(.05);
+    assert(Math.abs(animate.currentProgress-.09)<1e-8,'reverse narrow zone must consume real time');
+    profile.zones=[{start:.01,end:.02,maxMultiplier:.1}];
+    animate.loopMode=LoopMode.Loop;animate.restart();animate.seek(.95);animate.update(.05);
+    assert(Math.abs(animate.currentProgress-.36)<1e-8,'loop seam must resample destination zone');
+    profile.zones=[{start:.98,end:1,maxMultiplier:.1}];
+    animate.loopMode=LoopMode.PingPong;animate.restart();animate.seek(.95);animate.update(.05);
+    assert(Math.abs(animate.currentProgress-.91)<1e-8,'reversal must resample directional membership');
+    animate.speedProfile=null;animate.duration=4;animate.loopMode=LoopMode.Once;animate.restart();
     // Two named spline paths connected at progress 0.5; events must be called
     // when crossed even if the follower traverses the junction within one update.
     const {SplineTrigger,TriggerDirection}=require(path.join(out,'Components','SplineTrigger.js'));
@@ -164,6 +185,16 @@ try {
       f.duration=4;f.method=AnimateMethod.Time;f.loopMode=loopMode;
       f.junctionMode=mode;f.onEnable();return f;
     };
+    // A profile restricted to the destination must be sampled immediately
+    // after a junction transfer, not on the next frame.
+    const destinationProfile=new SplineSpeedProfile();destinationProfile.node=new Node('destination-profile');
+    destinationProfile.spline=b;destinationProfile.zones=[{start:.1,end:.2,maxMultiplier:.1}];
+    const boundaryFollower=makeFollower(JunctionMode.FirstOther);
+    boundaryFollower.speedProfile=destinationProfile;boundaryFollower.duration=.1;boundaryFollower.restart();
+    boundaryFollower.update(.06);
+    assert.equal(boundaryFollower.currentSpline,b);
+    assert(Math.abs(boundaryFollower.currentProgress-.11)<1e-8,'junction destination zone must cap leftover time');
+    boundaryFollower.onDisable();
     const originalReach=junction.onReach;
     const baselineSwitches=switches.length;
     const offReaches=[];

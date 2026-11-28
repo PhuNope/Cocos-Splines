@@ -19,7 +19,7 @@ import type {ProximityTriangleMesh} from '../Core/SplineProximityMesh';
 import {aabbFromCenterHalfExtents,type ProximityAabb,type ProximityObb,type ProximityCapsule} from '../Core/SplineProximityShapes';
 import { SplineModifiers } from './SplineModifiers';
 import {SplineSpeedProfile} from './SplineSpeedProfile';
-import {rampPlaybackRate} from '../Core/SplineSpeedProfileMath';
+import {rampPlaybackRate,playbackRampTime} from '../Core/SplineSpeedProfileMath';
 import { SplineEventCallbacks, type SplineEventCallback } from '../Core/SplineEventCallbacks';
 import { clamp01, crosses, easing, inverseEasing, orderCrossings, buildOffsetArcLUT, offsetProgressToDistanceFraction, offsetDistanceFractionToProgress, type OffsetArcLUT, type Direction, type Crossing } from '../Core/SplineTraversal';
 const {ccclass,property,menu,executeInEditMode}= _decorator;
@@ -770,7 +770,7 @@ export class SplineAnimate extends Component {
         const startRotation={x:beforeRotation.x,y:beforeRotation.y,
             z:beforeRotation.z,w:beforeRotation.w};
         const startSpline=spline;
-        if(this.speedProfile?.appliesTo(spline))this.advanceSpeedProfile(dt);
+        if(this.speedProfile&&this.speedProfile.enabled!==false)this.advanceSpeedProfile(dt);
         else{
             this.resetProfileRate();
             const multiplier=this.modifiers?.sample(this.currentProgress).speed||1;
@@ -805,34 +805,13 @@ export class SplineAnimate extends Component {
             }
         }else splineProximityRegistry.clearVelocity(this);
     }
-    /** Opt-in bounded substeps resample spatial keys, while the existing
-     * advance path remains the sole authority for triggers and traffic.
-     * Zones cap the combined rate immediately at each sample; ramp applies
-     * to the remaining rate changes. Long frame excess is dropped. */
+    /** Profile playback uses real elapsed time. The traversal loop splits at
+     * zone entries/exits, junctions and end/reversal boundaries before resampling. */
     private advanceSpeedProfile(dt:number):void{
-        let remaining=Math.min(dt,64/30);
         try{
-            for(let i=0;i<64&&remaining>1e-10&&this.playing;i++){
-                const s=this.source(),profile=this.speedProfile;
-                if(!s)break;
-                const step=Math.min(remaining,1/30);
-                const base=Math.max(.01,this.modifiers?.sample(this.currentProgress).speed||1)*followerControllerRate(this);
-                if(!profile?.appliesTo(s)){
-                    this.resetProfileRate();this.advance(remaining*base,base);break;
-                }
-                const arc=profile.zoneLookaheadDistance>0&&profile.zones?.length?headwayWorldArc(s):null;
-                const sample=profile.samplePlayback(this.currentProgress,!!s.closed,base,this._travelDirection,
-                    this.loopMode===LoopMode.Loop,arc);
-                const limit=Math.min(sample.limit,sample.approachLimit);
-                const target=Math.min(10000,base*sample.multiplier,limit);
-                const ramp=rampPlaybackRate(Math.min(this.profileRate,limit),target,step,profile.acceleration,profile.deceleration);
-                this.profileRate=ramp.end;
-                this.advance(step*ramp.average,Math.max(1e-10,ramp.average));
-                remaining-=step;
-                if(!this.playing||this.isWaitingForTraffic||this.isHeadwayBlocked||this.isProximityBlocked){
-                    this.profileRate=0;break;
-                }
-            }
+            this.advance(Math.min(dt,64/30),1,true);
+            if(!this.playing||this.isWaitingForTraffic||this.isHeadwayBlocked||this.isProximityBlocked)
+                this.profileRate=0;
             this.profileError='';
         }catch(error){this.pause();this.profileError=String(error);}
     }
@@ -906,7 +885,7 @@ export class SplineAnimate extends Component {
     /** Time-preserving traversal across multiple markers, loop seams and junctions.
      * Safety budget prevents infinite route cycles with coincident junction positions.
      */
-    private advance(dt:number,rate=1):void {
+    private advance(dt:number,rate=1,profilePlayback=false):void {
         let remaining=Math.max(0,dt);
         let iterations=0;
         while(remaining>1e-8&&this.playing&&iterations++<512){
@@ -930,16 +909,48 @@ export class SplineAnimate extends Component {
             const dir=this._travelDirection;
             const boundary=dir===1?1:0;
             const toBoundary=Math.abs(boundary-this._raw);
-            if(toBoundary<=1e-8){
+            if(toBoundary<=(profilePlayback?1e-10:1e-8)){
                 this.reachedBoundary(dir);
                 if(this.loopMode===LoopMode.Once){this.playing=false;break;}
                 if(this.loopMode===LoopMode.PingPong)this._travelDirection=dir===1?-1:1;
                 else {this.resetJunctionBlend();this._raw=dir===1?0:1;}
                 continue;
             }
-            let step=Math.min(toBoundary,remaining/duration);
+            // Legacy playback receives scaled time. Profile playback instead
+            // budgets real time and inverts the ramp only for distance consumed.
+            let budget=remaining,zoneRaw:number|null=null;
+            let consume=(scaled:number)=>{remaining=Math.max(0,remaining-scaled);};
+            if(profilePlayback){
+                const profile=this.speedProfile;
+                const base=Math.max(.01,this.modifiers?.sample(this.currentProgress).speed||1)*followerControllerRate(this);
+                if(profile?.appliesTo(spline)){
+                    const seconds=Math.min(remaining,1/30);
+                    const arc=profile.zoneLookaheadDistance>0&&profile.zones?.length?headwayWorldArc(spline):null;
+                    const sample=profile.samplePlayback(this.currentProgress,!!spline.closed,base,dir,
+                        this.loopMode===LoopMode.Loop,arc,{raw:this._raw,map:p=>this.rawAtProgress(p,spline)});
+                    zoneRaw=sample.nextRaw;
+                    const limit=Math.min(sample.limit,sample.approachLimit);
+                    const target=Math.min(10000,base*sample.multiplier,limit);
+                    const initial=Math.min(this.profileRate,limit);
+                    const acceleration=profile.acceleration,deceleration=profile.deceleration;
+                    const ramp=rampPlaybackRate(initial,target,seconds,acceleration,deceleration);
+                    rate=Math.max(1e-10,ramp.average);
+                    budget=seconds*ramp.average;
+                    consume=(scaled:number)=>{
+                        const used=playbackRampTime(initial,target,seconds,acceleration,deceleration,scaled);
+                        remaining=Math.max(0,remaining-used);
+                        if(this.playing)this.profileRate=used>0?
+                            rampPlaybackRate(initial,target,used,acceleration,deceleration).end:initial;
+                    };
+                }else{
+                    this.profileRate=0;rate=base;budget=remaining*base;
+                    consume=(scaled:number)=>{remaining=Math.max(0,remaining-scaled/base);};
+                }
+            }
+            const zoneStep=zoneRaw===null?Infinity:Math.abs(zoneRaw-this._raw);
+            let step=Math.min(toBoundary,budget/duration,zoneStep);
             if(step<=1e-10)break;
-            let next=clamp01(this._raw+dir*step);
+            let next=zoneRaw!==null&&step===zoneStep?zoneRaw:clamp01(this._raw+dir*step);
             const from=this.progressAtRaw(this._raw,spline);
             let to=this.progressAtRaw(next,spline);
             let headwayLimited=false;
@@ -1069,8 +1080,8 @@ export class SplineAnimate extends Component {
                     });
                 }
                 const rawAtMarker=this.rawAtProgress(hit.progress,spline);
-                const elapsed=Math.min(remaining,Math.max(0,Math.abs(rawAtMarker-this._raw)*duration));
-                remaining=Math.max(0,remaining-elapsed);
+                const elapsed=Math.min(budget,Math.max(0,Math.abs(rawAtMarker-this._raw)*duration));
+                consume(elapsed);
                 if(!this.admitTraffic(junction,destination)){
                     // Hold exactly at the Junction marker; consume this frame's
                     // remaining time, then retry admission in the next frame.
@@ -1096,10 +1107,11 @@ export class SplineAnimate extends Component {
                 break;
             }
             if(jumped)continue;
-            remaining=headwayLimited||proximityLimited?0:Math.max(0,remaining-step*duration);
+            consume(Math.min(budget,step*duration));
+            if(headwayLimited||proximityLimited)remaining=0;
             this._raw=next;this.elapsed=this._raw*this.getDuration();
             this.syncSpatialTraffic();
-            const reachedEnd=toBoundary-step<=1e-8;
+            const reachedEnd=profilePlayback?next===boundary:toBoundary-step<=1e-8;
             if(reachedEnd)this.reachedBoundary(dir);
             if(arriving&&goal!==null){
                 // Materialize the exact waypoint before calling gameplay hooks.

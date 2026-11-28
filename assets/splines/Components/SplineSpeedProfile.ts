@@ -1,6 +1,6 @@
 import {_decorator,Component,Enum} from 'cc';
 import {SplineContainer} from '../Core/SplineContainer';
-import {SpeedProfileInterpolation,compileSpeedProfile,sampleSpeedProfile,lookaheadSpeedZoneLimit,MAX_SPEED_PROFILE_KEYS,MAX_SPEED_PROFILE_ZONES} from '../Core/SplineSpeedProfileMath';
+import {SpeedProfileInterpolation,compileSpeedProfile,sampleSpeedProfile,lookaheadSpeedZoneLimit,speedZoneTraversal,MAX_SPEED_PROFILE_KEYS,MAX_SPEED_PROFILE_ZONES} from '../Core/SplineSpeedProfileMath';
 import {worldArcDistanceAt,type WorldArcSample} from '../Core/SplineWorldArcLength';
 import type {CompiledSpeedProfile} from '../Core/SplineSpeedProfileMath';
 const {ccclass,property,menu}=_decorator;
@@ -45,13 +45,15 @@ export class SplineSpeedProfile extends Component{
     }
     /** Sample the profile and upcoming entry caps together from the same compiled data. */
     public samplePlayback(progress:number,closed:boolean,base:number,direction:1|-1,
-        wrap:boolean,arc:readonly WorldArcSample[]|null):{multiplier:number;limit:number;approachLimit:number}{
+        wrap:boolean,arc:readonly WorldArcSample[]|null,
+        traversal?:{raw:number;map:(progress:number)=>number}):{multiplier:number;limit:number;approachLimit:number;nextRaw:number|null}{
         const sample=this.sample(progress,closed);
         const zones=this.cache!.zones;
         const approachLimit=this.zoneLookaheadDistance>0&&zones.length&&arc?
             lookaheadSpeedZoneLimit(zones,progress,direction,closed&&wrap,this.zoneLookaheadDistance,
                 Math.min(10000,base*sample.multiplier),arc[arc.length-1].distance,
                 p=>worldArcDistanceAt(arc,p)):Infinity;
-        return {...sample,approachLimit};
+        const interval=traversal?speedZoneTraversal(zones,traversal.raw,direction,traversal.map):null;
+        return {...sample,limit:interval?interval.limit:sample.limit,approachLimit,nextRaw:interval?.nextRaw??null};
     }
 }

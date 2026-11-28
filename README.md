@@ -123,6 +123,10 @@ SplineContainer Inspector → **SVG Path · Import / Export (2D)** accepts one S
 
 Set **SplineSpeedProfile → Zone Lookahead Distance** above zero to progressively cap playback rate before entering a slower zone, measured along the sampled World centerline. Forward/reverse and closed Loop seam approaches are supported. Zero retains 5.4a behavior. The cap is dimensionless and may override the configured rate ramp; it is not physical braking on an offset trajectory. Boundary-exact handling of very narrow zones, prediction across junctions and scene gizmos remain pending.
 
+### Boundary-aware Speed Zones — Phase 5.4b2 (v2 preview)
+
+Assigned active Speed Profiles now split real playback time at zone boundaries, junction transfers and loop/reversal transitions. The remaining time is evaluated using the new zone/source, including reverse travel and narrow zones. Directional interval membership uses the same raw easing/offset-arc mapping as movement; the original trigger and traffic path stays authoritative. Existing no-profile behavior is unchanged. Playback remains bounded (512 traversal iterations; excess time may be dropped); native Editor/Physics acceptance remains pending.
+
 ## Documentation
 
 Start at [`docs/index.html`](docs/index.html) for the multi-page guide, Inspector usage, API references and TypeScript examples.

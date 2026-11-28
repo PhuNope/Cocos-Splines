@@ -91,3 +91,42 @@ export function lookaheadSpeedZoneLimit(zones:ReadonlyArray<Readonly<SpeedProfil
     }
     return limit;
 }
+
+/** Directional half-open membership in raw traversal space. Mapping both ends
+ * with the same inverse easing/offset arc used by the follower avoids rounding
+ * back onto the wrong side of a boundary after a split. */
+export function speedZoneTraversal(zones:ReadonlyArray<Readonly<SpeedProfileZoneData>>,
+    raw:number,direction:1|-1,map:(progress:number)=>number):{limit:number;nextRaw:number|null}{
+    if(!unit(raw)||(direction!==1&&direction!==-1))throw Error('Invalid zone traversal.');
+    let limit=Infinity,nextRaw:number|null=null;
+    for(const zone of zones){
+        const a=map(zone.start),b=map(zone.end);
+        if(!unit(a)||!unit(b))throw Error('Invalid speed zone boundary mapping.');
+        if(a===b)continue;
+        const after=(x:number)=>direction===1?raw>=x:raw>x;
+        const before=(x:number)=>direction===1?raw<x:raw<=x;
+        if(a<b?after(a)&&before(b):after(a)||before(b))
+            limit=Math.min(limit,zone.maxMultiplier);
+        for(const boundary of [a,b]){
+            if(direction*(boundary-raw)>0&&(nextRaw===null||direction*(boundary-nextRaw)<0))
+                nextRaw=boundary;
+        }
+    }
+    return {limit,nextRaw};
+}
+/** Invert the monotone integral of the bounded rate ramp. The input budget
+ * is already computed with rampPlaybackRate over maxTime. */
+export function playbackRampTime(current:number,target:number,maxTime:number,
+    acceleration:number,deceleration:number,scaledTime:number):number{
+    const full=rampPlaybackRate(current,target,maxTime,acceleration,deceleration);
+    if(!Number.isFinite(scaledTime)||scaledTime<0)throw Error('Invalid scaled playback time.');
+    if(scaledTime===0)return 0;
+    if(scaledTime>=full.average*maxTime)return maxTime;
+    let lo=0,hi=maxTime;
+    for(let i=0;i<44;i++){
+        const mid=(lo+hi)*.5;
+        const distance=rampPlaybackRate(current,target,mid,acceleration,deceleration).average*mid;
+        if(distance<scaledTime)lo=mid;else hi=mid;
+    }
+    return (lo+hi)*.5;
+}
