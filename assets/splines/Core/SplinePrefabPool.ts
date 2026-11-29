@@ -1,10 +1,11 @@
 import {Node,Prefab,Vec3,Quat,instantiate} from 'cc';
 import {EDITOR_NOT_IN_PREVIEW} from 'cc/env';
+import {dispatchSplinePoolLifecycle} from './SplinePoolLifecycle';
 
 export interface SplinePoolStats {active:number;idle:number;created:number;reused:number;destroyed:number}
 const validNode=(n:Node)=>n.isValid!==false;
 interface Entry{
-    node:Node;prefab:Prefab;active:boolean;position:Vec3;rotation:Quat;scale:Vec3;
+    node:Node;prefab:Prefab;active:boolean;position:Vec3;rotation:Quat;scale:Vec3;reused:boolean;
 }
 /** Runtime-only, owner-local prefab identity pool. No hidden Scene root.
  * configure runs while detached/inactive or under an inactive lease; activation
@@ -13,6 +14,8 @@ export class SplinePrefabPool{
     private idle:Entry[]=[];
     private leased=new Map<Node,Entry>();
     private capacity=0;
+    private lifecycleError='';
+    public get lastLifecycleError():string{return this.lifecycleError;}
     private created=0;private reused=0;private destroyed=0;
     public get stats():SplinePoolStats{return {active:this.leased.size,idle:this.idle.length,
         created:this.created,reused:this.reused,destroyed:this.destroyed};}
@@ -37,13 +40,13 @@ export class SplinePrefabPool{
         for(let i=this.idle.length-1;i>=0;i--){
             const candidate=this.idle[i];
             if(candidate.node.isValid===false){this.idle.splice(i,1);continue;}
-            if(candidate.prefab===prefab){entry=candidate;this.idle.splice(i,1);this.reused++;break;}
+            if(candidate.prefab===prefab){entry=candidate;entry.reused=true;this.idle.splice(i,1);this.reused++;break;}
         }
         if(!entry){
             const node=instantiate(prefab);
             try{
                 entry={node,prefab,active:node.active!==false,position:node.position.clone(),
-                    rotation:node.rotation.clone(),scale:node.scale.clone()};
+                    rotation:node.rotation.clone(),scale:node.scale.clone(),reused:false};
                 this.created++;
             }catch(error){node.destroy();throw error;}
         }
@@ -53,13 +56,14 @@ export class SplinePrefabPool{
             n.setParent(parent);
             n.setPosition(entry.position);n.setRotation(entry.rotation);n.setScale(entry.scale);
             configure(n);
+            dispatchSplinePoolLifecycle({node:n,prefab,reused:entry.reused},'acquire');
             if(n.isValid===false||n.parent!==parent||n.active!==false)
                 throw Error('Pool configuration must keep the node inactive under its lease parent.');
             this.leased.set(n,entry);
             n.active=entry.active;
             return n;
         }catch(error){
-            this.leased.delete(n);this.destroy(entry);throw error;
+            this.lifecycleError=String(error);this.leased.delete(n);this.destroy(entry);throw error;
         }
     }
     /** Returns false for foreign or already returned nodes. */
@@ -69,7 +73,10 @@ export class SplinePrefabPool{
         if(node.isValid===false)return true;
         // Deactivate while still in the Scene so component onDisable can
         // unregister spatial traffic before detaching the inactive object.
-        node.active=false;node.removeFromParent();
+        node.active=false;
+        try{dispatchSplinePoolLifecycle({node,prefab:e.prefab,reused:e.reused},'release');}
+        catch(error){this.lifecycleError=String(error);this.destroy(e);return true;}
+        node.removeFromParent();
         if(validNode(node)&&this.idle.length<this.capacity&&!EDITOR_NOT_IN_PREVIEW)this.idle.push(e);
         else this.destroy(e);
         return true;

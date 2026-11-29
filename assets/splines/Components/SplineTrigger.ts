@@ -4,6 +4,7 @@ import { SplineContainer } from '../Core/SplineContainer';
 import { SplinePositionMode, toNormalizedDistance } from '../Core/SplinePosition';
 import type { SplineAnimate } from './SplineAnimate';
 import type { Direction } from '../Core/SplineTraversal';
+import {splinePoolEpoch} from '../Core/SplinePoolLifecycle';
 import { SplineEventCallbacks, type SplineEventCallback } from '../Core/SplineEventCallbacks';
 const {ccclass,property,menu}= _decorator;
 
@@ -36,7 +37,7 @@ export class SplineTrigger extends Component {
     public addOnCrossEvent(cb:SplineEventCallback<SplineTriggerEvent>,target?:object|null):void{this.AddOnCrossEvent(cb,target);}
     public removeOnCrossEvent(cb:SplineEventCallback<SplineTriggerEvent>,target?:object|null):void{this.RemoveOnCrossEvent(cb,target);}
     private _worked=false;
-    private _seen=new Set<SplineAnimate>();
+    private _seen=new WeakMap<SplineAnimate,number>();
     onEnable():void{if(!EDITOR_NOT_IN_PREVIEW)SplineTrigger.active.add(this);}
     onDisable():void{SplineTrigger.active.delete(this);}
     onDestroy():void{SplineTrigger.active.delete(this);this._crossCallbacks.clear();}
@@ -59,11 +60,12 @@ export class SplineTrigger extends Component {
         else g.drawSphere(this.node,p,0.17,false,10,8);
         g.drawLine(this.node,this.node.worldPosition,p);
     }
-    public resetTrigger():void{this._worked=false;this._seen.clear();}
+    public resetTrigger():void{this._worked=false;this._seen=new WeakMap();}
+    public onSplinePoolRelease():void{this.resetTrigger();this._crossCallbacks.clear();}
     public fire(follower:SplineAnimate,direction:Direction):boolean {
-        if(!this.enabled||this.workOnce&&this._worked||this.oncePerFollower&&this._seen.has(follower))return false;
+        if(!this.enabled||this.workOnce&&this._worked||this.oncePerFollower&&this._seen.get(follower)===splinePoolEpoch(follower))return false;
         if(this.direction===TriggerDirection.Forward&&direction!==1||this.direction===TriggerDirection.Backward&&direction!==-1)return false;
-        this._worked=true;this._seen.add(follower);
+        this._worked=true;this._seen.set(follower,splinePoolEpoch(follower));
         const spline=this.getSpline(),progress=this.getProgress();
         const payload:SplineTriggerEvent={trigger:this,follower,target:follower.target||follower.node,spline,progress,
             distance:spline?progress*spline.length:0,t:spline?spline.tAtProgress(progress):0,direction};

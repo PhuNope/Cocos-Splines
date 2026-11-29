@@ -61,6 +61,7 @@ const FILES=Object.freeze([
  ['Speed/SpeedProfileSetup.ts','examples/installable/Speed/SpeedProfileSetup.ts'],
  ['Traffic/LaneChangerSetup.ts','examples/installable/Traffic/LaneChangerSetup.ts'],
  ['Events/EventTrackSetup.ts','examples/installable/Events/EventTrackSetup.ts'],
+ ['Population/PoolLifecycleSetup.ts','examples/installable/Population/PoolLifecycleSetup.ts'],
  ['Road/RoadUvSetup.ts','docs/examples/RoadUvSetup.ts'],
  ['Extrude/ExtrudeTubeSetup.ts','docs/examples/ExtrudeTubeSetup.ts'],
  ['Junction/JunctionRoadPatchSetup.ts','docs/examples/JunctionRoadPatchSetup.ts'],

@@ -25,6 +25,7 @@
     "../examples/installable/Group/GroupControllerSetup.ts",
     "../examples/installable/Speed/SpeedProfileSetup.ts",
     "../examples/installable/Traffic/LaneChangerSetup.ts",
-    "../examples/installable/Events/EventTrackSetup.ts"
+    "../examples/installable/Events/EventTrackSetup.ts",
+    "../examples/installable/Population/PoolLifecycleSetup.ts"
   ]
 }

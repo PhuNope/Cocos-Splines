@@ -321,7 +321,7 @@ Follower speeds, junction routing, trains/wagons, projection, triggers và conne
 - [x] Phase 5.6a — authored event marker array (Progress, local Distance, Spline T), direction, per-marker repeat policies and weak follower history, ordered traversal/explicit seek dispatch, callbacks and installable example. Native acceptance pending.
 - [x] Phase 5.6b — opt-in start (first playing update after enable/restart), loop entry and admitted junction entry marker policies, shared repeat/direction filtering, start-exclusive ordinary crossings, selected-only Cocos-Gizmos V3 marker diagnostics and offline regression coverage. Native acceptance pending.
 - [x] Phase 5.7a — runtime-only bounded owner-local prefab pool, opt-in SplineInstantiate integration, prefab identity isolation, inactive configuration and baseline root transform restore, ownership/cleanup, Inspector and offline regression tests. Native lifecycle acceptance pending.
-- [ ] Phase 5.7b — pooled follower lifetime reset (repeat history, controller leases, traffic state and custom gameplay lifecycle hooks), examples.
+- [x] Phase 5.7b — inactive prefab subtree lifecycle hooks, failure discard, per-follower weak epoch history, release traffic/headway/proximity and rate/lane leases, reset follower transient state and captured route defaults, pooled local event history and runtime callbacks, installable example and offline tests. Native acceptance pending; custom state/child transforms require hooks.
 - [ ] Phase 5.7c — SplineObjectController and Population Graph pool integration with staging/rollback, performance and native QA.
 
 ### Phase 6 — Quality & release

@@ -18,3 +18,9 @@ export function setFollowerControllerRate(follower:object,owner:object,rate:numb
     lease.rate=rate;
 }
 export function followerControllerRate(follower:object):number{return leases.get(follower)?.rate??1;}
+
+/** Pool return revokes both independent controller leases immediately. */
+export const laneControllerOwners=new WeakMap<object,object>();
+export function revokePooledFollowerControllers(follower:object):void{
+    leases.delete(follower);laneControllerOwners.delete(follower);
+}

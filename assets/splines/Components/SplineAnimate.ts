@@ -8,7 +8,8 @@ import { SplineJunction, JunctionExitDirection, JunctionTrafficSignal, type Spli
 import {nextShortestJunctionExit,planSplineRoute,inspectSplineRoute,findUnavailableTrafficExits,
     type SplineRoute,type SplineRouteDiagnosis} from '../Core/SplineNetwork';
 import {splineTrafficGate} from '../Core/SplineTrafficGate';
-import {followerControllerRate} from '../Core/SplineFollowerControlRegistry';
+import {advanceSplinePoolEpoch} from '../Core/SplinePoolLifecycle';
+import {followerControllerRate,revokePooledFollowerControllers} from '../Core/SplineFollowerControlRegistry';
 import {splineHeadwayRegistry} from '../Core/SplineHeadway';
 import {headwayWorldArc} from '../Core/SplineHeadwayWorldArc';
 import {laneLateralOffset,laneChangeOffset,buildLaneSweepSampler,type LaneSweepLeg} from '../Core/SplineLaneLayout';
@@ -194,6 +195,7 @@ export class SplineAnimate extends Component {
     private elapsed=0;
     private playing=false;
     private trackStartPending=false;
+    private poolRouteBaseline:{mode:JunctionMode;destination:SplineContainer|null;progress:number;stop:boolean}|null=null;
     private _previewNode:Node|null=null;
     private _previewPosition:Vec3|null=null;
     private _previewRotation:Quat|null=null;
@@ -581,6 +583,25 @@ export class SplineAnimate extends Component {
     }
     onDisable():void { this.trackStartPending=false;this.resetLaneChange();this.resetProfileRate();this.clearSpatialTraffic();this.clearTraffic(); if(EDITOR_NOT_IN_PREVIEW)this.restorePreview(); }
     onDestroy():void { this.trackStartPending=false;this.resetLaneChange();this.resetProfileRate();this.clearSpatialTraffic();this.clearTraffic(); if(EDITOR_NOT_IN_PREVIEW)this.restorePreview();this._endReachedCallbacks.clear();this._beginningReachedCallbacks.clear();this._routeArrivedCallbacks.clear(); }
+    /** Pool hooks run on the inactive prefab. Normal disable/restart keep
+     * their existing semantics; only a pool return creates a new lifetime. */
+    public onSplinePoolAcquire():void{
+        if(!this.poolRouteBaseline)this.poolRouteBaseline={mode:this.junctionMode,destination:this.routeDestination,
+            progress:this.routeDestinationProgress,stop:this.stopOnRouteArrival};
+    }
+    public onSplinePoolRelease():void{
+        this.playing=false;this.trackStartPending=false;
+        revokePooledFollowerControllers(this);
+        this.resetLaneChange();this.resetProfileRate();this.clearSpatialTraffic();this.clearTraffic();
+        this._activeSpline=null;this._travelDirection=1;this._requestedExit=-1;this._arrivalDelivered=null;
+        this.resetJunctionBlend();this._offsetArcCache=null;this._initialTargetWorldUp=null;this._initialUpTarget=null;
+        this._raw=0;this.elapsed=0;
+        const baseline=this.poolRouteBaseline;
+        if(baseline){this.junctionMode=baseline.mode;this.routeDestination=baseline.destination;
+            this.routeDestinationProgress=baseline.progress;this.stopOnRouteArrival=baseline.stop;}
+        advanceSplinePoolEpoch(this);
+        this._endReachedCallbacks.clear();this._beginningReachedCallbacks.clear();this._routeArrivedCallbacks.clear();
+    }
     public play():void {this.playing=true;}
     public pause():void {this.profileRate=0;this.playing=false;splineProximityRegistry.clearVelocity(this);}
     public restart():void {

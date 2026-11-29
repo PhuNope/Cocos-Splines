@@ -4,6 +4,7 @@ import {registerGizmos} from 'db://cocos-gizmos/RegisterGizmos';
 import {SplineEventTrackGizmos} from '../Editor/SplineEventTrackGizmos';
 import {SplineContainer} from '../Core/SplineContainer';
 import {SplinePositionMode,toNormalizedDistance} from '../Core/SplinePosition';
+import {splinePoolEpoch} from '../Core/SplinePoolLifecycle';
 import {SplineEventCallbacks,type SplineEventCallback} from '../Core/SplineEventCallbacks';
 import {crosses,EPSILON,type Direction} from '../Core/SplineTraversal';
 import {TriggerDirection} from './SplineTrigger';
@@ -34,7 +35,7 @@ export interface SplineTrackEvent{
     direction:Direction;reason:'traversal'|'seek'|TrackEntryReason;
 }
 export interface TrackCrossing {marker:SplineEventMarker;progress:number;id:string}
-interface MarkerHistory{worked:boolean;seen:WeakSet<SplineAnimate>}
+interface MarkerHistory{worked:boolean;seen:WeakMap<SplineAnimate,number>}
 
 /** Authored marker array; traversal stays in SplineAnimate. No update polling,
  * transform writes, or strong references to followers in repeat history. */
@@ -57,6 +58,7 @@ export class SplineEventTrack extends Component{
     onDisable():void{SplineEventTrack.active.delete(this);}
     onDestroy():void{this.onDisable();this.callbacks.clear();this.resetEvents();}
     public resetEvents():void{this.history=new WeakMap();}
+    public onSplinePoolRelease():void{this.resetEvents();this.callbacks.clear();}
     private live(spline:SplineContainer):boolean{
         return !EDITOR_NOT_IN_PREVIEW&&SplineEventTrack.active.has(this)&&this.enabled!==false&&
             this.node?.isValid!==false&&this.node?.activeInHierarchy!==false&&this.spline===spline&&
@@ -117,9 +119,9 @@ export class SplineEventTrack extends Component{
            (reason!=='traversal'&&reason!=='seek'&&!this.entryEnabled(m,reason)))return false;
         let h=this.history.get(m);
         if(m.repeat===EventTrackRepeat.OnceGlobally&&h?.worked||
-           m.repeat===EventTrackRepeat.OncePerFollower&&h?.seen.has(follower))return false;
-        if(!h){h={worked:false,seen:new WeakSet()};this.history.set(m,h);}
-        h.worked=true;h.seen.add(follower);
+           m.repeat===EventTrackRepeat.OncePerFollower&&h?.seen.get(follower)===splinePoolEpoch(follower))return false;
+        if(!h){h={worked:false,seen:new WeakMap()};this.history.set(m,h);}
+        h.worked=true;h.seen.set(follower,splinePoolEpoch(follower));
         const progress=hit.progress;
         const payload:SplineTrackEvent={track:this,marker:m,id:hit.id,follower,target:follower.target||follower.node,
             spline,progress,distance:progress*spline.length,t:spline.tAtProgress(progress),direction,reason};

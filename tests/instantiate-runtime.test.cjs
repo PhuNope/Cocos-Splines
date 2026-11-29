@@ -32,6 +32,7 @@ try{
     setScale(scale){this.scale=scale.clone();}
     destroy(){this.isValid=false;}
     getComponent(){return null;}
+    getComponents(){return this.components??[];}
   }
   const noOp=()=>{};
   const decorator=(...args)=>args.length>1?undefined:noOp;
@@ -105,6 +106,22 @@ try{
     const n2=pool.acquire(prefab,parent,()=>{}),n3=pool.acquire(prefab,parent,()=>{});
     pool.release(n2);pool.release(n3);assert(!n3.isValid);assert.equal(pool.stats.idle,1);
     pool.dispose();assert(!n2.isValid);assert.equal(pool.stats.idle,0);
+    // Lifecycle callbacks on root and inactive children; failed release
+    // discards the unsafe instance instead of caching it.
+    pool.setCapacity(2);const lifecycle=[];
+    const hookNode=pool.acquire(prefab,parent,node=>{
+        const child=new Node('child');child.active=false;child.setParent(node);
+        node.components=[{onSplinePoolAcquire(ctx){assert.equal(ctx.node.active,false);lifecycle.push('root+'+ctx.reused);},
+            onSplinePoolRelease(ctx){assert.equal(ctx.node.active,false);lifecycle.push('root-');}}];
+        child.components=[{onSplinePoolAcquire(){lifecycle.push('child+');},onSplinePoolRelease(){lifecycle.push('child-');}}];
+    });
+    assert.deepEqual(lifecycle,['root+false','child+']);pool.release(hookNode);
+    assert.deepEqual(lifecycle.slice(-2),['child-','root-']);
+    assert.equal(pool.acquire(prefab,parent,()=>{}),hookNode);
+    assert.deepEqual(lifecycle.slice(-2),['root+true','child+']);
+    hookNode.components.push({onSplinePoolRelease(){throw Error('unsafe reset');}});
+    assert(pool.release(hookNode));assert(!hookNode.isValid);assert.equal(pool.stats.idle,0);
+    assert.match(pool.lastLifecycleError,/unsafe reset/);
     console.log('INSTANTIATE MOCK PASS: Count/Distance, ranges, closed endpoint, deterministic offsets, scale and lifecycle.');
   }finally{Module._load=original;}
 }finally{fs.rmSync(out,{recursive:true,force:true});}

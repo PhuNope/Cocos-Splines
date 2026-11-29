@@ -3,6 +3,7 @@ import {EDITOR_NOT_IN_PREVIEW} from 'cc/env';
 import {registerGizmos} from 'db://cocos-gizmos/RegisterGizmos';
 import {SplineLaneChangerGizmos} from '../Editor/SplineLaneChangerGizmos';
 import {SplineAnimate} from './SplineAnimate';
+import {laneControllerOwners as owners} from '../Core/SplineFollowerControlRegistry';
 import type {SplineContainer} from '../Core/SplineContainer';
 const {ccclass,property,menu}=_decorator;
 export type LaneChangerState='idle'|'waiting'|'changing'|'returning'|'completed'|'cancelled'|'failed';
@@ -11,7 +12,6 @@ interface Command {
     duration:number;delay:number;remaining:number;maxRetries:number;retries:number;returning:boolean;
 }
 /** A lane-only lease; does not conflict with the playback rate controller. */
-const owners=new WeakMap<SplineAnimate,SplineLaneChanger>();
 /** Orchestration only. SplineAnimate owns all transforms, reservations and sweeps. */
 @ccclass('Splines.SplineLaneChanger')
 @registerGizmos(SplineLaneChangerGizmos)
@@ -112,5 +112,6 @@ export class SplineLaneChanger extends Component{
     /** Disabling orchestration never teleports or abandons follower reservations.
      * An admitted transition continues under SplineAnimate. */
     onDisable():void{this.finish('idle');this.prior=null;this.attempts=0;}
+    onSplinePoolRelease():void{this.onDisable();}
     onDestroy():void{this.onDisable();}
 }

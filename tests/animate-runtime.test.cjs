@@ -1189,6 +1189,34 @@ try {
             eventTrack.markers.push(mark('begin',.5));drawCalls.length=0;
             eventTrack.onDrawGizmosSelected();assert.equal(drawCalls.length,0);
         }finally{env.EDITOR_NOT_IN_PREVIEW=false;globalThis.Gizmos3D=savedGizmos;}
+        eventTrack.markers=[per,global];eventTrack.resetEvents();delivered.length=0;
+        const pooledCar=makeFollower(JunctionMode.Off);pooledCar.spline=trackRoad;
+        pooledCar.onSplinePoolAcquire();pooledCar.setCurrentSpline(trackRoad,0);
+        const externalTrigger=new SplineTrigger();externalTrigger.node=new Node('pooled-trigger');externalTrigger.spline=trackRoad;
+        externalTrigger.oncePerFollower=true;
+        assert(externalTrigger.fire(pooledCar,1));assert(!externalTrigger.fire(pooledCar,1));
+        pooledCar.seek(.8,true);assert.deepEqual(delivered.map(e=>e.id),['per','global']);
+        const leases=require(path.join(out,'Core','SplineFollowerControlRegistry.js')),oldOwner={},newOwner={};
+        assert(leases.claimFollowerController(pooledCar,oldOwner));leases.setFollowerControllerRate(pooledCar,oldOwner,2);
+        leases.laneControllerOwners.set(pooledCar,oldOwner);
+        pooledCar.followRouteTo(b,.3,true);
+        pooledCar.enableHeadway=true;pooledCar.enableProximityAvoidance=true;pooledCar.setCurrentSpline(trackRoad,.3);
+        pooledCar.onSplinePoolRelease();
+        assert.equal(leases.followerControllerOwner(pooledCar),undefined);
+        assert.equal(leases.followerControllerRate(pooledCar),1);assert(!leases.laneControllerOwners.has(pooledCar));
+        assert.equal(splineHeadwayRegistry.get(pooledCar),null);assert.equal(splineProximityRegistry.get(pooledCar),null);
+        assert.equal(pooledCar.junctionMode,JunctionMode.Off);assert.equal(pooledCar.routeDestination,null);
+        assert(!pooledCar.isPlaying);assert(!pooledCar.isChangingLane);
+        pooledCar.onSplinePoolAcquire();pooledCar.onEnable();pooledCar.setCurrentSpline(trackRoad,0);
+        assert(leases.claimFollowerController(pooledCar,newOwner));
+        leases.releaseFollowerController(pooledCar,oldOwner);assert.equal(leases.followerControllerOwner(pooledCar),newOwner);
+        assert(externalTrigger.fire(pooledCar,1));
+        delivered.length=0;pooledCar.seek(.8,true);
+        assert.deepEqual(delivered.map(e=>e.id),['per'],'external global event remains consumed, per-follower epoch resets');
+        // Pooled track/trigger themselves begin with fresh local history.
+        eventTrack.onSplinePoolRelease();externalTrigger.onSplinePoolRelease();
+        assert(externalTrigger.fire(pooledCar,1));
+        pooledCar.onSplinePoolRelease();pooledCar.onDisable();externalTrigger.onDestroy();
         eventTrack.onDestroy();mcar.onDisable();otherCar.onDisable();
     }
         console.log('ANIMATE + TRIGGER/JUNCTION RUNTIME PASS: editor scrub/restore, scene-only update, once/pause/restart, speed/pingpong, self-source guard.');

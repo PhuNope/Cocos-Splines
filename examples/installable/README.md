@@ -207,3 +207,5 @@ Lane Changer Scene diagnostics (5.5c3): select the changer Node, enable Show Giz
 **Event Track (5.6a)**: Events/EventTrackSetup.ts. Assign SplineEventTrack and SplineContainer, then explicitly call applyDemo() to configure checkpoint, pickup and finish markers. Configure per-marker onCross or track onCross; runtime listeners use addOnCrossEvent or spline-track-event. Native acceptance pending.
 
 Event Track 5.6b: opt-in Fire On Start / Loop Entry / Junction Entry per marker. Enable Show Gizmos on the selected track for World marker diagnostics. Entry and ordinary crossings share repeat history.
+
+**Pool Lifecycle (5.7b)**: Population/PoolLifecycleSetup.ts. Add to a reuse-safe prefab; demonstrates acquire/release hooks resetting a custom runtime counter. Enable Use Object Pool on SplineInstantiate. Hooks run while the root is inactive; native acceptance pending.
