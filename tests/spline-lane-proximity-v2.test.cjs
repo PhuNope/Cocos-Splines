@@ -4,7 +4,7 @@ const assert=require('node:assert/strict'),cp=require('node:child_process'),
 const root=path.resolve(__dirname,'..'),tmp=fs.mkdtempSync(path.join(os.tmpdir(),'spline-lane-proximity-'));
 try{
  cp.execFileSync('tsc',['-p',path.join(root,'tsconfig.runtime.json'),'--noEmit','false','--outDir',tmp],{stdio:'pipe'});
- const {laneLateralOffset,laneChangeOffset}=require(path.join(tmp,'Core/SplineLaneLayout.js'));
+ const {laneLateralOffset,laneChangeOffset,buildLaneSweepSampler}=require(path.join(tmp,'Core/SplineLaneLayout.js'));
  const {SplineHeadwayRegistry}=require(path.join(tmp,'Core/SplineHeadway.js'));
  const {SplineProximityRegistry,planSplineProximity}=
    require(path.join(tmp,'Core/SplineProximity.js'));
@@ -18,6 +18,12 @@ try{
  near(laneChangeOffset(-2,2,0,1),-2);near(laneChangeOffset(-2,2,.5,1),0);near(laneChangeOffset(-2,2,1,1),2);
  assert(laneChangeOffset(0,1,.1,1)<.1);
  assert.throws(()=>laneChangeOffset(0,1,0,0),/Invalid/);
+ const seam=buildLaneSweepSampler([{from:.9,to:1,seconds:.1},{from:0,to:.2,seconds:.2}],.2,.4);
+ near(seam(0),.9);near(seam(.125),.95);near(seam(.25),0);near(seam(.5),.1);near(seam(.9),.2);
+ const reverse=buildLaneSweepSampler([{from:.1,to:0,seconds:.1},{from:0,to:.1,seconds:.1}],.1,.2);
+ near(reverse(.25),.05);near(reverse(.75),.05);
+ near(buildLaneSweepSampler([], .4, .25)(.5),.4);
+ assert.throws(()=>buildLaneSweepSampler([{from:0,to:1,seconds:1}],1,.25),/budget/);
  const registry=new SplineHeadwayRegistry(),track={},changing={},lanePeer={};
  const arc=[{progress:0,distance:0},{progress:1,distance:10}];
  registry.set(changing,track,.6,1,0,1);

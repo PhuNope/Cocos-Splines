@@ -702,6 +702,22 @@ try {
     assert(!predictedLane.requestLaneChange(1,1));assert(predictedLane.isLaneChangeBlocked);
     predictedLane.proximityPredictAgents=false;assert(predictedLane.requestLaneChange(1,1));
     predictedLane.onDisable();splineProximityRegistry.remove(movingObstacle);
+    // 5.5c2a: a diagonal-only conflict is invisible to the initial
+    // longitudinal sweep and final lateral segment, but must hold the lane.
+    const diagonalCar=laneFollower(.2,0),diagonalObstacle={};
+    assert(diagonalCar.requestLaneChange(1,.25));
+    splineProximityRegistry.set(diagonalObstacle,new Vec3(0,0,2.3125),.05);
+    diagonalCar.update(.25);near(diagonalCar.currentProgress,.2625);
+    assert(diagonalCar.isLaneChangeBlocked);near(diagonalCar.laneChangeProgress,0);
+    near(diagonalCar.target.worldPosition.x,-1.75);
+    splineProximityRegistry.remove(diagonalObstacle);diagonalCar.update(.25);
+    assert.equal(diagonalCar.currentLaneId,1);assert(!diagonalCar.isChangingLane);
+    diagonalCar.setCurrentSpline(laneRoad,.8,-1);
+    assert(diagonalCar.requestLaneChange(1,.25));
+    splineProximityRegistry.set(diagonalObstacle,new Vec3(0,0,7.6875),.05);
+    diagonalCar.update(.25);near(diagonalCar.currentProgress,.7375);
+    assert(diagonalCar.isLaneChangeBlocked);near(diagonalCar.laneChangeProgress,0);
+    splineProximityRegistry.remove(diagonalObstacle);diagonalCar.onDisable();
     // Controller: admission retries, single owner, cancel waiting, smooth
     // active return, previous lane, pause, stale command and cleanup.
     const {SplineLaneChanger}=require(path.join(out,'Components','SplineLaneChanger.js'));

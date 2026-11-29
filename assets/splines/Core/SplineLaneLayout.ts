@@ -27,3 +27,31 @@ export function laneChangeOffset(from:number,to:number,elapsed:number,duration:n
     const t=Math.min(1,elapsed/duration),u=t*t*t*(t*(t*6-15)+10);
     return from+(to-from)*u;
 }
+
+/** Accepted longitudinal pieces, in real elapsed seconds. Never interpolate
+ * directly across a closed seam or reversal; the caller samples each piece
+ * in time order and holds the final progress during any unused frame time. */
+export interface LaneSweepLeg {from:number;to:number;seconds:number}
+export function buildLaneSweepSampler(legs:readonly LaneSweepLeg[],finalProgress:number,dt:number):
+    (fraction:number)=>number{
+    const unit=(n:number)=>Number.isFinite(n)&&n>=0&&n<=1;
+    if(!unit(finalProgress)||!Number.isFinite(dt)||dt<=0||legs.length>512)
+        throw Error('Invalid combined lane sweep.');
+    let total=0;
+    const ends=legs.map(leg=>{
+        if(!unit(leg.from)||!unit(leg.to)||!Number.isFinite(leg.seconds)||leg.seconds<=0)
+            throw Error('Invalid lane sweep leg.');
+        total+=leg.seconds;return total;
+    });
+    if(total>dt+1e-7)throw Error('Lane sweep time budget exceeded.');
+    return fraction=>{
+        if(!unit(fraction))throw Error('Invalid lane sweep fraction.');
+        const time=fraction*dt;
+        if(!ends.length||time>=total)return finalProgress;
+        let lo=0,hi=ends.length-1;
+        while(lo<hi){const mid=(lo+hi)>>>1;if(time>=ends[mid])lo=mid+1;else hi=mid;}
+        const leg=legs[lo],start=lo?ends[lo-1]:0;
+        const t=Math.max(0,Math.min(1,(time-start)/leg.seconds));
+        return leg.from+(leg.to-leg.from)*t;
+    };
+}

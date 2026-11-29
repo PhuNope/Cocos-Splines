@@ -10,7 +10,7 @@ import {splineTrafficGate} from '../Core/SplineTrafficGate';
 import {followerControllerRate} from '../Core/SplineFollowerControlRegistry';
 import {splineHeadwayRegistry} from '../Core/SplineHeadway';
 import {headwayWorldArc} from '../Core/SplineHeadwayWorldArc';
-import {laneLateralOffset,laneChangeOffset} from '../Core/SplineLaneLayout';
+import {laneLateralOffset,laneChangeOffset,buildLaneSweepSampler,type LaneSweepLeg} from '../Core/SplineLaneLayout';
 import {splineProximityRegistry} from '../Core/SplineProximity';
 import {measuredPredictionAngularSpeed,validPredictionAcceleration} from '../Core/SplineProximityPrediction';
 import {colliderProximityRadius,colliderWorldObb,colliderWorldCapsule,type ColliderWorldBounds} from '../Core/SplineColliderBounds';
@@ -381,11 +381,25 @@ export class SplineAnimate extends Component {
             });
         return !report.limited;
     }
-    private updateLaneChange(s:SplineContainer,dt:number):void{
+    private updateLaneChange(s:SplineContainer,dt:number,legs:readonly LaneSweepLeg[]):void{
         const change=this.laneTransition;if(!change)return;
         try{
             const p=this.currentProgress,next=Math.min(change.duration,change.elapsed+dt);
             const offset=laneChangeOffset(change.start,change.end,next,change.duration);
+            // Test the simultaneous-motion envelope in addition to the two
+            // authoritative sequential sweeps. Reject only the lateral step;
+            // longitudinal progress/events have already been committed.
+            const longitudinal=buildLaneSweepSampler(legs,p,dt);
+            const horizon=this.proximityPredictAgents&&Number.isFinite(this.proximityPredictionHorizon)&&
+                this.proximityPredictionHorizon>=.01&&this.proximityPredictionHorizon<=1?
+                Math.min(dt,this.proximityPredictionHorizon):0;
+            const diagonal=splineProximityRegistry.limit(this,t=>this.pathWorldPosition(s,longitudinal(t),
+                laneChangeOffset(change.start,change.end,change.elapsed+t*dt,change.duration)),
+                this.proximityRadius,this.proximitySafetyGap,this.proximitySweepSamples,horizon,{
+                    acceleration:this.proximityPredictAcceleration,
+                    rotationEnvelope:this.proximityPredictRotationEnvelope,
+                });
+            if(diagonal.limited){this.laneChangeHeld=true;return;}
             if(!splineHeadwayRegistry.laneClear(this,s,p,headwayWorldArc(s),!!s.closed,change.returning?change.from:change.to,this.headwayWorldGap)||
                !this.laneSweepClear(s,p,this.physicalLaneOffset(),offset,next-change.elapsed)){
                 this.laneChangeHeld=true;return;
@@ -902,15 +916,16 @@ export class SplineAnimate extends Component {
             z:beforeRotation.z,w:beforeRotation.w};
         const startSpline=spline;
         if(change)dt=Math.min(dt,.25); // bound longitudinal/lateral work while changing lanes
-        if(this.speedProfile&&this.speedProfile.enabled!==false)this.advanceSpeedProfile(dt);
+        const laneLegs:LaneSweepLeg[]|undefined=change?[]:undefined;
+        if(this.speedProfile&&this.speedProfile.enabled!==false)this.advanceSpeedProfile(dt,laneLegs);
         else{
             this.resetProfileRate();
             const multiplier=this.modifiers?.sample(this.currentProgress).speed||1;
             const rate=Math.max(0.01,multiplier)*followerControllerRate(this);
-            this.advance(dt*rate,rate);
+            this.advance(dt*rate,rate,false,laneLegs);
         }
         if(this.playing&&change&&this.laneTransition===change&&this.source()===spline)
-            this.updateLaneChange(spline,dt);
+            this.updateLaneChange(spline,dt,laneLegs!);
         if(!this.playing||!this.enableProximityAvoidance||!this.proximityPredictAgents||
            this.source()!==startSpline){
             splineProximityRegistry.clearVelocity(this);
@@ -941,9 +956,9 @@ export class SplineAnimate extends Component {
     }
     /** Profile playback uses real elapsed time. The traversal loop splits at
      * zone entries/exits, junctions and end/reversal boundaries before resampling. */
-    private advanceSpeedProfile(dt:number):void{
+    private advanceSpeedProfile(dt:number,laneLegs?:LaneSweepLeg[]):void{
         try{
-            this.advance(Math.min(dt,64/30),1,true);
+            this.advance(Math.min(dt,64/30),1,true,laneLegs);
             if(!this.playing||this.isWaitingForTraffic||this.isHeadwayBlocked||this.isProximityBlocked)
                 this.profileRate=0;
             this.profileError='';
@@ -1019,7 +1034,7 @@ export class SplineAnimate extends Component {
     /** Time-preserving traversal across multiple markers, loop seams and junctions.
      * Safety budget prevents infinite route cycles with coincident junction positions.
      */
-    private advance(dt:number,rate=1,profilePlayback=false):void {
+    private advance(dt:number,rate=1,profilePlayback=false,laneLegs?:LaneSweepLeg[]):void {
         let remaining=Math.max(0,dt);
         let iterations=0;
         while(remaining>1e-8&&this.playing&&iterations++<512){
@@ -1245,7 +1260,12 @@ export class SplineAnimate extends Component {
                 break;
             }
             if(jumped)continue;
+            const beforeConsume=remaining;
             consume(Math.min(budget,step*duration));
+            if(laneLegs){
+                const seconds=(beforeConsume-remaining)/(profilePlayback?1:rate);
+                if(seconds>0)laneLegs.push({from,to,seconds});
+            }
             if(headwayLimited||proximityLimited)remaining=0;
             this._raw=next;this.elapsed=this._raw*this.getDuration();
             this.syncSpatialTraffic();

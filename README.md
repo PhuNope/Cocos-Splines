@@ -144,6 +144,10 @@ Add Splines/Spline Lane Changer, assign an already configured SplineAnimate, set
 
 Constant Speed With Offset can remain enabled. Longitudinal traversal uses the current offset arc; each accepted lateral increment reprojects raw progress to the same normalized centerline position under the new arc, avoiding a longitudinal jump. Geometric seeks remap after resetting transient lane and junction state. Do not toggle offset-speed mode during an active change (pause/reset required). Enable Proximity Predict Agents to predict registered obstacles during lateral admission and increments, with the same horizon/acceleration/rotation-envelope options as longitudinal avoidance. Sweeps are still sequential and use sampled geometry; this is not a guaranteed constant magnitude of the combined 3D velocity, continuous collision detection, or junction support. Offset arc rebuild cost is bounded by existing sampling limits; native performance acceptance pending.
 
+### Combined lane sweep guard — Phase 5.5c2a (v2 preview)
+
+During a lane transition the follower records accepted longitudinal traversal pieces and their real elapsed times, then samples a simultaneous longitudinal/SmootherStep lateral candidate before accepting the lateral increment. Closed seams and PingPong reversals retain separate progress pieces; unused frame time holds the final progress. The existing longitudinal and endpoint lateral sweeps remain authoritative. A combined conflict holds lateral motion while preserving committed longitudinal progress and events; this is a conservative sampled guard, not a fully coupled continuous trajectory integrator. Prediction uses the existing opt-in horizon and envelope flags. Junction Mode Off remains required until 5.5c2b. Native acceptance pending.
+
 ## Documentation
 
 Start at [`docs/index.html`](docs/index.html) for the multi-page guide, Inspector usage, API references and TypeScript examples.
