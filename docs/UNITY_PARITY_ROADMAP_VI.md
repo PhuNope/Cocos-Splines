@@ -337,7 +337,8 @@ Editor 3.8.8 smoke checks, example scenes, docs, performance, breaking-change mi
 - [x] Quality/performance B4a — dense-lane progress bins with conservative world-arc bounds, original exact planner and registration tie parity, immutable internal arc bounds, full-scan fallback for external arcs; 1000-follower dynamic/plateau/seam oracle and bounded candidate gate.
 - [x] Quality/performance B4b — headless integrated 100/1000-follower two-generation pool stress, real follower/lane changer/event track and registries, dual lane transitions, position/registration parity, per-lifetime/global events and cleanup telemetry. Native acceptance pending.
 - [x] Quality/performance B5a — Road modifier batch width sampling, Extrude ring scratch/trig/length reuse, shared frame step cap and mesh parity/operation-count tests. Native render profiling pending.
-- [ ] Quality/performance B5b — SplineContainer geometry revision/sample allocation, mesh deform and native Creator baselines.
+- [x] Quality/performance B5b1 — scalar input snapshot before control-vector collection/legacy revision JSON, direct mutation and hierarchy invalidation, single-sample rotation and alias-safe degenerate point outputs; 4096 stable-read allocation gate and pure-math parity.
+- [ ] Quality/performance B5b2 — mesh deform / geometry graph allocation profiling and native Creator baselines.
 
 ## Chính sách legacy
 

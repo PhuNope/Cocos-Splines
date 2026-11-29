@@ -28,6 +28,36 @@ export class SplineContainer extends Component {
     @property({tooltip:'Editor-only curve color.'}) gizmoColor:Color=new Color(45,208,255,255);
     private _lut:M.ArcLUT|null=null;
     private _signature='';
+    // Compare raw scalar inputs before allocating resolved control vectors or
+    // serializing the legacy revision. Two reusable arrays avoid retaining
+    // live Vec3/Quat references whose contents can change in place.
+    private _inputs:unknown[]=[];
+    private _inputScratch:unknown[]=[];
+    private _orderedKnots:SplineKnot[]=[];
+    private _inputChecks=0;
+    private _inputChanges=0;
+    private _lutBuilds=0;
+    public getSamplingTelemetry(){return {inputChecks:this._inputChecks,inputChanges:this._inputChanges,lutBuilds:this._lutBuilds};}
+    private inputsChanged():boolean{
+        this._inputChecks++;
+        const values=this._inputScratch;
+        values.length=0;
+        values.push(this.closed,this.reversed,this.dimension,this.samplesPerCurve);
+        for(const node of this.node.children){
+            const k=node.getComponent(SplineKnot);
+            if(!k||!k.enabled)continue;
+            const p=k.node.position,q=k.node.rotation;
+            const ih=k.tangentInHandle,oh=k.tangentOutHandle;
+            const i=ih&&ih.isValid?ih.position:k.tangentIn;
+            const o=oh&&oh.isValid?oh.position:k.tangentOut;
+            values.push(k,p.x,p.y,p.z,q.x,q.y,q.z,q.w,
+                i.x,i.y,i.z,o.x,o.y,o.z,!!ih,!!oh,k.tangentsInKnotSpace,k.mode,k.tension);
+        }
+        let same=values.length===this._inputs.length;
+        if(same)for(let i=0;i<values.length;i++)if(!Object.is(values[i],this._inputs[i])){same=false;break;}
+        if(same&&this._lut){values.length=0;return false;}
+        return true;
+    }
 
     get knots():SplineKnot[]{const result=this.node.children.map(c=>c.getComponent(SplineKnot)).filter((x):x is SplineKnot=>!!x&&x.enabled);return this.reversed?result.reverse():result;}
     private collect(reverse=this.reversed):M.KnotData[]{
@@ -59,16 +89,26 @@ export class SplineContainer extends Component {
     /** Split geometry (not node creation) for the Inspector's Insert Knot action. */
     public describeSplitAfter(index:number,t=0.5){return M.splitSegment(this.collect(false),this.closed,index,t);}
     private ensure():M.ArcLUT{
-        const data=this.collect();
-        const rotations=this.knots.map(k=>k.node.rotation);
+        if(this._lut&&!this.inputsChanged())return this._lut;
+        // First evaluation/refresh also records the raw snapshot.
+        if(!this._lut)this.inputsChanged();
+        const data=this.collect(),ordered=this.knots;
+        const rotations=ordered.map(k=>k.node.rotation);
         const signature=JSON.stringify([data,rotations,this.closed,this.reversed,this.dimension,this.samplesPerCurve]);
         if(!this._lut||this._signature!==signature){
             this._lut=M.buildArcLUT(data,this.closed,this.samplesPerCurve);
-            this._signature=signature;
+            this._signature=signature;this._lutBuilds++;
         }
+        this._orderedKnots=ordered;
+        const previous=this._inputs;this._inputs=this._inputScratch;
+        this._inputScratch=previous;this._inputScratch.length=0;
+        this._inputChanges++;
         return this._lut;
     }
-    public refresh():void{this._lut=null;this._signature='';}
+    public refresh():void{
+        this._lut=null;this._signature='';this._inputs.length=0;
+        this._inputScratch.length=0;this._orderedKnots.length=0;
+    }
     /** A single immutable planning LUT; metric affects distance, not geometry. */
     public createArcDistributionEvaluator(metric?:(point:M.V3)=>M.V3){
         const steps=Math.max(4,Math.min(256,Math.floor(this.samplesPerCurve)||24));
@@ -77,7 +117,7 @@ export class SplineContainer extends Component {
         const lut=metric?M.buildArcLUT(this.collect(),this.closed,steps,metric):this.ensure();
         return {segmentCount:lut.segments,
             distanceAtT:(t:number)=>M.distanceAtParameter(lut,t),
-            evaluateAtDistance:(distance:number)=>M.sampleDistance(lut,distance)};
+            evaluateAtDistance:(distance:number)=>this.detachedPoint(lut,M.sampleDistance(lut,distance))};
     }
     /** Non-destructive topology plan. Editor creates a NEW spline sibling.
      * Source Knot nodes / Prefab instance data are never modified. */
@@ -95,24 +135,28 @@ export class SplineContainer extends Component {
     public get segmentCount():number{return this.ensure().segments;}
     /** t in [0,1] advances uniformly per cubic curve, like Unity SplineUtility.Evaluate. */
     public evaluate(t:number):M.SplinePoint{
-        const lut=this.ensure();return M.sample(lut.knots,lut.closed,t);
+        const lut=this.ensure();return this.detachedPoint(lut,M.sample(lut.knots,lut.closed,t));
     }
     /** t in [0,1] advances approximately uniformly in physical distance. */
     public evaluateByDistance(t:number):M.SplinePoint{
-        return M.sampleNormalizedDistance(this.ensure(),t);
+        const lut=this.ensure();return this.detachedPoint(lut,M.sampleNormalizedDistance(lut,t));
     }
     /** Distance in local-space Cocos units. */
     public evaluateAtDistance(d:number):M.SplinePoint{
-        return M.sampleDistance(this.ensure(),d);
+        const lut=this.ensure();return this.detachedPoint(lut,M.sampleDistance(lut,d));
+    }
+    private detachedPoint(lut:M.ArcLUT,point:M.SplinePoint):M.SplinePoint{
+        if(!lut.segments)point.position={...point.position};
+        return point;
     }
     /** Distance (spline-local units) at geometric Bezier parameter t. */
     public distanceAtT(t:number):number{return M.distanceAtParameter(this.ensure(),t);}
     /** Uniform Bezier t at an absolute arc distance. */
     public tAtDistance(distance:number):number{return M.parameterAtDistance(this.ensure(),distance);}
     /** Uniform Bezier t at normalized arc length, not normalized cubic segment index. */
-    public tAtProgress(progress:number):number{return this.tAtDistance(M.clamp01(progress)*this.length);}
+    public tAtProgress(progress:number):number{const lut=this.ensure();return M.parameterAtDistance(lut,M.clamp01(progress)*lut.total);}
     /** Normalized arc length at uniform Bezier t. */
-    public progressAtT(t:number):number{return this.length>1e-8?this.distanceAtT(t)/this.length:0;}
+    public progressAtT(t:number):number{const lut=this.ensure();return lut.total>1e-8?M.distanceAtParameter(lut,t)/lut.total:0;}
     public nearestT(point:M.V3):number{return M.nearestParameter(this.ensure(),point);}
     /** Nearest world-space point, correct even if the spline Node uses non-uniform scale.
      * t is geometric Bezier parameter; distance/progress are spline-LOCAL arc units.
@@ -141,14 +185,14 @@ export class SplineContainer extends Component {
     }
     /** World-space position by an absolute distance in spline-local units. */
     public evaluateWorldPositionAtDistance(distance:number,out=new Vec3()):Vec3{
-        return Vec3.transformMat4(out,this.evaluatePositionAtDistance(distance),this.node.worldMatrix);
+        this.evaluatePositionAtDistance(distance,out);return Vec3.transformMat4(out,out,this.node.worldMatrix);
     }
     /** World-space position by cubic t (NOT normalized arc length). */
     public evaluateWorldPositionAtT(t:number,out=new Vec3()):Vec3{
         return this.evaluateWorldPosition(t,false,out);
     }
     public evaluateWorldPosition(t:number,uniform=true,out=new Vec3()):Vec3{
-        Vec3.transformMat4(out,this.evaluatePosition(t,uniform),this.node.worldMatrix);return out;
+        this.evaluatePosition(t,uniform,out);Vec3.transformMat4(out,out,this.node.worldMatrix);return out;
     }
     public evaluateTangent(t:number,uniform=true,out=new Vec3()):Vec3{
         const p=uniform?this.evaluateByDistance(t):this.evaluate(t);
@@ -157,7 +201,13 @@ export class SplineContainer extends Component {
     public evaluateUp(t:number,uniform=true,out=new Vec3()):Vec3{
         if(this.dimension===SplineDimension.XY2D)return out.set(0,0,1);
         if(this.dimension===SplineDimension.XZ2D)return out.set(0,1,0);
-        const knots=this.knots,pt=uniform?this.evaluateByDistance(t):this.evaluate(t);
+        const pt=uniform?this.evaluateByDistance(t):this.evaluate(t);
+        return this.upAtPoint(pt,out);
+    }
+    private upAtPoint(pt:M.SplinePoint,out:Vec3):Vec3{
+        if(this.dimension===SplineDimension.XY2D)return out.set(0,0,1);
+        if(this.dimension===SplineDimension.XZ2D)return out.set(0,1,0);
+        const knots=this._orderedKnots;
         if(!knots.length)return out.set(0,1,0);
         const a=knots[Math.min(pt.segment,knots.length-1)];
         const b=knots[(pt.segment+1)%knots.length]||a;
@@ -172,7 +222,8 @@ export class SplineContainer extends Component {
     }
     /** Output quaternion points local +Z along spline, with +Y equal to spline up. */
     public evaluateRotation(t:number,uniform=true,out=new Quat()):Quat{
-        const dir=this.evaluateTangent(t,uniform),up=this.evaluateUp(t,uniform);
+        const pt=uniform?this.evaluateByDistance(t):this.evaluate(t);
+        const dir=new Vec3(pt.tangent.x,pt.tangent.y,pt.tangent.z),up=this.upAtPoint(pt,new Vec3());
         const right=Vec3.cross(new Vec3(),up,dir);
         if(right.lengthSqr()<1e-8)right.set(1,0,0);Vec3.normalize(right,right);
         Vec3.cross(up,dir,right);Vec3.normalize(up,up);

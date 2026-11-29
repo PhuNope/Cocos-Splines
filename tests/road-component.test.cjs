@@ -9,7 +9,7 @@ try{
  class Vec3{
   constructor(x=0,y=0,z=0){vectorAllocations++;Object.assign(this,{x,y,z});}
   clone(){return new Vec3(this.x,this.y,this.z);}
-  set(x,y,z){Object.assign(this,{x,y,z});return this;}
+  set(x,y,z){if(typeof x==='object')return this.set(x.x,x.y,x.z);Object.assign(this,{x,y,z});return this;}
   lengthSqr(){return this.x*this.x+this.y*this.y+this.z*this.z;}
   length(){return Math.sqrt(this.lengthSqr());}
   static add(o,a,b){return o.set(a.x+b.x,a.y+b.y,a.z+b.z);}
@@ -19,8 +19,12 @@ try{
   static cross(o,a,b){return o.set(a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x);}
   static normalize(o,a){const l=a.length();return l>0?this.multiplyScalar(o,a,1/l):o.set(0,0,0);}
   static transformMat4(o,a,m){return o.set(a.x,a.y,a.z);}
+  static transformQuat(o,a,q){const x=a.x,y=a.y,z=a.z,tx=2*(q.y*z-q.z*y),ty=2*(q.z*x-q.x*z),tz=2*(q.x*y-q.y*x);return o.set(x+q.w*tx+q.y*tz-q.z*ty,y+q.w*ty+q.z*tx-q.x*tz,z+q.w*tz+q.x*ty-q.y*tx);}
  }
  Vec3.UP=new Vec3(0,1,0);
+ class Quat{constructor(x=0,y=0,z=0,w=1){Object.assign(this,{x,y,z,w});}
+  static slerp(o,a,b,t){const x=a.x+(b.x-a.x)*t,y=a.y+(b.y-a.y)*t,z=a.z+(b.z-a.z)*t,w=a.w+(b.w-a.w)*t,n=Math.hypot(x,y,z,w);Object.assign(o,{x:x/n,y:y/n,z:z/n,w:w/n});return o;}
+  static fromAxes(o,r,u,d){Object.assign(o,{right:{...r},up:{...u},dir:{...d}});return o;}}
  class Mat4{constructor(){Object.assign(this,{m00:1,m01:0,m02:0,m04:0,m05:1,m06:0,m08:0,m09:0,m10:1,m12:0,m13:0,m14:0});}static invert(o,a){return o;}}
  class Color{constructor(r,g,b,a){Object.assign(this,{r,g,b,a});}}
  class Material{constructor(){this.props={};this.uuid='m';this.destroyed=false;} initialize(o){this.effect=o.effectName;} setProperty(n,v){this.props[n]=v;}destroy(){this.destroyed=true;}}
@@ -31,13 +35,74 @@ try{
  const meshCalls=[];
  const noOp=()=>{};const deco=(...args)=>args.length>1?undefined:noOp;
  const cc={_decorator:{ccclass:()=>cls=>cls,property:deco,menu:()=>cls=>cls,executeInEditMode:()=>cls=>cls,requireComponent:()=>cls=>cls},
-  Enum:x=>x,Component,Node,Vec3,Mat4,Color,Material,Mesh,MeshRenderer,utils:{createMesh:d=>{meshCalls.push(d);return new Mesh(d);}}};
+  Enum:x=>x,Component,Node,Vec3,Quat,Mat4,Color,Material,Mesh,MeshRenderer,utils:{createMesh:d=>{meshCalls.push(d);return new Mesh(d);}}};
  const env={EDITOR_NOT_IN_PREVIEW:false};
  const original=Module._load;
  Module._load=function(name,parent,isMain){if(name==='cc')return cc;if(name==='cc/env')return env;return original.call(this,name,parent,isMain);};
  try{
   const {SplineContainer}=require(path.join(out,'Core','SplineContainer.js'));
   const {SplineRoad}=require(path.join(out,'Components','SplineRoad.js'));
+  // Real container with mutable engine-like transforms. Compare the legacy
+  // revision and pure math LUT after every authored mutation.
+  {
+   const {SplineKnot,TangentMode}=require(path.join(out,'Core','SplineKnot.js'));
+   const {SplineDimension}=require(path.join(out,'Core','SplineContainer.js'));
+   const M=require(path.join(out,'Core','SplineMath.js'));
+   const s=new SplineContainer();s.node=new Node();s.node.children=[];
+   function knot(x,y,z){
+    const k=new SplineKnot();k.enabled=true;k.node=new Node();k.node.position=new Vec3(x,y,z);
+    k.node.rotation=new Quat();k.mode=TangentMode.Broken;k.node.components.push(k);s.node.children.push(k.node);return k;
+   }
+   const k0=knot(0,0,0),k1=knot(3,2,4),k2=knot(8,0,10);
+   const compare=()=>{
+    const data=s.collect(),rotations=s.knots.map(k=>k.node.rotation);
+    const rev=JSON.stringify([data,rotations,s.closed,s.reversed,s.dimension,s.samplesPerCurve]);
+    assert.equal(s.getRevision(),rev);
+    const lut=M.buildArcLUT(data,s.closed,s.samplesPerCurve);
+    assert.equal(s.length,lut.total);
+    for(const p of [0,.125,.5,.95,1]){
+     assert.deepEqual(s.evaluateByDistance(p),M.sampleNormalizedDistance(lut,p));
+     assert.deepEqual(s.evaluate(p),M.sample(lut.knots,lut.closed,p));
+    }
+   };
+   compare();
+   const before=s.getSamplingTelemetry(),oldRevision=s.getRevision();
+   vectorAllocations=0;
+   for(let i=0;i<2048;i++){assert.equal(s.getRevision(),oldRevision);void s.length;}
+   const after=s.getSamplingTelemetry();
+   assert.equal(vectorAllocations,0);assert.equal(after.inputChanges,before.inputChanges);
+   assert.equal(after.lutBuilds,before.lutBuilds);
+   assert.equal(after.inputChecks-before.inputChecks,4097);
+   const frameChecks=s.getSamplingTelemetry().inputChecks;
+   const actual=s.evaluateRotation(.3);
+   assert.equal(s.getSamplingTelemetry().inputChecks-frameChecks,1);
+   const dir=s.evaluateTangent(.3),up=s.evaluateUp(.3),right=Vec3.normalize(new Vec3(),Vec3.cross(new Vec3(),up,dir));
+   Vec3.normalize(up,Vec3.cross(up,dir,right));
+   assert.deepEqual(actual,Quat.fromAxes(new Quat(),right,up,dir));
+   // Direct edits, modes, handle validity and hierarchy membership.
+   k1.node.position.x+=1;compare();
+   k0.tangentOut.z+=2;compare();
+   k1.node.rotation.z=.3;k1.node.rotation.w=Math.sqrt(1-.09);compare();
+   k1.tangentsInKnotSpace=true;compare();
+   k0.tangentOutHandle={isValid:true,position:new Vec3(2,1,0)};compare();
+   k0.tangentOutHandle.position.y+=1;compare();k0.tangentOutHandle.isValid=false;compare();
+   k0.tangentOutHandle=null;compare();
+   k0.mode=TangentMode.Continuous;compare();k0.mode=TangentMode.Mirrored;compare();
+   k0.mode=TangentMode.AutoSmooth;k0.tension=.7;compare();
+   s.closed=true;compare();s.reversed=true;compare();
+   s.dimension=SplineDimension.XY2D;compare();s.dimension=SplineDimension.XZ2D;compare();
+   s.samplesPerCurve=64;compare();s.node.children.reverse();compare();
+   k1.enabled=false;compare();k1.enabled=true;compare();
+   s.node.children.splice(s.node.children.indexOf(k2.node),1);compare();
+   s.node.children.push(k2.node);compare();s.refresh();compare();
+   const result=s.evaluate(.5);result.position.x=999;compare();
+   s.node.children=[k0.node];compare();
+   const single=s.evaluate(0);single.position.x=999;compare();
+   const planner=s.createArcDistributionEvaluator(),point=planner.evaluateAtDistance(0);
+   point.position.x=999;assert.notEqual(planner.evaluateAtDistance(0).position.x,999);
+   s.node.children=[];compare();
+   console.log('CONTAINER CACHE PASS: 4096 stable revision/length reads, zero Vec3 allocations or rebuilds; direct mutation and rotation parity.');
+  }
   const source={getRevision:()=>'original',count:2,segmentCount:1,length:10,node:{worldMatrix:new Mat4()},
    distanceAtT:t=>10*t*t,evaluatePosition:t=>new Vec3(0,0,t*10),evaluateWorldPosition:t=>new Vec3(0,0,t*10),
    evaluateTangent:t=>new Vec3(0,0,1),evaluateUp:t=>new Vec3(0,1,0)};

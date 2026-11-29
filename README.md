@@ -212,6 +212,10 @@ The compiled animate-runtime regression now exercises 100 and 1000 pooled follow
 
 Road computes modifier widths once per ring in runtime using a scoped batch when supported; the Editor bend diagnostic retains its original sample coordinates. Extrude reuses scratch vectors, ring center transform, side sine/cosine tables and one local spline length snapshot per build. Position, radial normal, UV and winding formulas stay the same. Road and Extrude clamp requested ring steps to the existing WorldFrameField maximum (2048), avoiding out-of-range frame access on very long splines; this changes only previously unsupported requests above that limit. No new serialized properties. Headless mesh parity and allocation/length-read regression gates are not native rendering, FPS or GC benchmarks. Further SplineContainer, deform and native QA work remains.
 
+### SplineContainer input snapshot — Quality / Performance B5b1 (v2 preview)
+
+SplineContainer compares raw knot identity/order, position/rotation scalars, effective tangent vectors, handle presence, tangent modes/tension and container flags before collecting resolved control vectors or serializing the existing revision. Stable reads still scan enabled direct knots (O(knots)); reusable scalar arrays avoid temporary Vec3 clones and revision JSON on unchanged geometry. Direct mutation, handle invalidation, hierarchy reorder, enabled state and refresh remain supported. Raw changes that produce an identical legacy revision do not rebuild the arc LUT. Rotation uses one curve sample for tangent and up; world-position methods reuse the caller output. Degenerate single-knot point outputs no longer alias cached control positions. getSamplingTelemetry() reports inputChecks, inputChanges and lutBuilds. Offline component tests compare legacy revision and pure math samples under edits and gate 4096 stable reads against vector allocations/rebuilds. Native Creator FPS and GC remain unmeasured.
+
 ## Documentation
 
 Start at [`docs/index.html`](docs/index.html) for the multi-page guide, Inspector usage, API references and TypeScript examples.
