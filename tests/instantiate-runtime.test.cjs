@@ -129,16 +129,16 @@ try{
     const entries=variants.map(prefab=>pool.acquire(prefab,parent,()=>{}));
     for(const node of entries)pool.release(node);
     let unrelatedReads=0;
-    for(const node of entries.slice(0,-1)){
+    for(const node of entries.slice(1)){
         let valid=true;Object.defineProperty(node,'isValid',{get(){unrelatedReads++;return valid;},set(v){valid=v;}});
     }
-    const matching=entries.at(-1);
-    for(let i=0;i<1024;i++){assert.equal(pool.acquire(variants.at(-1),parent,()=>{}),matching);pool.release(matching);}
+    const matching=entries[0];
+    for(let i=0;i<1024;i++){assert.equal(pool.acquire(variants[0],parent,()=>{}),matching);pool.release(matching);}
     assert.equal(unrelatedReads,0,'No validity scan of unrelated idle variants');
     assert.equal(pool.stats.idle,128);pool.setCapacity(2);assert.equal(pool.stats.idle,2);
-    assert(!entries[0].isValid);assert(matching.isValid);
-    pool.retainPrefabs([variants.at(-1)]);assert.equal(pool.stats.idle,1);
-    const replacement=pool.acquire(variants.at(-1),parent,()=>{});
+    assert(!entries[1].isValid);assert(matching.isValid);
+    pool.retainPrefabs([variants[0]]);assert.equal(pool.stats.idle,1);
+    const replacement=pool.acquire(variants[0],parent,()=>{});
     assert.equal(replacement,matching);pool.release(replacement);
     pool.dispose();assert(!matching.isValid);assert.equal(pool.stats.idle,0);
     console.log('PREFAB POOL COMPLEXITY PASS: 1024 matching acquisitions across 128 variants; zero unrelated validity reads.');
