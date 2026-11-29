@@ -8,6 +8,8 @@ export interface HeadwayPosition {
     track:object;progress:number;direction:TravelDirection;
     /** Logical lane partition; not derived from geometry. Defaults to lane 0. */
     laneId?:number;
+    /** During a lateral transition the follower occupies both lane partitions. */
+    secondaryLaneId?:number;
 }
 export interface HeadwayPlan {
     progress:number;limited:boolean;stopped:boolean;
@@ -51,7 +53,7 @@ export function planHeadway(
     const requested=Math.abs(finish-start);
     let gap=Infinity,leader:object|null=null;
     for(const [id,state] of vehicles){
-        if(id===own||state.track!==track||(state.laneId??0)!==laneId||!finite(state.progress)||
+        if(id===own||state.track!==track||((state.laneId??0)!==laneId&&state.secondaryLaneId!==laneId)||!finite(state.progress)||
            state.progress<0||state.progress>1)continue;
         const where=worldArcDistanceAt(arc,state.progress);
         let candidate=direction===1?where-start:start-where;
@@ -83,12 +85,13 @@ export function planHeadway(
  */
 export class SplineHeadwayRegistry {
     private readonly positions=new Map<object,HeadwayPosition>();
-    public set(owner:object,track:object,progress:number,direction:TravelDirection,laneId=0):void{
+    public set(owner:object,track:object,progress:number,direction:TravelDirection,laneId=0,secondaryLaneId?:number):void{
         if(!owner||!track||!finite(progress)||progress<0||progress>1||
            (direction!==1&&direction!==-1)||!Number.isInteger(laneId)||
-           laneId<0||laneId>31)
+           laneId<0||laneId>31||(secondaryLaneId!==undefined&&
+           (!Number.isInteger(secondaryLaneId)||secondaryLaneId<0||secondaryLaneId>31||secondaryLaneId===laneId)))
             throw Error('Invalid spline headway position.');
-        this.positions.set(owner,{track,progress,direction,laneId});
+        this.positions.set(owner,{track,progress,direction,laneId,...(secondaryLaneId===undefined?{}:{secondaryLaneId})});
     }
     public remove(owner:object):void{this.positions.delete(owner);}
     public get(owner:object):HeadwayPosition|null{
@@ -100,6 +103,15 @@ export class SplineHeadwayRegistry {
         closed:boolean,minGap:number,brakeRange=0,laneId=0):HeadwayPlan{
         return planHeadway(owner,track,from,to,direction,this.positions,arc,
             closed,minGap,brakeRange,laneId);
+    }
+    /** Read-only admission against registered center positions in both directions. */
+    public laneClear(owner:object,track:object,progress:number,arc:readonly WorldArcSample[],
+        closed:boolean,laneId:number,gap:number):boolean{
+        for(const dir of [1,-1] as const){
+            const report=this.limit(owner,track,progress,progress,dir,arc,closed,gap,0,laneId);
+            if(report.nearestWorldGap!==null&&report.nearestWorldGap<=Math.max(1e-8,gap))return false;
+        }
+        return true;
     }
     public clear():void{this.positions.clear();}
 }

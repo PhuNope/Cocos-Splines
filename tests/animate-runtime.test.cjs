@@ -631,6 +631,38 @@ try {
     assert.equal(right.laneLayoutValid,false,
       'Out-of-range lane settings cannot silently shift follower geometry');
     right.onDisable();left.onDisable();
+    // Smooth adjacent lane changes: runtime lane ID, dual headway occupancy,
+    // target front/rear admission, pause, obstruction and explicit reset.
+    const laneRoad={...road,node:new Node('lane-change-road'),
+        evaluateWorldPosition:p=>new Vec3(0,0,p*10),evaluateRotation:()=>new Quat()};
+    const laneFollower=(p,id)=>{
+        const f=headFollower(p);f.enableLanePlacement=true;f.enableLaneChange=true;
+        f.headwayLaneId=id;f.enableProximityAvoidance=true;f.proximityRadius=.25;
+        f.proximitySafetyGap=0;f.headwayWorldGap=.5;f.laneWidth=3.5;f.junctionMode=JunctionMode.Off;
+        f.setCurrentSpline(laneRoad,p);return f;
+    };
+    const changer=laneFollower(.2,0),peer=laneFollower(.21,1);peer.pause();
+    assert.equal(changer.requestLaneChange(1,1),false);assert(changer.isLaneChangeBlocked);
+    peer.seek(.19);assert.equal(changer.requestLaneChange(1,1),false,'rear gap admission');
+    peer.onDisable();assert.equal(changer.requestLaneChange(1,1),true);
+    assert.equal(changer.requestLaneChange(1,1),false);
+    assert.equal(splineHeadwayRegistry.get(changer).secondaryLaneId,1);
+    changer.update(.25);assert(changer.currentProgress>.2);near(changer.laneChangeProgress,.25);
+    assert(changer.target.worldPosition.x>-1.75&&changer.target.worldPosition.x<0);
+    changer.pause();const frozen=changer.laneChangeProgress;changer.update(.25);near(changer.laneChangeProgress,frozen);
+    changer.play();changer.update(.25);near(changer.target.worldPosition.x,0);
+    const barrier={};splineProximityRegistry.set(barrier,new Vec3(.5,0,changer.currentProgress*10+.625),.25);
+    changer.update(.25);assert(changer.isLaneChangeBlocked);near(changer.laneChangeProgress,.5);
+    splineProximityRegistry.remove(barrier);changer.update(.25);changer.update(.25);
+    assert.equal(changer.isChangingLane,false);assert.equal(changer.currentLaneId,1);
+    assert.equal(changer.headwayLaneId,0,'serialized starting lane stays unchanged');
+    near(changer.target.worldPosition.x,1.75);
+    assert.equal(splineHeadwayRegistry.get(changer).secondaryLaneId,undefined);
+    assert.equal(splineHeadwayRegistry.get(changer).laneId,1);
+    changer.seek(.2);assert.equal(changer.currentLaneId,0);near(changer.target.worldPosition.x,-1.75);
+    changer.constantSpeedWithOffset=true;assert.equal(changer.requestLaneChange(1,1),false);
+    changer.constantSpeedWithOffset=false;assert(changer.requestLaneChange(1,1));changer.onDisable();
+    assert.equal(splineHeadwayRegistry.get(changer),null);assert.equal(splineProximityRegistry.get(changer),null);
     // Swept sphere over actual world path clamps before a registered obstacle.
     const collisionLeader=headFollower(.55);
     collisionLeader.enableHeadway=false;

@@ -312,7 +312,9 @@ Follower speeds, junction routing, trains/wagons, projection, triggers và conne
 - [x] Phase 5.4b1 — opt-in sampled World centerline lookahead for upcoming rate-cap zone entries, forward/reverse and closed Loop seam, minimum overlapping approach envelopes, default 0 preserves 5.4a, shared World arc cache, integration regression cases. Dimensionless rate envelope, not a physical acceleration guarantee. Native acceptance pending.
 - [x] Phase 5.4b2 — boundary-aware directional half-open zone sampling in raw easing/offset-arc space, real-time budget split and ramp integral inversion at entry/exit, immediate resampling after junction/loop/reversal (including destination-only profiles), existing traversal/traffic authority, bounded 512-iteration guard and offline regression cases. Native acceptance pending; extremely small intervals below existing traversal tolerance are not certified.
 - [x] Phase 5.4b3 — selected-only opt-in Speed Profile Gizmos via Cocos-Gizmos v3 decorator, explicit source, speed key markers, exact zone boundary splits, colored sampled centerline guide, world-distance lookahead with forward/reverse preview and closed Loop seam, bounded diagnostic plan and offline tests. Base rate 1 preview only; no runtime follower/Scene mutation. Native acceptance pending.
-- [ ] Phase 5.5 — Lane Changer.
+- [x] Phase 5.5a — opt-in scripted adjacent lane changes on same spline: SmootherStep lateral offset, runtime-only lane identity, target front/rear centerline gap and static registered proximity sweep, dual-lane headway during transition, pause/hold/resume, explicit reset on seek/restart/source change, bounded timestep, Inspector and offline tests. No junction/offset-speed/own collider-shape mode in this slice; native acceptance pending.
+- [ ] Phase 5.5b — Lane Changer controller, configurable admission/retry, cancellation/return and examples.
+- [ ] Phase 5.5c — junction/offset-arc compatibility, predictive combined sweep and scene diagnostics.
 - [ ] Phase 5.6 — Event Track.
 - [ ] Phase 5.7 — Object Pooling.
 

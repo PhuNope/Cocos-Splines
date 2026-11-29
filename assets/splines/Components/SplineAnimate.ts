@@ -10,7 +10,7 @@ import {splineTrafficGate} from '../Core/SplineTrafficGate';
 import {followerControllerRate} from '../Core/SplineFollowerControlRegistry';
 import {splineHeadwayRegistry} from '../Core/SplineHeadway';
 import {headwayWorldArc} from '../Core/SplineHeadwayWorldArc';
-import {laneLateralOffset} from '../Core/SplineLaneLayout';
+import {laneLateralOffset,laneChangeOffset} from '../Core/SplineLaneLayout';
 import {splineProximityRegistry} from '../Core/SplineProximity';
 import {measuredPredictionAngularSpeed,validPredictionAcceleration} from '../Core/SplineProximityPrediction';
 import {colliderProximityRadius,colliderWorldObb,colliderWorldCapsule,type ColliderWorldBounds} from '../Core/SplineColliderBounds';
@@ -125,6 +125,12 @@ export class SplineAnimate extends Component {
     laneCount=2;
     @property({min:.05,tooltip:'World spacing between neighboring lane centers.'})
     laneWidth=3.5;
+    @property({tooltip:'Allow scripted adjacent lane changes with Headway and Proximity.'})
+    enableLaneChange=false;
+    private laneOverride:number|null=null;
+    private laneTransition:{spline:SplineContainer;from:number;to:number;start:number;end:number;
+        elapsed:number;duration:number;count:number;width:number;authoredLane:number}|null=null;
+    private laneChangeHeld=false;
     @property({tooltip:'Opt-in swept-sphere proximity avoidance against other opted-in followers.'})
     enableProximityAvoidance=false;
     @property({min:.01,tooltip:'Approximate follower sphere radius in WORLD units. Actual Collider bounds are not read.'})
@@ -289,9 +295,71 @@ export class SplineAnimate extends Component {
         if(!this.enableLanePlacement)return true;
         try{this.physicalLaneOffset();return true;}catch{return false;}
     }
+    public get currentLaneId():number{return this.laneOverride??this.headwayLaneId;}
+    public get targetLaneId():number|null{return this.laneTransition?.to??null;}
+    public get isChangingLane():boolean{return this.laneTransition!==null;}
+    public get isLaneChangeBlocked():boolean{return this.laneChangeHeld;}
+    public get laneChangeProgress():number{return this.laneTransition?
+        this.laneTransition.elapsed/this.laneTransition.duration:0;}
+    private resetLaneChange():void{
+        this.laneOverride=null;this.laneTransition=null;this.laneChangeHeld=false;
+    }
+    private laneChangeContextValid(s:SplineContainer):boolean{
+        return this.enableLaneChange&&this.enabled!==false&&this.enableLanePlacement&&this.enableHeadway&&
+            this.enableProximityAvoidance&&!this.constantSpeedWithOffset&&
+            !this.proximityUseColliderBounds&&!this._junctionOffsetBlend&&
+            this.junctionMode===JunctionMode.Off&&!this.isWaitingForTraffic&&
+            (this.loopMode!==LoopMode.Loop||!!s.closed)&&
+            (this.target||this.node)!==s.node&&s.node?.isValid!==false&&s.count>=2&&
+            Number.isFinite(this.headwayWorldGap)&&this.headwayWorldGap>=0&&
+            Number.isFinite(this.headwayBrakeDistance)&&this.headwayBrakeDistance>=0&&
+            Number.isFinite(this.proximityRadius)&&this.proximityRadius>0&&this.proximityRadius<=100&&
+            Number.isFinite(this.proximitySafetyGap)&&this.proximitySafetyGap>=0&&this.proximitySafetyGap<=100&&
+            Number.isInteger(this.proximitySweepSamples)&&this.proximitySweepSamples>=2&&this.proximitySweepSamples<=64;
+    }
+    /** Adjacent lanes on the same spline only. No authored property is changed. */
+    public requestLaneChange(laneId:number,duration=1):boolean{
+        const s=this.source(),from=this.currentLaneId;
+        if(EDITOR_NOT_IN_PREVIEW||!this.playing||!s||this.laneTransition||
+           !this.laneChangeContextValid(s)||!Number.isInteger(laneId)||Math.abs(laneId-from)!==1||
+           !Number.isFinite(duration)||duration<.1||duration>60)return false;
+        try{
+            const start=this.physicalLaneOffset();
+            const end=laneLateralOffset({enabled:true,laneId,laneCount:this.laneCount,laneWidth:this.laneWidth});
+            const p=this.currentProgress;
+            if(!splineHeadwayRegistry.laneClear(this,s,p,headwayWorldArc(s),!!s.closed,laneId,this.headwayWorldGap)||
+               !this.laneSweepClear(s,p,start,end)){
+                this.laneChangeHeld=true;return false;
+            }
+            this.laneTransition={spline:s,from,to:laneId,start,end,elapsed:0,duration,
+                count:this.laneCount,width:this.laneWidth,authoredLane:this.headwayLaneId};
+            this.laneChangeHeld=false;this.syncSpatialTraffic();return true;
+        }catch{return false;}
+    }
+    private laneSweepClear(s:SplineContainer,p:number,from:number,to:number):boolean{
+        const report=splineProximityRegistry.limit(this,t=>this.pathWorldPosition(s,p,from+(to-from)*t),
+            this.proximityRadius,this.proximitySafetyGap,this.proximitySweepSamples);
+        return !report.limited;
+    }
+    private updateLaneChange(s:SplineContainer,dt:number):void{
+        const change=this.laneTransition;if(!change)return;
+        try{
+            const p=this.currentProgress,next=Math.min(change.duration,change.elapsed+dt);
+            const offset=laneChangeOffset(change.start,change.end,next,change.duration);
+            if(!splineHeadwayRegistry.laneClear(this,s,p,headwayWorldArc(s),!!s.closed,change.to,this.headwayWorldGap)||
+               !this.laneSweepClear(s,p,this.physicalLaneOffset(),offset)){
+                this.laneChangeHeld=true;return;
+            }
+            change.elapsed=next;this.laneChangeHeld=false;
+            if(next>=change.duration){this.laneOverride=change.to;this.laneTransition=null;}
+            this.apply(this._raw);this.syncSpatialTraffic();
+        }catch{this.laneChangeHeld=true;this.pause();}
+    }
     private physicalLaneOffset():number {
+        const change=this.laneTransition;
+        if(change)return laneChangeOffset(change.start,change.end,change.elapsed,change.duration);
         return laneLateralOffset({enabled:this.enableLanePlacement,
-            laneId:this.headwayLaneId,laneCount:this.laneCount,laneWidth:this.laneWidth});
+            laneId:this.currentLaneId,laneCount:this.laneCount,laneWidth:this.laneWidth});
     }
     private safeLaneOffset():number {
         try{return this.physicalLaneOffset();}catch{return 0;}
@@ -326,10 +394,10 @@ export class SplineAnimate extends Component {
     }
 
     /** Samples the SAME world positions used to place the follower. */
-    private pathWorldPosition(spline:SplineContainer,progress:number):Vec3 {
+    private pathWorldPosition(spline:SplineContainer,progress:number,laneOffset?:number):Vec3 {
         const position=spline.evaluateWorldPosition(progress);
         const modifier=this.modifiers?.sample(progress);
-        const laneX=this.safeLaneOffset();
+        const laneX=laneOffset??this.safeLaneOffset();
         if(this.splineOffset.x||this.splineOffset.y||this.splineOffset.z||modifier||laneX){
             const frame=Quat.multiply(new Quat(),spline.node.worldRotation,spline.evaluateRotation(progress));
             const offset=new Vec3(this.splineOffset.x+laneX+(modifier?.offset.x||0),
@@ -417,7 +485,7 @@ export class SplineAnimate extends Component {
             : Math.max(0.001,this.duration);
     }
     onEnable():void {
-        this.resetProfileRate();this.clearTraffic();
+        this.resetLaneChange();this.resetProfileRate();this.clearTraffic();
         if(this.upMode===SplineUpMode.TargetLocal)this.captureTargetLocalUp();
         if(EDITOR_NOT_IN_PREVIEW){
             if(this.previewInEditor)this.previewAt(this.coordinateRaw(this.source(),this.previewPositionMode,this.previewProgress,this.previewDistance));
@@ -429,12 +497,12 @@ export class SplineAnimate extends Component {
         this.playing=this.playOnStart;
         this.apply(this._raw);this.syncSpatialTraffic();
     }
-    onDisable():void { this.resetProfileRate();this.clearSpatialTraffic();this.clearTraffic(); if(EDITOR_NOT_IN_PREVIEW)this.restorePreview(); }
-    onDestroy():void { this.resetProfileRate();this.clearSpatialTraffic();this.clearTraffic(); if(EDITOR_NOT_IN_PREVIEW)this.restorePreview();this._endReachedCallbacks.clear();this._beginningReachedCallbacks.clear();this._routeArrivedCallbacks.clear(); }
+    onDisable():void { this.resetLaneChange();this.resetProfileRate();this.clearSpatialTraffic();this.clearTraffic(); if(EDITOR_NOT_IN_PREVIEW)this.restorePreview(); }
+    onDestroy():void { this.resetLaneChange();this.resetProfileRate();this.clearSpatialTraffic();this.clearTraffic(); if(EDITOR_NOT_IN_PREVIEW)this.restorePreview();this._endReachedCallbacks.clear();this._beginningReachedCallbacks.clear();this._routeArrivedCallbacks.clear(); }
     public play():void {this.playing=true;}
     public pause():void {this.profileRate=0;this.playing=false;splineProximityRegistry.clearVelocity(this);}
     public restart():void {
-        this.resetProfileRate();this.clearTraffic();
+        this.resetLaneChange();this.resetProfileRate();this.clearTraffic();
         this._activeSpline=null;this._travelDirection=1;this._requestedExit=-1;this._arrivalDelivered=null;this.resetJunctionBlend();
         this._raw=0;this.elapsed=0;this.playing=true;this.apply(this._raw);this.syncSpatialTraffic();
         splineProximityRegistry.clearVelocity(this);
@@ -505,9 +573,10 @@ export class SplineAnimate extends Component {
             splineHeadwayRegistry.remove(this);
             this._headwayBlocked=false;
         }else{
-            const lane=Number.isInteger(this.headwayLaneId)&&this.headwayLaneId>=0&&
-                this.headwayLaneId<=31?this.headwayLaneId:0;
-            splineHeadwayRegistry.set(this,spline!,clamp01(this.currentProgress),this._travelDirection,lane);
+            const id=this.currentLaneId;
+            const lane=Number.isInteger(id)&&id>=0&&id<=31?id:0;
+            splineHeadwayRegistry.set(this,spline!,clamp01(this.currentProgress),this._travelDirection,lane,
+                this.laneTransition?.to);
         }
         if(!active||!this.enableProximityAvoidance||
            !Number.isFinite(this.proximityRadius)||this.proximityRadius<=0||
@@ -702,7 +771,7 @@ export class SplineAnimate extends Component {
     }
     /** Switch to a source manually, without firing triggers or traveling. */
     public setCurrentSpline(spline:SplineContainer,progress=0,direction:Direction=1):void{
-        this.resetProfileRate();this.clearTraffic();
+        this.resetLaneChange();this.resetProfileRate();this.clearTraffic();
         this._arrivalDelivered=null;this.resetJunctionBlend();this._activeSpline=spline;this._travelDirection=direction===-1?-1:1;
         this._raw=this.rawAtProgress(progress,spline);
         this.elapsed=this._raw*this.getDuration();this.apply(this._raw);this.syncSpatialTraffic();
@@ -724,7 +793,7 @@ export class SplineAnimate extends Component {
     }
     /** Seek does not dispatch triggers unless explicitly requested. */
     public seek(t:number,fireEvents=false):void {
-        this.resetProfileRate();this.clearTraffic();
+        this.resetLaneChange();this.resetProfileRate();this.clearTraffic();
         this._arrivalDelivered=null;
         const previous=this.currentProgress;
         // An explicit seek intentionally cancels any in-progress junction interpolation.
@@ -757,8 +826,12 @@ export class SplineAnimate extends Component {
             if(this._previewKey!==key)this.previewAt(this.coordinateRaw(s,this.previewPositionMode,this.previewProgress,this.previewDistance));
             return;
         }
+        const spline=this.source(),change=this.laneTransition;
+        if(change&&(!spline||change.spline!==spline||!this.laneChangeContextValid(spline)||
+           change.count!==this.laneCount||change.width!==this.laneWidth||change.authoredLane!==this.headwayLaneId)){
+            this.laneChangeHeld=true;this.pause();return; // explicit seek/restart resets the transition
+        }
         this.syncSpatialTraffic();
-        const spline=this.source();
         if(!this.playing||!spline||spline.count<2||!Number.isFinite(dt)||dt<=0){
             splineProximityRegistry.clearVelocity(this);
             return;
@@ -770,6 +843,7 @@ export class SplineAnimate extends Component {
         const startRotation={x:beforeRotation.x,y:beforeRotation.y,
             z:beforeRotation.z,w:beforeRotation.w};
         const startSpline=spline;
+        if(change)dt=Math.min(dt,.25); // bound longitudinal/lateral work while changing lanes
         if(this.speedProfile&&this.speedProfile.enabled!==false)this.advanceSpeedProfile(dt);
         else{
             this.resetProfileRate();
@@ -777,6 +851,8 @@ export class SplineAnimate extends Component {
             const rate=Math.max(0.01,multiplier)*followerControllerRate(this);
             this.advance(dt*rate,rate);
         }
+        if(this.playing&&change&&this.laneTransition===change&&this.source()===spline)
+            this.updateLaneChange(spline,dt);
         if(!this.playing||!this.enableProximityAvoidance||!this.proximityPredictAgents||
            this.source()!==startSpline){
             splineProximityRegistry.clearVelocity(this);
@@ -957,11 +1033,15 @@ export class SplineAnimate extends Component {
             if(this.enableHeadway&&Number.isFinite(this.headwayWorldGap)&&
                this.headwayWorldGap>=0&&Number.isFinite(this.headwayBrakeDistance)&&
                this.headwayBrakeDistance>=0){
-                const report=splineHeadwayRegistry.limit(this,spline,from,to,dir,
-                    headwayWorldArc(spline),!!spline.closed,
-                    this.headwayWorldGap,this.headwayBrakeDistance,
-                    Number.isInteger(this.headwayLaneId)&&this.headwayLaneId>=0&&this.headwayLaneId<=31?
-                        this.headwayLaneId:0);
+                const id=this.currentLaneId,arc=headwayWorldArc(spline);
+                const lane=Number.isInteger(id)&&id>=0&&id<=31?id:0;
+                let report=splineHeadwayRegistry.limit(this,spline,from,to,dir,arc,!!spline.closed,
+                    this.headwayWorldGap,this.headwayBrakeDistance,lane);
+                if(this.laneTransition){
+                    const other=splineHeadwayRegistry.limit(this,spline,from,to,dir,arc,!!spline.closed,
+                        this.headwayWorldGap,this.headwayBrakeDistance,this.laneTransition.to);
+                    if(dir*(other.progress-report.progress)<0)report=other;
+                }
                 headwayLimited=report.limited;
                 this.headwayStatus(report.stopped,spline,report.leader,report.nearestWorldGap);
                 if(headwayLimited){

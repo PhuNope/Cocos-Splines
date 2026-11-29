@@ -131,6 +131,10 @@ Assigned active Speed Profiles now split real playback time at zone boundaries, 
 
 Assign an explicit Spline to SplineSpeedProfile, enable **Show Gizmos**, and select the component Node. Blue = slower key/curve, green = neutral, purple = faster, red = Speed Zone, amber = effective lookahead approach. Spheres mark authored keys and crosses mark zone endpoints. Toggle **Gizmo Reverse** to preview reverse travel. The guide splits at authored boundaries (including narrow zones) and samples the same World centerline metric used by lookahead. Closed paths preview Loop wrapping. This is a base-rate-1 diagnostic, not the actual follower's modifier/group/traffic speed or braking trajectory. Requires Cocos-Gizmos v3; native acceptance pending.
 
+### Adjacent lane changes — Phase 5.5a (v2 preview)
+
+On SplineAnimate enable Lane Placement, Headway, Proximity Avoidance and Enable Lane Change. Configure shared lane width/count and initial Headway Lane ID. During runtime call `follower.requestLaneChange(1, 1.5)` (adjacent lane ID, seconds); false means rejected. The follower moves longitudinally through existing traversal, then sweeps a SmootherStep lateral increment at the new position. Both lanes are reserved in headway while transitioning; blocked lateral motion holds and retries while playing. Read currentLaneId, targetLaneId, isChangingLane, isLaneChangeBlocked, laneChangeProgress. Completion does not modify serialized Headway Lane ID. Pause freezes, seek/restart/setCurrentSpline/disable reset to the authored lane. Requires Junction Mode Off, no Constant Speed With Offset, no own Collider Bounds, and no open-path Loop teleport. This is sampled registered-follower clearance, not continuous physics or predictive merging; dt capped at .25s during lane changes, longitudinal and lateral sweeps are sequential. Explicit restart/seek is required after changing layout or incompatible settings mid-transition. Native acceptance pending.
+
 ## Documentation
 
 Start at [`docs/index.html`](docs/index.html) for the multi-page guide, Inspector usage, API references and TypeScript examples.
