@@ -668,6 +668,7 @@ try {
     // active return, previous lane, pause, stale command and cleanup.
     const {SplineLaneChanger}=require(path.join(out,'Components','SplineLaneChanger.js'));
     const car=laneFollower(.2,0),block=laneFollower(.21,1);block.pause();
+    car.duration=8; // keep Once playback alive for all three transitions
     const lc=new SplineLaneChanger();lc.node=new Node('lane-controller');lc.follower=car;
     lc.changeDuration=1;lc.maxRetries=2;lc.retryDelay=.25;
     const rival=new SplineLaneChanger();rival.node=new Node('rival');rival.follower=car;
