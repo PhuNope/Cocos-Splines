@@ -135,6 +135,11 @@ Assign an explicit Spline to SplineSpeedProfile, enable **Show Gizmos**, and sel
 
 On SplineAnimate enable Lane Placement, Headway, Proximity Avoidance and Enable Lane Change. Configure shared lane width/count and initial Headway Lane ID. During runtime call `follower.requestLaneChange(1, 1.5)` (adjacent lane ID, seconds); false means rejected. The follower moves longitudinally through existing traversal, then sweeps a SmootherStep lateral increment at the new position. Both lanes are reserved in headway while transitioning; blocked lateral motion holds and retries while playing. Read currentLaneId, targetLaneId, isChangingLane, isLaneChangeBlocked, laneChangeProgress. Completion does not modify serialized Headway Lane ID. Pause freezes, seek/restart/setCurrentSpline/disable reset to the authored lane. Requires Junction Mode Off, no Constant Speed With Offset, no own Collider Bounds, and no open-path Loop teleport. This is sampled registered-follower clearance, not continuous physics or predictive merging; dt capped at .25s during lane changes, longitudinal and lateral sweeps are sequential. Explicit restart/seek is required after changing layout or incompatible settings mid-transition. Native acceptance pending.
 
+
+### Lane Changer controller — Phase 5.5b (v2 preview)
+
+Add Splines/Spline Lane Changer, assign an already configured SplineAnimate, set Change Duration, Max Retries and Retry Delay. `changer.request(1)` accepts a single command (not a guarantee of admission); retry attempts are bounded and use playing time. Read state, retryCount, pendingLaneId, isBlocked and lastError. `cancel()` clears a waiting request or starts a position-continuous return from an active change, keeping both lane registrations until the source center is reached. `returnToPreviousLane()` after completion issues a new checked admission. No change to serialized lane IDs. Disable/destroy clears orchestration only; admitted motion continues under the follower. Seek/restart/source change invalidates commands. Lane-only lease permits Group playback control. 5.5a restrictions still apply; return restarts interpolation from rest, not velocity-continuous. Install Examples → Traffic/LaneChangerSetup.ts.
+
 ## Documentation
 
 Start at [`docs/index.html`](docs/index.html) for the multi-page guide, Inspector usage, API references and TypeScript examples.

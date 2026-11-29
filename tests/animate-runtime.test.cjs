@@ -664,6 +664,34 @@ try {
     changer.constantSpeedWithOffset=true;assert.equal(changer.requestLaneChange(1,1),false);
     changer.constantSpeedWithOffset=false;assert(changer.requestLaneChange(1,1));changer.onDisable();
     assert.equal(splineHeadwayRegistry.get(changer),null);assert.equal(splineProximityRegistry.get(changer),null);
+    // Controller: admission retries, single owner, cancel waiting, smooth
+    // active return, previous lane, pause, stale command and cleanup.
+    const {SplineLaneChanger}=require(path.join(out,'Components','SplineLaneChanger.js'));
+    const car=laneFollower(.2,0),block=laneFollower(.21,1);block.pause();
+    const lc=new SplineLaneChanger();lc.node=new Node('lane-controller');lc.follower=car;
+    lc.changeDuration=1;lc.maxRetries=2;lc.retryDelay=.25;
+    const rival=new SplineLaneChanger();rival.node=new Node('rival');rival.follower=car;
+    assert(lc.request(1));assert.equal(lc.state,'waiting');assert(!rival.request(1));
+    lc.lateUpdate(.1);assert.equal(lc.retryCount,0);
+    car.pause();lc.lateUpdate(1);assert.equal(lc.retryCount,0);car.play();
+    lc.lateUpdate(.15);assert.equal(lc.retryCount,1);assert.equal(lc.state,'waiting');
+    assert(lc.cancel());assert.equal(lc.state,'cancelled');assert(!car.isChangingLane);
+    assert(lc.request(1));lc.lateUpdate(.25);lc.lateUpdate(.25);assert.equal(lc.state,'failed');
+    assert.equal(lc.retryCount,2);
+    assert(lc.request(1));block.onDisable();lc.lateUpdate(.25);assert.equal(lc.state,'changing');
+    car.update(.25);const xBefore=car.target.worldPosition.x;
+    assert(lc.cancel());assert.equal(lc.state,'returning');assert.equal(car.target.worldPosition.x,xBefore);
+    assert.equal(car.targetLaneId,0);assert.equal(splineHeadwayRegistry.get(car).secondaryLaneId,1);
+    for(let i=0;i<4;i++)car.update(.25);
+    lc.lateUpdate(.25);assert.equal(lc.state,'cancelled');assert.equal(car.currentLaneId,0);
+    near(car.target.worldPosition.x,-1.75);
+    assert(lc.request(1));for(let i=0;i<4;i++)car.update(.25);
+    lc.lateUpdate(.25);assert.equal(lc.state,'completed');assert.equal(car.currentLaneId,1);
+    assert(lc.returnToPreviousLane());for(let i=0;i<4;i++)car.update(.25);
+    lc.lateUpdate(.25);assert.equal(lc.state,'completed');assert.equal(car.currentLaneId,0);
+    car.seek(.2);assert(lc.request(1));car.seek(.3);lc.lateUpdate(.1);assert.equal(lc.state,'failed');
+    assert(lc.request(1));lc.onDisable();assert.equal(lc.state,'idle');assert(car.isChangingLane);
+    car.onDisable();rival.onDestroy();assert.equal(splineHeadwayRegistry.get(car),null);
     // Swept sphere over actual world path clamps before a registered obstacle.
     const collisionLeader=headFollower(.55);
     collisionLeader.enableHeadway=false;
