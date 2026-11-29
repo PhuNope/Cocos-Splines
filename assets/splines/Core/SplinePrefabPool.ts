@@ -2,6 +2,7 @@ import {Node,Prefab,Vec3,Quat,instantiate} from 'cc';
 import {EDITOR_NOT_IN_PREVIEW} from 'cc/env';
 
 export interface SplinePoolStats {active:number;idle:number;created:number;reused:number;destroyed:number}
+const validNode=(n:Node)=>n.isValid!==false;
 interface Entry{
     node:Node;prefab:Prefab;active:boolean;position:Vec3;rotation:Quat;scale:Vec3;
 }
@@ -69,7 +70,7 @@ export class SplinePrefabPool{
         // Deactivate while still in the Scene so component onDisable can
         // unregister spatial traffic before detaching the inactive object.
         node.active=false;node.removeFromParent();
-        if(node.isValid!==false&&this.idle.length<this.capacity&&!EDITOR_NOT_IN_PREVIEW)this.idle.push(e);
+        if(validNode(node)&&this.idle.length<this.capacity&&!EDITOR_NOT_IN_PREVIEW)this.idle.push(e);
         else this.destroy(e);
         return true;
     }

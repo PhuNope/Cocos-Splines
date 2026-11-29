@@ -75,7 +75,8 @@ export class SplineInstantiate extends Component {
         if(pooled)this.pool!.retainPrefab(this.prefab);
         else{this.pool?.dispose();this.pool=null;}
         if(!this.prefab||!this.spline||this.spline.count<2){this._signature=this.signature();return 0;}
-        const [start,end]=toNormalizedRange(this.spline,this.rangeMode,this.startProgress,this.endProgress,this.startDistance,this.endDistance);
+        const spline=this.spline,prefab=this.prefab;
+        const [start,end]=toNormalizedRange(spline,this.rangeMode,this.startProgress,this.endProgress,this.startDistance,this.endDistance);
         if(end<start){this._signature=this.signature();return 0;}
         const span=end-start,fullClosed=this.spline.closed&&span>=1-1e-6;
         const length=this.spline.length;
@@ -93,12 +94,12 @@ export class SplineInstantiate extends Component {
             const t=start+normalized;
             const configure=(n:Node)=>{
             n.name=`Spline Instance ${String(i).padStart(3,'0')}`;
-            const q=new Quat();Quat.multiply(q,this.spline.node.worldRotation,this.spline.evaluateRotation(t));
+            const q=new Quat();Quat.multiply(q,spline.node.worldRotation,spline.evaluateRotation(t));
             const delta=new Vec3(this.positionOffset.x+this.random(i,0)*this.randomOffset.x,
                 this.positionOffset.y+this.random(i,1)*this.randomOffset.y,
                 this.positionOffset.z+this.random(i,2)*this.randomOffset.z);
             Vec3.transformQuat(delta,delta,q);
-            const worldPosition=this.spline.evaluateWorldPosition(t);
+            const worldPosition=spline.evaluateWorldPosition(t);
             Vec3.add(worldPosition,worldPosition,delta);
             n.setWorldPosition(worldPosition);
             if(this.alignToSpline){
@@ -108,8 +109,8 @@ export class SplineInstantiate extends Component {
             const multiplier=Math.max(0.01,this.scaleMultiplier);
             if(multiplier!==1){const size=n.scale.clone();Vec3.multiplyScalar(size,size,multiplier);n.setScale(size);}
             };
-            if(pooled)this._generated.push(this.pool!.acquire(this.prefab,parent,configure));
-            else{const n=instantiate(this.prefab);n.setParent(parent);configure(n);this._generated.push(n);}
+            if(pooled)this._generated.push(this.pool!.acquire(prefab,parent,configure));
+            else{const n=instantiate(prefab);n.name=`Spline Instance ${String(i).padStart(3,'0')}`;n.setParent(parent);configure(n);this._generated.push(n);}
         }
         this._signature=this.signature();
         this._runtimeSpawned=!EDITOR_NOT_IN_PREVIEW;
