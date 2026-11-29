@@ -52,7 +52,7 @@ declare module 'cc' {
         addComponent<T>(c:new (...args:any[])=>T):T;
         setRotationFromEuler(x:number,y:number,z:number):void;
         inverseTransformPoint(out:Vec3,world:Vec3):Vec3;
-        setPosition(v:Vec3):void;setWorldPosition(v:Vec3):void;setWorldRotation(v:Quat):void;setParent(n:Node|null):void;removeFromParent():void;setScale(v:Vec3):void;
+        setPosition(v:Vec3):void;setRotation(v:Quat):void;setWorldPosition(v:Vec3):void;setWorldRotation(v:Quat):void;setParent(n:Node|null):void;removeFromParent():void;setScale(v:Vec3):void;
         emit(event:string,payload?:any):void;
         destroy():void;
     }

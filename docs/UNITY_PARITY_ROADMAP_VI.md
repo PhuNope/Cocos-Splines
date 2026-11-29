@@ -320,7 +320,9 @@ Follower speeds, junction routing, trains/wagons, projection, triggers và conne
 - [x] Phase 5.5c3 — Cocos-Gizmos V3 selected-only Lane Changer diagnostics: hypothetical edit preview, live command/return/blocked state, source/target/reserved lane guides, centerline World headway clearance, illustrative SmootherStep candidate and sphere radius; bounded read-only drawing, regression tests and docs. Native acceptance pending. No fully coupled trajectory or lane remapping.
 - [x] Phase 5.6a — authored event marker array (Progress, local Distance, Spline T), direction, per-marker repeat policies and weak follower history, ordered traversal/explicit seek dispatch, callbacks and installable example. Native acceptance pending.
 - [x] Phase 5.6b — opt-in start (first playing update after enable/restart), loop entry and admitted junction entry marker policies, shared repeat/direction filtering, start-exclusive ordinary crossings, selected-only Cocos-Gizmos V3 marker diagnostics and offline regression coverage. Native acceptance pending.
-- [ ] Phase 5.7 — Object Pooling.
+- [x] Phase 5.7a — runtime-only bounded owner-local prefab pool, opt-in SplineInstantiate integration, prefab identity isolation, inactive configuration and baseline root transform restore, ownership/cleanup, Inspector and offline regression tests. Native lifecycle acceptance pending.
+- [ ] Phase 5.7b — pooled follower lifetime reset (repeat history, controller leases, traffic state and custom gameplay lifecycle hooks), examples.
+- [ ] Phase 5.7c — SplineObjectController and Population Graph pool integration with staging/rollback, performance and native QA.
 
 ### Phase 6 — Quality & release
 

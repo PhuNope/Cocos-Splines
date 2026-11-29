@@ -12,19 +12,23 @@ try{
   }
   class Quat {
     constructor(x=0,y=0,z=0,w=1){this.x=x;this.y=y;this.z=z;this.w=w;}
+    clone(){return new Quat(this.x,this.y,this.z,this.w);}
     static fromEuler(o){return o;}
     static multiply(o,a,b){return o;}
   }
   class Node {
     constructor(name='node'){
       this.uuid=name;this.name=name;this.isValid=true;this.parent=null;this.children=[];this.scale=new Vec3(1,1,1);
+      this.position=new Vec3();this.rotation=new Quat();this.active=true;
       this.worldPosition=new Vec3();this.worldRotation=new Quat();
       this.worldMatrix={m00:1,m01:0,m02:0,m04:0,m05:1,m06:0,m08:0,m09:0,m10:1,m12:0,m13:0,m14:0};
     }
     setParent(parent){this.removeFromParent();this.parent=parent;if(parent)parent.children.push(this);}
     removeFromParent(){if(this.parent){const i=this.parent.children.indexOf(this);if(i>=0)this.parent.children.splice(i,1);this.parent=null;}}
     setWorldPosition(position){this.worldPosition=position.clone();}
-    setWorldRotation(rotation){this.worldRotation=rotation;}
+    setWorldRotation(rotation){this.worldRotation=rotation;this.rotation=rotation.clone();}
+    setPosition(position){this.position=position.clone();}
+    setRotation(rotation){this.rotation=rotation.clone();}
     setScale(scale){this.scale=scale.clone();}
     destroy(){this.isValid=false;}
     getComponent(){return null;}
@@ -72,6 +76,35 @@ try{
     assert.equal(inst.spawn(),3,'Spawn should work after clearing');
     const clones=inst.spawnedRoot.children.slice();inst.onDisable();
     assert(clones.every(n=>!n.isValid),'Runtime owned clones are cleared on disable');
+    // Opt-in reuse, bounded idle budget, prefab identity and baseline transforms.
+    inst.useObjectPool=true;inst.poolCapacity=3;inst.count=3;inst.rangeMode=SplinePositionMode.NormalizedDistance;
+    inst.startProgress=0;inst.endProgress=1;inst.scaleMultiplier=2;inst.respawn();
+    const pooled=inst._generated.slice(),firstStats=inst.poolStats;
+    assert.equal(firstStats.created,3);assert.equal(firstStats.active,3);
+    pooled[0].setScale(new Vec3(99,99,99));pooled[0].rotation=new Quat(0,1,0,0);
+    inst.alignToSpline=false;inst.respawn();
+    assert(inst._generated.every(n=>pooled.includes(n)));assert(inst._generated.every(n=>n.scale.x===2&&n.rotation.w===1));
+    assert.equal(inst.poolStats.created,3);assert.equal(inst.poolStats.reused,3);
+    inst.count=1;inst.respawn();assert.equal(inst.poolStats.idle,2);
+    inst.clearIdlePool();assert.equal(inst.poolStats.idle,0);assert.equal(inst.poolStats.active,1);
+    const oldPrefab=inst._generated[0];inst.prefab={uuid:'replacement'};inst.respawn();
+    assert(!oldPrefab.isValid);assert(!pooled.includes(inst._generated[0]));
+    const foreign=new Node('foreign');foreign.setParent(inst.spawnedRoot);
+    inst.clear();assert(!foreign.isValid);assert.equal(inst.poolStats.active,0);assert.equal(inst.poolStats.idle,1);
+    inst.spawn();const finalNode=inst._generated[0];inst.onDisable();assert(!finalNode.isValid);
+    assert.equal(inst.poolStats.idle,0);
+    const {SplinePrefabPool}=require(path.join(out,'Core','SplinePrefabPool.js'));
+    const pool=new SplinePrefabPool(),parent=new Node('lease-parent'),prefab={};
+    pool.setCapacity(1);
+    const n=pool.acquire(prefab,parent,node=>assert.equal(node.active,false));
+    assert.equal(n.active,true);assert(!pool.release(new Node('not-owned')));
+    assert(pool.release(n));assert(!pool.release(n));assert.equal(n.parent,null);assert.equal(n.active,false);
+    assert.throws(()=>pool.acquire(prefab,parent,()=>{throw Error('configuration failed');}),/configuration failed/);
+    assert(!n.isValid);assert.equal(pool.stats.active,0);assert.equal(pool.stats.idle,0);
+    assert.throws(()=>pool.setCapacity(-1),/capacity/);
+    const n2=pool.acquire(prefab,parent,()=>{}),n3=pool.acquire(prefab,parent,()=>{});
+    pool.release(n2);pool.release(n3);assert(!n3.isValid);assert.equal(pool.stats.idle,1);
+    pool.dispose();assert(!n2.isValid);assert.equal(pool.stats.idle,0);
     console.log('INSTANTIATE MOCK PASS: Count/Distance, ranges, closed endpoint, deterministic offsets, scale and lifecycle.');
   }finally{Module._load=original;}
 }finally{fs.rmSync(out,{recursive:true,force:true});}
