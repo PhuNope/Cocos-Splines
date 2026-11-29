@@ -639,6 +639,7 @@ try {
         const f=headFollower(p);f.enableLanePlacement=true;f.enableLaneChange=true;
         f.headwayLaneId=id;f.enableProximityAvoidance=true;f.proximityRadius=.25;
         f.proximitySafetyGap=0;f.headwayWorldGap=.5;f.laneWidth=3.5;f.junctionMode=JunctionMode.Off;
+        f.constantSpeedWithOffset=false;
         f.setCurrentSpline(laneRoad,p);return f;
     };
     const changer=laneFollower(.2,0),peer=laneFollower(.21,1);peer.pause();
