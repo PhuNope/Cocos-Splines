@@ -20,6 +20,7 @@ import {meshColliderWorldBvh} from '../Core/SplineMeshColliderAdapter';
 import type {ProximityTriangleMesh} from '../Core/SplineProximityMesh';
 import {aabbFromCenterHalfExtents,type ProximityAabb,type ProximityObb,type ProximityCapsule} from '../Core/SplineProximityShapes';
 import { SplineModifiers } from './SplineModifiers';
+import {createModifierValues,type ModifierValues} from '../Core/SplineModifierMath';
 import {offsetFrameKey,buildSharedOffsetArc} from '../Core/SplineOffsetArcFrames';
 import {SplineSpeedProfile} from './SplineSpeedProfile';
 import {rampPlaybackRate,playbackRampTime} from '../Core/SplineSpeedProfileMath';
@@ -476,10 +477,26 @@ export class SplineAnimate extends Component {
         return this.rawAtProgress(toNormalizedDistance(spline,mode,progress,distance),spline);
     }
 
+    private readonly modifierScratch=createModifierValues();
+    private readModifier(progress:number):ModifierValues|undefined{
+        const mods=this.modifiers;
+        if(!mods)return undefined;
+        return typeof mods.sampleInto==='function'?mods.sampleInto(progress,this.modifierScratch):mods.sample(progress);
+    }
+    /** Local batch scratch is separate from the follower's single-sample
+     * output, including nested arc/position evaluation. No events dispatched
+     * while building an arc. Keep a fallback for sample-only providers. */
+    private withModifierSampler<T>(consume:(sample:((progress:number)=>ModifierValues)|undefined)=>T):T{
+        const mods=this.modifiers;
+        if(!mods)return consume(undefined);
+        if(typeof mods.withSamplingBatch!=='function')return consume(p=>mods.sample(p));
+        const scratch=createModifierValues();
+        return mods.withSamplingBatch(sample=>consume(p=>sample(p,scratch)));
+    }
     /** Samples the SAME world positions used to place the follower. */
-    private pathWorldPosition(spline:SplineContainer,progress:number,laneOffset?:number):Vec3 {
+    private pathWorldPosition(spline:SplineContainer,progress:number,laneOffset?:number,sample?:ModifierValues|null):Vec3 {
         const position=spline.evaluateWorldPosition(progress);
-        const modifier=this.modifiers?.sample(progress);
+        const modifier=sample===undefined?this.readModifier(progress):sample;
         const laneX=laneOffset??this.safeLaneOffset();
         if(this.splineOffset.x||this.splineOffset.y||this.splineOffset.z||modifier||laneX){
             const frame=Quat.multiply(new Quat(),spline.node.worldRotation,spline.evaluateRotation(progress));
@@ -503,8 +520,7 @@ export class SplineAnimate extends Component {
         if(this._offsetArcCache?.spline===spline&&this._offsetArcCache.key===key&&this._offsetArcCache.modifier===this.modifiers)
             return this._offsetArcCache.lut;
         const steps=Math.min(2048,Math.max(256,Math.floor((spline.segmentCount||1)*64)));
-        const mods=this.modifiers;
-        const lut=buildSharedOffsetArc(spline,geometryKey,steps,o,laneX,w,mods?p=>mods.sample(p):undefined);
+        const lut=this.withModifierSampler(sample=>buildSharedOffsetArc(spline,geometryKey,steps,o,laneX,w,sample));
         this._offsetArcCache={spline,key,modifier:this.modifiers,lut};
         return lut;
     }
@@ -522,8 +538,8 @@ export class SplineAnimate extends Component {
         // continuous at the start/end of the transition.
         return 1-easing(clamp01(traveled/blend.distance),Easing.SmootherStep);
     }
-    private blendedWorldPosition(spline:SplineContainer,progress:number,base?:OffsetArcLUT|null):Vec3 {
-        const result=this.pathWorldPosition(spline,progress);
+    private blendedWorldPosition(spline:SplineContainer,progress:number,base?:OffsetArcLUT|null,sample?:ModifierValues|null):Vec3 {
+        const result=this.pathWorldPosition(spline,progress,undefined,sample);
         const blend=this._junctionOffsetBlend;
         if(!blend||blend.spline!==spline)return result;
         const weight=this.blendWeight(spline,progress,base===undefined?this.offsetArc(spline):base);
@@ -542,7 +558,7 @@ export class SplineAnimate extends Component {
         const geometryKey=base?'':JSON.stringify([offsetFrameKey(spline),this.worldOffset.x,this.worldOffset.y,this.worldOffset.z]);
         if(cached&&cached.blend===blend&&cached.base===base&&cached.geometryKey===geometryKey)return cached.lut;
         const steps=Math.min(4096,Math.max(512,Math.floor((spline.segmentCount||1)*128)));
-        const lut=buildOffsetArcLUT(p=>this.blendedWorldPosition(spline,p,base),steps);
+        const lut=this.withModifierSampler(sample=>buildOffsetArcLUT(p=>this.blendedWorldPosition(spline,p,base,sample?.(p)??null),steps));
         this._junctionArcCache={blend,base,geometryKey,lut};
         return lut;
     }
@@ -1006,7 +1022,7 @@ export class SplineAnimate extends Component {
         if(this.speedProfile&&this.speedProfile.enabled!==false)this.advanceSpeedProfile(dt,laneLegs);
         else{
             this.resetProfileRate();
-            const multiplier=this.modifiers?.sample(this.currentProgress).speed||1;
+            const multiplier=this.readModifier(this.currentProgress)?.speed||1;
             const rate=Math.max(0.01,multiplier)*followerControllerRate(this);
             this.advance(dt*rate,rate,false,laneLegs);
         }
@@ -1185,7 +1201,7 @@ export class SplineAnimate extends Component {
             let consume=(scaled:number)=>{remaining=Math.max(0,remaining-scaled);};
             if(profilePlayback){
                 const profile=this.speedProfile;
-                const base=Math.max(.01,this.modifiers?.sample(this.currentProgress).speed||1)*followerControllerRate(this);
+                const base=Math.max(.01,this.readModifier(this.currentProgress)?.speed||1)*followerControllerRate(this);
                 if(profile?.appliesTo(spline)){
                     const seconds=Math.min(remaining,1/30);
                     const arc=profile.zoneLookaheadDistance>0&&profile.zones?.length?headwayWorldArc(spline):null;
@@ -1465,8 +1481,10 @@ export class SplineAnimate extends Component {
         const p=this.progressAtRaw(t,spline);
         const target=this.target||this.node;
         if(target===spline.node)return;
-        const position=this.blendedWorldPosition(spline,p);
-        const modifier=this.modifiers?.sample(p);
+        // Sample once for both position and roll; keep only a scalar roll
+        // across transform writes (which may trigger other components).
+        const modifier=this.readModifier(p),roll=modifier?.roll||0;
+        const position=this.blendedWorldPosition(spline,p,undefined,modifier??null);
         target.setWorldPosition(position);
         if(this.alignToSpline){
             if(this.orient2D&&spline.dimension===SplineDimension.XY2D){
@@ -1481,7 +1499,7 @@ export class SplineAnimate extends Component {
                 target.setWorldRotation(Quat.fromEuler(new Quat(),0,0,angle));
             } else {
                 const rotation=this.alignRotation(spline,p);
-                if(modifier?.roll)Quat.multiply(rotation,rotation,Quat.fromEuler(new Quat(),0,0,modifier.roll));
+                if(roll)Quat.multiply(rotation,rotation,Quat.fromEuler(new Quat(),0,0,roll));
                 if(this._travelDirection===-1)Quat.multiply(rotation,rotation,Quat.fromEuler(new Quat(),0,180,0));
                 target.setWorldRotation(rotation);
             }

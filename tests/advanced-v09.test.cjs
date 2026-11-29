@@ -131,6 +131,16 @@ try {
   assert.equal(mods.sampleInto(.5,scratchModifier),scratchModifier);assert.deepEqual(scratchModifier,retained);
   m2.offset.x=6;near(mods.sample(.5).offset.x,4);near(retained.offset.x,3);
   m2.offset.x=4;
+  {
+    let escaped;const batchResult=mods.withSamplingBatch(sample=>{escaped=sample;return sample(.5,scratchModifier);});
+    assert.equal(batchResult,scratchModifier);assert.deepEqual(batchResult,mods.sample(.5));
+    assert.throws(()=>escaped(.5,scratchModifier),/batch has ended/);
+    assert.throws(()=>mods.withSamplingBatch(sample=>{escaped=sample;throw Error('batch failure');}),/batch failure/);
+    assert.throws(()=>escaped(.5,scratchModifier),/batch has ended/);
+    const outer=createModifierValues(),inner=createModifierValues();
+    mods.withSamplingBatch(sample=>{sample(.2,outer);mods.withSamplingBatch(nested=>nested(.8,inner));
+      assert.deepEqual(outer,mods.sample(.2));assert.deepEqual(inner,mods.sample(.8));});
+  }
 
   const {SplineObjectController}=require(path.join(tmp,'Components','SplineObjectController.js'));
   const ctrl=new SplineObjectController();const parent=new Node('parent');ctrl.node.setParent(parent);

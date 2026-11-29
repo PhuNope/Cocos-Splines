@@ -154,6 +154,52 @@ try {
     console.log('OFFSET FRAME COMPLEXITY PASS: 257 shared position/frame evaluations vs 65792 unshared across 256 LUT rebuilds.');
 
     }
+    {
+        // Exercise the real modifier component in both arc builders and
+        // normal follower placement. Count order validations, not wall time.
+        const {SplineModifiers,SplineModifierKey}=require(path.join(tmp,'Components','SplineModifiers.js'));
+        const mods=new SplineModifiers();mods.node=new Node('batch-modifiers');
+        mods.keys=Array.from({length:128},(_,i)=>{
+            const k=new SplineModifierKey();k.progress=((i*37)%127)/126;
+            k.offset=new Vec3(i*.003,.1,0);k.roll=i*.2;return k;
+        });
+        const follower=new SplineAnimate();follower.node=new Node('batch-follower');
+        follower.target=new Node('batch-target');follower.spline=spline;follower.alignToSpline=false;
+        follower.constantSpeedWithOffset=true;follower.splineOffset=new Vec3(1,0,0);
+        follower.modifiers=mods;
+        let validations=0;
+        const resolve=mods.keyOrder.resolve.bind(mods.keyOrder);
+        mods.keyOrder.resolve=keys=>{validations++;return resolve(keys);};
+        let sampleCalls=0,scratchCalls=0;
+        const ordinary=mods.sample.bind(mods),into=mods.sampleInto.bind(mods);
+        mods.sample=p=>{sampleCalls++;return ordinary(p);};
+        mods.sampleInto=(p,out)=>{scratchCalls++;return into(p,out);};
+        const arc=follower.offsetArc(spline);
+        assert.equal(validations,1);assert.equal(sampleCalls,0);assert.equal(scratchCalls,0);
+        const ref=buildOffsetArcLUT(p=>follower.pathWorldPosition(spline,p,undefined,ordinary(p)),256);
+        assert.deepEqual(arc.distances,ref.distances);
+        validations=0;mods.keys[0].offset.x+=.5;
+        const changed=follower.offsetArc(spline);assert.notEqual(changed,arc);
+        assert.equal(validations,1);
+        // Blended path receives the same batch optimization without sharing
+        // its scratch with the base LUT or normal follower placement.
+        follower._junctionOffsetBlend={spline,entryProgress:0,direction:1,distance:2,correction:new Vec3(.5,0,.25)};
+        validations=0;
+        const blended=follower.activeArc(spline);assert.equal(validations,1);
+        const blendedRef=buildOffsetArcLUT(p=>follower.blendedWorldPosition(spline,p,changed,ordinary(p)),512);
+        assert.deepEqual(blended.distances,blendedRef.distances);
+        follower.resetJunctionBlend();follower.constantSpeedWithOffset=false;
+        validations=0;sampleCalls=0;scratchCalls=0;
+        follower.apply(.4);
+        assert.equal(validations,1);assert.equal(sampleCalls,0);assert.equal(scratchCalls,1);
+        const expected=follower.pathWorldPosition(spline,.4,undefined,ordinary(.4));
+        assert.deepEqual(follower.target.worldPosition,expected);
+        // Scalar speed read and placement use caller-owned scratch without
+        // exposing it through the public sample result API.
+        const held=mods.sample(.4);follower.apply(.6);
+        assert.deepEqual(held,ordinary(.4));
+        console.log('FOLLOWER MODIFIER BATCH PASS: one order validation per 257/513 sample LUT and one modifier read per apply.');
+    }
     // Two connected centerlines with different local right directions.
     // Previously a +X splineOffset teleported at their shared junction.
     const makeBranch=(name,positionAt,heading)=>({node:new Node(name),count:2,segmentCount:1,length:10,dimension:0,

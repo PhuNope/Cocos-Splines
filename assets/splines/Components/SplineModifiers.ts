@@ -53,6 +53,22 @@ export class SplineModifiers extends Component {
         return evaluateOrderedModifier(this.keyOrder.resolve(this.keys),progress,
             this.interpolation===ModifierInterpolation.Linear?'linear':'smooth',out);
     }
+    /**
+     * Resolve the key order once for a synchronous, read-only sampling batch.
+     * Do not mutate authored keys/interpolation inside consume or retain the
+     * sampler beyond this call. Each caller owns its result storage.
+     */
+    public withSamplingBatch<T>(consume:(sample:(progress:number,out:ModifierValues)=>ModifierValues)=>T):T{
+        const order=this.keyOrder.resolve(this.keys);
+        const mode=this.interpolation===ModifierInterpolation.Linear?'linear':'smooth';
+        let active=true;
+        try{
+            return consume((progress,out)=>{
+                if(!active)throw Error('Modifier sampling batch has ended.');
+                return evaluateOrderedModifier(order,progress,mode,out);
+            });
+        }finally{active=false;}
+    }
     /** Convert absolute spline-local distance to a modifier sample. */
     public sampleDistance(distance:number):ModifierValues {
         const spline=this.getSpline();
