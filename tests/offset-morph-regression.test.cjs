@@ -50,6 +50,9 @@ try {
     for(const p of [.05,.2,.48,.76,.97]){
       assert(Math.abs(offsetDistanceFractionToProgress(a,offsetProgressToDistanceFraction(a,p))-p)<1e-8);
     }
+    // Reusable scratch output must not alias the previous sample.
+    const scratch={x:0,y:0,z:0};
+    assert.equal(buildOffsetArcLUT(p=>{scratch.x=p*10;return scratch;},256).length,10);
     // Target Local Up preserves initial Target local +Y; independent guide updates live.
     const orientSpline={node:new Node('up-path'),evaluateRotation:()=>new Quat(),
       evaluateTangent:()=>new Vec3(0,0,1),evaluateUp:()=>new Vec3(0,1,0)};
@@ -103,6 +106,51 @@ try {
     f.alignToSpline=false;f.splineOffset=new Vec3(2,0,0);f.onEnable();
     f.seekDistance(total*.6);assert(Math.abs(f.currentProgress-.6)<.0001);
     f.setCurrentSpline(spline,.8);assert(Math.abs(f.currentProgress-.8)<.0001);
+
+    // Shared geometry cache: 32 followers x 8 distinct offsets, exact
+    // parity with the previous per-follower sampled path.
+    let worldSamples=0,rotationSamples=0,geometryRevision=0,worldScale=1;
+    const shared={...spline,node:new Node('shared-offset-frames'),
+        getRevision:()=>String(geometryRevision),
+        evaluateWorldPosition:p=>{worldSamples++;const v=worldAt(p);v.x*=worldScale;return v;},
+        evaluateRotation:p=>{rotationSamples++;return rotAt(p);}};
+    const followers=Array.from({length:32},(_,i)=>{
+        const anim=new SplineAnimate();anim.node=new Node('shared-'+i);
+        anim.spline=shared;anim.constantSpeedWithOffset=true;
+        anim.splineOffset=new Vec3(1+i*.01,.3,.2);
+        return anim;
+    });
+    let last;
+    for(let j=0;j<8;j++)for(const anim of followers){
+        anim.splineOffset.x+=.05;
+        last=anim.offsetArc(shared);assert(last&&last.length>0);
+    }
+    assert.equal(worldSamples,257);assert.equal(rotationSamples,257);
+    const anim=followers.at(-1),reference=buildOffsetArcLUT(p=>anim.pathWorldPosition(shared,p),256);
+    assert.deepEqual(last.distances,reference.distances);
+    assert.equal(anim.offsetArc(shared),last);
+    // Modifier identity and mutable values must invalidate the private LUT,
+    // not the shared geometry. Compare the exact original path arithmetic.
+    const mod={node:{uuid:'modifier'},keys:[{offset:new Vec3(1,0,0)}],
+        getRevision(){return String(this.keys[0].offset.x);},
+        sample(p){return {offset:{x:p*this.keys[0].offset.x,y:.1,z:0}};}};
+    anim.modifiers=mod;
+    const modArc=anim.offsetArc(shared);
+    assert.deepEqual(modArc.distances,buildOffsetArcLUT(p=>anim.pathWorldPosition(shared,p),256).distances);
+    mod.keys[0].offset.x=2;
+    const changed=anim.offsetArc(shared);assert.notEqual(changed,modArc);
+    assert.deepEqual(changed.distances,buildOffsetArcLUT(p=>anim.pathWorldPosition(shared,p),256).distances);
+    const before=worldSamples;
+    anim.worldOffset.x=4;const translated=anim.offsetArc(shared);
+    assert.notEqual(translated,changed);assert.equal(worldSamples,before);
+    geometryRevision++;worldScale=2;
+    const revised=anim.offsetArc(shared);assert.equal(worldSamples,before+257);assert.notEqual(revised,translated);
+    const oldCount=worldSamples;shared.node.worldMatrix.m00=2;
+    anim.offsetArc(shared);assert.equal(worldSamples,oldCount+257);
+    // No cross-spline cache contamination despite identical revision values.
+    const other={...shared,node:new Node('other-shared')};
+    const beforeOther=worldSamples;anim.offsetArc(other);assert.equal(worldSamples,beforeOther+257);
+    console.log('OFFSET FRAME COMPLEXITY PASS: 257 shared position/frame evaluations vs 65792 unshared across 256 LUT rebuilds.');
 
     // Two connected centerlines with different local right directions.
     // Previously a +X splineOffset teleported at their shared junction.

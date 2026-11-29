@@ -20,6 +20,7 @@ import {meshColliderWorldBvh} from '../Core/SplineMeshColliderAdapter';
 import type {ProximityTriangleMesh} from '../Core/SplineProximityMesh';
 import {aabbFromCenterHalfExtents,type ProximityAabb,type ProximityObb,type ProximityCapsule} from '../Core/SplineProximityShapes';
 import { SplineModifiers } from './SplineModifiers';
+import {offsetFrameKey,buildSharedOffsetArc} from '../Core/SplineOffsetArcFrames';
 import {SplineSpeedProfile} from './SplineSpeedProfile';
 import {rampPlaybackRate,playbackRampTime} from '../Core/SplineSpeedProfileMath';
 import { SplineEventCallbacks, type SplineEventCallback } from '../Core/SplineEventCallbacks';
@@ -200,11 +201,11 @@ export class SplineAnimate extends Component {
     private _previewPosition:Vec3|null=null;
     private _previewRotation:Quat|null=null;
     private _previewKey='';
-    private _offsetArcCache:{spline:SplineContainer;key:string;lut:OffsetArcLUT}|null=null;
+    private _offsetArcCache:{spline:SplineContainer;key:string;modifier:SplineModifiers|null;lut:OffsetArcLUT}|null=null;
     /** Positional correction is held at the entry then fades over the destination curve.
      * It prevents an instantaneous world-space jump when right/up/forward frames differ. */
     private _junctionOffsetBlend:{spline:SplineContainer;entryProgress:number;direction:Direction;distance:number;correction:Vec3}|null=null;
-    private _junctionArcCache:{blend:NonNullable<SplineAnimate['_junctionOffsetBlend']>;base:OffsetArcLUT|null;lut:OffsetArcLUT}|null=null;
+    private _junctionArcCache:{blend:NonNullable<SplineAnimate['_junctionOffsetBlend']>;base:OffsetArcLUT|null;geometryKey:string;lut:OffsetArcLUT}|null=null;
 
     public get currentSpline():SplineContainer|null { return this.source(); }
     public get currentProgress():number {return this.progressAtRaw(this._raw,this.source());}
@@ -496,15 +497,15 @@ export class SplineAnimate extends Component {
         const laneX=this.safeLaneOffset();
         const hasOffset=!!laneX||!!(o.x||o.y||o.z)||!!this.modifiers?.keys?.some(k=>k.offset.x||k.offset.y||k.offset.z);
         if(!hasOffset)return null;
-        const world=spline.node.worldMatrix;
-        const key=JSON.stringify([spline.getRevision(),spline.length,
-            world?.m00,world?.m01,world?.m02,world?.m04,world?.m05,world?.m06,
-            world?.m08,world?.m09,world?.m10,world?.m12,world?.m13,world?.m14,
-            o.x,o.y,o.z,laneX,this.modifiers?.node?.uuid,this.modifiers?.getRevision()]);
-        if(this._offsetArcCache?.spline===spline&&this._offsetArcCache.key===key)return this._offsetArcCache.lut;
+        const geometryKey=offsetFrameKey(spline),w=this.worldOffset;
+        const key=JSON.stringify([geometryKey,o.x,o.y,o.z,laneX,w.x,w.y,w.z,
+            this.modifiers?.node?.uuid,this.modifiers?.getRevision()]);
+        if(this._offsetArcCache?.spline===spline&&this._offsetArcCache.key===key&&this._offsetArcCache.modifier===this.modifiers)
+            return this._offsetArcCache.lut;
         const steps=Math.min(2048,Math.max(256,Math.floor((spline.segmentCount||1)*64)));
-        const lut=buildOffsetArcLUT(p=>this.pathWorldPosition(spline,p),steps);
-        this._offsetArcCache={spline,key,lut};
+        const mods=this.modifiers;
+        const lut=buildSharedOffsetArc(spline,geometryKey,steps,o,laneX,w,mods?p=>mods.sample(p):undefined);
+        this._offsetArcCache={spline,key,modifier:this.modifiers,lut};
         return lut;
     }
     /** World-space distance from the start of the destination along its unblended path. */
@@ -536,10 +537,13 @@ export class SplineAnimate extends Component {
         const blend=this._junctionOffsetBlend;
         if(!spline||!blend||blend.spline!==spline||!this.constantSpeedWithOffset)return base;
         const cached=this._junctionArcCache;
-        if(cached&&cached.blend===blend&&cached.base===base)return cached.lut;
+        // A blend with no local offset has a null base LUT; geometry edits
+        // must still invalidate that blended path.
+        const geometryKey=base?'':JSON.stringify([offsetFrameKey(spline),this.worldOffset.x,this.worldOffset.y,this.worldOffset.z]);
+        if(cached&&cached.blend===blend&&cached.base===base&&cached.geometryKey===geometryKey)return cached.lut;
         const steps=Math.min(4096,Math.max(512,Math.floor((spline.segmentCount||1)*128)));
         const lut=buildOffsetArcLUT(p=>this.blendedWorldPosition(spline,p,base),steps);
-        this._junctionArcCache={blend,base,lut};
+        this._junctionArcCache={blend,base,geometryKey,lut};
         return lut;
     }
     private resetJunctionBlend():void {

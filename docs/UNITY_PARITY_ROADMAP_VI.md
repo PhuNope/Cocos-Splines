@@ -329,7 +329,8 @@ Follower speeds, junction routing, trains/wagons, projection, triggers và conne
 Editor 3.8.8 smoke checks, example scenes, docs, performance, breaking-change migration review. Chỉ release khi manual Editor validation hoàn tất.
 
 - [x] Quality/performance A — Event Track cached coordinate snapshots with direct authored mutation/revision detection; per-prefab idle pool index with bounded deterministic FIFO eviction; offline complexity gates for 256 markers/1024 queries and 128 variants/1024 acquisitions. Native timings pending.
-- [ ] Quality/performance B — Offset Arc and follower hot-path allocation profiling, native Creator acceptance and performance baselines.
+- [x] Quality/performance B1 — bounded shared spline geometry/frame cache for exact offset LUT rebuilds (including changing lane offsets), scratch-safe cumulative arc builder, private modifier/world-offset invalidation and blended-cache invalidation with null base. Offline parity and 32-follower × 8-offset complexity gate; native timings pending.
+- [ ] Quality/performance B2 — follower hot-path allocation profiling, modifier sampling, Headway/Proximity stress and native Creator baselines.
 
 ## Chính sách legacy
 

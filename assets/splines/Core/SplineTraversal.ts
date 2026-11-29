@@ -47,12 +47,13 @@ export interface OffsetArcLUT { distances:number[]; length:number; steps:number 
 export interface Point3Like {x:number;y:number;z:number}
 export function buildOffsetArcLUT(sample:(progress:number)=>Point3Like,steps=256):OffsetArcLUT {
     const n=Math.max(2,Math.min(4096,Math.floor(steps)||256));
-    const distances=[0];let prev=sample(0),total=0;
+    const distances=new Array<number>(n+1);distances[0]=0;
+    const initial=sample(0);let x=initial.x,y=initial.y,z=initial.z,total=0;
     for(let i=1;i<=n;i++){
         const next=sample(i/n);
-        const segment=Math.hypot(next.x-prev.x,next.y-prev.y,next.z-prev.z);
+        const segment=Math.hypot(next.x-x,next.y-y,next.z-z);
         total+=Number.isFinite(segment)?segment:0;
-        distances.push(total);prev=next;
+        distances[i]=total;x=next.x;y=next.y;z=next.z;
     }
     return {distances,length:total,steps:n};
 }
