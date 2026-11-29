@@ -6,7 +6,7 @@ const root=path.resolve(__dirname,'..'),tmp=fs.mkdtempSync(path.join(os.tmpdir()
 const near=(a,b,eps=1e-5)=>assert(Math.abs(a-b)<=eps,`${a} != ${b}`);
 try {
  cp.execFileSync('tsc',['-p',path.join(root,'tsconfig.runtime.json'),'--noEmit','false','--outDir',tmp],{stdio:'pipe'});
- const {evaluateModifier}=require(path.join(tmp,'Core','SplineModifierMath.js'));
+ const {evaluateModifier,ModifierKeyOrderCache,evaluateOrderedModifier,createModifierValues}=require(path.join(tmp,'Core','SplineModifierMath.js'));
  const key=(progress,offset,width,speed,roll,scale)=>({progress,offset:{x:offset,y:0,z:0},width,speed,roll,scale:{x:scale,y:scale,z:scale}});
  const keys=[key(1,10,2,3,90,2),key(0,0,1,1,0,1)];
  near(evaluateModifier([],0.3).speed,1);
@@ -16,6 +16,43 @@ try {
  near(evaluateModifier(keys,-3).scale.y,1);
  near(evaluateModifier(keys,3).speed,3);
  near(evaluateModifier(keys,0.25,'smooth').offset.x,1.5625);
+ // Preserve legacy interpolation including duplicate positions, endpoint
+ // behavior and nonfinite progress. Independent reference selection.
+ function legacy(keys,p,mode){
+   if(!keys.length)return createModifierValues();
+   const sorted=keys.slice().sort((a,b)=>a.progress-b.progress),clamp=x=>Math.max(0,Math.min(1,Number.isFinite(x)?x:0));
+   const t=clamp(p);let a=sorted[0],b=sorted.at(-1);
+   if(t<=a.progress)b=a;else if(t>=b.progress)a=b;
+   else for(let i=1;i<sorted.length;i++){if(t<=sorted[i].progress){a=sorted[i-1];b=sorted[i];break;}}
+   const r=b.progress>a.progress?clamp((t-a.progress)/(b.progress-a.progress)):0;
+   const u=mode==='smooth'?r*r*(3-2*r):r;
+   const l=(a,b,d)=>{a=Number.isFinite(a)?a:d;b=Number.isFinite(b)?b:d;return a+(b-a)*u;};
+   const v=(k,d)=>Object.fromEntries(['x','y','z'].map(axis=>[axis,l(a[k]?.[axis],b[k]?.[axis],d)]));
+   return {offset:v('offset',0),scale:v('scale',1),width:Math.max(.01,l(a.width,b.width,1)),
+     speed:Math.max(.01,l(a.speed,b.speed,1)),roll:l(a.roll,b.roll,0)};
+ }
+ {
+   const many=Array.from({length:128},(_,i)=>key(((i*37)%127)/126,i*.2,i%4+1,i%3+1,i,1+i*.02));
+   many.push(key(.5,90,2,3,45,2),key(.5,-90,2,3,-45,3));
+   const cache=new ModifierKeyOrderCache(),scratch=createModifierValues();
+   for(let i=0;i<4096;i++){
+     const p=(i%1025)/1024,mode=i%2?'smooth':'linear';
+     assert.equal(evaluateOrderedModifier(cache.resolve(many),p,mode,scratch),scratch);
+     assert.deepEqual(scratch,legacy(many,p,mode));
+   }
+   assert.equal(cache.rebuildCount,1);
+   many[0].offset.x=200;
+   assert.deepEqual(evaluateOrderedModifier(cache.resolve(many),0,'linear'),legacy(many,0,'linear'));
+   assert.equal(cache.rebuildCount,1);
+   many[0].progress=.63;cache.resolve(many);assert.equal(cache.rebuildCount,2);
+   many.reverse();cache.resolve(many);assert.equal(cache.rebuildCount,3);
+   many[1]={...many[1]};cache.resolve(many);assert.equal(cache.rebuildCount,4);
+   many.push(key(NaN,1,2,3,4,5));
+   for(const p of [-1,0,.5,.501,1,NaN,2])for(const mode of ['linear','smooth'])
+     assert.deepEqual(evaluateOrderedModifier(cache.resolve(many),p,mode),legacy(many,p,mode));
+   many.length=0;assert.deepEqual(evaluateOrderedModifier(cache.resolve(many),.5,'smooth',scratch),createModifierValues());
+   console.log('MODIFIER COMPLEXITY PASS: 4096 stable samples, 1 ordering rebuild, legacy parity and scratch reuse.');
+ }
  const {bendHierarchyPositions,layoutSequentialMeshParts}=require(path.join(tmp,'Core','SplineHierarchyBendMath.js'));
  assert.deepEqual(layoutSequentialMeshParts([[0,0,0,0,0,5],[0,0,0,0,0,5]],2,2),[[0,0,0,0,0,5],[0,0,7,0,0,12]]);
  assert.deepEqual(layoutSequentialMeshParts([[0,0,0],[0,0,0]],2,0),[[0,0,0],[0,0,0]],'Zero-length part cannot be laid out using just its origin');
@@ -90,6 +127,10 @@ try {
   const mods=new SplineModifiers();const m1=new SplineModifierKey();m1.progress=0;m1.speed=0.5;m1.offset=new Vec3(2,0,0);
   const m2=new SplineModifierKey();m2.progress=1;m2.speed=1.5;m2.offset=new Vec3(4,0,0);
   mods.keys=[m1,m2];near(mods.sample(.5).speed,1);near(mods.sample(.5).offset.x,3);
+  const retained=mods.sample(.5),scratchModifier=createModifierValues();
+  assert.equal(mods.sampleInto(.5,scratchModifier),scratchModifier);assert.deepEqual(scratchModifier,retained);
+  m2.offset.x=6;near(mods.sample(.5).offset.x,4);near(retained.offset.x,3);
+  m2.offset.x=4;
 
   const {SplineObjectController}=require(path.join(tmp,'Components','SplineObjectController.js'));
   const ctrl=new SplineObjectController();const parent=new Node('parent');ctrl.node.setParent(parent);

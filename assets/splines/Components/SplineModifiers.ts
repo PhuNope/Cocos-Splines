@@ -2,7 +2,7 @@ import { _decorator, Component, Vec3, Enum } from 'cc';
 import { registerGizmos } from 'db://cocos-gizmos/RegisterGizmos';
 import { SplineModifierGizmos } from '../Editor/SplineModifierGizmos';
 import { SplineContainer } from '../Core/SplineContainer';
-import { ModifierPoint, ModifierValues, evaluateModifier } from '../Core/SplineModifierMath';
+import { ModifierValues, ModifierKeyOrderCache, evaluateOrderedModifier } from '../Core/SplineModifierMath';
 const {ccclass,property,menu,executeInEditMode}=_decorator;
 export enum ModifierInterpolation { Linear=0,SmoothStep=1 }
 Enum(ModifierInterpolation);
@@ -41,8 +41,17 @@ export class SplineModifiers extends Component {
 
     
 
+    private readonly keyOrder=new ModifierKeyOrderCache();
+    /** Independent result, safe for callers to retain or mutate. */
     public sample(progress:number):ModifierValues {
-        return evaluateModifier(this.keys as ModifierPoint[],progress,this.interpolation===ModifierInterpolation.Linear?'linear':'smooth');
+        return evaluateOrderedModifier(this.keyOrder.resolve(this.keys),progress,
+            this.interpolation===ModifierInterpolation.Linear?'linear':'smooth');
+    }
+    /** Allocation-free result path for caller-owned scratch storage.
+     * Never share the output between nested/reentrant evaluations. */
+    public sampleInto(progress:number,out:ModifierValues):ModifierValues{
+        return evaluateOrderedModifier(this.keyOrder.resolve(this.keys),progress,
+            this.interpolation===ModifierInterpolation.Linear?'linear':'smooth',out);
     }
     /** Convert absolute spline-local distance to a modifier sample. */
     public sampleDistance(distance:number):ModifierValues {

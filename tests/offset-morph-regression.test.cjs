@@ -107,6 +107,7 @@ try {
     f.seekDistance(total*.6);assert(Math.abs(f.currentProgress-.6)<.0001);
     f.setCurrentSpline(spline,.8);assert(Math.abs(f.currentProgress-.8)<.0001);
 
+    {
     // Shared geometry cache: 32 followers x 8 distinct offsets, exact
     // parity with the previous per-follower sampled path.
     let worldSamples=0,rotationSamples=0,geometryRevision=0,worldScale=1;
@@ -152,6 +153,7 @@ try {
     const beforeOther=worldSamples;anim.offsetArc(other);assert.equal(worldSamples,beforeOther+257);
     console.log('OFFSET FRAME COMPLEXITY PASS: 257 shared position/frame evaluations vs 65792 unshared across 256 LUT rebuilds.');
 
+    }
     // Two connected centerlines with different local right directions.
     // Previously a +X splineOffset teleported at their shared junction.
     const makeBranch=(name,positionAt,heading)=>({node:new Node(name),count:2,segmentCount:1,length:10,dimension:0,

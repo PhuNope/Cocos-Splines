@@ -184,6 +184,10 @@ Event Track caches validated marker coordinate conversions by spline identity/re
 
 Constant Speed With Offset reuses a private bounded World position/frame table per live spline (WeakMap; one table, up to 2049 samples). Geometry revision, local length, World matrix and rotation invalidate it. Followers still build their own exact sampled cumulative distance LUT from current lane, local and modifier offsets; no quantization/interpolation across lane widths. World offset and modifier identity/revision invalidate the private LUT. The arc builder snapshots previous point scalars and accepts reusable scratch samples; blended arcs without a base offset now also track geometry changes. Offline gate: 32 followers × 8 changing offsets on unchanged 256-step geometry use 257 position and frame samples instead of 65792 each; numeric parity with the original polyline is tested. Modifier sampling, cumulative arithmetic and key checks still run per needed LUT; the first geometry sample table allocates storage. This is not a native FPS or memory benchmark.
 
+### Modifier sampling — Quality / Performance B2a (v2 preview)
+
+SplineModifiers caches stable key ordering by key identity, authored progress and array order. Ordinary samples still check key identity/progress (O(keys)) to support direct edits; unchanged ordering avoids per-sample sort and temporary key-array allocation. Finite progress keys use binary lower-bound interpolation; duplicate endpoints/interior ties, invalid progress fallback and numeric sanitization match the legacy rules. Offset/scale/width/speed/roll values and interpolation mode remain live. sample() returns an independent result; sampleInto(progress, output) fills caller-owned storage from createModifierValues() in Core/SplineModifierMath. Do not alias output to authored key vectors. The offline gate compares 4096 samples to legacy selection and checks one ordering rebuild. Follower batch integration and native timing remain pending.
+
 ## Documentation
 
 Start at [`docs/index.html`](docs/index.html) for the multi-page guide, Inspector usage, API references and TypeScript examples.
