@@ -205,6 +205,8 @@ export function buildGraphMeshDeformGeometry(
         crossScale:imported?width:1,depthScale:imported?height:1,length,
         uvMode:uvMode as 0|1|2,uvTilesPerUnit:1/uvMetersPerRepeat,
         flipFaces:sign<0,
+        // RoadGeometry has no tangent channel; avoid computing discarded data.
+        generateTangents:false,
     });
     if(output.positions.length/3>65536||output.indices.length>393216)
         throw Error('Geometry Graph physical repeat produced oversized clipped mesh geometry.');

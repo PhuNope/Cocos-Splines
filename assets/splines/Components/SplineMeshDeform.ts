@@ -92,7 +92,7 @@ export class SplineMeshDeform extends Component {
     onEnable():void{this.rebuild();}
     update():void{
         this.syncMaterial(this.getComponent(MeshRenderer));
-        if(this.rebuildOnChange&&this.signature()!==this._revision&&this.signature()!==this._failedSignature)this.rebuild();
+        if(this.rebuildOnChange){const signature=this.signature();if(signature!==this._revision&&signature!==this._failedSignature)this.rebuild();}
     }
     
     private clear():void {
@@ -149,28 +149,29 @@ export class SplineMeshDeform extends Component {
             // near vertical tangents or on rolling / looping splines.
             const frameField=createWorldFrameField(source,0,1,
                 Math.min(1024,Math.max(128,(Number.isFinite(source.segmentCount)?source.segmentCount:4)*24)));
+            const position=new Vec3(),right=new Vec3(),up=new Vec3(),center=new Vec3();
+            const side=new Vec3(),height=new Vec3(),forward=new Vec3();
+            const to=(v:Vec3)=>({x:v.x,y:v.y,z:v.z});
             const frameAt=(t:number):Frame=>{
                 const f=frameField.at(t);
-                const position=new Vec3(f.position.x,f.position.y,f.position.z);
-                const right=new Vec3(f.right.x,f.right.y,f.right.z);
-                const up=new Vec3(f.up.x,f.up.y,f.up.z);
-                const center=Vec3.transformMat4(new Vec3(),position,inverse);
-                const side=Vec3.transformMat4(new Vec3(),Vec3.add(new Vec3(),position,right),inverse);
-                const height=Vec3.transformMat4(new Vec3(),Vec3.add(new Vec3(),position,up),inverse);
-                const to=(v:Vec3)=>({x:v.x,y:v.y,z:v.z});
-                const localRight=Vec3.subtract(side,side,center);
-                const localUp=Vec3.subtract(height,height,center);
-                const localForward=Vec3.cross(new Vec3(),localRight,localUp);
-                Vec3.normalize(localForward,localForward);
-                return {position:to(center),right:to(localRight),up:to(localUp),forward:to(localForward)};
+                position.set(f.position.x,f.position.y,f.position.z);
+                right.set(f.right.x,f.right.y,f.right.z);up.set(f.up.x,f.up.y,f.up.z);
+                Vec3.transformMat4(center,position,inverse);
+                Vec3.transformMat4(side,Vec3.add(side,position,right),inverse);
+                Vec3.transformMat4(height,Vec3.add(height,position,up),inverse);
+                Vec3.subtract(side,side,center);Vec3.subtract(height,height,center);
+                Vec3.cross(forward,side,height);Vec3.normalize(forward,forward);
+                // Cached frame values must be independent of scratch storage.
+                return {position:to(center),right:to(side),up:to(height),forward:to(forward)};
             };
             // World-space arc length, sampled densely enough for curved physical tile fitting.
             // We intentionally never use source spline local length here (scene scaling matters).
             let worldLength=0,prev=source.evaluateWorldPosition(0);
+            const distanceScratch=new Vec3();
             const worldLengthSteps=Math.min(2048,Math.max(192,(Number.isFinite(source.segmentCount)?source.segmentCount:4)*48));
             for(let i=1;i<=worldLengthSteps;i++){
                 const next=source.evaluateWorldPosition(i/worldLengthSteps);
-                worldLength+=Vec3.subtract(new Vec3(),next,prev).length();
+                worldLength+=Vec3.subtract(distanceScratch,next,prev).length();
                 prev=next;
             }
             const [start,end]=toNormalizedRange(source,this.rangeMode,this.startProgress,this.endProgress,this.startDistance,this.endDistance);

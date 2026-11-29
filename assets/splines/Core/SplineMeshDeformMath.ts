@@ -17,6 +17,8 @@ export interface DeformOptions {
     uvMode:UVMode;uvTilesPerUnit:number;length:number;
     /** User override to invert both triangle winding and recomputed normals. */
     flipFaces?:boolean;
+    /** Default true. Only disable when the consumer discards tangent data. */
+    generateTangents?:boolean;
 }
 export interface DeformResult {positions:number[];normals:number[];uvs:number[];tangents:number[];indices:number[];}
 const v=(x=0,y=0,z=0):V3=>({x,y,z});
@@ -32,11 +34,17 @@ export function recomputeNormals(positions:number[],indices:number[]):number[] {
     for(let i=0;i+2<indices.length;i+=3){
         const a=indices[i],b=indices[i+1],c=indices[i+2];
         if(a<0||b<0||c<0||a*3+2>=positions.length||b*3+2>=positions.length||c*3+2>=positions.length)continue;
-        const p=(n:number)=>v(positions[3*n],positions[3*n+1],positions[3*n+2]);
-        const n=cross(sub(p(b),p(a)),sub(p(c),p(a)));
-        for(const index of [a,b,c]){const o=index*3;normals[o]+=n.x;normals[o+1]+=n.y;normals[o+2]+=n.z;}
+        const ia=a*3,ib=b*3,ic=c*3;
+        const ux=positions[ib]-positions[ia],uy=positions[ib+1]-positions[ia+1],uz=positions[ib+2]-positions[ia+2];
+        const vx=positions[ic]-positions[ia],vy=positions[ic+1]-positions[ia+1],vz=positions[ic+2]-positions[ia+2];
+        const nx=uy*vz-uz*vy,ny=uz*vx-ux*vz,nz=ux*vy-uy*vx;
+        for(let j=0;j<3;j++){const o=j===0?ia:j===1?ib:ic;normals[o]+=nx;normals[o+1]+=ny;normals[o+2]+=nz;}
     }
-    for(let i=0;i<normals.length;i+=3){const n=norm(v(normals[i],normals[i+1],normals[i+2]));normals[i]=n.x;normals[i+1]=n.y;normals[i+2]=n.z;}
+    for(let i=0;i<normals.length;i+=3){
+        const x=normals[i],y=normals[i+1],z=normals[i+2],d=Math.hypot(x,y,z);
+        if(d>1e-10){const inv=1/d;normals[i]=x*inv;normals[i+1]=y*inv;normals[i+2]=z*inv;}
+        else{normals[i]=0;normals[i+1]=1;normals[i+2]=0;}
+    }
     return normals;
 }
 /** Builds a valid 4-component per-vertex tangent for tangent-space normal maps.
@@ -201,10 +209,14 @@ export function deformMesh(input:MeshGeometry,frameAt:(progress:number)=>Frame,o
             if(!frame){frame=frameAt(t);frameCache.set(t,frame);}
             const sideways=o.axis===0?mesh.positions[k+2]:mesh.positions[k];
             const upwards=o.axis===1?mesh.positions[k+2]:mesh.positions[k+1];
-            const p=add(frame.position,add(mul(frame.right,sideways*o.crossScale),mul(frame.up,upwards*o.depthScale)));
-            out.positions.push(p.x,p.y,p.z);
+            const side=sideways*o.crossScale,height=upwards*o.depthScale;
+            // Keep the original floating-point grouping while avoiding five
+            // temporary vector objects for every generated vertex.
+            out.positions.push(
+                frame.position.x+(frame.right.x*side+frame.up.x*height),
+                frame.position.y+(frame.right.y*side+frame.up.y*height),
+                frame.position.z+(frame.right.z*side+frame.up.z*height));
             if(authored){
-                const sn=v(authored[k],authored[k+1],authored[k+2]);
                 const forward=norm(frame.forward);
                 const a=o.axis===0?forward:frame.right;
                 const b=o.axis===1?forward:frame.up;
@@ -212,9 +224,13 @@ export function deformMesh(input:MeshGeometry,frameAt:(progress:number)=>Frame,o
                 const na=o.axis===0?1:1/o.crossScale;
                 const nb=o.axis===1?1:1/o.depthScale;
                 const nc=o.axis===2?1:1/(o.axis===1?o.depthScale:o.crossScale);
-                let n=norm(add(add(mul(a,sn.x*na),mul(b,sn.y*nb)),mul(c,sn.z*nc)));
-                if(o.flipFaces)n=mul(n,-1);
-                out.normals.push(n.x,n.y,n.z);
+                const sx=authored[k]*na,sy=authored[k+1]*nb,sz=authored[k+2]*nc;
+                let nx=(a.x*sx+b.x*sy)+c.x*sz,ny=(a.y*sx+b.y*sy)+c.y*sz,nz=(a.z*sx+b.z*sy)+c.z*sz;
+                const length=Math.hypot(nx,ny,nz);
+                if(length>1e-10){const inv=1/length;nx*=inv;ny*=inv;nz*=inv;}
+                else{nx=0;ny=1;nz=0;}
+                if(o.flipFaces){nx=-nx;ny=-ny;nz=-nz;}
+                out.normals.push(nx,ny,nz);
             }
             const originalUVs=mesh.uvs;
             const oldU=originalUVs?.length===meshCount*2?originalUVs[i*2]:sideways;
@@ -226,11 +242,11 @@ export function deformMesh(input:MeshGeometry,frameAt:(progress:number)=>Frame,o
         }
         for(let n=0;n<mesh.indices.length;n+=3){
             const a=mesh.indices[n],b=mesh.indices[n+1],c=mesh.indices[n+2];
-            for(const index of [a,b,c])if(index<0||index>=meshCount||!Number.isInteger(index))throw Error('Invalid source index');
+            if(!Number.isInteger(a)||a<0||a>=meshCount||!Number.isInteger(b)||b<0||b>=meshCount||!Number.isInteger(c)||c<0||c>=meshCount)throw Error('Invalid source index');
             out.indices.push(base+a,base+(reverseWinding?c:b),base+(reverseWinding?b:c));
         }
     }
     if(!hasAuthoredNormals)out.normals=recomputeNormals(out.positions,out.indices);
-    out.tangents=computeTangents(out.positions,out.normals,out.uvs,out.indices);
+    if(o.generateTangents!==false)out.tangents=computeTangents(out.positions,out.normals,out.uvs,out.indices);
     return out;
 }
