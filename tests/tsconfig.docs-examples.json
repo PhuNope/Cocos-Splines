@@ -23,6 +23,7 @@
     "../examples/installable/Train/TrainControllerSetup.ts",
     "../examples/installable/Route/RouteControllerSetup.ts",
     "../examples/installable/Group/GroupControllerSetup.ts",
-    "../examples/installable/Speed/SpeedProfileSetup.ts"
+    "../examples/installable/Speed/SpeedProfileSetup.ts",
+    "../examples/installable/Traffic/LaneChangerSetup.ts"
   ]
 }
