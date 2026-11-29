@@ -149,16 +149,16 @@ export class SplineMeshDeform extends Component {
             // near vertical tangents or on rolling / looping splines.
             const frameField=createWorldFrameField(source,0,1,
                 Math.min(1024,Math.max(128,(Number.isFinite(source.segmentCount)?source.segmentCount:4)*24)));
-            const position=new Vec3(),right=new Vec3(),up=new Vec3(),center=new Vec3();
+            const framePosition=new Vec3(),right=new Vec3(),up=new Vec3(),center=new Vec3();
             const side=new Vec3(),height=new Vec3(),forward=new Vec3();
             const to=(v:Vec3)=>({x:v.x,y:v.y,z:v.z});
             const frameAt=(t:number):Frame=>{
                 const f=frameField.at(t);
-                position.set(f.position.x,f.position.y,f.position.z);
+                framePosition.set(f.position.x,f.position.y,f.position.z);
                 right.set(f.right.x,f.right.y,f.right.z);up.set(f.up.x,f.up.y,f.up.z);
-                Vec3.transformMat4(center,position,inverse);
-                Vec3.transformMat4(side,Vec3.add(side,position,right),inverse);
-                Vec3.transformMat4(height,Vec3.add(height,position,up),inverse);
+                Vec3.transformMat4(center,framePosition,inverse);
+                Vec3.transformMat4(side,Vec3.add(side,framePosition,right),inverse);
+                Vec3.transformMat4(height,Vec3.add(height,framePosition,up),inverse);
                 Vec3.subtract(side,side,center);Vec3.subtract(height,height,center);
                 Vec3.cross(forward,side,height);Vec3.normalize(forward,forward);
                 // Cached frame values must be independent of scratch storage.

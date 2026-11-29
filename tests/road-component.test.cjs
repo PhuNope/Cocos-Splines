@@ -18,7 +18,7 @@ try{
   static dot(a,b){return a.x*b.x+a.y*b.y+a.z*b.z;}
   static cross(o,a,b){return o.set(a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x);}
   static normalize(o,a){const l=a.length();return l>0?this.multiplyScalar(o,a,1/l):o.set(0,0,0);}
-  static transformMat4(o,a,m){return o.set(a.x,a.y,a.z);}
+  static transformMat4(o,a,m){const x=a.x,y=a.y,z=a.z;return o.set(m.m00*x+m.m04*y+m.m08*z+m.m12,m.m01*x+m.m05*y+m.m09*z+m.m13,m.m02*x+m.m06*y+m.m10*z+m.m14);}
   static transformQuat(o,a,q){const x=a.x,y=a.y,z=a.z,tx=2*(q.y*z-q.z*y),ty=2*(q.z*x-q.x*z),tz=2*(q.x*y-q.y*x);return o.set(x+q.w*tx+q.y*tz-q.z*ty,y+q.w*ty+q.z*tx-q.x*tz,z+q.w*tz+q.x*ty-q.y*tx);}
  }
  Vec3.UP=new Vec3(0,1,0);
@@ -79,6 +79,45 @@ try{
    const dir=s.evaluateTangent(.3),up=s.evaluateUp(.3),right=Vec3.normalize(new Vec3(),Vec3.cross(new Vec3(),up,dir));
    Vec3.normalize(up,Vec3.cross(up,dir,right));
    assert.deepEqual(actual,Quat.fromAxes(new Quat(),right,up,dir));
+   // Shared frame field compares the optimized real container with the
+   // original individual-evaluation path, including live at(t) queries.
+   const {createWorldFrameField}=require(path.join(out,'Core','SplineWorldFrames.js'));
+   const fallback={node:s.node,evaluateWorldPosition:s.evaluateWorldPosition.bind(s),
+       evaluatePosition:s.evaluatePosition.bind(s),evaluateUp:s.evaluateUp.bind(s),
+       evaluateTangent:s.evaluateTangent.bind(s),get closed(){return s.closed;}};
+   const checkFrames=(begin,end,steps)=>{
+       const checks=s.getSamplingTelemetry().inputChecks;
+       const fast=createWorldFrameField(s,begin,end,steps);
+       const fastChecks=s.getSamplingTelemetry().inputChecks-checks;
+       const beforeSlow=s.getSamplingTelemetry().inputChecks;
+       const slow=createWorldFrameField(fallback,begin,end,steps);
+       const slowChecks=s.getSamplingTelemetry().inputChecks-beforeSlow;
+       assert.deepEqual(fast.frames,slow.frames);
+       assert.equal(fastChecks,3*(steps+1));
+       assert(slowChecks>=(s.dimension===SplineDimension.Space3D?5:4)*(steps+1));
+       for(const p of [begin,begin+(end-begin)*.371,end])assert.deepEqual(fast.at(p),slow.at(p));
+       const saved=JSON.stringify(fast.frames);const first=fast.at(begin);
+       fast.at(end);assert.equal(JSON.stringify(fast.frames),saved);
+       assert.deepEqual(first,slow.at(begin));
+   };
+   checkFrames(0,1,128);
+   Object.assign(s.node.worldMatrix,{m00:-2,m05:.4,m10:3,m04:.2,m12:17,m13:-4,m14:8});
+   k1.node.rotation.z=.5;k1.node.rotation.w=Math.sqrt(.75);
+   checkFrames(.1,.9,128);
+   s.closed=true;checkFrames(0,1,128);
+   s.reversed=true;checkFrames(0,1,128);
+   s.dimension=SplineDimension.XY2D;checkFrames(0,1,128);
+   s.dimension=SplineDimension.XZ2D;checkFrames(0,1,128);
+   // Planar up bypasses the old sample, so its baseline has four checks
+   // instead of five (covered separately below).
+   s.dimension=SplineDimension.Space3D;s.closed=false;s.reversed=false;
+   const savedPositions=s.node.children.map(n=>n.position.clone());
+   for(const n of s.node.children)n.position.set(0,0,0);
+   const collapsedFast=createWorldFrameField(s,0,1,16),collapsedSlow=createWorldFrameField(fallback,0,1,16);
+   assert.deepEqual(collapsedFast.frames,collapsedSlow.frames);
+   for(let i=0;i<savedPositions.length;i++)s.node.children[i].position.set(savedPositions[i]);
+   s.node.worldMatrix=new Mat4();fallback.node=s.node;
+   console.log('WORLD FRAME SAMPLING PASS: 387 checks vs 645+ for 129 spatial frame samples; transform/loop/degenerate parity.');
    // Direct edits, modes, handle validity and hierarchy membership.
    k1.node.position.x+=1;compare();
    k0.tangentOut.z+=2;compare();

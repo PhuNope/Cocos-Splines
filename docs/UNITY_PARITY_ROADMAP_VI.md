@@ -339,7 +339,8 @@ Editor 3.8.8 smoke checks, example scenes, docs, performance, breaking-change mi
 - [x] Quality/performance B5a — Road modifier batch width sampling, Extrude ring scratch/trig/length reuse, shared frame step cap and mesh parity/operation-count tests. Native render profiling pending.
 - [x] Quality/performance B5b1 — scalar input snapshot before control-vector collection/legacy revision JSON, direct mutation and hierarchy invalidation, single-sample rotation and alias-safe degenerate point outputs; 4096 stable-read allocation gate and pure-math parity.
 - [x] Quality/performance B5b2 — shared mesh deformation scalar position/normal accumulation, component-local frame scratch, single update signature, skip discarded Graph tangent pass; exact legacy formula parity across axes/repeats/UV/winding and 8192-vertex frame reuse gate.
-- [ ] Quality/performance B5c — shared frame-field sampling / geometry graph renderer remaining allocation profiling and native Creator baselines.
+- [x] Quality/performance B5c1 — combined local position/tangent/up sample and world-frame scratch reuse, exact derivative/transport preservation, legacy provider fallback, 129-frame validation count and transform/loop/planar/degenerate parity tests; repair B5b2 scratch naming collision.
+- [ ] Quality/performance B5c2 — geometry graph renderer remaining allocation profiling and native Creator baselines.
 
 ## Chính sách legacy
 

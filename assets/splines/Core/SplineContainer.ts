@@ -220,6 +220,14 @@ export class SplineContainer extends Component {
         if(out.lengthSqr()<1e-7){out.set(0,1,0);if(Math.abs(Vec3.dot(out,new Vec3(pt.tangent.x,pt.tangent.y,pt.tangent.z)))>.98)out.set(1,0,0);}
         return Vec3.normalize(out,out);
     }
+    /** Evaluate one local curve sample and its authored up hint into three
+     * distinct caller-owned vectors. No shared output storage or stale snapshot. */
+    public evaluateLocalFrame(t:number,uniform:boolean,position:Vec3,tangent:Vec3,up:Vec3):void{
+        const pt=uniform?this.evaluateByDistance(t):this.evaluate(t);
+        position.set(pt.position.x,pt.position.y,pt.position.z);
+        tangent.set(pt.tangent.x,pt.tangent.y,pt.tangent.z);
+        this.upAtPoint(pt,up);
+    }
     /** Output quaternion points local +Z along spline, with +Y equal to spline up. */
     public evaluateRotation(t:number,uniform=true,out=new Quat()):Quat{
         const pt=uniform?this.evaluateByDistance(t):this.evaluate(t);

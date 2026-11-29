@@ -13,30 +13,34 @@ export function createWorldFrameField(source:SplineContainer,begin=0,end=1,steps
 }{
     const inputs:FrameInput[]=[];
     const count=Math.max(1,Math.min(MAX_WORLD_FRAME_STEPS,Math.floor(steps)));
+    const delta=Math.min(0.0005,Math.max(0.00001,(end-begin)/Math.max(32,count*4)));
+    const combined=typeof source.evaluateLocalFrame==='function';
+    const localPosition=new Vec3(),localTangent=new Vec3(),localUpHint=new Vec3();
+    const center=new Vec3(),tip=new Vec3(),tangentScratch=new Vec3(),upScratch=new Vec3();
+    const plain=(v:Vec3)=>({x:v.x,y:v.y,z:v.z});
     const sample=(t:number):FrameInput=>{
-        const position=source.evaluateWorldPosition(t);
+        if(combined)source.evaluateLocalFrame(t,true,localPosition,localTangent,localUpHint);
+        const position=combined?Vec3.transformMat4(center,localPosition,source.node.worldMatrix):source.evaluateWorldPosition(t);
         // Sample the derivative in world space; valid for arbitrary node scale.
-        const delta=Math.min(0.0005,Math.max(0.00001,(end-begin)/Math.max(32,count*4)));
         const ta=Math.max(0,t-delta),tb=Math.min(1,t+delta);
         const before=source.evaluateWorldPosition(ta),after=source.evaluateWorldPosition(tb);
-        const tangent=Vec3.subtract(new Vec3(),after,before);
+        const tangent=Vec3.subtract(tangentScratch,after,before);
         const hasLocalPosition=typeof source.evaluatePosition==='function';
         if(tangent.lengthSqr()<1e-12){
-            const dir=source.evaluateTangent(t);
-            if(hasLocalPosition){
-                const p=source.evaluatePosition(t);
-                const tip=Vec3.transformMat4(new Vec3(),Vec3.add(new Vec3(),p,dir),source.node.worldMatrix);
+            const dir=combined?localTangent:source.evaluateTangent(t);
+            if(combined||hasLocalPosition){
+                const p=combined?localPosition:source.evaluatePosition(t);
+                Vec3.transformMat4(tip,Vec3.add(tip,p,dir),source.node.worldMatrix);
                 Vec3.subtract(tangent,tip,position);
             }else Vec3.transformQuat(tangent,dir,source.node.worldRotation);
         }
         Vec3.normalize(tangent,tangent);
-        const localUp=source.evaluateUp(t),up=new Vec3();
-        if(hasLocalPosition){
-            const p=source.evaluatePosition(t);
-            const upTip=Vec3.transformMat4(new Vec3(),Vec3.add(new Vec3(),p,localUp),source.node.worldMatrix);
-            Vec3.subtract(up,upTip,position);
+        const localUp=combined?localUpHint:source.evaluateUp(t),up=upScratch;
+        if(combined||hasLocalPosition){
+            const p=combined?localPosition:source.evaluatePosition(t);
+            Vec3.transformMat4(tip,Vec3.add(tip,p,localUp),source.node.worldMatrix);
+            Vec3.subtract(up,tip,position);
         }else Vec3.transformQuat(up,localUp,source.node.worldRotation);
-        const plain=(v:Vec3)=>({x:v.x,y:v.y,z:v.z});
         return {t,position:plain(position),tangent:plain(tangent),up:plain(up)};
     };
     for(let i=0;i<=count;i++)inputs.push(sample(begin+(end-begin)*i/count));
