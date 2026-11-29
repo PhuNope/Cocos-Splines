@@ -302,6 +302,16 @@ export class SplineAnimate extends Component {
     public get laneChangeRevision():number{return this.laneRevision;}
     public get isReturningLane():boolean{return this.laneTransition?.returning??false;}
     public get isChangingLane():boolean{return this.laneTransition!==null;}
+    /** Runtime diagnostic values; no reservations or authored settings are changed. */
+    public get reservedSecondaryLaneId():number|null{return this.laneTransition?.to??null;}
+    public get currentLateralOffset():number{return this.physicalLaneOffset();}
+    /** Unblended World position for an explicit lateral offset (diagnostics). */
+    public sampleLaneWorldPosition(progress:number,lateralOffset:number):Vec3{
+        const s=this.source();
+        if(!s||s.count<2||!Number.isFinite(progress)||progress<0||progress>1||!Number.isFinite(lateralOffset))
+            throw Error('Invalid lane diagnostic coordinate.');
+        return this.pathWorldPosition(s,progress,lateralOffset);
+    }
     public get isLaneChangeBlocked():boolean{return this.laneChangeHeld;}
     public get laneChangeProgress():number{return this.laneTransition?
         this.laneTransition.elapsed/this.laneTransition.duration:0;}

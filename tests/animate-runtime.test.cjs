@@ -25,6 +25,7 @@ try {
   }
   const noOp=()=>{};
   const deco=(...args)=>args.length>1?undefined:noOp;
+  class Color {constructor(r,g,b,a){Object.assign(this,{r,g,b,a});}}
   class Component {constructor(){this.enabled=true;}getComponent(type){return this.node.getComponent(type);}}
   class Collider extends Component {constructor(){super();this.worldBounds={center:new Vec3(),halfExtents:new Vec3(.5,.5,.5)};}}
   class BoxCollider extends Collider {constructor(){super();this.center=new Vec3();this.size=new Vec3(1,1,1);}}
@@ -41,7 +42,7 @@ try {
   class EventHandler { static emitEvents(events,...payload){for(const e of events||[])if(typeof e==='function')e(...payload);else if(typeof e?.handler==='function')e.handler(...payload);handlers.push(...payload);}}
   const env={EDITOR_NOT_IN_PREVIEW:true};
   const cc={_decorator:{ccclass:()=>cls=>cls,property:deco,menu:()=>cls=>cls,executeInEditMode:()=>cls=>cls},
-    Component,Collider,BoxCollider,CapsuleCollider,MeshCollider,Node,Vec3,Quat,EventHandler,Enum:x=>x,
+    Component,Collider,BoxCollider,CapsuleCollider,MeshCollider,Node,Vec3,Quat,Color,EventHandler,Enum:x=>x,
     gfx:{AttributeName:{ATTR_POSITION:'a_position'},Format:{RGB32F:1},PrimitiveMode:{TRIANGLE_LIST:4}}};
   const original=Module._load;
   Module._load=function(request,parent,isMain){if(request==='cc')return cc;if(request==='cc/env')return env;return original.call(this,request,parent,isMain);};
@@ -807,6 +808,45 @@ try {
     assert(noBlendCar.requestLaneChange(1,1));noBlendCar.update(.25);
     assert.equal(noBlendCar.currentSpline,laneRoad);assert(noBlendCar.isWaitingForTraffic);
     noBlendCar.onDisable();lj.onDisable();
+    // Selected-only lane guide: preview and live states never mutate movement.
+    const {buildLaneGuide}=require(path.join(out,'Editor','SplineLaneChangerGizmos.js'));
+    const guideArc=[{progress:0,distance:0},{progress:1,distance:20}];
+    const guideInput={progress:.9,direction:1,closed:true,currentLane:0,targetLane:1,reservedLane:null,
+        laneCount:2,laneWidth:3.5,currentOffset:-1.75,distance:4,gap:2,samples:8,blocked:false};
+    const plan=buildLaneGuide(guideInput,guideArc),candidate=plan.find(l=>l.kind==='candidate');
+    near(candidate.points[0].progress,.9);near(candidate.points.at(-1).progress,.1);
+    near(candidate.points[0].offset,-1.75);near(candidate.points.at(-1).offset,1.75);
+    const rev=buildLaneGuide({...guideInput,progress:.1,direction:-1,closed:false,blocked:true},guideArc);
+    near(rev.find(l=>l.kind==='blocked').points.at(-1).progress,0);
+    assert(buildLaneGuide({...guideInput,targetLane:0,reservedLane:1},guideArc).some(l=>l.kind==='reserved'));
+    assert(buildLaneGuide({...guideInput,samples:999},guideArc).every(l=>l.points.length<=65));
+    assert.throws(()=>buildLaneGuide({...guideInput,targetLane:32},guideArc),/Invalid/);
+    const gizCar=laneFollower(.2,0),gizController=new SplineLaneChanger();
+    gizController.node=new Node('lane-gizmo');gizController.follower=gizCar;
+    const priorGizmos=globalThis.Gizmos3D,calls=[];let rgb;
+    globalThis.Gizmos3D={beginColor:(owner,color)=>{assert.equal(owner,gizController.node);rgb=[color.r,color.g,color.b];},
+        drawLine:(owner,a,b)=>calls.push({rgb,a,b}),drawSphere:(owner,p,r)=>calls.push({rgb,p,r})};
+    try{
+        gizController.onDrawGizmosSelected();assert.equal(calls.length,0);
+        gizController.showGizmos=true;gizController.gizmoSamples=8;
+        env.EDITOR_NOT_IN_PREVIEW=true;gizController.gizmoPreviewProgress=.25;
+        const before=gizCar.target.worldPosition.clone(),revision=gizCar.laneChangeRevision;
+        gizController.onDrawGizmosSelected();
+        assert(calls.some(x=>x.rgb[0]===70&&x.a?.x===-1.75));
+        assert(calls.some(x=>x.rgb[0]===85&&x.a?.x===1.75));
+        assert(calls.some(x=>x.p&&Math.abs(x.p.z-2.5)<1e-6&&x.r===.25));
+        assert.deepEqual(gizCar.target.worldPosition,before);assert.equal(gizCar.laneChangeRevision,revision);
+        assert.equal(gizController.state,'idle');assert(!gizCar.isChangingLane);
+        env.EDITOR_NOT_IN_PREVIEW=false;
+        assert(gizController.request(1));gizCar.update(.25);
+        assert(gizController.cancel());calls.length=0;gizController.onDrawGizmosSelected();
+        assert(calls.some(x=>x.rgb[0]===202));assert(gizCar.isReturningLane);
+        assert(calls.some(x=>x.p&&x.p.x===gizCar.target.worldPosition.x));
+        gizCar.onDisable();gizController.onDisable();
+        const count=calls.length;gizController.gizmoTargetLane=99;gizController.onDrawGizmosSelected();
+        assert.equal(calls.length,count);
+        globalThis.Gizmos3D=null;assert.doesNotThrow(()=>gizController.onDrawGizmosSelected());
+    }finally{env.EDITOR_NOT_IN_PREVIEW=false;globalThis.Gizmos3D=priorGizmos;}
     // Swept sphere over actual world path clamps before a registered obstacle.
     const collisionLeader=headFollower(.55);
     collisionLeader.enableHeadway=false;

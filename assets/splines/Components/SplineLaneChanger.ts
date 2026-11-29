@@ -1,5 +1,7 @@
 import {_decorator,Component} from 'cc';
 import {EDITOR_NOT_IN_PREVIEW} from 'cc/env';
+import {registerGizmos} from 'db://cocos-gizmos/RegisterGizmos';
+import {SplineLaneChangerGizmos} from '../Editor/SplineLaneChangerGizmos';
 import {SplineAnimate} from './SplineAnimate';
 import type {SplineContainer} from '../Core/SplineContainer';
 const {ccclass,property,menu}=_decorator;
@@ -12,12 +14,20 @@ interface Command {
 const owners=new WeakMap<SplineAnimate,SplineLaneChanger>();
 /** Orchestration only. SplineAnimate owns all transforms, reservations and sweeps. */
 @ccclass('Splines.SplineLaneChanger')
+@registerGizmos(SplineLaneChangerGizmos)
 @menu('Splines/Spline Lane Changer')
+@_decorator.executeInEditMode(true)
 export class SplineLaneChanger extends Component{
     @property({type:SplineAnimate}) follower:SplineAnimate|null=null;
     @property({min:.1,max:60,tooltip:'Duration of one adjacent lane change or return.'}) changeDuration=1;
     @property({min:0,max:128,step:1,tooltip:'Additional admission attempts after initial rejection; 0 disables retries.'}) maxRetries=8;
     @property({min:.05,max:60,tooltip:'Playing seconds between admission attempts.'}) retryDelay=.25;
+    @property({tooltip:'Draw selected-only lane guides. Edit Mode is a hypothetical preview.'}) showGizmos=false;
+    @property({min:0,max:31,step:1,tooltip:'Hypothetical adjacent target lane in Edit Mode or when idle.'}) gizmoTargetLane=1;
+    @property({range:[0,1,.001],slide:true,tooltip:'Normalized centerline progress for Edit Mode preview.'}) gizmoPreviewProgress=.25;
+    @property({tooltip:'Reverse the Edit Mode preview direction.'}) gizmoReverse=false;
+    @property({min:.1,max:1000,tooltip:'Illustrative longitudinal transition distance in World units.'}) gizmoPreviewDistance=6;
+    @property({min:8,max:64,step:1}) gizmoSamples=24;
     private command:Command|null=null;
     private prior:{follower:SplineAnimate;spline:SplineContainer;lane:number;revision:number}|null=null;
     private stateValue:LaneChangerState='idle';
