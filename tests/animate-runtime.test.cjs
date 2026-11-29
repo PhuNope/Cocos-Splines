@@ -696,7 +696,7 @@ try {
     // A moving obstacle clear of the instantaneous lateral segment may
     // enter the sweep within the opt-in prediction horizon.
     const predictedLane=laneFollower(.2,0),movingObstacle={};
-    splineProximityRegistry.set(movingObstacle,new Vec3(1.75,0,3),.25);
+    splineProximityRegistry.set(movingObstacle,new Vec3(1.75,0,4),.25);
     splineProximityRegistry.setVelocity(movingObstacle,{x:0,y:0,z:-4});
     predictedLane.proximityPredictAgents=true;predictedLane.proximityPredictionHorizon=.5;
     assert(!predictedLane.requestLaneChange(1,1));assert(predictedLane.isLaneChangeBlocked);
