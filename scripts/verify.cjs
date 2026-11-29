@@ -63,6 +63,8 @@ checkRel('assets/splines/Core/SplinePoolLifecycle.ts');
 checkRel('assets/splines/Core/SplinePoolLifecycle.ts.meta');
 checkRel('assets/splines/Core/SplineOffsetArcFrames.ts');
 checkRel('assets/splines/Core/SplineOffsetArcFrames.ts.meta');
+checkRel('assets/splines/Core/SplineOwnerMaximum.ts');
+checkRel('assets/splines/Core/SplineOwnerMaximum.ts.meta');
 checkRel('assets/splines/Core/SplinePopulationStaging.ts');
 checkRel('assets/splines/Core/SplinePopulationStaging.ts.meta');
 checkRel('assets/splines/Core/SplineMeshColliderAdapter.ts');

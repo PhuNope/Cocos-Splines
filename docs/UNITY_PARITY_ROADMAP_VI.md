@@ -333,7 +333,8 @@ Editor 3.8.8 smoke checks, example scenes, docs, performance, breaking-change mi
 - [x] Quality/performance B2a — cached stable modifier ordering, binary lower-bound interpolation with legacy duplicate/invalid-progress rules, caller-owned sampleInto output, live mutable values, offline parity and 4096-sample ordering gate.
 - [x] Quality/performance B2b — synchronous scoped modifier batch sampling in base and blended offset arc LUTs; per-follower scratch for single samples, shared position/roll sample on apply; legacy sample-only fallback; offline exact parity, one ordering validation per LUT and scope/reentrancy tests.
 - [x] Quality/performance B3a — spline/lane Headway partition index, dual claims, registration-order tie parity, in-place same-partition updates, query telemetry and 100/1000 occupant oracle tests; avoid zero prediction maxima scans during Proximity removal.
-- [ ] Quality/performance B3b — optimize Proximity radius/velocity/acceleration maximum maintenance under dynamic occupancy; remaining follower/geometry allocation profiling, native stress and baselines.
+- [x] Quality/performance B3b — exact owner-indexed maximum heaps for Proximity radius/speed/acceleration, positive-only entries, O(log N) updates and O(1) margins, deterministic 20k mutation oracle and 1000 dynamic occupant stress/cleanup; native timing pending.
+- [ ] Quality/performance B4 — dense-lane Headway stress, remaining follower/geometry allocation profiling and native Creator baselines.
 
 ## Chính sách legacy
 

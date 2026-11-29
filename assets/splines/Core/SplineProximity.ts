@@ -5,6 +5,7 @@
  * NOT a rigid-body collision solver or a multiplayer authoritative system.
  */
 import {SplineSpatialHash3D} from './SplineSpatialHash3D';
+import {SplineOwnerMaximum} from './SplineOwnerMaximum';
 import {SplineProximityProfileSession,type ProximityProfileSummary} from './SplineProximityProfile';
 import {relativePredictionSegment,relativeAcceleratedPredictionSegment,validPredictionVelocity,validPredictionAcceleration,validPredictionAngularSpeed,validPredictionSeconds,predictionMagnitude,type PredictionPoint,type PredictionOptions} from './SplineProximityPrediction';
 import {buildProximityTriangleMesh,sweptSphereMeshEntry,type ProximityTriangleMesh} from './SplineProximityMesh';
@@ -151,9 +152,15 @@ export function planSplineProximity(
 export class SplineProximityRegistry {
     private readonly occupants=new Map<object,ProximityOccupant>();
     private readonly index=new SplineSpatialHash3D();
-    private _maxRadius=0;
-    private _maxPredictionSpeed=0;
-    private _maxPredictionAcceleration=0;
+    private readonly radii=new SplineOwnerMaximum();
+    private readonly speeds=new SplineOwnerMaximum();
+    private readonly accelerations=new SplineOwnerMaximum();
+    /** Exact broadphase margins and bounded index complexity telemetry. */
+    public getMaximumTelemetry(){
+        return {radius:this.radii.maximum,speed:this.speeds.maximum,acceleration:this.accelerations.maximum,
+            radiusIndex:this.radii.getTelemetry(),speedIndex:this.speeds.getTelemetry(),
+            accelerationIndex:this.accelerations.getTelemetry()};
+    }
     private _lastAcceleratedCandidates=0;
     private _lastRotationEnvelopeCandidates=0;
     private _profileClock:(()=>number)|null=null;
@@ -173,24 +180,6 @@ export class SplineProximityRegistry {
     private _lastSamplePoints=0;
     private _lastVisitedCells=0;
     private _lastFallback=false;
-    private recalculateMaxRadius():void{
-        this._maxRadius=0;
-        for(const value of this.occupants.values())
-            this._maxRadius=Math.max(this._maxRadius,value.radius);
-    }
-    private recalculateMaxPredictionSpeed():void{
-        this._maxPredictionSpeed=0;
-        for(const entry of this.occupants.values())
-            this._maxPredictionSpeed=Math.max(this._maxPredictionSpeed,
-                predictionMagnitude(entry.velocity));
-    }
-    private recalculateMaxPredictionAcceleration():void{
-        this._maxPredictionAcceleration=0;
-        for(const entry of this.occupants.values())
-            if(validPredictionAcceleration(entry.acceleration))
-                this._maxPredictionAcceleration=Math.max(this._maxPredictionAcceleration,
-                    predictionMagnitude(entry.acceleration));
-    }
     /** Opt-in timer injection for actual limit() calls (not whole frame time).
      * Zero timer calls and no extra objects are created until enabled. */
     public startProfiling(now:()=>number,capacity=2048):void{
@@ -225,7 +214,7 @@ export class SplineProximityRegistry {
             totalSegmentTests:this._totalSegmentTests};
     }
     public set(owner:object,position:ProximityPoint,radius:number,bounds?:ProximityAabb):void{
-        if(!owner||!validPoint(position)||!finite(radius)||radius<=0||radius>100||
+        if(!ownValid(owner)||!validPoint(position)||!finite(radius)||radius<=0||radius>100||
            (bounds!==undefined&&!validProximityAabb(bounds)))
             throw Error('Invalid spline proximity occupant.');
         const previous=this.occupants.get(owner);
@@ -235,9 +224,7 @@ export class SplineProximityRegistry {
             ...(previous?.acceleration?{acceleration:{...previous.acceleration}}:{}),
             ...(previous?.angularSpeed!==undefined?{angularSpeed:previous.angularSpeed}:{})});
         this.index.set(owner,position);
-        if(radius>this._maxRadius)this._maxRadius=radius;
-        else if(previous&&previous.radius>=this._maxRadius&&radius<previous.radius)
-            this.recalculateMaxRadius();
+        this.radii.set(owner,radius);
     }
     /** Register an explicit world OBB. Its circumscribed sphere is computed
      * internally to keep the center-based broadphase conservative.
@@ -292,17 +279,11 @@ export class SplineProximityRegistry {
             throw Error('Invalid proximity prediction velocity.');
         const occupant=this.occupants.get(owner);
         if(!occupant)return false;
-        const oldSpeed=predictionMagnitude(occupant.velocity);
-        const newSpeed=predictionMagnitude(velocity);
         occupant.velocity={...velocity};
-        const oldAcceleration=predictionMagnitude(occupant.acceleration);
         delete occupant.acceleration;
         delete occupant.angularSpeed;
-        if(oldAcceleration>=this._maxPredictionAcceleration&&oldAcceleration>0)
-            this.recalculateMaxPredictionAcceleration();
-        if(newSpeed>this._maxPredictionSpeed)this._maxPredictionSpeed=newSpeed;
-        else if(oldSpeed>=this._maxPredictionSpeed&&newSpeed<oldSpeed)
-            this.recalculateMaxPredictionSpeed();
+        this.speeds.set(owner,predictionMagnitude(velocity));
+        this.accelerations.remove(owner);
         return true;
     }
     /** Set bounded acceleration after the current frame's setVelocity(). */
@@ -311,12 +292,8 @@ export class SplineProximityRegistry {
             throw Error('Invalid proximity prediction acceleration.');
         const state=this.occupants.get(owner);
         if(!state?.velocity)return false;
-        const prior=predictionMagnitude(state.acceleration);
-        const next=predictionMagnitude(acceleration);
         state.acceleration={...acceleration};
-        if(next>this._maxPredictionAcceleration)this._maxPredictionAcceleration=next;
-        else if(prior>=this._maxPredictionAcceleration&&next<prior)
-            this.recalculateMaxPredictionAcceleration();
+        this.accelerations.set(owner,predictionMagnitude(acceleration));
         return true;
     }
     /** Angle is used only as the opt-in conservative shape-envelope trigger. */
@@ -332,27 +309,17 @@ export class SplineProximityRegistry {
     public clearVelocity(owner:object):void{
         const occupant=this.occupants.get(owner);
         if(!occupant)return;
-        const old=predictionMagnitude(occupant.velocity);
-        const oldAcceleration=predictionMagnitude(occupant.acceleration);
         delete occupant.velocity;
         delete occupant.acceleration;
         delete occupant.angularSpeed;
-        if(old>=this._maxPredictionSpeed&&old>0)this.recalculateMaxPredictionSpeed();
-        if(oldAcceleration>=this._maxPredictionAcceleration&&oldAcceleration>0)
-            this.recalculateMaxPredictionAcceleration();
+        this.speeds.remove(owner);this.accelerations.remove(owner);
     }
     public remove(owner:object):void{
         const previous=this.occupants.get(owner);
         if(!previous)return;
         this.occupants.delete(owner);
         this.index.remove(owner);
-        if(previous.radius>=this._maxRadius)this.recalculateMaxRadius();
-        // Zero maxima are already exact; deleting a stationary occupant
-        // cannot require a full registry scan of either prediction metric.
-        if(this._maxPredictionSpeed>0&&predictionMagnitude(previous.velocity)>=this._maxPredictionSpeed)
-            this.recalculateMaxPredictionSpeed();
-        if(this._maxPredictionAcceleration>0&&predictionMagnitude(previous.acceleration)>=this._maxPredictionAcceleration)
-            this.recalculateMaxPredictionAcceleration();
+        this.radii.remove(owner);this.speeds.remove(owner);this.accelerations.remove(owner);
     }
     public get(owner:object):ProximityOccupant|null{
         const value=this.occupants.get(owner);
@@ -388,10 +355,10 @@ export class SplineProximityRegistry {
             min.x=Math.min(min.x,pt.x);min.y=Math.min(min.y,pt.y);min.z=Math.min(min.z,pt.z);
             max.x=Math.max(max.x,pt.x);max.y=Math.max(max.y,pt.y);max.z=Math.max(max.z,pt.z);
         }
-        const margin=radius+safetyGap+this._maxRadius+
-            this._maxPredictionSpeed*predictionSeconds+
+        const margin=radius+safetyGap+this.radii.maximum+
+            this.speeds.maximum*predictionSeconds+
             (options.acceleration===true?
-                .5*this._maxPredictionAcceleration*predictionSeconds*predictionSeconds:0);
+                .5*this.accelerations.maximum*predictionSeconds*predictionSeconds:0);
         const lower={x:min.x-margin,y:min.y-margin,z:min.z-margin};
         const upper={x:max.x+margin,y:max.y+margin,z:max.z+margin};
         const safe=[...Object.values(lower),...Object.values(upper)].every(Number.isFinite);
@@ -452,8 +419,8 @@ export class SplineProximityRegistry {
         return report;
     }
     public clear():void{
-        this.occupants.clear();this.index.clear();this._maxRadius=0;
-        this._maxPredictionSpeed=0;this._maxPredictionAcceleration=0;
+        this.occupants.clear();this.index.clear();
+        this.radii.clear();this.speeds.clear();this.accelerations.clear();
         this._lastPredictedCandidates=0;this._lastPredictionSeconds=0;
         this._lastAcceleratedCandidates=0;this._lastRotationEnvelopeCandidates=0;
         this._queries=0;this._fallbackQueries=0;this._totalCandidates=0;

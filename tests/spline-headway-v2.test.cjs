@@ -131,17 +131,17 @@ try {
  {
    const {SplineProximityRegistry}=require(path.join(tmp,'Core','SplineProximity.js'));
    const proximity=new SplineProximityRegistry(),owners=Array.from({length:1000},()=>({}));
-   let speedScans=0,accelerationScans=0;
-   const rs=proximity.recalculateMaxPredictionSpeed.bind(proximity),ra=proximity.recalculateMaxPredictionAcceleration.bind(proximity);
-   proximity.recalculateMaxPredictionSpeed=()=>{speedScans++;rs();};
-   proximity.recalculateMaxPredictionAcceleration=()=>{accelerationScans++;ra();};
+   // The positive-only maximum indexes stay empty for stationary objects.
    for(let i=0;i<1000;i++)proximity.set(owners[i],{x:i*2,y:0,z:0},.5);
    for(const owner of owners.slice(1))proximity.remove(owner);
-   assert.equal(speedScans,0);assert.equal(accelerationScans,0);
+   const stationary=proximity.getMaximumTelemetry();
+   assert.equal(stationary.speedIndex.comparisons,0);assert.equal(stationary.accelerationIndex.comparisons,0);
+   assert.equal(stationary.radiusIndex.entries,1);
    proximity.setVelocity(owners[0],{x:1,y:0,z:0});
    proximity.setAcceleration(owners[0],{x:1,y:0,z:0});
    proximity.remove(owners[0]);
-   assert.equal(speedScans,1);assert.equal(accelerationScans,1);assert.equal(proximity.size,0);
+   const cleared=proximity.getMaximumTelemetry();
+   assert.equal(cleared.radius,0);assert.equal(cleared.speed,0);assert.equal(cleared.acceleration,0);assert.equal(proximity.size,0);
    console.log('PROXIMITY CLEANUP COMPLEXITY PASS: zero prediction scans for 999 stationary removals.');
  }
  console.log('SPLINE HEADWAY PASS: world arc clearances, soft braking, forward/backward, closed seams, pause/registration, transform and revision cache.');
