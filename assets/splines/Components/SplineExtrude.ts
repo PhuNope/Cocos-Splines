@@ -1,8 +1,7 @@
 import { _decorator, Component, MeshRenderer, Mesh, Material, Vec3, Quat, Mat4, Color, utils, Enum } from 'cc';
 import { SplineContainer } from '../Core/SplineContainer';
-import { createWorldFrameField } from '../Core/SplineWorldFrames';
+import { createWorldFrameField, MAX_WORLD_FRAME_STEPS } from '../Core/SplineWorldFrames';
 import { SplinePositionMode, toNormalizedRange } from '../Core/SplinePosition';
-Enum(SplinePositionMode);
 Enum(SplinePositionMode);
 import { buildMeshGizmoLines, MeshGizmoLines } from '../Core/SplineMeshGizmos';
 import { registerGizmos } from 'db://cocos-gizmos/RegisterGizmos';
@@ -87,7 +86,7 @@ export class SplineExtrude extends Component {
             if(this._mesh&&renderer.mesh===this._mesh)renderer.mesh=null;
             this._mesh?.destroy();this._mesh=null;this._meshGizmo=null;this._revision=this.signature();return;
         }
-        const rings=Math.max(1,Math.ceil(span*source.segmentCount*Math.min(128,Math.max(3,Math.floor(this.segmentsPerCurve)))));
+        const rings=Math.min(MAX_WORLD_FRAME_STEPS,Math.max(1,Math.ceil(span*source.segmentCount*Math.min(128,Math.max(3,Math.floor(this.segmentsPerCurve))))));
         const sides=Math.max(3,Math.min(64,Math.floor(this.sides)));
         const radius=Math.max(.001,this.radius),endRadius=this.endRadius<0?radius:Math.max(.001,this.endRadius);
         const positions:number[]=[],normals:number[]=[],uvs:number[]=[],indices:number[]=[];
@@ -97,20 +96,26 @@ export class SplineExtrude extends Component {
             positions.push(p.x,p.y,p.z);normals.push(this.flipNormals?-n.x:n.x,this.flipNormals?-n.y:n.y,this.flipNormals?-n.z:n.z);uvs.push(u,w);
         };
         const worldFrames=createWorldFrameField(source,start,end,rings);
+        const length=source.length,uvScale=Math.max(.001,this.uvTiling);
+        const cosine=new Array<number>(sides+1),sine=new Array<number>(sides+1);
+        for(let j=0;j<=sides;j++){const angle=j/sides*Math.PI*2;cosine[j]=Math.cos(angle);sine[j]=Math.sin(angle);}
+        const worldPos=new Vec3(),right=new Vec3(),up=new Vec3(),centerLocal=new Vec3();
+        const normal=new Vec3(),aNormal=new Vec3(),bNormal=new Vec3(),radial=new Vec3(),vertex=new Vec3(),localNormal=new Vec3();
         for(let i=0;i<ringCount;i++) {
-            const f=worldFrames.frames[i],worldPos=new Vec3(f.position.x,f.position.y,f.position.z);
-            const right=new Vec3(f.right.x,f.right.y,f.right.z),up=new Vec3(f.up.x,f.up.y,f.up.z);
+            const f=worldFrames.frames[i];worldPos.set(f.position.x,f.position.y,f.position.z);
+            right.set(f.right.x,f.right.y,f.right.z);up.set(f.up.x,f.up.y,f.up.z);
             const t=start+(i/rings)*span;
-            const ringRadius=radius+(endRadius-radius)*(i/rings);
+            const ringRadius=radius+(endRadius-radius)*(i/rings),v=(t-start)*length*uvScale;
+            Vec3.transformMat4(centerLocal,worldPos,inverse);
             for(let j=0;j<=sides;j++){
-                const angle=j/sides*Math.PI*2;
-                const normal=Vec3.add(new Vec3(),Vec3.multiplyScalar(new Vec3(),right,Math.cos(angle)),Vec3.multiplyScalar(new Vec3(),up,Math.sin(angle)));
-                const vertex=Vec3.add(new Vec3(),worldPos,Vec3.multiplyScalar(new Vec3(),normal,ringRadius));
+                Vec3.multiplyScalar(aNormal,right,cosine[j]);Vec3.multiplyScalar(bNormal,up,sine[j]);
+                Vec3.add(normal,aNormal,bNormal);
+                Vec3.add(vertex,worldPos,Vec3.multiplyScalar(radial,normal,ringRadius));
                 Vec3.transformMat4(vertex,vertex,inverse);
-                // Convert a world normal to mesh-local. Correct for non-uniform node scale.
-                const localNormal=Vec3.subtract(new Vec3(),vertex,Vec3.transformMat4(new Vec3(),worldPos,inverse));
+                // Preserve the original transformed radial normal formula.
+                Vec3.subtract(localNormal,vertex,centerLocal);
                 Vec3.normalize(localNormal,localNormal);
-                append(vertex,localNormal,j/sides,(t-start)*source.length*Math.max(.001,this.uvTiling));
+                append(vertex,localNormal,j/sides,v);
             }
         }
         const stride=sides+1;
@@ -151,7 +156,6 @@ export class SplineExtrude extends Component {
     }
     
     onDestroy():void{
-        this._meshGizmo=null;
         this._meshGizmo=null;
         if(this._mesh){const renderer=this.getComponent(MeshRenderer);if(renderer?.mesh===this._mesh)renderer.mesh=null;this._mesh.destroy();this._mesh=null;}
         const renderer=this.getComponent(MeshRenderer);

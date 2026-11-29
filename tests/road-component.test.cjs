@@ -5,8 +5,9 @@ const root=path.resolve(__dirname,'..');
 const out=fs.mkdtempSync(path.join(os.tmpdir(),'spline-road-component-'));
 try{
  cp.execFileSync('tsc',['-p',path.join(root,'tsconfig.runtime.json'),'--noEmit','false','--outDir',out]);
+ let vectorAllocations=0;
  class Vec3{
-  constructor(x=0,y=0,z=0){Object.assign(this,{x,y,z});}
+  constructor(x=0,y=0,z=0){vectorAllocations++;Object.assign(this,{x,y,z});}
   clone(){return new Vec3(this.x,this.y,this.z);}
   set(x,y,z){Object.assign(this,{x,y,z});return this;}
   lengthSqr(){return this.x*this.x+this.y*this.y+this.z*this.z;}
@@ -155,7 +156,48 @@ try{
    const b=new Vec3(tube.positions[q]-priorCenter.x,tube.positions[q+1]-priorCenter.y,tube.positions[q+2]-priorCenter.z);
    assert(Vec3.dot(a,b)>0,'Extrude tube rings do not reverse near vertical tangent');
   }
+  // Compare scratch-based tube to the previous per-vertex formula.
+  const {createWorldFrameField}=require(path.join(out,'Core','SplineWorldFrames.js'));
+  const field=createWorldFrameField(steep,0,1,100),expected={positions:[],normals:[],uvs:[],indices:[]};
+  for(let i=0;i<=100;i++){
+   const f=field.frames[i],world=new Vec3(f.position.x,f.position.y,f.position.z);
+   const right=new Vec3(f.right.x,f.right.y,f.right.z),up=new Vec3(f.up.x,f.up.y,f.up.z);
+   for(let j=0;j<=8;j++){
+    const angle=j/8*Math.PI*2;
+    const normal=Vec3.add(new Vec3(),Vec3.multiplyScalar(new Vec3(),right,Math.cos(angle)),Vec3.multiplyScalar(new Vec3(),up,Math.sin(angle)));
+    const vertex=Vec3.add(new Vec3(),world,Vec3.multiplyScalar(new Vec3(),normal,.2));
+    const localNormal=Vec3.normalize(new Vec3(),Vec3.subtract(new Vec3(),vertex,world));
+    expected.positions.push(vertex.x,vertex.y,vertex.z);expected.normals.push(localNormal.x,localNormal.y,localNormal.z);
+    expected.uvs.push(j/8,(i/100)*steep.length*Math.max(.001,extrude.uvTiling));
+   }
+  }
+  for(let i=0;i<100;i++)for(let j=0;j<8;j++){const a=i*9+j,b=a+9;expected.indices.push(a,a+1,b,a+1,b+1,b);}
+  assert.deepEqual(tube,expected);
+  let lengthReads=0;
+  const counted={...steep};Object.defineProperty(counted,'length',{get(){lengthReads++;return 10;}});
+  extrude.spline=counted;extrude.sides=64;vectorAllocations=0;extrude.rebuild();
+  const allocated=vectorAllocations;
+  assert(lengthReads<=6,'Length is not queried per vertex');
+  assert(allocated<3000,'Ring generation must not allocate vectors per vertex');
+  assert.equal(renderer.mesh.data.positions.length,101*65*3);
+  // Source has more segments than the frame field supports; generator must
+  // use the same cap, rather than indexing past the sampled frame array.
+  extrude.spline={...steep,segmentCount:100};extrude.sides=3;extrude.segmentsPerCurve=128;
+  extrude.rebuild();assert.equal(renderer.mesh.data.positions.length,2049*4*3);
   extrude.onDestroy();
+  // Runtime Road samples width only once per ring, with a single batch.
+  road.spline=source;road.samplesPerCurve=16;road.width=2;
+  let samples=0,batches=0;
+  road.modifiers={getRevision:()=>1,sample:p=>({width:1+p}),
+   withSamplingBatch(consume){batches++;return consume((p,out)=>{samples++;out.width=1+p;return out;});}};
+  road.rebuild();assert.equal(samples,17);assert.equal(batches,1);
+  const batchGeometry=renderer.mesh.data;
+  road.modifiers={getRevision:()=>1,sample:p=>({width:1+p})};
+  road.rebuild();assert.deepEqual(renderer.mesh.data,batchGeometry);
+  road.modifiers=null;road.spline={...source,segmentCount:100};road.samplesPerCurve=128;
+  road.rebuild();assert(renderer.mesh.data.positions.length>0);
+  road.onDestroy();
+  console.log('GEOMETRY ALLOCATION PASS: 6565 tube vertices, '+allocated+' Vec3 allocations, '+lengthReads+' length reads; exact mesh parity and frame cap.');
 
   console.log('ROAD COMPONENT MOCK PASS: create mesh in lifecycle, rebuild on width, cleanup old GPU mesh and material binding.');
  }finally{Module._load=original;}

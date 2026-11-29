@@ -2,6 +2,7 @@ import { Vec3 } from 'cc';
 import { SplineContainer } from './SplineContainer';
 import { buildStableFrames, FrameInput, StableFrame, interpolateStableFrame } from './SplineStableFrames';
 
+export const MAX_WORLD_FRAME_STEPS=2048;
 /** World-space frame field shared by mesh generating components. Handles
  * non-uniform SplineContainer transforms via transforming vector endpoints,
  * rather than relying only on a rotation quaternion.
@@ -11,7 +12,7 @@ export function createWorldFrameField(source:SplineContainer,begin=0,end=1,steps
     at:(t:number)=>StableFrame;
 }{
     const inputs:FrameInput[]=[];
-    const count=Math.max(1,Math.min(2048,Math.floor(steps)));
+    const count=Math.max(1,Math.min(MAX_WORLD_FRAME_STEPS,Math.floor(steps)));
     const sample=(t:number):FrameInput=>{
         const position=source.evaluateWorldPosition(t);
         // Sample the derivative in world space; valid for arbitrary node scale.

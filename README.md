@@ -208,6 +208,10 @@ Each lane maintains 64 sparse normalized-progress bins. Lanes with at least 64 o
 
 The compiled animate-runtime regression now exercises 100 and 1000 pooled followers on separated straight splines (100 per lane), two generations, four 0.25-second updates per generation, and 10% adjacent lane changes. Uses actual SplinePrefabPool hooks, SplineAnimate, SplineLaneChanger, SplineEventTrack, dense Headway and Proximity prediction with a minimal active-root engine mock. Checks exact expected progress, world/registry positions, dual claims and completed lane transitions, per-follower epoch events versus persistent external global events, reuse identity/count, and zero traffic/index entries after return. Emits JSON operation counters in CI logs. This is deterministic headless integration, not a native scene, physics simulation, frame-time benchmark or guarantee for congested arbitrary layouts. Native Creator acceptance remains pending.
 
+### Geometry generation — Quality / Performance B5a (v2 preview)
+
+Road computes modifier widths once per ring in runtime using a scoped batch when supported; the Editor bend diagnostic retains its original sample coordinates. Extrude reuses scratch vectors, ring center transform, side sine/cosine tables and one local spline length snapshot per build. Position, radial normal, UV and winding formulas stay the same. Road and Extrude clamp requested ring steps to the existing WorldFrameField maximum (2048), avoiding out-of-range frame access on very long splines; this changes only previously unsupported requests above that limit. No new serialized properties. Headless mesh parity and allocation/length-read regression gates are not native rendering, FPS or GC benchmarks. Further SplineContainer, deform and native QA work remains.
+
 ## Documentation
 
 Start at [`docs/index.html`](docs/index.html) for the multi-page guide, Inspector usage, API references and TypeScript examples.

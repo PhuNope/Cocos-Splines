@@ -4,7 +4,8 @@ import { SplineContainer } from '../Core/SplineContainer';
 import { SplinePositionMode, toNormalizedRange } from '../Core/SplinePosition';
 import { buildRoadGeometry, RoadFrame, RoadUvDirection, RoadCornerMode } from '../Core/SplineRoadMath';
 import { SplineModifiers } from './SplineModifiers';
-import { createWorldFrameField } from '../Core/SplineWorldFrames';
+import {createModifierValues} from '../Core/SplineModifierMath';
+import { createWorldFrameField, MAX_WORLD_FRAME_STEPS } from '../Core/SplineWorldFrames';
 import { estimateMinimumBendRadius } from '../Core/SplineStableFrames';
 Enum(SplinePositionMode);
 Enum(RoadUvDirection);
@@ -206,17 +207,31 @@ export class SplineRoad extends Component {
         const [begin,end]=toNormalizedRange(source,this.rangeMode,this.startProgress,this.endProgress,this.startDistance,this.endDistance);
         if(end-begin<1e-5){this.clearMesh();this._revision=this.signature();return;}
         // Keep a complete road below 65k vertices in 16-bit-index-only render backends.
-        const count=Math.min(3000,Math.max(1,Math.ceil((end-begin)*source.segmentCount*Math.max(2,Math.min(128,Math.floor(this.samplesPerCurve))))));
+        const count=Math.min(MAX_WORLD_FRAME_STEPS,Math.max(1,Math.ceil((end-begin)*source.segmentCount*Math.max(2,Math.min(128,Math.floor(this.samplesPerCurve))))));
         const inv=Mat4.invert(new Mat4(),this.node.worldMatrix);
         const frames:RoadFrame[]=[];
-        const transformBasis=(origin:Vec3,vec:Vec3,local:Vec3):Vec3=>{
-            const offset=Vec3.add(new Vec3(),origin,vec);
+        const offset=new Vec3(),basis=new Vec3(),delta=new Vec3();
+        const transformBasis=(origin:Vec3,vec:{x:number;y:number;z:number},local:Vec3):Vec3=>{
+            basis.set(vec.x,vec.y,vec.z);Vec3.add(offset,origin,basis);
             Vec3.transformMat4(offset,offset,inv);return Vec3.subtract(new Vec3(),offset,local);
         };
         const worldFrames=createWorldFrameField(source,begin,end,count);
         const minRadius=estimateMinimumBendRadius(worldFrames.frames);
-        const maxWidthMultiplier=this.modifiers?Math.max(1,...worldFrames.frames.map(f=>
-            Math.max(.01,this.modifiers!.sample(f.t).width))):1;
+        // Sample each width once at the exact parameter used by RoadMath.
+        // Editor bend diagnostics retain their original frame parameters.
+        const mods=this.modifiers,widths=mods?new Array<number>(count+1):null;
+        let maxWidthMultiplier=1;
+        if(mods&&widths){
+            const fill=(sample:(p:number)=>number)=>{
+                for(let i=0;i<=count;i++)widths[i]=sample(begin+(end-begin)*(i/count));
+                if(EDITOR_NOT_IN_PREVIEW)for(const f of worldFrames.frames)
+                    maxWidthMultiplier=Math.max(maxWidthMultiplier,Math.max(.01,sample(f.t)));
+            };
+            if(typeof mods.withSamplingBatch==='function'){
+                const scratch=createModifierValues();
+                mods.withSamplingBatch(sample=>fill(p=>sample(p,scratch).width));
+            }else fill(p=>mods.sample(p).width);
+        }
         const halfExtent=Math.max(.05,this.width,this.endWidth>0?this.endWidth:0)*maxWidthMultiplier*.5
             +Math.max(0,this.shoulderWidth)+Math.max(0,this.curbWidth);
         if(EDITOR_NOT_IN_PREVIEW && minRadius<halfExtent){
@@ -229,17 +244,17 @@ export class SplineRoad extends Component {
         for(let i=0;i<=count;i++){
             const f=worldFrames.frames[i],world=new Vec3(f.position.x,f.position.y,f.position.z);
             const local=Vec3.transformMat4(new Vec3(),world,inv);
-            if(previousWorld)worldDistance+=Vec3.subtract(new Vec3(),world,previousWorld).length();
+            if(previousWorld)worldDistance+=Vec3.subtract(delta,world,previousWorld).length();
             previousWorld=world;
-            const forwardLocal=transformBasis(world,new Vec3(f.tangent.x,f.tangent.y,f.tangent.z),local);
-            const rightLocal=transformBasis(world,new Vec3(f.right.x,f.right.y,f.right.z),local);
-            const upLocal=transformBasis(world,new Vec3(f.up.x,f.up.y,f.up.z),local);
+            const forwardLocal=transformBasis(world,f.tangent,local);
+            const rightLocal=transformBasis(world,f.right,local);
+            const upLocal=transformBasis(world,f.up,local);
             frames.push({position:local,forward:forwardLocal,right:rightLocal,up:upLocal,distance:worldDistance});
         }
         const geometry=buildRoadGeometry(frames,{
             width:this.width,endWidth:this.endWidth,shoulderWidth:this.shoulderWidth,shoulderDrop:this.shoulderDrop,
             curbWidth:this.curbWidth,curbHeight:this.curbHeight,thickness:this.thickness,
-            widthAt:this.modifiers?(i,n)=>this.modifiers!.sample(begin+(end-begin)*(n<=1?0:i/(n-1))).width:undefined,
+            widthAt:widths?(i)=>widths[i]:undefined,
             cornerMode:this.cornerMode,cornerTrimSafety:this.cornerTrimSafety,
             capEnds:this.capEnds,uvLength:this.uvMetersPerRepeat,startProgress:begin,endProgress:end,
             uvDirection:this.uvDirection,uvWidthTiles:this.uvWidthTiles,uvReverseAcross:this.uvReverseAcross,
