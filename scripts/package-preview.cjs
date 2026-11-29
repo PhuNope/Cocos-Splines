@@ -22,6 +22,8 @@ const required=[
     'assets/splines/Core/SplineKnot.ts',
     'assets/splines/Editor/SplineKnotGizmos.ts',
     'dist/SplineExampleInstaller.js','examples/installable/ExampleGallery.ts',
+    'examples/installable/Performance/NativeProfilingSetup.ts','examples/installable/Performance/NativeFrameWindow.ts',
+    'examples/installable/Performance/NATIVE_QA.md',
 ];
 function checkPackageTree(base){
     const pending=[base];

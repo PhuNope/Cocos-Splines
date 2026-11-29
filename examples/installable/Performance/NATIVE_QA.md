@@ -1,0 +1,35 @@
+# Native QA & Profiling — Creator 3.8.8 (V2 preview)
+
+Status: **procedure and fixture supplied; native results not certified**.
+
+## Install and run
+
+1. Extract the flat Actions preview ZIP into `<project>/extensions/cocos-splines/`. Enable matching Cocos-Gizmos v3.0.3+ and reload extensions. Record the SHA from PREVIEW_BUILD.txt, exact Creator version, target (browser preview / native device), OS, CPU/GPU, resolution, FPS cap, VSync and power mode.
+2. Run Extensions → Cocos Splines → Install Examples. Create a separate empty scene with one active node at identity transform. Add the installed CocosSplinesNativeProfilingV2 component (Performance/NativeProfilingSetup.ts). No camera, visible mesh or prefab is required for this transform-only workload. Do not add other moving followers or scripts for isolated runs.
+3. Enter the SHA/device into Run Label. Enable Generate Fixture and Auto Start. Start with Follower Count 100, Warmup Frames 120, Sample Frames 600. Play in the intended target, keep the window foreground, avoid debugging pauses. Copy the single Console line beginning [CocosSplinesNativeQA] (or read lastReportJson). Stop Play. Repeat with 1000. Do three independent runs per configuration after a fresh Play.
+4. Compare headway/proximity on vs off, then prediction off vs on, keeping other settings identical. For visual/GPU workloads use Generate Fixture off in your actual scene; record scene details and explicitly start the run. Passive observer never moves your nodes. No automatic CPU/GPU/GC timing or heap byte claims.
+5. Record JSON reports and screenshots/logs separately. Retain failed runs. No release approval until acceptance checks below are verified.
+
+## Reading a report
+
+- wall: interval between consecutive lateUpdate timestamps; includes scheduling/rendering/waiting, not isolated spline CPU time. engineDelta: Cocos update dt; may be capped/scaled. p50/p95/p99 are nearest-rank, fps = sample count / elapsed seconds. Over-budget counts use 1000/60 and 1000/30 ms. Initial setup and warm-up excluded; no outlier filtering. Date.now fallback is lower resolution; backward clock cancels run. No timing threshold is imposed on CI.
+- Registry counters are global: start/end and deltas are meaningful for isolated scenes; null delta means reset detected (a reset followed by enough new work cannot be detected by counters alone). Counter snapshots taken only at boundaries.
+- Fixture: 100 followers per straight 1000-unit spline, at 8-unit spacing, separated paths, 2 units/sec, no visual meshes, no loop/junction/pool/lane-change/events in this fixture. Avoid very long runs that finish traversal; verify playing == followers and invalidProgress == 0. Headway/proximity registrations should match enabled settings. For a normal isolated run cleanup.remainingHeadway and remainingProximity must be zero. Report before/after registry sizes; other scene owners remain untouched.
+- This fixture measures engine scheduling + follower traffic without rendering. Use the headless integration CI for pooling/event/lane parity; exercise those features in native scenes too.
+
+## Native acceptance matrix (record PASS / FAIL / NOT RUN with evidence)
+
+| ID | Check | Required evidence |
+| --- | --- | --- |
+| N01 | Fresh install and dependency, reopen scene | No property metadata warnings, missing class/script or dependency errors |
+| N02 | Knot move/rotate/tangent, group move XY/XZ under scaled/rotated parent | Correct handles, one gesture Undo/Redo, Cancel no change |
+| N03 | Nested Prefab instance, override/apply/revert, save/reopen, scene switch mid gesture | Correct serialized transforms and handle references; no stale IPC writes |
+| N04 | Resample/Simplify, insert/remove/distribute knots | Source preserved, new topology saved, Undo/Redo verified |
+| N05 | Road/Extrude/Deform, bank/steep/seam, nonuniform/mirrored transform, imported half-float normals/UV | Screenshot, no flipped cross sections, correct materials/UV and mesh cleanup |
+| N06 | Geometry Graph multi-source/output, shared asset changes, LOD, collider/chunk, Conform | Correct materials, failed rebuild preserves old mesh, physics checks |
+| N07 | Follower/traffic routes, loop/reverse, headway, proximity, lane changes, speed zones/events | Correct motion, no missed/duplicate event, no leaked occupancy |
+| N08 | Repeated population/pool spawn/return, enable/disable/destroy, authored lifecycle hooks | Reuse and cleanup counters; no stale callbacks |
+| N09 | Native 100 / 1000 transform-only fixture and representative rendered scene | Three JSON reports each, device/build/target metadata, frame percentiles and cleanup |
+| N10 | Build target smoke test, stop/reload scene | No warnings/errors or unexpected remaining runtime nodes/materials/meshes |
+
+Report acceptance per environment; a browser preview pass is not a native-device pass. No tag/release is created by this procedure.

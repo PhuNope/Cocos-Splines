@@ -28,6 +28,9 @@ try {
  assert(fs.readFileSync(path.join(first.folder,'Traffic/LaneChangerSetup.ts'),'utf8').includes('SplineLaneChanger'));
  assert(fs.readFileSync(path.join(first.folder,'Events/EventTrackSetup.ts'),'utf8').includes('SplineEventTrack'));
  assert(fs.readFileSync(path.join(first.folder,'Population/PoolLifecycleSetup.ts'),'utf8').includes('onSplinePoolAcquire'));
+ assert(fs.readFileSync(path.join(first.folder,'Performance/NativeProfilingSetup.ts'),'utf8').includes('CocosSplinesNativeProfilingV2'));
+ assert(fs.existsSync(path.join(first.folder,'Performance/NativeFrameWindow.ts')));
+ assert(fs.existsSync(path.join(first.folder,'Performance/NATIVE_QA.md')));
  const demo=JSON.parse(fs.readFileSync(
    path.join(first.folder,'GeometryGraph/BasicRibbonGraph.json'),'utf8'));
  assert.equal(demo.version,1);

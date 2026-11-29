@@ -92,6 +92,9 @@ assert.deepEqual(pkg.contributions.messages['join-junction-links']?.methods,['jo
 checkRel('examples/installable/ExampleGallery.ts');
 checkRel('examples/installable/README.md');
 checkRel('examples/installable/CREATE_GALLERY_IN_SCENE.md');
+checkRel('examples/installable/Performance/NativeFrameWindow.ts');
+checkRel('examples/installable/Performance/NativeProfilingSetup.ts');
+checkRel('examples/installable/Performance/NATIVE_QA.md');
 checkRel('dist/SplineExampleScene.js');
 checkRel('dist/SplineExampleSceneWorkflow.js');
 assert.deepEqual(pkg.contributions.messages['create-example-gallery']?.methods,

@@ -341,7 +341,8 @@ Editor 3.8.8 smoke checks, example scenes, docs, performance, breaking-change mi
 - [x] Quality/performance B5b2 — shared mesh deformation scalar position/normal accumulation, component-local frame scratch, single update signature, skip discarded Graph tangent pass; exact legacy formula parity across axes/repeats/UV/winding and 8192-vertex frame reuse gate.
 - [x] Quality/performance B5c1 — combined local position/tangent/up sample and world-frame scratch reuse, exact derivative/transport preservation, legacy provider fallback, 129-frame validation count and transform/loop/planar/degenerate parity tests; repair B5b2 scratch naming collision.
 - [x] Quality/performance B5c2 — one exact-content parsed graph cache, same-source frame sharing across referenced slots, constant scratch local conversion, shared LOD reduction and single rebuild profile/signature preparation; 1024 stable-update and transaction/identity regression gates.
-- [ ] Quality/performance C — native Creator 3.8.8 QA, native performance baselines and final acceptance.
+- [x] Quality/performance C1 — installable native profiling fixture/observer, bounded warmup and wall/engine frame percentiles, registry delta and owned cleanup diagnostics, QA acceptance checklist and offline measurement tests.
+- [ ] Quality/performance C2 — run Native Creator 3.8.8 acceptance matrix and capture real device/target baselines; resolve native issues before final release approval.
 
 ## Chính sách legacy
 

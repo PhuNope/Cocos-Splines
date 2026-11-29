@@ -228,6 +228,10 @@ SplineContainer.evaluateLocalFrame(t, uniform, position, tangent, up) fills thre
 
 Each renderer retains one successfully compiled graph plan keyed by exact active JSON text, including serialized JsonAsset content. Stable updates reuse the plan; invalid input never replaces it. Profile data is prepared once during rebuild, mesh fingerprinting still detects content changes, and referenced spline slots are deduplicated. Same-source slots share a frame field only when identity, geometry revision, transforms, state and resolution all match; prior fields are reused across slots and committed atomically with the mesh. Local conversion uses six reusable vectors and independent frame outputs; LOD reduction shares identical fields within a rebuild. Explicit rebuild still recreates mesh and re-queries physics, including Conform. getPreparationTelemetry() reports successful planParses, attempted frameBuilds/frameReuses and committed cachedSlots/cachedFields. Offline tests exercise three aliases, 1024 unchanged updates, direct asset edits, distinct source identities, transforms and failed mesh commit. This is not a global renderer cache or native frame-time benchmark. Native acceptance remains pending.
 
+### Native QA & Profiling — Quality / Performance C1 (v2 preview)
+
+Install Examples adds `Performance/NativeProfilingSetup.ts`, `NativeFrameWindow.ts` and `NATIVE_QA.md`. Add CocosSplinesNativeProfilingV2 to an empty scene, Play with 100 or 1000 transform-only followers, warmup 120 frames and sample 600; or disable fixture to observe a representative scene. Emits one JSON report with wall/engine delta percentiles, operation counter deltas, fixture progress/registration and owned cleanup diagnostics. No global registry reset, scene asset mutation, automatic native execution or release. Follow N01–N10 checklist and record actual device/build/target evidence. Native acceptance remains NOT RUN until evidence is supplied.
+
 ## Documentation
 
 Start at [`docs/index.html`](docs/index.html) for the multi-page guide, Inspector usage, API references and TypeScript examples.

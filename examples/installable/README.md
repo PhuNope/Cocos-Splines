@@ -211,3 +211,5 @@ Event Track 5.6b: opt-in Fire On Start / Loop Entry / Junction Entry per marker.
 **Pool Lifecycle (5.7b)**: Population/PoolLifecycleSetup.ts. Add to a reuse-safe prefab; demonstrates acquire/release hooks resetting a custom runtime counter. Enable Use Object Pool on SplineInstantiate. Hooks run while the root is inactive; native acceptance pending.
 
 Object Controller supports opt-in pooling in 5.7c for ordinary and Population Graph placement. On a reuse-safe prefab use PoolLifecycleSetup.ts; enable Use Object Pool and choose a total idle capacity. Two-generation staging preserves the old population on placement failure. Native performance testing pending.
+
+**Native QA & Profiling**: Performance/NativeProfilingSetup.ts and Performance/NATIVE_QA.md. Play-only 100/1000 follower transform fixture or passive observation, bounded warmup/frame measurements and registry cleanup telemetry. Copy the single JSON console report. No actual Creator native acceptance is claimed; follow the checklist.
