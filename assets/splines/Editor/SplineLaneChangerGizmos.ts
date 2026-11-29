@@ -50,8 +50,10 @@ export function buildLaneGuide(input:LaneGuideInput,arc:readonly WorldArcSample[
         line('target',-gap,forward,()=>target),
         line(i.blocked?'blocked':'candidate',0,forward,t=>laneChangeOffset(i.currentOffset,target,t,1)),
     ];
-    if(i.reservedLane!==null&&i.reservedLane!==i.targetLane&&i.reservedLane!==i.currentLane)
-        lines.push(line('reserved',-gap,forward,()=>lane(i.reservedLane)));
+    if(i.reservedLane!==null&&i.reservedLane!==i.targetLane&&i.reservedLane!==i.currentLane){
+        const reservedOffset=lane(i.reservedLane);
+        lines.push(line('reserved',-gap,forward,()=>reservedOffset));
+    }
     // During a return, the target is the source lane; the other occupied
     // lane is still shown as reserved even though the target overlaps source.
     const clearanceLanes=new Set([i.targetLane,...(i.reservedLane===null?[]:[i.currentLane,i.reservedLane])]);
