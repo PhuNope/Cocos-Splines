@@ -127,6 +127,10 @@ Set **SplineSpeedProfile → Zone Lookahead Distance** above zero to progressive
 
 Assigned active Speed Profiles now split real playback time at zone boundaries, junction transfers and loop/reversal transitions. The remaining time is evaluated using the new zone/source, including reverse travel and narrow zones. Directional interval membership uses the same raw easing/offset-arc mapping as movement; the original trigger and traffic path stays authoritative. Existing no-profile behavior is unchanged. Playback remains bounded (512 traversal iterations; excess time may be dropped); native Editor/Physics acceptance remains pending.
 
+### Speed Profile Gizmos — Phase 5.4b3 (v2 preview)
+
+Assign an explicit Spline to SplineSpeedProfile, enable **Show Gizmos**, and select the component Node. Blue = slower key/curve, green = neutral, purple = faster, red = Speed Zone, amber = effective lookahead approach. Spheres mark authored keys and crosses mark zone endpoints. Toggle **Gizmo Reverse** to preview reverse travel. The guide splits at authored boundaries (including narrow zones) and samples the same World centerline metric used by lookahead. Closed paths preview Loop wrapping. This is a base-rate-1 diagnostic, not the actual follower's modifier/group/traffic speed or braking trajectory. Requires Cocos-Gizmos v3; native acceptance pending.
+
 ## Documentation
 
 Start at [`docs/index.html`](docs/index.html) for the multi-page guide, Inspector usage, API references and TypeScript examples.

@@ -1,4 +1,6 @@
 import {_decorator,Component,Enum} from 'cc';
+import {registerGizmos} from 'db://cocos-gizmos/RegisterGizmos';
+import {SplineSpeedProfileGizmos} from '../Editor/SplineSpeedProfileGizmos';
 import {SplineContainer} from '../Core/SplineContainer';
 import {SpeedProfileInterpolation,compileSpeedProfile,sampleSpeedProfile,lookaheadSpeedZoneLimit,speedZoneTraversal,MAX_SPEED_PROFILE_KEYS,MAX_SPEED_PROFILE_ZONES} from '../Core/SplineSpeedProfileMath';
 import {worldArcDistanceAt,type WorldArcSample} from '../Core/SplineWorldArcLength';
@@ -19,7 +21,9 @@ export class SplineSpeedProfileZone{
 /** Reusable runtime rate curve. A null source applies to any current spline;
  * assign a source to restrict the profile to that spline. */
 @ccclass('Splines.SplineSpeedProfile')
+@registerGizmos(SplineSpeedProfileGizmos)
 @menu('Splines/Spline Speed Profile')
+@_decorator.executeInEditMode(true)
 export class SplineSpeedProfile extends Component{
     @property({type:SplineContainer}) spline:SplineContainer|null=null;
     @property({type:Enum(SpeedProfileInterpolation)}) interpolation=SpeedProfileInterpolation.SmoothStep;
@@ -28,6 +32,10 @@ export class SplineSpeedProfile extends Component{
     @property({min:0,max:10000,tooltip:'Increase in combined playback rate per second. 0 = immediate.'}) acceleration=0;
     @property({min:0,max:10000,tooltip:'Decrease in combined playback rate per second. 0 = immediate.'}) deceleration=0;
     @property({min:0,max:100000,tooltip:'World centerline distance to slow before a zone. 0 = disabled.'}) zoneLookaheadDistance=0;
+    @property({tooltip:'Show selected-only speed guides on the assigned spline.'}) showGizmos=false;
+    @property({tooltip:'Preview reverse travel and reverse lookahead.'}) gizmoReverse=false;
+    @property({min:8,max:96,step:1,tooltip:'Base curve samples; zone and key boundaries are added.'}) gizmoSamples=48;
+    @property({min:.02,max:2,tooltip:'World-space key and zone marker size.'}) gizmoMarkerSize=.12;
     private cache:CompiledSpeedProfile|null=null;
     private signature='';
     public appliesTo(spline:SplineContainer):boolean{
