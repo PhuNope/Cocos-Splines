@@ -3,6 +3,7 @@ import { EDITOR_NOT_IN_PREVIEW } from 'cc/env';
 import { SplineContainer, SplineDimension } from '../Core/SplineContainer';
 import { SplinePositionMode, toNormalizedDistance } from '../Core/SplinePosition';
 import { SplineTrigger } from './SplineTrigger';
+import {SplineEventTrack,type TrackCrossing} from './SplineEventTrack';
 import { SplineJunction, JunctionExitDirection, JunctionTrafficSignal, type SplineJunctionLink } from './SplineJunction';
 import {nextShortestJunctionExit,planSplineRoute,inspectSplineRoute,findUnavailableTrafficExits,
     type SplineRoute,type SplineRouteDiagnosis} from '../Core/SplineNetwork';
@@ -1052,12 +1053,16 @@ export class SplineAnimate extends Component {
      * with junction. The event loop recomputes remaining time after switching.
      */
     private crossings(spline:SplineContainer,from:number,to:number,dir:Direction):Crossing<{
-        kind:'trigger'|'junction';trigger?:SplineTrigger;junction?:SplineJunction;entry?:number
+        kind:'trigger'|'track'|'junction';trigger?:SplineTrigger;track?:SplineEventTrack;marker?:TrackCrossing;junction?:SplineJunction;entry?:number
     }>[] {
-        const hits:Crossing<{kind:'trigger'|'junction';trigger?:SplineTrigger;junction?:SplineJunction;entry?:number}>[]=[];
+        const hits:Crossing<{kind:'trigger'|'track'|'junction';trigger?:SplineTrigger;track?:SplineEventTrack;marker?:TrackCrossing;junction?:SplineJunction;entry?:number}>[]=[];
         for(const marker of SplineTrigger.active){
             if(marker.enabled&&marker.getSpline()===spline&&crosses(from,to,marker.getProgress(),dir))
                 hits.push({progress:marker.getProgress(),priority:0,payload:{kind:'trigger',trigger:marker}});
+        }
+        for(const track of SplineEventTrack.active){
+            for(const marker of track.collect(spline,from,to,dir))
+                hits.push({progress:marker.progress,priority:0,payload:{kind:'track',track,marker}});
         }
         for(const junction of SplineJunction.active){
             if(!junction.enabled)continue;
@@ -1071,6 +1076,7 @@ export class SplineAnimate extends Component {
         for(const hit of this.crossings(spline,from,to,dir)){
             const e=hit.payload;
             if(e.kind==='trigger')e.trigger!.fire(this,dir);
+            else if(e.kind==='track')e.track!.dispatchCrossing(e.marker!,this,spline,dir,'seek');
             else if(e.junction&&e.entry!==undefined){e.junction.reaches(this,e.entry,dir);this._requestedExit=-1;}
         }
     }
@@ -1230,6 +1236,7 @@ export class SplineAnimate extends Component {
             for(const hit of this.crossings(spline,from,to,dir)){
                 const e=hit.payload;
                 if(e.kind==='trigger'){e.trigger!.fire(this,dir);continue;}
+                if(e.kind==='track'){e.track!.dispatchCrossing(e.marker!,this,spline,dir,'traversal');continue;}
                 if(!e.junction||e.entry===undefined)continue;
                 const junction=e.junction;
                 this._requestedExit=-1;

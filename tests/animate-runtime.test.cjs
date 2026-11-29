@@ -808,6 +808,7 @@ try {
     assert(noBlendCar.requestLaneChange(1,1));noBlendCar.update(.25);
     assert.equal(noBlendCar.currentSpline,laneRoad);assert(noBlendCar.isWaitingForTraffic);
     noBlendCar.onDisable();lj.onDisable();
+    {
     // Selected-only lane guide: preview and live states never mutate movement.
     const {buildLaneGuide}=require(path.join(out,'Editor','SplineLaneChangerGizmos.js'));
     const guideArc=[{progress:0,distance:0},{progress:1,distance:20}];
@@ -847,6 +848,7 @@ try {
         assert.equal(calls.length,count);
         globalThis.Gizmos3D=null;assert.doesNotThrow(()=>gizController.onDrawGizmosSelected());
     }finally{env.EDITOR_NOT_IN_PREVIEW=false;globalThis.Gizmos3D=priorGizmos;}
+    }
     // Swept sphere over actual world path clamps before a registered obstacle.
     const collisionLeader=headFollower(.55);
     collisionLeader.enableHeadway=false;
@@ -1096,6 +1098,54 @@ try {
     assert.equal(trigger.fire(follower,1),false,'direction filter');
     assert.equal(trigger.fire(follower,-1),true,'backward crossing');
     trigger.onDisable();junction.onDisable();
+    {
+        // Event tracks use the authoritative traversal interval, not polling.
+        const {SplineEventTrack,SplineEventMarker,EventTrackRepeat}=require(path.join(out,'Components','SplineEventTrack.js'));
+        const {SplinePositionMode}=require(path.join(out,'Core','SplinePosition.js'));
+        const trackRoad={...source,node:new Node('event-track-road')};
+        const eventTrack=new SplineEventTrack();eventTrack.node=new Node('event-track');eventTrack.spline=trackRoad;
+        const mark=(id,progress,repeat=0,direction=0)=>{
+            const m=new SplineEventMarker();Object.assign(m,{id,progress,repeat,direction});return m;
+        };
+        const local=mark('distance',.9);local.positionMode=SplinePositionMode.Distance;local.distance=3;
+        const geometric=mark('geometry',.6);geometric.positionMode=SplinePositionMode.SplineT;
+        const each=mark('every',.2),per=mark('per',.4,EventTrackRepeat.OncePerFollower);
+        const global=mark('global',.5,EventTrackRepeat.OnceGlobally);
+        const reverse=mark('reverse',.7,0,TriggerDirection.Backward);
+        eventTrack.markers=[global,reverse,geometric,local,per,each];
+        assert(eventTrack.configurationValid);eventTrack.onEnable();
+        const delivered=[],handler=e=>delivered.push(e);
+        eventTrack.addOnCrossEvent(handler);eventTrack.addOnCrossEvent(handler);
+        const mcar=makeFollower(JunctionMode.Off);mcar.setCurrentSpline(trackRoad,0);
+        mcar.update(3.2);
+        assert.deepEqual(delivered.map(e=>e.id),['every','distance','per','global','geometry']);
+        assert.equal(delivered[1].distance,3);assert.equal(delivered[1].reason,'traversal');
+        assert.equal(delivered[1].follower,mcar);assert.equal(delivered[1].spline,trackRoad);
+        assert.equal(mcar.node.events.filter(e=>e.name==='spline-track-event').length,5);
+        delivered.length=0;mcar.seek(.1,false);assert.equal(delivered.length,0);
+        mcar.seek(.8,true);assert.deepEqual(delivered.map(e=>e.id),['every','distance','geometry']);
+        assert(delivered.every(e=>e.reason==='seek'));
+        delivered.length=0;mcar.seek(.1,true);
+        assert.deepEqual(delivered.map(e=>e.id),['reverse','geometry','distance','every']);
+        assert(delivered.every(e=>e.direction===-1));
+        const otherCar=makeFollower(JunctionMode.Off);otherCar.setCurrentSpline(trackRoad,0);
+        delivered.length=0;otherCar.seek(.8,true);
+        assert.deepEqual(delivered.map(e=>e.id),['every','distance','per','geometry']);
+        eventTrack.resetEvents();delivered.length=0;otherCar.seek(0,false);otherCar.seek(.8,true);
+        assert(delivered.some(e=>e.id==='global'));
+        eventTrack.markers.push(mark('every',.1));assert(!eventTrack.configurationValid);
+        delivered.length=0;otherCar.seek(0,true);assert.equal(delivered.length,0);eventTrack.markers.pop();
+        local.distance=100;assert(!eventTrack.configurationValid);local.distance=3;
+        // Loop crosses ordinary interior markers again; the start-exclusive
+        // endpoint convention remains shared with SplineTrigger.
+        eventTrack.markers=[each];mcar.loopMode=LoopMode.Loop;mcar.seek(0);
+        mcar.play();delivered.length=0;mcar.update(8.9);
+        assert.equal(delivered.filter(e=>e.id==='every').length,3);
+        eventTrack.onDisable();delivered.length=0;mcar.seek(0);mcar.seek(.8,true);
+        assert.equal(delivered.length,0);
+        env.EDITOR_NOT_IN_PREVIEW=true;eventTrack.onEnable();assert(!SplineEventTrack.active.has(eventTrack));
+        env.EDITOR_NOT_IN_PREVIEW=false;eventTrack.onDestroy();mcar.onDisable();otherCar.onDisable();
+    }
         console.log('ANIMATE + TRIGGER/JUNCTION RUNTIME PASS: editor scrub/restore, scene-only update, once/pause/restart, speed/pingpong, self-source guard.');
   }finally{Module._load=original;}
 }finally{fs.rmSync(out,{recursive:true,force:true});}

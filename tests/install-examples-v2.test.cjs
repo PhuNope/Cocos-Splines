@@ -26,6 +26,7 @@ try {
  assert(fs.readFileSync(path.join(first.folder,'Group/GroupControllerSetup.ts'),'utf8').includes('SplineGroupController'));
  assert(fs.readFileSync(path.join(first.folder,'Speed/SpeedProfileSetup.ts'),'utf8').includes('SplineSpeedProfile'));
  assert(fs.readFileSync(path.join(first.folder,'Traffic/LaneChangerSetup.ts'),'utf8').includes('SplineLaneChanger'));
+ assert(fs.readFileSync(path.join(first.folder,'Events/EventTrackSetup.ts'),'utf8').includes('SplineEventTrack'));
  const demo=JSON.parse(fs.readFileSync(
    path.join(first.folder,'GeometryGraph/BasicRibbonGraph.json'),'utf8'));
  assert.equal(demo.version,1);
