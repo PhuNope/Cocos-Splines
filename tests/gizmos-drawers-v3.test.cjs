@@ -27,7 +27,7 @@ for(const name of ['SplineContainerGizmos','SplineKnotGizmos']){
     assert(read(base).length>300);
     assert.match(JSON.parse(read(base+'.meta')).uuid,/^[a-f\d-]{36}$/);
 }
-for(const name of ['SplineRoad','SplineExtrude','SplineMeshDeform','SplineObjectBender','SplineJunctionMesh','SplineModifiers','SplineSpeedProfile','SplineLaneChanger']){
+for(const name of ['SplineRoad','SplineExtrude','SplineMeshDeform','SplineObjectBender','SplineJunctionMesh','SplineModifiers','SplineSpeedProfile','SplineLaneChanger','SplineEventTrack']){
     const file=read('assets/splines/Components/'+name+'.ts');
     assert.match(file,/@registerGizmos\(/);
     assert.doesNotMatch(file,/onDrawGizmos(?:Selected)?\s*\(/);

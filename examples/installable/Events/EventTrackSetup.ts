@@ -15,6 +15,9 @@ export class CocosSplinesEventTrackExampleV2 extends Component{
         this.track.spline=this.spline;
         this.track.markers=[marker('checkpoint',.25,EventTrackRepeat.EveryCrossing),
             marker('pickup',.5,EventTrackRepeat.OncePerFollower),marker('finish',.9,EventTrackRepeat.OnceGlobally)];
+        const start=marker('start',0,EventTrackRepeat.EveryCrossing);
+        start.fireOnStart=true;start.fireOnLoopEntry=true;
+        this.track.markers.unshift(start);this.track.showGizmos=true;
         this.track.resetEvents();return true;
     }
 }

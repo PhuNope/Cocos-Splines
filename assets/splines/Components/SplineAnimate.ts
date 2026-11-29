@@ -3,7 +3,7 @@ import { EDITOR_NOT_IN_PREVIEW } from 'cc/env';
 import { SplineContainer, SplineDimension } from '../Core/SplineContainer';
 import { SplinePositionMode, toNormalizedDistance } from '../Core/SplinePosition';
 import { SplineTrigger } from './SplineTrigger';
-import {SplineEventTrack,type TrackCrossing} from './SplineEventTrack';
+import {SplineEventTrack,type TrackCrossing,type TrackEntryReason} from './SplineEventTrack';
 import { SplineJunction, JunctionExitDirection, JunctionTrafficSignal, type SplineJunctionLink } from './SplineJunction';
 import {nextShortestJunctionExit,planSplineRoute,inspectSplineRoute,findUnavailableTrafficExits,
     type SplineRoute,type SplineRouteDiagnosis} from '../Core/SplineNetwork';
@@ -193,6 +193,7 @@ export class SplineAnimate extends Component {
         link:SplineJunctionLink;source:SplineContainer;progress:number;direction:Direction;laneTransfer?:boolean}|null=null;
     private elapsed=0;
     private playing=false;
+    private trackStartPending=false;
     private _previewNode:Node|null=null;
     private _previewPosition:Vec3|null=null;
     private _previewRotation:Quat|null=null;
@@ -564,6 +565,7 @@ export class SplineAnimate extends Component {
             : Math.max(0.001,this.duration);
     }
     onEnable():void {
+        this.trackStartPending=false;
         this.resetLaneChange();this.resetProfileRate();this.clearTraffic();
         if(this.upMode===SplineUpMode.TargetLocal)this.captureTargetLocalUp();
         if(EDITOR_NOT_IN_PREVIEW){
@@ -574,13 +576,15 @@ export class SplineAnimate extends Component {
         this._raw=this.coordinateRaw(this.source(),this.startPositionMode,this.startProgress,this.startDistance);
         this.elapsed=this._raw*this.getDuration();
         this.playing=this.playOnStart;
+        this.trackStartPending=true;
         this.apply(this._raw);this.syncSpatialTraffic();
     }
-    onDisable():void { this.resetLaneChange();this.resetProfileRate();this.clearSpatialTraffic();this.clearTraffic(); if(EDITOR_NOT_IN_PREVIEW)this.restorePreview(); }
-    onDestroy():void { this.resetLaneChange();this.resetProfileRate();this.clearSpatialTraffic();this.clearTraffic(); if(EDITOR_NOT_IN_PREVIEW)this.restorePreview();this._endReachedCallbacks.clear();this._beginningReachedCallbacks.clear();this._routeArrivedCallbacks.clear(); }
+    onDisable():void { this.trackStartPending=false;this.resetLaneChange();this.resetProfileRate();this.clearSpatialTraffic();this.clearTraffic(); if(EDITOR_NOT_IN_PREVIEW)this.restorePreview(); }
+    onDestroy():void { this.trackStartPending=false;this.resetLaneChange();this.resetProfileRate();this.clearSpatialTraffic();this.clearTraffic(); if(EDITOR_NOT_IN_PREVIEW)this.restorePreview();this._endReachedCallbacks.clear();this._beginningReachedCallbacks.clear();this._routeArrivedCallbacks.clear(); }
     public play():void {this.playing=true;}
     public pause():void {this.profileRate=0;this.playing=false;splineProximityRegistry.clearVelocity(this);}
     public restart():void {
+        this.trackStartPending=!EDITOR_NOT_IN_PREVIEW;
         this.resetLaneChange();this.resetProfileRate();this.clearTraffic();
         this._activeSpline=null;this._travelDirection=1;this._requestedExit=-1;this._arrivalDelivered=null;this.resetJunctionBlend();
         this._raw=0;this.elapsed=0;this.playing=true;this.apply(this._raw);this.syncSpatialTraffic();
@@ -816,7 +820,10 @@ export class SplineAnimate extends Component {
         this._raw=this.rawAtProgress(nextProgress,nextSpline);
         this.elapsed=this._raw*this.getDuration();
         this.syncSpatialTraffic();
+        const revision=this.laneChangeRevision;
         junction.switched(this,entryIndex,destination.index,dir);
+        if(this.source()===nextSpline&&this.laneChangeRevision===revision&&this._travelDirection===exitDir)
+            this.deliverTrackEntry(nextSpline,nextProgress,exitDir,'junction-entry');
     }
     /** Retry a blocked link only while the original entry is still valid.
      * Shortest Route recalculates at retry time, so a changed destination can
@@ -875,6 +882,7 @@ export class SplineAnimate extends Component {
     }
     /** Switch to a source manually, without firing triggers or traveling. */
     public setCurrentSpline(spline:SplineContainer,progress=0,direction:Direction=1):void{
+        this.trackStartPending=false;
         this.resetLaneChange();this.resetProfileRate();this.clearTraffic();
         this._arrivalDelivered=null;this.resetJunctionBlend();this._activeSpline=spline;this._travelDirection=direction===-1?-1:1;
         this._raw=this.rawAtProgress(progress,spline);
@@ -900,6 +908,7 @@ export class SplineAnimate extends Component {
         this.seekCoordinate(t,fireEvents,false);
     }
     private seekCoordinate(t:number,fireEvents:boolean,normalized:boolean):void {
+        this.trackStartPending=false;
         const previous=this.currentProgress;
         this.resetLaneChange();this.resetProfileRate();this.clearTraffic();
         this._arrivalDelivered=null;
@@ -952,6 +961,12 @@ export class SplineAnimate extends Component {
         if(!this.playing||!spline||spline.count<2||!Number.isFinite(dt)||dt<=0){
             splineProximityRegistry.clearVelocity(this);
             return;
+        }
+        if(this.trackStartPending){
+            this.trackStartPending=false;
+            const revision=this.laneChangeRevision;
+            this.deliverTrackEntry(spline,this.currentProgress,this._travelDirection,'start');
+            if(!this.playing||this.source()!==spline||revision!==this.laneChangeRevision)return;
         }
         const target=this.target||this.node,initial=target.worldPosition;
         const start={x:initial.x,y:initial.y,z:initial.z};
@@ -1080,6 +1095,25 @@ export class SplineAnimate extends Component {
             else if(e.junction&&e.entry!==undefined){e.junction.reaches(this,e.entry,dir);this._requestedExit=-1;}
         }
     }
+    /** Entry reasons are opt-in, not artificial crossings. Materialize the
+     * entry transform only when there are matching markers. */
+    private deliverTrackEntry(spline:SplineContainer,progress:number,dir:Direction,reason:TrackEntryReason):void{
+        if(EDITOR_NOT_IN_PREVIEW)return;
+        const hits:{track:SplineEventTrack;hit:TrackCrossing}[]=[];
+        for(const track of SplineEventTrack.active)
+            for(const hit of track.collectEntry(spline,progress,dir,reason))hits.push({track,hit});
+        if(!hits.length)return;
+        this.apply(this._raw);this.syncSpatialTraffic();
+        const revision=this.laneChangeRevision;
+        for(const item of hits){
+            if(this.source()!==spline||this.laneChangeRevision!==revision||this._travelDirection!==dir)break;
+            item.track.dispatchCrossing(item.hit,this,spline,dir,reason);
+        }
+    }
+    private wrapLoop(dir:Direction):void{
+        this.resetJunctionBlend();this._raw=dir===1?0:1;
+        const s=this.source();if(s)this.deliverTrackEntry(s,dir===1?0:1,dir,'loop-entry');
+    }
     private reachedBoundary(dir:Direction):void{
         const spline=this.source();if(!spline)return;
         const payload:SplineBoundaryEvent={follower:this,target:this.target||this.node,spline,progress:dir===1?1:0,direction:dir};
@@ -1117,7 +1151,7 @@ export class SplineAnimate extends Component {
                 this.reachedBoundary(dir);
                 if(this.loopMode===LoopMode.Once){this.playing=false;break;}
                 if(this.loopMode===LoopMode.PingPong)this._travelDirection=dir===1?-1:1;
-                else {this.resetJunctionBlend();this._raw=dir===1?0:1;}
+                else this.wrapLoop(dir);
                 continue;
             }
             // Legacy playback receives scaled time. Profile playback instead
@@ -1336,7 +1370,7 @@ export class SplineAnimate extends Component {
             if(reachedEnd){
                 if(this.loopMode===LoopMode.Once){this.playing=false;break;}
                 if(this.loopMode===LoopMode.PingPong)this._travelDirection=dir===1?-1:1;
-                else {this.resetJunctionBlend();this._raw=dir===1?0:1;}
+                else this.wrapLoop(dir);
             }
         }
         this.apply(this._raw);this.syncSpatialTraffic();

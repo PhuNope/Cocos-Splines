@@ -319,7 +319,7 @@ Follower speeds, junction routing, trains/wagons, projection, triggers và conne
 - [x] Phase 5.5c2b — active adjacent-lane transition across junctions with unchanged follower lane layout, destination dual-lane clearance and conservative entry sweep before Traffic Gate admission, frozen lateral clock during waiting/transfer/blend, remap settled offset arc, command revision continuity, offline tests. Fully coupled integration and per-link lane mapping are not included; native acceptance pending.
 - [x] Phase 5.5c3 — Cocos-Gizmos V3 selected-only Lane Changer diagnostics: hypothetical edit preview, live command/return/blocked state, source/target/reserved lane guides, centerline World headway clearance, illustrative SmootherStep candidate and sphere radius; bounded read-only drawing, regression tests and docs. Native acceptance pending. No fully coupled trajectory or lane remapping.
 - [x] Phase 5.6a — authored event marker array (Progress, local Distance, Spline T), direction, per-marker repeat policies and weak follower history, ordered traversal/explicit seek dispatch, callbacks and installable example. Native acceptance pending.
-- [ ] Phase 5.6b — explicit loop seam/junction entry event policy, regression coverage and selected-only Event Track Gizmos.
+- [x] Phase 5.6b — opt-in start (first playing update after enable/restart), loop entry and admitted junction entry marker policies, shared repeat/direction filtering, start-exclusive ordinary crossings, selected-only Cocos-Gizmos V3 marker diagnostics and offline regression coverage. Native acceptance pending.
 - [ ] Phase 5.7 — Object Pooling.
 
 ### Phase 6 — Quality & release

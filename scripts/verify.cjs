@@ -55,6 +55,8 @@ checkRel('assets/splines/Editor/SplineLaneChangerGizmos.ts');
 checkRel('assets/splines/Editor/SplineLaneChangerGizmos.ts.meta');
 checkRel('assets/splines/Components/SplineEventTrack.ts');
 checkRel('assets/splines/Components/SplineEventTrack.ts.meta');
+checkRel('assets/splines/Editor/SplineEventTrackGizmos.ts');
+checkRel('assets/splines/Editor/SplineEventTrackGizmos.ts.meta');
 checkRel('assets/splines/Core/SplineMeshColliderAdapter.ts');
 checkRel('assets/splines/Core/SplineProximityMesh.ts');
 checkRel('assets/splines/Components/SplineNoise.ts');

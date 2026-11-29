@@ -1144,7 +1144,52 @@ try {
         eventTrack.onDisable();delivered.length=0;mcar.seek(0);mcar.seek(.8,true);
         assert.equal(delivered.length,0);
         env.EDITOR_NOT_IN_PREVIEW=true;eventTrack.onEnable();assert(!SplineEventTrack.active.has(eventTrack));
-        env.EDITOR_NOT_IN_PREVIEW=false;eventTrack.onDestroy();mcar.onDisable();otherCar.onDisable();
+        env.EDITOR_NOT_IN_PREVIEW=false;eventTrack.onEnable();
+        // Opt-in entry events: start is deferred until the first playing update.
+        const begin=mark('begin',0),finish=mark('finish',1),disabled=mark('disabled',0);
+        begin.fireOnStart=true;begin.fireOnLoopEntry=true;finish.fireOnLoopEntry=true;
+        disabled.fireOnStart=true;disabled.enabled=false;
+        eventTrack.markers=[begin,finish,disabled];
+        mcar.spline=trackRoad;mcar.loopMode=LoopMode.Loop;mcar.duration=4;
+        delivered.length=0;mcar.restart();mcar.pause();mcar.update(.1);assert.equal(delivered.length,0);
+        mcar.play();mcar.update(.1);mcar.update(.1);
+        assert.deepEqual(delivered.map(e=>[e.id,e.reason]),[['begin','start']]);
+        delivered.length=0;mcar.update(4);
+        assert.deepEqual(delivered.map(e=>[e.id,e.reason]),[['finish','traversal'],['begin','loop-entry']]);
+        delivered.length=0;mcar.seek(.1);mcar.reverseTravel();mcar.update(.8);
+        assert.deepEqual(delivered.map(e=>[e.id,e.reason]),[['begin','traversal'],['finish','loop-entry']]);
+        delivered.length=0;mcar.loopMode=LoopMode.PingPong;mcar.seek(.1);mcar.update(.8);
+        assert.deepEqual(delivered.map(e=>[e.id,e.reason]),[['begin','traversal']]);
+        delivered.length=0;mcar.restart();mcar.seek(.2);mcar.update(.1);assert.equal(delivered.length,0);
+        // A blocked junction cannot emit entry events until admitted.
+        const jTrack=new SplineEventTrack();jTrack.node=new Node('junction-event-track');jTrack.spline=b;
+        const jm=mark('entry',.1);jm.fireOnJunctionEntry=true;
+        jTrack.markers=[jm];jTrack.onEnable();
+        const jEvents=[];jTrack.addOnCrossEvent(e=>jEvents.push(e));
+        junction.connections=[entry,exit];junction.onEnable();exit.maxFollowers=1;
+        junction.setTrafficSignal(1,JunctionTrafficSignal.Red);
+        const eventCar=makeFollower(JunctionMode.FirstOther);eventCar.enableTrafficCapacity=true;
+        eventCar.update(2.5);assert(eventCar.isWaitingForTraffic);assert.equal(jEvents.length,0);
+        junction.setTrafficSignal(1,JunctionTrafficSignal.Green);eventCar.update(.25);
+        assert.equal(jEvents.length,1);assert.equal(jEvents[0].reason,'junction-entry');assert.equal(jEvents[0].direction,1);
+        eventCar.update(.25);assert.equal(jEvents.length,1);
+        eventCar.onDisable();junction.onDisable();exit.maxFollowers=0;jTrack.onDestroy();
+        // Selected-only gizmos resolve World coordinates without emitting events.
+        const drawCalls=[],savedGizmos=globalThis.Gizmos3D;let drawColor;
+        globalThis.Gizmos3D={beginColor:(owner,color)=>{assert.equal(owner,eventTrack.node);drawColor=color;},
+            drawLine:(owner,a,b)=>drawCalls.push({color:drawColor,a,b}),
+            drawSphere:(owner,p)=>drawCalls.push({color:drawColor,p})};
+        try{
+            env.EDITOR_NOT_IN_PREVIEW=true;delivered.length=0;
+            eventTrack.onDrawGizmosSelected();assert.equal(drawCalls.length,0);
+            eventTrack.showGizmos=true;eventTrack.onDrawGizmosSelected();
+            assert(drawCalls.some(x=>x.p&&x.p.x===0&&x.color.r===70));
+            assert(drawCalls.some(x=>x.p&&x.p.x===10));
+            assert(drawCalls.some(x=>x.color.g===224));assert.equal(delivered.length,0);
+            eventTrack.markers.push(mark('begin',.5));drawCalls.length=0;
+            eventTrack.onDrawGizmosSelected();assert.equal(drawCalls.length,0);
+        }finally{env.EDITOR_NOT_IN_PREVIEW=false;globalThis.Gizmos3D=savedGizmos;}
+        eventTrack.onDestroy();mcar.onDisable();otherCar.onDisable();
     }
         console.log('ANIMATE + TRIGGER/JUNCTION RUNTIME PASS: editor scrub/restore, scene-only update, once/pause/restart, speed/pingpong, self-source guard.');
   }finally{Module._load=original;}

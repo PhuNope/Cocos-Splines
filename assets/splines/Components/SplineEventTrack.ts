@@ -1,9 +1,11 @@
 import {_decorator,Component,Enum,EventHandler} from 'cc';
 import {EDITOR_NOT_IN_PREVIEW} from 'cc/env';
+import {registerGizmos} from 'db://cocos-gizmos/RegisterGizmos';
+import {SplineEventTrackGizmos} from '../Editor/SplineEventTrackGizmos';
 import {SplineContainer} from '../Core/SplineContainer';
 import {SplinePositionMode,toNormalizedDistance} from '../Core/SplinePosition';
 import {SplineEventCallbacks,type SplineEventCallback} from '../Core/SplineEventCallbacks';
-import {crosses,type Direction} from '../Core/SplineTraversal';
+import {crosses,EPSILON,type Direction} from '../Core/SplineTraversal';
 import {TriggerDirection} from './SplineTrigger';
 import type {SplineAnimate} from './SplineAnimate';
 const {ccclass,property,menu}=_decorator;
@@ -20,12 +22,16 @@ export class SplineEventMarker{
     @property({min:0,tooltip:'Spline-local distance, not World distance.'}) distance=0;
     @property({type:Enum(TriggerDirection)}) direction=TriggerDirection.Both;
     @property({type:Enum(EventTrackRepeat)}) repeat=EventTrackRepeat.EveryCrossing;
+    @property({tooltip:'Also fire at the first playing update after enable/restart, if exactly on this marker.'}) fireOnStart=false;
+    @property({tooltip:'Also fire on entering the opposite endpoint after Loop wrap.'}) fireOnLoopEntry=false;
+    @property({tooltip:'Also fire on an admitted junction destination at this marker.'}) fireOnJunctionEntry=false;
     @property({type:[EventHandler]}) onCross:EventHandler[]=[];
 }
+export type TrackEntryReason='start'|'loop-entry'|'junction-entry';
 export interface SplineTrackEvent{
     track:SplineEventTrack;marker:SplineEventMarker;id:string;follower:SplineAnimate;
     target:import('cc').Node;spline:SplineContainer;progress:number;distance:number;t:number;
-    direction:Direction;reason:'traversal'|'seek';
+    direction:Direction;reason:'traversal'|'seek'|TrackEntryReason;
 }
 export interface TrackCrossing {marker:SplineEventMarker;progress:number;id:string}
 interface MarkerHistory{worked:boolean;seen:WeakSet<SplineAnimate>}
@@ -33,12 +39,16 @@ interface MarkerHistory{worked:boolean;seen:WeakSet<SplineAnimate>}
 /** Authored marker array; traversal stays in SplineAnimate. No update polling,
  * transform writes, or strong references to followers in repeat history. */
 @ccclass('Splines.SplineEventTrack')
+@registerGizmos(SplineEventTrackGizmos)
 @menu('Splines/Spline Event Track')
+@_decorator.executeInEditMode(true)
 export class SplineEventTrack extends Component{
     static readonly active=new Set<SplineEventTrack>();
     @property({type:SplineContainer,tooltip:'Explicit source spline for every marker.'}) spline:SplineContainer|null=null;
     @property({type:[SplineEventMarker]}) markers:SplineEventMarker[]=[];
     @property({type:[EventHandler],tooltip:'Receives every accepted event from this track.'}) onCross:EventHandler[]=[];
+    @property({tooltip:'Draw selected-only event markers on the assigned spline.'}) showGizmos=false;
+    @property({min:.02,max:2,tooltip:'Marker size in World units.'}) gizmoMarkerSize=.18;
     private history=new WeakMap<SplineEventMarker,MarkerHistory>();
     private readonly callbacks=new SplineEventCallbacks<SplineTrackEvent>();
     public addOnCrossEvent(cb:SplineEventCallback<SplineTrackEvent>,target?:object|null):void{this.callbacks.add(cb,target);}
@@ -78,6 +88,21 @@ export class SplineEventTrack extends Component{
         }
         return result;
     }
+    /** Read-only resolved marker snapshot; also usable by selected-only Gizmos. */
+    public resolvedMarkers():TrackCrossing[]{
+        const s=this.spline;if(!s||!this.configurationValid)return [];
+        return this.markers.map(marker=>({marker,id:marker.id,
+            progress:toNormalizedDistance(s,marker.positionMode,marker.progress,marker.distance)}));
+    }
+    public collectEntry(spline:SplineContainer,progress:number,dir:Direction,reason:TrackEntryReason):TrackCrossing[]{
+        if(!this.live(spline))return [];
+        return this.resolvedMarkers().filter(hit=>hit.marker.enabled!==false&&
+            this.directionMatches(hit.marker,dir)&&this.entryEnabled(hit.marker,reason)&&
+            Math.abs(hit.progress-progress)<=EPSILON);
+    }
+    private entryEnabled(m:SplineEventMarker,reason:TrackEntryReason):boolean{
+        return reason==='start'?m.fireOnStart===true:reason==='loop-entry'?m.fireOnLoopEntry===true:m.fireOnJunctionEntry===true;
+    }
     private directionMatches(m:SplineEventMarker,d:Direction):boolean{
         return m.direction===TriggerDirection.Both||m.direction===TriggerDirection.Forward&&d===1||
             m.direction===TriggerDirection.Backward&&d===-1;
@@ -88,7 +113,8 @@ export class SplineEventTrack extends Component{
         direction:Direction,reason:SplineTrackEvent['reason']):boolean{
         const m=hit.marker;
         if(!this.live(spline)||!this.markers.includes(m)||m.enabled===false||m.id!==hit.id||
-           !this.directionMatches(m,direction))return false;
+           !this.directionMatches(m,direction)||
+           (reason!=='traversal'&&reason!=='seek'&&!this.entryEnabled(m,reason)))return false;
         let h=this.history.get(m);
         if(m.repeat===EventTrackRepeat.OnceGlobally&&h?.worked||
            m.repeat===EventTrackRepeat.OncePerFollower&&h?.seen.has(follower))return false;

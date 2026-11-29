@@ -205,3 +205,5 @@ Visual Graph Auto Layout: nodes are arranged left-to-right by dependency depth, 
 Lane Changer Scene diagnostics (5.5c3): select the changer Node, enable Show Gizmos, set an adjacent Gizmo Target Lane and Edit Mode preview progress/distance. Live play uses runtime state; guides are illustrative, not admission results. Native acceptance pending.
 
 **Event Track (5.6a)**: Events/EventTrackSetup.ts. Assign SplineEventTrack and SplineContainer, then explicitly call applyDemo() to configure checkpoint, pickup and finish markers. Configure per-marker onCross or track onCross; runtime listeners use addOnCrossEvent or spline-track-event. Native acceptance pending.
+
+Event Track 5.6b: opt-in Fire On Start / Loop Entry / Junction Entry per marker. Enable Show Gizmos on the selected track for World marker diagnostics. Entry and ordinary crossings share repeat history.
