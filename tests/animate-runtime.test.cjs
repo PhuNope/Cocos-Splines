@@ -787,7 +787,26 @@ try {
     lj.setTrafficSignal(1,JunctionTrafficSignal.Green);redCar.update(.25);
     assert.equal(redCar.currentSpline,laneDest);assert(redCar.trafficReservation);
     assert(redCar.isChangingLane);near(redCar.laneChangeProgress,0);
-    redCar.onDisable();lj.onDisable();
+    redCar.onDisable();
+    // Noncoincident entry must not snap. Keep lateral time frozen until
+    // the destination correction settles, then resume the same command.
+    const shiftedDest={...laneDest,node:new Node('lane-shifted-destination'),
+        evaluateWorldPosition:p=>new Vec3(0,1,5+10*p)};
+    lx.spline=shiftedDest;lx.maxFollowers=0;
+    const blendCar=laneFollower(.46,0);blendCar.junctionMode=JunctionMode.FirstOther;
+    blendCar.junctionOffsetBlendDistance=.5;
+    assert(blendCar.requestLaneChange(1,1));blendCar.update(.25);
+    assert.equal(blendCar.currentSpline,shiftedDest);
+    assert(blendCar.target.worldPosition.y>0&&blendCar.target.worldPosition.y<1);
+    near(blendCar.laneChangeProgress,0);
+    blendCar.update(.25);near(blendCar.target.worldPosition.y,1);near(blendCar.laneChangeProgress,0);
+    blendCar.update(.25);near(blendCar.laneChangeProgress,.25);
+    blendCar.onDisable();
+    const noBlendCar=laneFollower(.46,0);noBlendCar.junctionMode=JunctionMode.FirstOther;
+    noBlendCar.junctionOffsetBlendDistance=0;
+    assert(noBlendCar.requestLaneChange(1,1));noBlendCar.update(.25);
+    assert.equal(noBlendCar.currentSpline,laneRoad);assert(noBlendCar.isWaitingForTraffic);
+    noBlendCar.onDisable();lj.onDisable();
     // Swept sphere over actual world path clamps before a registered obstacle.
     const collisionLeader=headFollower(.55);
     collisionLeader.enableHeadway=false;
