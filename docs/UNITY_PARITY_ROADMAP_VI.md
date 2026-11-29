@@ -335,7 +335,8 @@ Editor 3.8.8 smoke checks, example scenes, docs, performance, breaking-change mi
 - [x] Quality/performance B3a — spline/lane Headway partition index, dual claims, registration-order tie parity, in-place same-partition updates, query telemetry and 100/1000 occupant oracle tests; avoid zero prediction maxima scans during Proximity removal.
 - [x] Quality/performance B3b — exact owner-indexed maximum heaps for Proximity radius/speed/acceleration, positive-only entries, O(log N) updates and O(1) margins, deterministic 20k mutation oracle and 1000 dynamic occupant stress/cleanup; native timing pending.
 - [x] Quality/performance B4a — dense-lane progress bins with conservative world-arc bounds, original exact planner and registration tie parity, immutable internal arc bounds, full-scan fallback for external arcs; 1000-follower dynamic/plateau/seam oracle and bounded candidate gate.
-- [ ] Quality/performance B4b — remaining follower/geometry allocation profiling, integrated stress and native Creator baselines.
+- [x] Quality/performance B4b — headless integrated 100/1000-follower two-generation pool stress, real follower/lane changer/event track and registries, dual lane transitions, position/registration parity, per-lifetime/global events and cleanup telemetry. Native acceptance pending.
+- [ ] Quality/performance B5 — remaining geometry/allocation profiling and native Creator baselines.
 
 ## Chính sách legacy
 

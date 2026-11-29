@@ -43,6 +43,7 @@ try {
   const env={EDITOR_NOT_IN_PREVIEW:true};
   const cc={_decorator:{ccclass:()=>cls=>cls,property:deco,menu:()=>cls=>cls,executeInEditMode:()=>cls=>cls},
     Component,Collider,BoxCollider,CapsuleCollider,MeshCollider,Node,Vec3,Quat,Color,EventHandler,Enum:x=>x,
+    instantiate:prefab=>prefab.create(),
     gfx:{AttributeName:{ATTR_POSITION:'a_position'},Format:{RGB32F:1},PrimitiveMode:{TRIANGLE_LIST:4}}};
   const original=Module._load;
   Module._load=function(request,parent,isMain){if(request==='cc')return cc;if(request==='cc/env')return env;return original.call(this,request,parent,isMain);};
@@ -1260,6 +1261,137 @@ try {
         assert.deepEqual(cachedTrack.resolvedMarkers().map(h=>h.id),beforeReverse.reverse());
         cachedTrack.onDestroy();
         console.log('EVENT TRACK COMPLEXITY PASS: 256 coordinate conversions vs 262144 uncached across 1024 stable queries.');
+    }
+    {
+        // Real compiled components + actual pool lifecycle dispatcher.
+        // This fixture models root activation under an active parent, not
+        // native Cocos component scheduling, physics or destruction timing.
+        const {SplinePrefabPool}=require(path.join(out,'Core','SplinePrefabPool.js'));
+        const {splinePoolEpoch}=require(path.join(out,'Core','SplinePoolLifecycle.js'));
+        const {SplineEventTrack,SplineEventMarker,EventTrackRepeat}=require(path.join(out,'Components','SplineEventTrack.js'));
+        class PoolNode extends Node{
+            constructor(name){super(name);this.children=[];this.components=[];this._active=true;
+                this.position=new Vec3();this.rotation=new Quat();this.scale=new Vec3(1,1,1);}
+            get active(){return this._active;}
+            get activeInHierarchy(){return this._active&&this.parent!==null;}
+            set active(value){
+                const was=this.activeInHierarchy;this._active=value;
+                const now=this.activeInHierarchy;
+                if(was!==now)for(const c of this.components)c[now?'onEnable':'onDisable']?.();
+            }
+            setParent(parent){
+                const was=this.activeInHierarchy;this.removeFromParent();this.parent=parent;
+                parent.children.push(this);
+                if(!was&&this.activeInHierarchy)for(const c of this.components)c.onEnable?.();
+            }
+            removeFromParent(){
+                if(this.parent){const a=this.parent.children,i=a.indexOf(this);if(i>=0)a.splice(i,1);this.parent=null;}
+            }
+            setPosition(p){this.position=p.clone();}
+            setRotation(q){this.rotation=q.clone();}
+            setScale(s){this.scale=s.clone();}
+            getComponents(type){return this.components.filter(c=>c instanceof type);}
+            destroy(){this.active=false;this.removeFromParent();for(const c of this.components)c.onDestroy?.();this.isValid=false;}
+        }
+        // Keep the fixture independent from earlier test registrations.
+        splineHeadwayRegistry.clear();splineProximityRegistry.clear();
+        SplineJunction.active.clear();SplineTrigger.active.clear();SplineEventTrack.active.clear();
+        const runStress=count=>{
+            const tracks=count/100,root=new PoolNode('stress-root'),pool=new SplinePrefabPool();
+            pool.setCapacity(count);const roads=[],eventTracks=[],counts=new Map();
+            let serial=0,globalEvents=0,perEvents=0,changes=0;
+            const prefab={create(){
+                const node=new PoolNode('stress-prefab-'+serial++),f=new SplineAnimate(),lc=new SplineLaneChanger();
+                f.node=node;lc.node=node;lc.follower=f;lc.changeDuration=1;lc.maxRetries=0;
+                node.components=[f,lc];node.follower=f;node.changer=lc;return node;
+            }};
+            const marker=(id,progress,repeat)=>{
+                const m=new SplineEventMarker();Object.assign(m,{id,progress,repeat});return m;
+            };
+            for(let k=0;k<tracks;k++){
+                const node=new Node('stress-road-'+k);node.worldMatrix={m00:1,m05:1,m10:1,m12:k*100,m13:0,m14:0};
+                const road={...source,node,length:1000,count:2,segmentCount:1,samplesPerCurve:32,closed:false,
+                    evaluateWorldPosition:p=>new Vec3(k*100,0,p*1000),
+                    distanceAtT:t=>t*1000,tAtProgress:p=>p,tAtDistance:d=>d/1000,
+                    getRevision:()=> 'stress-road'};
+                roads.push(road);
+                const track=new SplineEventTrack();track.node=new Node('stress-event-'+k);track.spline=road;
+                track.markers=Array.from({length:100},(_,i)=>marker('per-'+i,.02+i*.008+.0005,EventTrackRepeat.OncePerFollower));
+                track.markers.push(marker('global',.0205,EventTrackRepeat.OnceGlobally));
+                track.addOnCrossEvent(e=>{
+                    if(e.id==='global'){globalEvents++;return;}
+                    assert.equal(e.reason,'traversal');assert.equal(e.direction,1);
+                    assert.equal(e.spline,road);
+                    const key=e.follower.node.uuid+':'+splinePoolEpoch(e.follower);
+                    counts.set(key,(counts.get(key)||0)+1);perEvents++;
+                });
+                track.onEnable();eventTracks.push(track);
+            }
+            const spawn=()=>Array.from({length:count},(_,i)=>pool.acquire(prefab,root,node=>{
+                const f=node.follower,road=roads[Math.floor(i/100)];
+                f.spline=road;f.target=node;f.alignToSpline=false;f.method=AnimateMethod.Speed;
+                f.speed=4;f.loopMode=LoopMode.Once;f.startProgress=.02+(i%100)*.008;
+                f.playOnStart=true;f.junctionMode=JunctionMode.Off;
+                f.enableHeadway=true;f.headwayWorldGap=2;f.headwayBrakeDistance=0;
+                f.enableLanePlacement=true;f.enableLaneChange=true;f.headwayLaneId=0;f.laneCount=2;f.laneWidth=3.5;
+                f.constantSpeedWithOffset=true;f.enableProximityAvoidance=true;
+                f.proximityRadius=.25;f.proximitySafetyGap=0;f.proximitySweepSamples=4;
+                f.proximityPredictAgents=true;f.proximityPredictionHorizon=.1;
+            }));
+            try{
+                let firstNodes;
+                for(let generation=0;generation<2;generation++){
+                    const nodes=spawn();
+                    assert.equal(splineHeadwayRegistry.size,count);assert.equal(splineProximityRegistry.size,count);
+                    if(generation===0)firstNodes=nodes.slice();
+                    else assert(nodes.every((n,i)=>n===firstNodes[i]),'FIFO pool reuses the same cohort');
+                    assert.equal(pool.stats.created,count);
+                    const changing=nodes.filter((_,i)=>i%10===0);
+                    for(const n of changing){
+                        assert(n.changer.request(1));assert.equal(n.changer.state,'changing');
+                        assert.equal(splineHeadwayRegistry.get(n.follower).secondaryLaneId,1);
+                    }
+                    for(let frame=0;frame<4;frame++){
+                        for(const n of nodes){n.follower.update(.25);n.changer.lateUpdate(.25);}
+                        for(let i=0;i<nodes.length;i++){
+                            const f=nodes[i].follower,p=f.currentProgress,head=splineHeadwayRegistry.get(f),prox=splineProximityRegistry.get(f);
+                            assert(head&&prox);near(head.progress,p);assert.equal(head.track,roads[Math.floor(i/100)]);
+                            near(p,.02+(i%100)*.008+(frame+1)*.001);
+                            near(prox.position.x,nodes[i].worldPosition.x);near(prox.position.z,nodes[i].worldPosition.z);
+                            assert(!f.isHeadwayBlocked&&!f.isProximityBlocked);
+                            if(i%10===0&&frame<3)assert.equal(head.secondaryLaneId,1);
+                        }
+                    }
+                    for(const n of changing){
+                        assert.equal(n.changer.state,'completed');assert.equal(n.follower.currentLaneId,1);
+                        assert.equal(splineHeadwayRegistry.get(n.follower).secondaryLaneId,undefined);changes++;
+                    }
+                    assert.equal(perEvents,count*(generation+1));assert.equal(globalEvents,tracks);
+                    assert.equal(counts.size,count*(generation+1));assert([...counts.values()].every(v=>v===1));
+                    // Pause keeps occupancy, then actual pool release must clear it.
+                    nodes[0].follower.pause();assert(splineHeadwayRegistry.get(nodes[0].follower));
+                    for(const n of nodes)assert(pool.release(n));
+                    assert.equal(pool.stats.active,0);assert.equal(pool.stats.idle,count);
+                    assert.equal(splineHeadwayRegistry.size,0);assert.equal(splineProximityRegistry.size,0);
+                    assert.equal(splineHeadwayRegistry.getTelemetry().tracks,0);
+                    assert.equal(splineProximityRegistry.getMaximumTelemetry().radiusIndex.entries,0);
+                    assert.equal(splineProximityRegistry.getMaximumTelemetry().speedIndex.entries,0);
+                    assert.equal(root.children.length,0);
+                    assert.equal(splinePoolEpoch(nodes[0].follower),generation+1);
+                }
+                const head=splineHeadwayRegistry.getTelemetry(),prox=splineProximityRegistry.getTelemetry();
+                assert(head.indexedQueries>0&&prox.queries>0);assert.equal(pool.stats.reused,count);
+                assert.equal(pool.lastLifecycleError,'');
+                console.log('INTEGRATED RUNTIME STRESS PASS: '+JSON.stringify({followers:count,generations:2,
+                    created:pool.stats.created,reused:pool.stats.reused,perEvents,globalEvents,laneChanges:changes,
+                    headwayQueries:head.queries,headwayCandidates:head.totalCandidates,
+                    proximityQueries:prox.queries,proximityCandidates:prox.totalCandidates}));
+            }finally{
+                pool.dispose();for(const track of eventTracks)track.onDestroy();
+                splineHeadwayRegistry.clear();splineProximityRegistry.clear();
+            }
+        };
+        runStress(100);runStress(1000);
     }
         console.log('ANIMATE + TRIGGER/JUNCTION RUNTIME PASS: editor scrub/restore, scene-only update, once/pause/restart, speed/pingpong, self-source guard.');
   }finally{Module._load=original;}
