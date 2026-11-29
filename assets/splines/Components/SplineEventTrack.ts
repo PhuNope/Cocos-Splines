@@ -36,6 +36,8 @@ export interface SplineTrackEvent{
 }
 export interface TrackCrossing {marker:SplineEventMarker;progress:number;id:string}
 interface MarkerHistory{worked:boolean;seen:WeakMap<SplineAnimate,number>}
+interface CachedMarker extends TrackCrossing {mode:SplinePositionMode;authoredProgress:number;distance:number;direction:TriggerDirection;repeat:EventTrackRepeat}
+interface MarkerCache {spline:SplineContainer;revision:string;length:number;markers:CachedMarker[]}
 
 /** Authored marker array; traversal stays in SplineAnimate. No update polling,
  * transform writes, or strong references to followers in repeat history. */
@@ -51,11 +53,12 @@ export class SplineEventTrack extends Component{
     @property({tooltip:'Draw selected-only event markers on the assigned spline.'}) showGizmos=false;
     @property({min:.02,max:2,tooltip:'Marker size in World units.'}) gizmoMarkerSize=.18;
     private history=new WeakMap<SplineEventMarker,MarkerHistory>();
+    private markerCache:MarkerCache|null=null;
     private readonly callbacks=new SplineEventCallbacks<SplineTrackEvent>();
     public addOnCrossEvent(cb:SplineEventCallback<SplineTrackEvent>,target?:object|null):void{this.callbacks.add(cb,target);}
     public removeOnCrossEvent(cb:SplineEventCallback<SplineTrackEvent>,target?:object|null):void{this.callbacks.remove(cb,target);}
     onEnable():void{if(!EDITOR_NOT_IN_PREVIEW)SplineEventTrack.active.add(this);}
-    onDisable():void{SplineEventTrack.active.delete(this);}
+    onDisable():void{SplineEventTrack.active.delete(this);this.markerCache=null;}
     onDestroy():void{this.onDisable();this.callbacks.clear();this.resetEvents();}
     public resetEvents():void{this.history=new WeakMap();}
     public onSplinePoolRelease():void{this.resetEvents();this.callbacks.clear();}
@@ -64,43 +67,65 @@ export class SplineEventTrack extends Component{
             this.node?.isValid!==false&&this.node?.activeInHierarchy!==false&&this.spline===spline&&
             spline.enabled!==false&&spline.node?.isValid!==false&&spline.node?.activeInHierarchy!==false;
     }
-    /** Validation is side-effect-free; invalid tracks fail closed rather than
-     * accidentally firing a clamped distance or ambiguous marker ID. */
-    public get configurationValid():boolean{
-        const s=this.spline;
-        if(!s||!Number.isFinite(s.length)||s.length<=0||!Array.isArray(this.markers)||this.markers.length>MAX_EVENT_TRACK_MARKERS)return false;
-        const ids=new Set<string>();
-        for(const m of this.markers){
+    /** Cache only coordinate resolution and validation, never gameplay state.
+     * Public marker arrays remain directly mutable; compare the authored
+     * values on every lookup instead of relying on an Inspector-only revision. */
+    private resolve():CachedMarker[]|null{
+        const s=this.spline,markers=this.markers;
+        if(!s||!Array.isArray(markers)||markers.length>MAX_EVENT_TRACK_MARKERS){this.markerCache=null;return null;}
+        const revision=s.getRevision(),length=s.length;
+        if(!Number.isFinite(length)||length<=0){this.markerCache=null;return null;}
+        const cache=this.markerCache;
+        if(cache&&cache.spline===s&&cache.revision===revision&&cache.length===length&&cache.markers.length===markers.length){
+            let same=true;
+            for(let i=0;i<markers.length;i++){
+                const m=markers[i],c=cache.markers[i];
+                if(!m||m!==c.marker||m.id!==c.id||m.positionMode!==c.mode||m.progress!==c.authoredProgress||
+                   m.distance!==c.distance||m.direction!==c.direction||m.repeat!==c.repeat){same=false;break;}
+            }
+            if(same)return cache.markers;
+        }
+        this.markerCache=null;
+        const ids=new Set<string>(),resolved:CachedMarker[]=[];
+        // One length snapshot for all conversions: avoid repeated
+        // SplineContainer.ensure() calls for normalized/local-distance markers.
+        const coordinate={length,distanceAtT:(t:number)=>s.distanceAtT(t)};
+        for(const m of markers){
             if(!m||typeof m.id!=='string'||!m.id.trim()||m.id.length>128||ids.has(m.id)||
-               ![0,1,2].includes(m.positionMode)||![0,1,2].includes(m.direction)||![0,1,2].includes(m.repeat)||
+               !Number.isInteger(m.positionMode)||m.positionMode<0||m.positionMode>2||
+               !Number.isInteger(m.direction)||m.direction<0||m.direction>2||
+               !Number.isInteger(m.repeat)||m.repeat<0||m.repeat>2||
                !Number.isFinite(m.progress)||m.progress<0||m.progress>1||
                !Number.isFinite(m.distance)||m.distance<0||
-               (m.positionMode===SplinePositionMode.Distance&&m.distance>s.length))return false;
+               (m.positionMode===SplinePositionMode.Distance&&m.distance>length))return null;
             ids.add(m.id);
+            resolved.push({marker:m,id:m.id,mode:m.positionMode,authoredProgress:m.progress,distance:m.distance,
+                direction:m.direction,repeat:m.repeat,progress:toNormalizedDistance(coordinate,m.positionMode,m.progress,m.distance)});
         }
-        return true;
+        this.markerCache={spline:s,revision,length,markers:resolved};return resolved;
     }
+    public get configurationValid():boolean{return this.resolve()!==null;}
     public collect(spline:SplineContainer,from:number,to:number,dir:Direction):TrackCrossing[]{
-        if(!this.live(spline)||!this.configurationValid)return [];
+        if(!this.live(spline))return [];
         const result:TrackCrossing[]=[];
-        for(const marker of this.markers){
-            if(marker.enabled===false||!this.directionMatches(marker,dir))continue;
-            const progress=toNormalizedDistance(spline,marker.positionMode,marker.progress,marker.distance);
-            if(crosses(from,to,progress,dir))result.push({marker,progress,id:marker.id});
+        for(const hit of this.resolve()??[]){
+            if(hit.marker.enabled===false||!this.directionMatches(hit.marker,dir))continue;
+            if(crosses(from,to,hit.progress,dir))result.push({marker:hit.marker,progress:hit.progress,id:hit.id});
         }
         return result;
     }
-    /** Read-only resolved marker snapshot; also usable by selected-only Gizmos. */
+    /** Return fresh crossing records, never expose cache entries to callers. */
     public resolvedMarkers():TrackCrossing[]{
-        const s=this.spline;if(!s||!this.configurationValid)return [];
-        return this.markers.map(marker=>({marker,id:marker.id,
-            progress:toNormalizedDistance(s,marker.positionMode,marker.progress,marker.distance)}));
+        return (this.resolve()??[]).map(hit=>({marker:hit.marker,id:hit.id,progress:hit.progress}));
     }
     public collectEntry(spline:SplineContainer,progress:number,dir:Direction,reason:TrackEntryReason):TrackCrossing[]{
         if(!this.live(spline))return [];
-        return this.resolvedMarkers().filter(hit=>hit.marker.enabled!==false&&
-            this.directionMatches(hit.marker,dir)&&this.entryEnabled(hit.marker,reason)&&
-            Math.abs(hit.progress-progress)<=EPSILON);
+        const result:TrackCrossing[]=[];
+        for(const hit of this.resolve()??[]){
+            if(hit.marker.enabled!==false&&this.directionMatches(hit.marker,dir)&&this.entryEnabled(hit.marker,reason)&&
+               Math.abs(hit.progress-progress)<=EPSILON)result.push({marker:hit.marker,id:hit.id,progress:hit.progress});
+        }
+        return result;
     }
     private entryEnabled(m:SplineEventMarker,reason:TrackEntryReason):boolean{
         return reason==='start'?m.fireOnStart===true:reason==='loop-entry'?m.fireOnLoopEntry===true:m.fireOnJunctionEntry===true;

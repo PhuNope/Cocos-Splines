@@ -1218,6 +1218,48 @@ try {
         assert(externalTrigger.fire(pooledCar,1));
         pooledCar.onSplinePoolRelease();pooledCar.onDisable();externalTrigger.onDestroy();
         eventTrack.onDestroy();mcar.onDisable();otherCar.onDisable();
+        // Deterministic hot-path complexity regression: 256 geometric
+        // markers, 1,024 repeated crossing queries (many followers sharing a track).
+        const cachedTrack=new SplineEventTrack();cachedTrack.node=new Node('cached-track');
+        let resolves=0,revision=0,curvePower=1,totalLength=10,lengthReads=0;
+        const cachedRoad={...source,node:new Node('cached-road'),getRevision:()=>String(revision),
+            distanceAtT:t=>{resolves++;return totalLength*Math.pow(t,curvePower);}};
+        Object.defineProperty(cachedRoad,'length',{get(){lengthReads++;return totalLength;}});
+        cachedTrack.spline=cachedRoad;cachedTrack.markers=Array.from({length:256},(_,i)=>{
+            const m=mark('cache-'+i,i/255);m.positionMode=SplinePositionMode.SplineT;return m;
+        });
+        cachedTrack.onEnable();
+        const {crosses}=require(path.join(out,'Core','SplineTraversal.js'));
+        for(let i=0;i<1024;i++){
+            const from=(i%100)/100,to=Math.min(1,from+.03),dir=i%2===0?1:-1;
+            const a=dir===1?from:to,b=dir===1?to:from;
+            const expected=cachedTrack.markers.filter(m=>crosses(a,b,m.progress,dir)).map(m=>m.id);
+            assert.deepEqual(cachedTrack.collect(cachedRoad,a,b,dir).map(h=>h.id),expected);
+        }
+        assert.equal(resolves,256,'Only one coordinate resolution per marker in stable geometry');
+        assert.equal(lengthReads,1024,'One spline length read per query');
+        const snapshot=cachedTrack.resolvedMarkers();snapshot[0].progress=.99;
+        assert.equal(cachedTrack.resolvedMarkers()[0].progress,0);
+        cachedTrack.markers[1].enabled=false;
+        assert(!cachedTrack.collect(cachedRoad,0,.1,1).some(h=>h.id==='cache-1'));
+        assert.equal(resolves,256,'Enable changes do not re-resolve geometry');
+        cachedTrack.markers[1].fireOnStart=true;cachedTrack.markers[1].enabled=true;
+        assert.equal(cachedTrack.collectEntry(cachedRoad,1/255,1,'start').length,1);
+        cachedTrack.markers[1].progress=.5;
+        assert(cachedTrack.collect(cachedRoad,.49,.51,1).some(h=>h.id==='cache-1'));
+        assert.equal(resolves,512);
+        curvePower=2;revision++;assert.equal(cachedTrack.resolvedMarkers()[1].progress,.25);
+        assert.equal(resolves,768);
+        cachedTrack.markers[1].id=cachedTrack.markers[0].id;
+        assert(!cachedTrack.configurationValid);assert.deepEqual(cachedTrack.collect(cachedRoad,0,1,1),[]);
+        cachedTrack.markers[1].id='fixed';cachedTrack.markers[1].positionMode=SplinePositionMode.Distance;
+        cachedTrack.markers[1].distance=4;assert.equal(cachedTrack.resolvedMarkers()[1].progress,.4);
+        totalLength=20;assert.equal(cachedTrack.resolvedMarkers()[1].progress,.2);
+        const beforeReverse=cachedTrack.resolvedMarkers().map(h=>h.id);
+        cachedTrack.markers.reverse();
+        assert.deepEqual(cachedTrack.resolvedMarkers().map(h=>h.id),beforeReverse.reverse());
+        cachedTrack.onDestroy();
+        console.log('EVENT TRACK COMPLEXITY PASS: 256 coordinate conversions vs 262144 uncached across 1024 stable queries.');
     }
         console.log('ANIMATE + TRIGGER/JUNCTION RUNTIME PASS: editor scrub/restore, scene-only update, once/pause/restart, speed/pingpong, self-source guard.');
   }finally{Module._load=original;}

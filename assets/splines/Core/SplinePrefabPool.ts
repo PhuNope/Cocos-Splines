@@ -11,19 +11,32 @@ interface Entry{
  * configure runs while detached/inactive or under an inactive lease; activation
  * is the last step. Custom gameplay state is the prefab's responsibility. */
 export class SplinePrefabPool{
-    private idle:Entry[]=[];
+    // Set preserves insertion order for deterministic global eviction;
+    // per-prefab buckets avoid scanning unrelated variants on acquire.
+    private idle=new Set<Entry>();
+    private idleByPrefab=new Map<Prefab,Set<Entry>>();
     private leased=new Map<Node,Entry>();
     private staged=new Set<Node>();
     private capacity=0;
     private lifecycleError='';
     public get lastLifecycleError():string{return this.lifecycleError;}
     private created=0;private reused=0;private destroyed=0;
-    public get stats():SplinePoolStats{return {active:this.leased.size,idle:this.idle.length,
+    public get stats():SplinePoolStats{return {active:this.leased.size,idle:this.idle.size,
         created:this.created,reused:this.reused,destroyed:this.destroyed};}
     public setCapacity(value:number):void{
         if(!Number.isInteger(value)||value<0||value>2048)throw Error('Invalid spline pool capacity.');
         this.capacity=value;
-        while(this.idle.length>value)this.destroy(this.idle.shift()!);
+        while(this.idle.size>value){const e=this.idle.values().next().value!;this.removeIdle(e);this.destroy(e);}
+    }
+    private addIdle(e:Entry):void{
+        let bucket=this.idleByPrefab.get(e.prefab);
+        if(!bucket){bucket=new Set();this.idleByPrefab.set(e.prefab,bucket);}
+        bucket.add(e);this.idle.add(e);
+    }
+    private removeIdle(e:Entry):void{
+        this.idle.delete(e);
+        const bucket=this.idleByPrefab.get(e.prefab);
+        if(bucket){bucket.delete(e);if(!bucket.size)this.idleByPrefab.delete(e.prefab);}
     }
     private destroy(entry:Entry):void{
         if(entry.node.isValid!==false){
@@ -32,9 +45,8 @@ export class SplinePrefabPool{
     }
     public retainPrefab(prefab:Prefab|null):void{this.retainPrefabs(prefab?[prefab]:[]);}
     public retainPrefabs(prefabs:readonly Prefab[]):void{
-        const allowed=new Set(prefabs),keep:Entry[]=[];
-        for(const e of this.idle)if(allowed.has(e.prefab)&&e.node.isValid!==false)keep.push(e);else this.destroy(e);
-        this.idle=keep;
+        const allowed=new Set(prefabs);
+        for(const e of this.idle)if(!allowed.has(e.prefab)||e.node.isValid===false){this.removeIdle(e);this.destroy(e);}
     }
     public acquire(prefab:Prefab,parent:Node,configure:(node:Node)=>void):Node{
         const node=this.stage(prefab,parent,configure);this.activate(node);return node;
@@ -43,10 +55,13 @@ export class SplinePrefabPool{
     public stage(prefab:Prefab,parent:Node,configure:(node:Node)=>void):Node{
         if(EDITOR_NOT_IN_PREVIEW||!prefab||!parent||parent.isValid===false)throw Error('Invalid runtime spline pool acquire.');
         let entry:Entry|undefined;
-        for(let i=this.idle.length-1;i>=0;i--){
-            const candidate=this.idle[i];
-            if(candidate.node.isValid===false){this.idle.splice(i,1);continue;}
-            if(candidate.prefab===prefab){entry=candidate;entry.reused=true;this.idle.splice(i,1);this.reused++;break;}
+        const bucket=this.idleByPrefab.get(prefab);
+        // FIFO within each variant, consistent with global oldest eviction.
+        // Invalid matching entries are discarded without touching other bins.
+        if(bucket)for(const candidate of bucket){
+            this.removeIdle(candidate);
+            if(candidate.node.isValid===false)continue;
+            entry=candidate;entry.reused=true;this.reused++;break;
         }
         if(!entry){
             const node=instantiate(prefab);
@@ -88,11 +103,11 @@ export class SplinePrefabPool{
         try{dispatchSplinePoolLifecycle({node,prefab:e.prefab,reused:e.reused},'release');}
         catch(error){this.lifecycleError=String(error);this.destroy(e);return true;}
         node.removeFromParent();
-        if(validNode(node)&&this.idle.length<this.capacity&&!EDITOR_NOT_IN_PREVIEW)this.idle.push(e);
+        if(validNode(node)&&this.idle.size<this.capacity&&!EDITOR_NOT_IN_PREVIEW)this.addIdle(e);
         else this.destroy(e);
         return true;
     }
     public releaseAll():void{for(const n of [...this.leased.keys()])this.release(n);}
-    public clearIdle():void{for(const e of this.idle)this.destroy(e);this.idle=[];}
+    public clearIdle():void{for(const e of this.idle)this.destroy(e);this.idle.clear();this.idleByPrefab.clear();}
     public dispose():void{this.setCapacity(0);this.releaseAll();this.clearIdle();}
 }

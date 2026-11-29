@@ -328,6 +328,9 @@ Follower speeds, junction routing, trains/wagons, projection, triggers và conne
 
 Editor 3.8.8 smoke checks, example scenes, docs, performance, breaking-change migration review. Chỉ release khi manual Editor validation hoàn tất.
 
+- [x] Quality/performance A — Event Track cached coordinate snapshots with direct authored mutation/revision detection; per-prefab idle pool index with bounded deterministic FIFO eviction; offline complexity gates for 256 markers/1024 queries and 128 variants/1024 acquisitions. Native timings pending.
+- [ ] Quality/performance B — Offset Arc and follower hot-path allocation profiling, native Creator acceptance and performance baselines.
+
 ## Chính sách legacy
 
 Chỉ xóa khi đã xác định call sites, API thay thế, tests và migration. Không tự ý đổi enum/default đã serialize (`cornerMode=Legacy`, `repeatLayout=Count`, `SplineMorph.space=World`...) khi chưa có data migration. Các hàm `rebuild()` tạo geometry vẫn canonical, không phải legacy alias.
