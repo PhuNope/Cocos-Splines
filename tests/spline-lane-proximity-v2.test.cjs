@@ -4,7 +4,8 @@ const assert=require('node:assert/strict'),cp=require('node:child_process'),
 const root=path.resolve(__dirname,'..'),tmp=fs.mkdtempSync(path.join(os.tmpdir(),'spline-lane-proximity-'));
 try{
  cp.execFileSync('tsc',['-p',path.join(root,'tsconfig.runtime.json'),'--noEmit','false','--outDir',tmp],{stdio:'pipe'});
- const {laneLateralOffset}=require(path.join(tmp,'Core/SplineLaneLayout.js'));
+ const {laneLateralOffset,laneChangeOffset}=require(path.join(tmp,'Core/SplineLaneLayout.js'));
+ const {SplineHeadwayRegistry}=require(path.join(tmp,'Core/SplineHeadway.js'));
  const {SplineProximityRegistry,planSplineProximity}=
    require(path.join(tmp,'Core/SplineProximity.js'));
  const near=(a,b,t=2e-4)=>assert(Math.abs(a-b)<t,a+' != '+b);
@@ -14,6 +15,22 @@ try{
  assert.equal(laneLateralOffset({enabled:true,laneId:0,laneCount:1,laneWidth:3}),0);
  assert.throws(()=>laneLateralOffset({enabled:true,laneId:2,laneCount:2,laneWidth:3}),/Invalid/);
  assert.throws(()=>laneLateralOffset({enabled:true,laneId:1,laneCount:2,laneWidth:0}),/Invalid/);
+ near(laneChangeOffset(-2,2,0,1),-2);near(laneChangeOffset(-2,2,.5,1),0);near(laneChangeOffset(-2,2,1,1),2);
+ assert(laneChangeOffset(0,1,.1,1)<.1);
+ assert.throws(()=>laneChangeOffset(0,1,0,0),/Invalid/);
+ const registry=new SplineHeadwayRegistry(),track={},changing={},other={};
+ const arc=[{progress:0,distance:0},{progress:1,distance:10}];
+ registry.set(changing,track,.6,1,0,1);
+ assert(!registry.laneClear(other,track,.59,arc,false,1,.5));
+ assert(!registry.laneClear(other,track,.61,arc,false,0,.5));
+ assert(registry.laneClear(other,track,.59,arc,false,2,.5));
+ for(const id of [0,1])near(registry.limit(other,track,.2,.9,1,arc,false,1,0,id).progress,.5);
+ registry.set(changing,track,.6,1,1);
+ assert(registry.laneClear(other,track,.59,arc,false,0,.5));
+ registry.set(changing,track,.98,1,0,1);
+ assert(!registry.laneClear(other,track,.01,arc,true,1,.5));
+ registry.remove(changing);
+ assert(registry.laneClear(other,track,.01,arc,true,1,.5));
  const p=(x,y=0,z=0)=>({x,y,z});
  const gate=new SplineProximityRegistry(),owner={},blocker={},bridge={};
  gate.set(blocker,p(5),.5);
