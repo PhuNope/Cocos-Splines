@@ -8,9 +8,9 @@ async function run(){
  try{
   cp.execFileSync('tsc',['-p',root+'/tsconfig.runtime.json',
    '--noEmit','false','--outDir',temp],{stdio:'pipe'});
-  let index=0,failCreate=false,failBind=false,frameBuilds=0;
+  let index=0,failCreate=false,failBind=false,frameBuilds=0,vectorAllocations=0;
   class Vec3{
-   constructor(x=0,y=0,z=0){Object.assign(this,{x,y,z});}
+   constructor(x=0,y=0,z=0){vectorAllocations++;Object.assign(this,{x,y,z});}
    clone(){return new Vec3(this.x,this.y,this.z);}
    length(){return Math.hypot(this.x,this.y,this.z);}
    set(x,y,z){if(x&&typeof x==='object')return this.set(x.x,x.y,x.z);
@@ -793,6 +793,56 @@ async function run(){
    assert(panel.template.includes('spl-field-graphJson'));
    assert(panel.template.includes('spl-rebuild-graph'));
    assert(pkg.scripts.test.includes('geometry-graph-renderer-v2.test.cjs'));
+   // Independent multi-source renderer: same source in A/B/C shares a
+   // single field, distinct source identity and affine revisions invalidate.
+   {
+    const n=new Node('deduplicated-spline-slots'),mr=n.addComponent(MeshRenderer);
+    const g=n.addComponent(SplineGeometryGraphRenderer);
+    const makeSource=(name,offset)=>({count:2,segmentCount:1,closed:false,node:new Node(name),
+     testOffset:offset,revision:1,getRevision(){return String(this.revision);}});
+    const common=makeSource('shared-path',0),distinct=makeSource('shared-path',5);
+    g.spline=common;g.splineB=common;g.splineC=common;g.samplesPerCurve=64;
+    const graph={version:2,nodes:[
+     {id:'a',type:'spline',slot:0},{id:'b',type:'spline',slot:1},{id:'c',type:'spline',slot:2},
+     {id:'ra',type:'ribbon',input:'a',width:2},{id:'rb',type:'ribbon',input:'b',width:2},
+     {id:'rc',type:'ribbon',input:'c',width:2},
+     {id:'oa',type:'output',input:'ra'},{id:'ob',type:'output',input:'rb'},{id:'oc',type:'output',input:'rc'}
+    ],output:'oa'};
+    g.graphJson=JSON.stringify(graph);
+    const builds=frameBuilds;vectorAllocations=0;g.rebuild();
+    assert.equal(frameBuilds-builds,1);assert(vectorAllocations<20,'Local frame conversion uses constant scratch vectors');
+    assert.equal(g.getPreparationTelemetry().cachedFields,1);
+    assert.equal(g.getPreparationTelemetry().cachedSlots,3);
+    assert.equal(g.getPreparationTelemetry().planParses,1);
+    const snapshot=mr.mesh;
+    for(let i=0;i<1024;i++)g.update();
+    assert.equal(mr.mesh,snapshot);assert.equal(g.getPreparationTelemetry().planParses,1);
+    assert.equal(frameBuilds-builds,1);
+    g.outputId='ob';g.update();assert.deepEqual(mr.mesh.data,snapshot.data);
+    g.splineB=distinct;g.update();
+    assert.equal(frameBuilds-builds,2);assert.equal(g.getPreparationTelemetry().cachedFields,2);
+    assert.notDeepEqual(mr.mesh.data,snapshot.data,'Same UUID/revision is not the same spline identity');
+    g.splineB=common;g.update();assert.equal(frameBuilds-builds,2);
+    assert.equal(g.getPreparationTelemetry().cachedFields,1);
+    common.revision++;g.update();assert.equal(frameBuilds-builds,3);
+    common.node.worldMatrix.m12=3;g.update();assert.equal(frameBuilds-builds,4);
+    n.worldMatrix.m12=2;g.update();assert.equal(frameBuilds-builds,5);
+    const committed=mr.mesh,committedFields=g._splineFrameCache;
+    distinct.revision++;g.splineB=distinct;failCreate=true;
+    assert.throws(()=>g.rebuild(),/allocation failure/);failCreate=false;
+    assert.equal(mr.mesh,committed);assert.equal(g._splineFrameCache,committedFields);
+    g.splineB=common;g.rebuild();
+    const beforeInvalid=g.getPreparationTelemetry().planParses;
+    g.graphJson='{broken';assert.throws(()=>g.rebuild(),/JSON syntax/);
+    g.graphJson=JSON.stringify(graph);g.rebuild();
+    assert.equal(g.getPreparationTelemetry().planParses,beforeInvalid);
+    g.graphAsset={json:graph};g.useGraphAsset=true;g.update();
+    assert.equal(g.getPreparationTelemetry().planParses,beforeInvalid);
+    graph.nodes.find(x=>x.id==='rb').width=4;g.update();
+    assert.equal(g.getPreparationTelemetry().planParses,beforeInvalid+1);
+    g.onDestroy();assert.equal(g.getPreparationTelemetry().cachedSlots,0);
+    console.log('GRAPH PREPARATION PASS: 3 alias slots/1 field, 1024 unchanged updates/1 parse, identity and transaction guards.');
+   }
    // Separate renderer avoids interfering with the earlier frame/cache assertions.
    const rootNode=new Node('conform-scene'),conformNode=new Node('conform-output');
    conformNode.parent=rootNode;

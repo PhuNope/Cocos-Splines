@@ -227,6 +227,20 @@ export class SplineGeometryGraphRenderer extends Component {
     }
     private _runner=new GeometryGraphRunner();
     private _splineFrameCache=new Map<number,GeometryGraphSplineSource>();
+    private _parsedGraph:{json:string;plan:GeometryGraphPlan}|null=null;
+    private _planParses=0;
+    private _frameBuilds=0;
+    private _frameReuses=0;
+    public getPreparationTelemetry(){return {planParses:this._planParses,frameBuilds:this._frameBuilds,
+        frameReuses:this._frameReuses,cachedSlots:this._splineFrameCache.size,
+        cachedFields:new Set(this._splineFrameCache.values()).size};}
+    /** Exact content key, not asset identity: nested JsonAsset edits are live.
+     * Keep only one successfully parsed plan; invalid text cannot replace it. */
+    private planFor(json:string):GeometryGraphPlan{
+        if(this._parsedGraph?.json===json)return this._parsedGraph.plan;
+        const plan=parseGeometryGraph(json);
+        this._parsedGraph={json,plan};this._planParses++;return plan;
+    }
     private _splineIds=new WeakMap<SplineContainer,number>();
     private _nextSplineId=0;
     public getMeshGizmoGeometry():MeshGizmoLines|null{return this._gizmo;}
@@ -246,7 +260,7 @@ export class SplineGeometryGraphRenderer extends Component {
         cold:GeometryGraphProfile;warm:GeometryGraphProfile;
         graphVersion:number;outputId:string;sampledFrames:number;
     }{
-        const plan=parseGeometryGraph(this.activeGraphJson());
+        const plan=this.planFor(this.activeGraphJson());
         const slots=this.splineSlots(plan);
         if(slots.some(slot=>this._splineFrameCache.get(slot)?.revision!==this.frameSignature(slot)))
             this.rebuild();
@@ -271,7 +285,7 @@ export class SplineGeometryGraphRenderer extends Component {
     /** Explicit bake evaluates current inputs using an isolated runner.
      * No live cache, generated Mesh, scene property or source asset is changed. */
     public snapshotGeometryForBake():{outputs:Array<{outputId:string;geometry:import('../Core/SplineRoadMath').RoadGeometry}>}{
-        const plan=parseGeometryGraph(this.activeGraphJson());
+        const plan=this.planFor(this.activeGraphJson());
         const nextFrames=this.prepareSplineFrames(plan);
         const context={...this.splineFrameContext(plan,nextFrames),worldUvLinear:this.worldUvLinear(),
             ...this.graphMeshContext(plan),...this.graphProfileContext(plan),...this.graphConformContext(plan)};
@@ -292,7 +306,7 @@ export class SplineGeometryGraphRenderer extends Component {
         return slot===0?this.source():slot===1?this.splineB:this.splineC;
     }
     private splineSlots(plan:GeometryGraphPlan):number[]{
-        return plan.nodes.filter(n=>n.type==='spline').map(n=>n.slot??0).sort((a,b)=>a-b);
+        return [...new Set(plan.nodes.filter(n=>n.type==='spline').map(n=>n.slot??0))].sort((a,b)=>a-b);
     }
     private splineIdentity(source:SplineContainer|null):number|null{
         if(!source)return null;
@@ -315,40 +329,48 @@ export class SplineGeometryGraphRenderer extends Component {
     /** Prepare only referenced sources. Cache entries are committed with the mesh. */
     private prepareSplineFrames(plan:GeometryGraphPlan):Map<number,GeometryGraphSplineSource>{
         const next=new Map<number,GeometryGraphSplineSource>();
+        // Frame revision includes actual source identity, both transforms and
+        // resolution. Share only within this renderer/transaction, not globally.
+        const byRevision=new Map<string,GeometryGraphSplineSource>();
+        for(const cached of this._splineFrameCache.values())byRevision.set(cached.revision,cached);
         for(const slot of this.splineSlots(plan)){
             const source=this.splineSlot(slot);
             if(!source||source.count<2||source.segmentCount<1||source.enabled===false||
                source.node?.isValid===false||source.node?.activeInHierarchy===false)
                 throw Error('Geometry Graph requires an active SplineContainer (2+ knots) in slot '+slot+'.');
-            const revision=this.frameSignature(slot),cached=this._splineFrameCache.get(slot);
-            if(cached?.revision===revision){next.set(slot,cached);continue;}
+            const revision=this.frameSignature(slot),cached=byRevision.get(revision);
+            if(cached){next.set(slot,cached);this._frameReuses++;continue;}
             const samples=Math.max(2,Math.min(64,Math.floor(this.samplesPerCurve)));
             const count=Math.min(1024,Math.max(2,source.segmentCount*samples));
             const inverse=Mat4.invert(new Mat4(),this.node.worldMatrix);
             // Use Road's stable World frames and convert POSITION + BASIS to this
             // renderer's local space before passing any data to the pure graph.
             const worldFrames=createWorldFrameField(source,0,1,count);
-            const basisToLocal=(world:Vec3,v:Vec3,local:Vec3):Vec3=>{
-                const tip=Vec3.add(new Vec3(),world,v);
+            const world=new Vec3(),local=new Vec3(),previous=new Vec3();
+            const tip=new Vec3(),basis=new Vec3(),delta=new Vec3();
+            const basisToLocal=(v:{x:number;y:number;z:number})=>{
+                basis.set(v.x,v.y,v.z);Vec3.add(tip,world,basis);
                 Vec3.transformMat4(tip,tip,inverse);
-                return Vec3.subtract(new Vec3(),tip,local);
+                Vec3.subtract(tip,tip,local);
+                return {x:tip.x,y:tip.y,z:tip.z};
             };
             const frames:RoadFrame[]=[];
-            let previous:Vec3|null=null,distance=0;
+            let distance=0;
             for(const f of worldFrames.frames){
-                const world=new Vec3(f.position.x,f.position.y,f.position.z);
-                const local=Vec3.transformMat4(new Vec3(),world,inverse);
-                if(previous)distance+=Vec3.subtract(new Vec3(),world,previous).length();
-                previous=world;
+                world.set(f.position.x,f.position.y,f.position.z);
+                Vec3.transformMat4(local,world,inverse);
+                if(frames.length)distance+=Vec3.subtract(delta,world,previous).length();
+                previous.set(world.x,world.y,world.z);
                 frames.push({
                     position:{x:local.x,y:local.y,z:local.z},
-                    forward:basisToLocal(world,new Vec3(f.tangent.x,f.tangent.y,f.tangent.z),local),
-                    right:basisToLocal(world,new Vec3(f.right.x,f.right.y,f.right.z),local),
-                    up:basisToLocal(world,new Vec3(f.up.x,f.up.y,f.up.z),local),
+                    forward:basisToLocal(f.tangent),
+                    right:basisToLocal(f.right),
+                    up:basisToLocal(f.up),
                     distance,
                 });
             }
-            next.set(slot,{frames,closed:source.closed,revision});
+            const prepared={frames,closed:source.closed,revision};
+            byRevision.set(revision,prepared);next.set(slot,prepared);this._frameBuilds++;
         }
         return next;
     }
@@ -491,16 +513,13 @@ export class SplineGeometryGraphRenderer extends Component {
             },
         }};
     }
-    private signature():string {
-        const json=this.activeGraphJson();
-        const slots=json.includes('"meshAsset"')?
-            [...new Set(parseGeometryGraph(json).nodes.filter(n=>n.type==='meshAsset')
-                .map(n=>n.slot??0))].sort((a,b)=>a-b):[];
+    private signature(json=this.activeGraphJson(),plan=this.planFor(json),
+        prepared?:Map<number,GeometryGraphSplineSource>,profiles=this.graphProfileContext(plan)):string {
+        const slots=[...new Set(plan.nodes.filter(n=>n.type==='meshAsset')
+                .map(n=>n.slot??0))].sort((a,b)=>a-b);
         const assets=slots.map(slot=>[slot,this.slotSubMesh(slot),graphMeshDataFingerprint(this.slotMesh(slot))]);
-        const plan=parseGeometryGraph(json);
-        const profiles=this.graphProfileContext(plan);
         const activeProfileRevisions=Object.entries(profiles.profileRevisions||{});
-        return JSON.stringify([this.splineSlots(plan).map(slot=>[slot,this.frameSignature(slot)]),json,this.renderAllOutputs?null:this.outputId,this.renderAllOutputs,
+        return JSON.stringify([this.splineSlots(plan).map(slot=>[slot,prepared?.get(slot)?.revision??this.frameSignature(slot)]),json,this.renderAllOutputs?null:this.outputId,this.renderAllOutputs,
             this.renderAllOutputs?this.outputOrder:null,
             this.renderAllOutputs?this.autoBindImportedMaterials:null,
             assets,activeProfileRevisions,this.gizmoEdgeLimit,this.graphConformSignature(plan),this.colliderSignature(),
@@ -568,8 +587,8 @@ export class SplineGeometryGraphRenderer extends Component {
         if(!this.rebuildOnChange)return;
         let signature:string;
         try{
-            const plan=parseGeometryGraph(this.activeGraphJson());
-            signature=JSON.stringify([this.signature(),this.desiredLod(plan,this._splineFrameCache)]);
+            const json=this.activeGraphJson(),plan=this.planFor(json);
+            signature=JSON.stringify([this.signature(json,plan),this.desiredLod(plan,this._splineFrameCache)]);
         }catch(error){return;}
         if(signature===this._revision||signature===this._lastAttempt)return;
         this._lastAttempt=signature;
@@ -582,19 +601,23 @@ export class SplineGeometryGraphRenderer extends Component {
     public rebuild():void{
         const renderer=this.getComponent(MeshRenderer);
         if(!renderer)throw Error('Geometry Graph requires a MeshRenderer.');
-        const plan=parseGeometryGraph(this.activeGraphJson());
-        const nextFrames=this.prepareSplineFrames(plan);
-        const baseSignature=this.signature(),lod=this.desiredLod(plan,nextFrames);
+        const json=this.activeGraphJson(),plan=this.planFor(json);
+        const nextFrames=this.prepareSplineFrames(plan),profiles=this.graphProfileContext(plan);
+        const baseSignature=this.signature(json,plan,nextFrames,profiles),lod=this.desiredLod(plan,nextFrames);
         const signature=JSON.stringify([baseSignature,lod]);
         const selection=typeof this.outputId==='string'?this.outputId.trim():'';
         const context={...this.splineFrameContext(plan,nextFrames),
             worldUvLinear:this.worldUvLinear(),
-            ...this.graphMeshContext(plan),...this.graphProfileContext(plan),...this.graphConformContext(plan)};
+            ...this.graphMeshContext(plan),...profiles,...this.graphConformContext(plan)};
         const visualRunner=lod===0?this._runner:this._lodRunners[lod-1];
         let visualContext=context;
         if(lod!==0){
-            const reduced=new Map<number,GeometryGraphSplineSource>();
-            for(const [slot,source] of nextFrames)reduced.set(slot,reduceGraphLodSource(source,lod));
+            const reduced=new Map<number,GeometryGraphSplineSource>(),bySource=new Map<GeometryGraphSplineSource,GeometryGraphSplineSource>();
+            for(const [slot,source] of nextFrames){
+                let field=bySource.get(source);
+                if(!field){field=reduceGraphLodSource(source,lod);bySource.set(source,field);}
+                reduced.set(slot,field);
+            }
             visualContext={...context,...this.splineFrameContext(plan,reduced)};
         }
         const collider=EDITOR_NOT_IN_PREVIEW||!this.generateCollider?null:this.colliderTarget;
@@ -720,6 +743,6 @@ export class SplineGeometryGraphRenderer extends Component {
         this._boundMaterials=[];this._subMeshCount=1;
         this._autoSourceSlots=[];this._renderedOutputIds=[];this._renderedMaterialGroups=[];this._lastMaterialWarning='';
         this._runner.clear();for(const runner of this._lodRunners)runner.clear();
-        this._lodLevel=0;this._collisionBase='';this._splineFrameCache.clear();
+        this._lodLevel=0;this._collisionBase='';this._splineFrameCache.clear();this._parsedGraph=null;
     }
 }
