@@ -5,7 +5,7 @@ const project=path.resolve(__dirname,'..');
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'spline-headway-'));
 try {
  cp.execFileSync('tsc',['-p',path.join(project,'tsconfig.runtime.json'),'--noEmit','false','--outDir',tmp],{stdio:'pipe'});
- const {SplineHeadwayRegistry}=require(path.join(tmp,'Core/SplineHeadway.js'));
+ const {SplineHeadwayRegistry,planHeadway}=require(path.join(tmp,'Core/SplineHeadway.js'));
  const {headwayWorldArc}=require(path.join(tmp,'Core/SplineHeadwayWorldArc.js'));
  const {buildWorldArcLength}=require(path.join(tmp,'Core/SplineWorldArcLength.js'));
  const near=(a,b,t=1e-5)=>assert(Math.abs(a-b)<t,String(a)+' != '+String(b));
@@ -86,5 +86,63 @@ try {
  assert.throws(()=>gate.set({},track,.5,1,32),/Invalid/);
  assert.throws(()=>gate.limit({},track,0,1,1,arc,false,1,0,-1),/Invalid/);
  assert.equal(gate.get(laneFollower).progress,.2);
+ // Registry parity with the original full scan, including ties after
+ // migration, reverse, seam wrap, dual claims and delete/re-register.
+ {
+   const indexed=new SplineHeadwayRegistry(),reference=new Map();
+   const tracks=Array.from({length:10},()=>({})),owners=Array.from({length:1000},()=>({}));
+   const put=(owner,track,progress,direction,laneId,secondaryLaneId)=>{
+     indexed.set(owner,track,progress,direction,laneId,secondaryLaneId);
+     reference.set(owner,{track,progress,direction,laneId,secondaryLaneId});
+   };
+   for(let i=0;i<1000;i++)put(owners[i],tracks[i%10],(i%101)/100,i%2?1:-1,Math.floor(i/10)%10);
+   // 100 and 1000 occupants in separate lane partitions; the query scans
+   // at most 10 matching registrations instead of the entire registry.
+   for(let i=0;i<1000;i++){
+     const owner=owners[i],state=reference.get(owner),dir=i%2?1:-1;
+     const from=state.progress,to=dir===1?Math.min(1,from+.15):Math.max(0,from-.15);
+     const args=[owner,state.track,from,to,dir],tail=[arc,i%3===0,.2,1,state.laneId];
+     assert.deepEqual(indexed.limit(...args,...tail),planHeadway(...args,reference,...tail));
+     assert(indexed.getTelemetry().lastCandidates<=10);
+   }
+   assert.equal(indexed.getTelemetry().totalCandidates,10000);
+   const a=owners[0],b=owners[1],tieTrack={};
+   put(a,tieTrack,.5,1,1);put(b,tieTrack,.5,-1,0);
+   put(a,tieTrack,.5,1,0,1); // a entered this bucket later, but was registered earlier
+   const query=()=>indexed.limit({},tieTrack,0,.9,1,arc,false,1,0,0);
+   assert.equal(query().leader,a);
+   assert.equal(indexed.limit({},tieTrack,0,.9,1,arc,false,1,0,1).leader,a);
+   const snapshot=indexed.get(a);snapshot.progress=0;assert.equal(indexed.get(a).progress,.5);
+   indexed.remove(a);reference.delete(a);put(a,tieTrack,.5,1,0,1);
+   assert.equal(query().leader,b);
+   put(a,tracks[0],.9,-1,2);assert.equal(indexed.limit({},tieTrack,0,.9,1,arc,false,1,0,1).leader,null);
+   for(const owner of owners.slice(100)){indexed.remove(owner);reference.delete(owner);}
+   assert.equal(indexed.size,100);
+   for(const [owner,state] of reference){
+     const from=state.progress,to=Math.max(0,from-.1),args=[owner,state.track,from,to,-1],tail=[arc,true,.5,0,state.laneId];
+     assert.deepEqual(indexed.limit(...args,...tail),planHeadway(...args,reference,...tail));
+     assert(indexed.getTelemetry().lastCandidates<=2);
+   }
+   for(const owner of owners)indexed.remove(owner);
+   assert.equal(indexed.size,0);assert.equal(indexed.getTelemetry().tracks,0);
+   indexed.clear();assert.equal(indexed.getTelemetry().queries,0);
+   console.log('HEADWAY COMPLEXITY PASS: 1000 queries x 10 candidates vs 1000 full-registry candidates; 100/1000 occupant parity.');
+ }
+ {
+   const {SplineProximityRegistry}=require(path.join(tmp,'Core','SplineProximity.js'));
+   const proximity=new SplineProximityRegistry(),owners=Array.from({length:1000},()=>({}));
+   let speedScans=0,accelerationScans=0;
+   const rs=proximity.recalculateMaxPredictionSpeed.bind(proximity),ra=proximity.recalculateMaxPredictionAcceleration.bind(proximity);
+   proximity.recalculateMaxPredictionSpeed=()=>{speedScans++;rs();};
+   proximity.recalculateMaxPredictionAcceleration=()=>{accelerationScans++;ra();};
+   for(let i=0;i<1000;i++)proximity.set(owners[i],{x:i*2,y:0,z:0},.5);
+   for(const owner of owners.slice(1))proximity.remove(owner);
+   assert.equal(speedScans,0);assert.equal(accelerationScans,0);
+   proximity.setVelocity(owners[0],{x:1,y:0,z:0});
+   proximity.setAcceleration(owners[0],{x:1,y:0,z:0});
+   proximity.remove(owners[0]);
+   assert.equal(speedScans,1);assert.equal(accelerationScans,1);assert.equal(proximity.size,0);
+   console.log('PROXIMITY CLEANUP COMPLEXITY PASS: zero prediction scans for 999 stationary removals.');
+ }
  console.log('SPLINE HEADWAY PASS: world arc clearances, soft braking, forward/backward, closed seams, pause/registration, transform and revision cache.');
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

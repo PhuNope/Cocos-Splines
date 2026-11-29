@@ -347,9 +347,11 @@ export class SplineProximityRegistry {
         this.occupants.delete(owner);
         this.index.remove(owner);
         if(previous.radius>=this._maxRadius)this.recalculateMaxRadius();
-        if(predictionMagnitude(previous.velocity)>=this._maxPredictionSpeed)
+        // Zero maxima are already exact; deleting a stationary occupant
+        // cannot require a full registry scan of either prediction metric.
+        if(this._maxPredictionSpeed>0&&predictionMagnitude(previous.velocity)>=this._maxPredictionSpeed)
             this.recalculateMaxPredictionSpeed();
-        if(predictionMagnitude(previous.acceleration)>=this._maxPredictionAcceleration)
+        if(this._maxPredictionAcceleration>0&&predictionMagnitude(previous.acceleration)>=this._maxPredictionAcceleration)
             this.recalculateMaxPredictionAcceleration();
     }
     public get(owner:object):ProximityOccupant|null{

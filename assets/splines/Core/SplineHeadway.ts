@@ -38,6 +38,7 @@ export function planHeadway(
     own:object,track:object,from:number,to:number,direction:TravelDirection,
     vehicles:ReadonlyMap<object,HeadwayPosition>,arc:readonly WorldArcSample[],
     closed:boolean,minGap:number,brakeRange=0,laneId=0,
+    registrationOrder?:ReadonlyMap<object,number>,
 ):HeadwayPlan{
     if(!own||!track||!Array.isArray(arc)||arc.length<2||!finite(from)||
        !finite(to)||from<0||from>1||to<0||to>1||
@@ -60,7 +61,8 @@ export function planHeadway(
         if(closed&&candidate<0)candidate+=total;
         // Equal positions are overlapping; never treat 0 as one full loop.
         if(candidate<-1e-8)continue;
-        if(candidate<gap){gap=candidate;leader=id;}
+        if(candidate<gap||(candidate===gap&&leader!==null&&registrationOrder&&
+           (registrationOrder.get(id)??Infinity)<(registrationOrder.get(leader)??Infinity))){gap=candidate;leader=id;}
     }
     if(leader===null||requested<=1e-12)
         return {progress:to,limited:false,stopped:false,
@@ -80,20 +82,57 @@ export function planHeadway(
     return {progress:Math.max(0,Math.min(1,progress)),limited:true,stopped,
         nearestWorldGap:gap,availableWorldDistance:clearance,leader};
 }
+const EMPTY_HEADWAY_BUCKET:ReadonlyMap<object,HeadwayPosition>=new Map();
 /** Shared state for active, opt-in followers. Old positions stay registered when
  * a follower pauses (it remains an obstacle). Disabled/destroyed followers leave.
  */
 export class SplineHeadwayRegistry {
     private readonly positions=new Map<object,HeadwayPosition>();
+    private readonly partitions=new Map<object,Map<number,Map<object,HeadwayPosition>>>();
+    private readonly registrationOrder=new Map<object,number>();
+    private nextOrder=0;
+    private queries=0;private lastCandidates=0;private totalCandidates=0;
+    public getTelemetry(){return {occupants:this.positions.size,tracks:this.partitions.size,
+        queries:this.queries,lastCandidates:this.lastCandidates,totalCandidates:this.totalCandidates};}
+    private addPartition(owner:object,state:HeadwayPosition,lane:number):void{
+        let lanes=this.partitions.get(state.track);
+        if(!lanes){lanes=new Map();this.partitions.set(state.track,lanes);}
+        let bucket=lanes.get(lane);
+        if(!bucket){bucket=new Map();lanes.set(lane,bucket);}
+        bucket.set(owner,state);
+    }
+    private removePartition(owner:object,state:HeadwayPosition,lane:number):void{
+        const lanes=this.partitions.get(state.track),bucket=lanes?.get(lane);
+        if(!lanes||!bucket)return;
+        bucket.delete(owner);
+        if(!bucket.size)lanes.delete(lane);
+        if(!lanes.size)this.partitions.delete(state.track);
+    }
+    private unlink(owner:object,state:HeadwayPosition):void{
+        this.removePartition(owner,state,state.laneId??0);
+        if(state.secondaryLaneId!==undefined)this.removePartition(owner,state,state.secondaryLaneId);
+    }
     public set(owner:object,track:object,progress:number,direction:TravelDirection,laneId=0,secondaryLaneId?:number):void{
         if(!owner||!track||!finite(progress)||progress<0||progress>1||
            (direction!==1&&direction!==-1)||!Number.isInteger(laneId)||
            laneId<0||laneId>31||(secondaryLaneId!==undefined&&
            (!Number.isInteger(secondaryLaneId)||secondaryLaneId<0||secondaryLaneId>31||secondaryLaneId===laneId)))
             throw Error('Invalid spline headway position.');
-        this.positions.set(owner,{track,progress,direction,laneId,...(secondaryLaneId===undefined?{}:{secondaryLaneId})});
+        const prior=this.positions.get(owner);
+        if(prior&&prior.track===track&&prior.laneId===laneId&&prior.secondaryLaneId===secondaryLaneId){
+            prior.progress=progress;prior.direction=direction;return;
+        }
+        if(prior)this.unlink(owner,prior);
+        else this.registrationOrder.set(owner,this.nextOrder++);
+        const state:HeadwayPosition={track,progress,direction,laneId};
+        if(secondaryLaneId!==undefined)state.secondaryLaneId=secondaryLaneId;
+        this.positions.set(owner,state);this.addPartition(owner,state,laneId);
+        if(secondaryLaneId!==undefined)this.addPartition(owner,state,secondaryLaneId);
     }
-    public remove(owner:object):void{this.positions.delete(owner);}
+    public remove(owner:object):void{
+        const state=this.positions.get(owner);if(!state)return;
+        this.unlink(owner,state);this.positions.delete(owner);this.registrationOrder.delete(owner);
+    }
     public get(owner:object):HeadwayPosition|null{
         const p=this.positions.get(owner);return p?{...p}:null;
     }
@@ -101,8 +140,11 @@ export class SplineHeadwayRegistry {
     public limit(owner:object,track:object,from:number,to:number,
         direction:TravelDirection,arc:readonly WorldArcSample[],
         closed:boolean,minGap:number,brakeRange=0,laneId=0):HeadwayPlan{
-        return planHeadway(owner,track,from,to,direction,this.positions,arc,
-            closed,minGap,brakeRange,laneId);
+        const bucket=this.partitions.get(track)?.get(laneId)??EMPTY_HEADWAY_BUCKET;
+        const result=planHeadway(owner,track,from,to,direction,bucket,arc,
+            closed,minGap,brakeRange,laneId,this.registrationOrder);
+        this.queries++;this.lastCandidates=bucket.size;this.totalCandidates+=bucket.size;
+        return result;
     }
     /** Read-only admission against registered center positions in both directions. */
     public laneClear(owner:object,track:object,progress:number,arc:readonly WorldArcSample[],
@@ -113,6 +155,9 @@ export class SplineHeadwayRegistry {
         }
         return true;
     }
-    public clear():void{this.positions.clear();}
+    public clear():void{
+        this.positions.clear();this.partitions.clear();this.registrationOrder.clear();this.nextOrder=0;
+        this.queries=this.lastCandidates=this.totalCandidates=0;
+    }
 }
 export const splineHeadwayRegistry=new SplineHeadwayRegistry();

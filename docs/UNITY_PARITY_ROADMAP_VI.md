@@ -332,7 +332,8 @@ Editor 3.8.8 smoke checks, example scenes, docs, performance, breaking-change mi
 - [x] Quality/performance B1 — bounded shared spline geometry/frame cache for exact offset LUT rebuilds (including changing lane offsets), scratch-safe cumulative arc builder, private modifier/world-offset invalidation and blended-cache invalidation with null base. Offline parity and 32-follower × 8-offset complexity gate; native timings pending.
 - [x] Quality/performance B2a — cached stable modifier ordering, binary lower-bound interpolation with legacy duplicate/invalid-progress rules, caller-owned sampleInto output, live mutable values, offline parity and 4096-sample ordering gate.
 - [x] Quality/performance B2b — synchronous scoped modifier batch sampling in base and blended offset arc LUTs; per-follower scratch for single samples, shared position/roll sample on apply; legacy sample-only fallback; offline exact parity, one ordering validation per LUT and scope/reentrancy tests.
-- [ ] Quality/performance B3 — Headway/Proximity stress, remaining follower/geometry allocation profiling and native Creator baselines.
+- [x] Quality/performance B3a — spline/lane Headway partition index, dual claims, registration-order tie parity, in-place same-partition updates, query telemetry and 100/1000 occupant oracle tests; avoid zero prediction maxima scans during Proximity removal.
+- [ ] Quality/performance B3b — optimize Proximity radius/velocity/acceleration maximum maintenance under dynamic occupancy; remaining follower/geometry allocation profiling, native stress and baselines.
 
 ## Chính sách legacy
 
