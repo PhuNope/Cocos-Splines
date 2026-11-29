@@ -3,6 +3,7 @@
  * centerline, optionally partitioned into explicit lane IDs. No vehicle bounds or crossing geometry.
  */
 import {worldArcDistanceAt,type WorldArcSample} from './SplineWorldArcLength';
+import {HEADWAY_BIN_COUNT,headwayProgressBin,headwayArcBinBounds} from './SplineHeadwayWorldArc';
 export type TravelDirection=1|-1;
 export interface HeadwayPosition {
     track:object;progress:number;direction:TravelDirection;
@@ -31,6 +32,9 @@ function fromWorldDistance(arc:readonly WorldArcSample[],distance:number):number
     return length<=1e-12?b.progress:
         a.progress+(b.progress-a.progress)*(distance-a.distance)/length;
 }
+type PositionBucket=Map<object,HeadwayPosition>;
+interface LaneBucket{entries:PositionBucket;bins:Map<number,PositionBucket>}
+interface QueryStats{candidates:number;bins:number;indexed:boolean}
 /** Arc table measures WORLD distance along the spline centerline.
  * The returned position is in LOCAL normalized-arc progress.
  */
@@ -39,6 +43,14 @@ export function planHeadway(
     vehicles:ReadonlyMap<object,HeadwayPosition>,arc:readonly WorldArcSample[],
     closed:boolean,minGap:number,brakeRange=0,laneId=0,
     registrationOrder?:ReadonlyMap<object,number>,
+):HeadwayPlan{
+    return planHeadwayInternal(own,track,from,to,direction,vehicles,arc,closed,minGap,brakeRange,laneId,registrationOrder);
+}
+function planHeadwayInternal(
+    own:object,track:object,from:number,to:number,direction:TravelDirection,
+    vehicles:ReadonlyMap<object,HeadwayPosition>,arc:readonly WorldArcSample[],
+    closed:boolean,minGap:number,brakeRange:number,laneId:number,
+    registrationOrder?:ReadonlyMap<object,number>,bins?:ReadonlyMap<number,PositionBucket>,stats?:QueryStats,
 ):HeadwayPlan{
     if(!own||!track||!Array.isArray(arc)||arc.length<2||!finite(from)||
        !finite(to)||from<0||from>1||to<0||to>1||
@@ -53,7 +65,9 @@ export function planHeadway(
     const start=worldArcDistanceAt(arc,from),finish=worldArcDistanceAt(arc,to);
     const requested=Math.abs(finish-start);
     let gap=Infinity,leader:object|null=null;
-    for(const [id,state] of vehicles){
+    const scan=(entries:ReadonlyMap<object,HeadwayPosition>)=>{
+    if(stats)stats.candidates+=entries.size;
+    for(const [id,state] of entries){
         if(id===own||state.track!==track||((state.laneId??0)!==laneId&&state.secondaryLaneId!==laneId)||!finite(state.progress)||
            state.progress<0||state.progress>1)continue;
         const where=worldArcDistanceAt(arc,state.progress);
@@ -64,6 +78,37 @@ export function planHeadway(
         if(candidate<gap||(candidate===gap&&leader!==null&&registrationOrder&&
            (registrationOrder.get(id)??Infinity)<(registrationOrder.get(leader)??Infinity))){gap=candidate;leader=id;}
     }
+    };
+    const endpoints=bins&&vehicles.size>=64?headwayArcBinBounds(arc):undefined;
+    if(bins&&endpoints){
+        if(stats)stats.indexed=true;
+        // Conservative lower bounds on exact world gap, never on local
+        // progress alone. Visit the query bin then in travel order, wrap
+        // even for open tracks so the original -1e-8 tolerance is retained.
+        const origin=headwayProgressBin(from);
+        const pad=16*Number.EPSILON*Math.max(1,total,Math.abs(start));
+        for(let j=0;j<HEADWAY_BIN_COUNT;j++){
+            const index=(origin+direction*j+HEADWAY_BIN_COUNT)%HEADWAY_BIN_COUNT;
+            const bin=bins.get(index);if(!bin?.size)continue;
+            if(stats)stats.bins++;
+            const lo=endpoints[index],hi=endpoints[index+1];
+            const rawMin=direction===1?lo-start:start-hi;
+            const rawMax=direction===1?hi-start:start-lo;
+            const lower=rawMin-pad,upper=rawMax+pad;
+            let bound:number;
+            if(closed){
+                // A bin straddling the wrap threshold may contain zero gap.
+                bound=upper<0?lower+total-pad:lower>=0?lower:-pad;
+            }else{
+                if(upper<-1e-8)continue;
+                bound=Math.max(-1e-8,lower);
+            }
+            // Strict inequality preserves original registration-order ties
+            // across bins, plateaus and coincident endpoints.
+            if(bound>gap)continue;
+            scan(bin);
+        }
+    }else scan(vehicles);
     if(leader===null||requested<=1e-12)
         return {progress:to,limited:false,stopped:false,
             nearestWorldGap:leader===null?null:gap,
@@ -88,24 +133,48 @@ const EMPTY_HEADWAY_BUCKET:ReadonlyMap<object,HeadwayPosition>=new Map();
  */
 export class SplineHeadwayRegistry {
     private readonly positions=new Map<object,HeadwayPosition>();
-    private readonly partitions=new Map<object,Map<number,Map<object,HeadwayPosition>>>();
+    private readonly partitions=new Map<object,Map<number,LaneBucket>>();
     private readonly registrationOrder=new Map<object,number>();
     private nextOrder=0;
     private queries=0;private lastCandidates=0;private totalCandidates=0;
+    private lastBins=0;private indexedQueries=0;
     public getTelemetry(){return {occupants:this.positions.size,tracks:this.partitions.size,
-        queries:this.queries,lastCandidates:this.lastCandidates,totalCandidates:this.totalCandidates};}
+        queries:this.queries,lastCandidates:this.lastCandidates,totalCandidates:this.totalCandidates,
+        lastBins:this.lastBins,indexedQueries:this.indexedQueries};}
     private addPartition(owner:object,state:HeadwayPosition,lane:number):void{
         let lanes=this.partitions.get(state.track);
         if(!lanes){lanes=new Map();this.partitions.set(state.track,lanes);}
         let bucket=lanes.get(lane);
-        if(!bucket){bucket=new Map();lanes.set(lane,bucket);}
-        bucket.set(owner,state);
+        if(!bucket){bucket={entries:new Map(),bins:new Map()};lanes.set(lane,bucket);}
+        bucket.entries.set(owner,state);
+        this.addBin(bucket,owner,state);
+    }
+    private addBin(bucket:LaneBucket,owner:object,state:HeadwayPosition):void{
+        const index=headwayProgressBin(state.progress);
+        let bin=bucket.bins.get(index);
+        if(!bin){bin=new Map();bucket.bins.set(index,bin);}
+        bin.set(owner,state);
+    }
+    private removeBin(bucket:LaneBucket,owner:object,progress:number):void{
+        const index=headwayProgressBin(progress),bin=bucket.bins.get(index);
+        if(!bin)return;
+        bin.delete(owner);if(!bin.size)bucket.bins.delete(index);
+    }
+    private moveBin(owner:object,state:HeadwayPosition,progress:number,lane:number):void{
+        const bucket=this.partitions.get(state.track)?.get(lane);
+        if(!bucket)return;
+        this.removeBin(bucket,owner,state.progress);
+        const index=headwayProgressBin(progress);
+        let bin=bucket.bins.get(index);
+        if(!bin){bin=new Map();bucket.bins.set(index,bin);}
+        bin.set(owner,state);
     }
     private removePartition(owner:object,state:HeadwayPosition,lane:number):void{
         const lanes=this.partitions.get(state.track),bucket=lanes?.get(lane);
         if(!lanes||!bucket)return;
-        bucket.delete(owner);
-        if(!bucket.size)lanes.delete(lane);
+        this.removeBin(bucket,owner,state.progress);
+        bucket.entries.delete(owner);
+        if(!bucket.entries.size)lanes.delete(lane);
         if(!lanes.size)this.partitions.delete(state.track);
     }
     private unlink(owner:object,state:HeadwayPosition):void{
@@ -120,6 +189,10 @@ export class SplineHeadwayRegistry {
             throw Error('Invalid spline headway position.');
         const prior=this.positions.get(owner);
         if(prior&&prior.track===track&&prior.laneId===laneId&&prior.secondaryLaneId===secondaryLaneId){
+            if(headwayProgressBin(prior.progress)!==headwayProgressBin(progress)){
+                this.moveBin(owner,prior,progress,laneId);
+                if(secondaryLaneId!==undefined)this.moveBin(owner,prior,progress,secondaryLaneId);
+            }
             prior.progress=progress;prior.direction=direction;return;
         }
         if(prior)this.unlink(owner,prior);
@@ -140,10 +213,12 @@ export class SplineHeadwayRegistry {
     public limit(owner:object,track:object,from:number,to:number,
         direction:TravelDirection,arc:readonly WorldArcSample[],
         closed:boolean,minGap:number,brakeRange=0,laneId=0):HeadwayPlan{
-        const bucket=this.partitions.get(track)?.get(laneId)??EMPTY_HEADWAY_BUCKET;
-        const result=planHeadway(owner,track,from,to,direction,bucket,arc,
-            closed,minGap,brakeRange,laneId,this.registrationOrder);
-        this.queries++;this.lastCandidates=bucket.size;this.totalCandidates+=bucket.size;
+        const bucket=this.partitions.get(track)?.get(laneId);
+        const stats:QueryStats={candidates:0,bins:0,indexed:false};
+        const result=planHeadwayInternal(owner,track,from,to,direction,bucket?.entries??EMPTY_HEADWAY_BUCKET,arc,
+            closed,minGap,brakeRange,laneId,this.registrationOrder,bucket?.bins,stats);
+        this.queries++;this.lastCandidates=stats.candidates;this.totalCandidates+=stats.candidates;
+        this.lastBins=stats.bins;if(stats.indexed)this.indexedQueries++;
         return result;
     }
     /** Read-only admission against registered center positions in both directions. */
@@ -157,7 +232,7 @@ export class SplineHeadwayRegistry {
     }
     public clear():void{
         this.positions.clear();this.partitions.clear();this.registrationOrder.clear();this.nextOrder=0;
-        this.queries=this.lastCandidates=this.totalCandidates=0;
+        this.queries=this.lastCandidates=this.totalCandidates=this.lastBins=this.indexedQueries=0;
     }
 }
 export const splineHeadwayRegistry=new SplineHeadwayRegistry();

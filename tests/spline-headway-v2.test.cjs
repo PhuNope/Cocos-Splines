@@ -144,5 +144,60 @@ try {
    assert.equal(cleared.radius,0);assert.equal(cleared.speed,0);assert.equal(cleared.acceleration,0);assert.equal(proximity.size,0);
    console.log('PROXIMITY CLEANUP COMPLEXITY PASS: zero prediction scans for 999 stationary removals.');
  }
+ // Dense single-lane oracle: trusted immutable world arc, moving owners,
+ // arbitrary reverse/wrap queries, duplicate progress and plateau ties.
+ {
+   const dense=new SplineHeadwayRegistry(),reference=new Map(),track={},owners=Array.from({length:1000},()=>({}));
+   const put=(owner,progress,direction,laneId=0,secondaryLaneId)=>{
+     dense.set(owner,track,progress,direction,laneId,secondaryLaneId);
+     reference.set(owner,{track,progress,direction,laneId,secondaryLaneId});
+   };
+   const source={count:2,segmentCount:1,samplesPerCurve:32,length:1000,closed:true,
+       node:{worldMatrix:{m00:1}},getRevision:()=> 'dense',
+       evaluateWorldPosition:p=>({x:p*1000,y:0,z:0})};
+   const trusted=headwayWorldArc(source);
+   assert(Object.isFrozen(trusted)&&trusted.every(Object.isFrozen));
+   for(let i=0;i<1000;i++)put(owners[i],i/999,i%2?1:-1);
+   const compare=(owner,from,to,dir,arc,closed,lane=0)=>{
+     const args=[owner,track,from,to,dir],tail=[arc,closed,.2,1,lane];
+     assert.deepEqual(dense.limit(...args,...tail),planHeadway(...args,reference,...tail));
+   };
+   for(let i=0;i<1000;i++){
+     const from=i/999,dir=i%2?1:-1,to=Math.max(0,Math.min(1,from+dir*.025));
+     compare(owners[i],from,to,dir,trusted,i%3===0);
+     assert(dense.getTelemetry().lastCandidates<=34);
+   }
+   const perf=dense.getTelemetry();
+   assert.equal(perf.indexedQueries,1000);assert(perf.totalCandidates<=34000);
+   // Changes between bins, secondary occupancy, removal/reinsert.
+   for(let i=0;i<1000;i++){
+     const from=((i*71)%1000)/999,dir=i%2?1:-1;
+     put(owners[i],from,dir,0,i%5===0?1:undefined);
+     compare(owners[i],from,Math.max(0,Math.min(1,from+dir*.01)),dir,trusted,i%2===0);
+     if(i%5===0)compare(owners[i],from,Math.min(1,from+.01),1,trusted,true,1);
+   }
+   // Mutable external arc uses full-scan even when it happens to match.
+   const copy=trusted.map(s=>({...s}));
+   compare({},.5,.6,1,copy,false);assert.equal(dense.getTelemetry().lastCandidates,1000);
+   // A plateau spans many bins: equal-gap ties across bins must never be pruned.
+   const plateau=headwayWorldArc({...source,node:{worldMatrix:{m00:1}},
+       evaluateWorldPosition:p=>({x:p<.25?p*1000:p>.75?(p-.5)*1000:250,y:0,z:0})});
+   for(const from of [0,.1,.249999999999,.25,.4,.5,.75,.9,1])for(const dir of [1,-1])
+     for(const closed of [true,false])compare({},from,Math.max(0,Math.min(1,from+dir*.05)),dir,plateau,closed);
+   // Near-negative open tolerance and closed seam, equal registrations.
+   const earliest=owners[0],next=owners[1];
+   put(earliest,.5-5e-12,1);put(next,.5,1);
+   compare({},.5,.51,1,trusted,false);
+   compare({},1,1,1,trusted,true);compare({},0,0,-1,trusted,true);
+   dense.remove(earliest);reference.delete(earliest);put(earliest,.5,1);
+   compare({},.5,.6,1,trusted,true);
+   // Worst case: all coincident positions still require a linear bin scan.
+   for(const owner of owners)put(owner,.5,1);
+   compare(owners[0],.5,.6,1,trusted,false);
+   assert.equal(dense.getTelemetry().lastCandidates,1000);
+   for(const owner of owners)dense.remove(owner);
+   assert.equal(dense.getTelemetry().tracks,0);
+   console.log('DENSE HEADWAY COMPLEXITY PASS: 1000 queries, '+perf.totalCandidates+' candidate visits vs 1000000 full scan; exact plan parity.');
+ }
  console.log('SPLINE HEADWAY PASS: world arc clearances, soft braking, forward/backward, closed seams, pause/registration, transform and revision cache.');
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}
