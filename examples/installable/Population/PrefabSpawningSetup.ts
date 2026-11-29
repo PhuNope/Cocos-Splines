@@ -14,6 +14,8 @@ export class CocosSplinesPrefabSpawningExampleV2 extends Component {
     @property({type:[Prefab]}) prefabs:Prefab[]=[];
     @property({min:1,max:256,step:1}) count=12;
     @property seed=2026;
+    @property({tooltip:'Opt in only for reuse-safe prefab variants.'}) useObjectPool=false;
+    @property({min:0,max:2048,step:1}) poolCapacity=64;
     @property({tooltip:'Spawn at Play after references have been assigned.'}) applyOnStart=true;
     start():void{if(this.applyOnStart)this.configure();}
     public configure():number{
@@ -29,6 +31,7 @@ export class CocosSplinesPrefabSpawningExampleV2 extends Component {
         this.controller.randomRotation=new Vec3(0,15,0);
         this.controller.randomScale=.15;
         this.controller.spawnOnStart=false;
+        this.controller.useObjectPool=this.useObjectPool;this.controller.poolCapacity=this.poolCapacity;
         return this.controller.respawn();
     }
 }

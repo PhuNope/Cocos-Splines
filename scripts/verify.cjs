@@ -61,6 +61,8 @@ checkRel('assets/splines/Core/SplinePrefabPool.ts');
 checkRel('assets/splines/Core/SplinePrefabPool.ts.meta');
 checkRel('assets/splines/Core/SplinePoolLifecycle.ts');
 checkRel('assets/splines/Core/SplinePoolLifecycle.ts.meta');
+checkRel('assets/splines/Core/SplinePopulationStaging.ts');
+checkRel('assets/splines/Core/SplinePopulationStaging.ts.meta');
 checkRel('assets/splines/Core/SplineMeshColliderAdapter.ts');
 checkRel('assets/splines/Core/SplineProximityMesh.ts');
 checkRel('assets/splines/Components/SplineNoise.ts');

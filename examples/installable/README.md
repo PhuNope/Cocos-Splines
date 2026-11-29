@@ -209,3 +209,5 @@ Lane Changer Scene diagnostics (5.5c3): select the changer Node, enable Show Giz
 Event Track 5.6b: opt-in Fire On Start / Loop Entry / Junction Entry per marker. Enable Show Gizmos on the selected track for World marker diagnostics. Entry and ordinary crossings share repeat history.
 
 **Pool Lifecycle (5.7b)**: Population/PoolLifecycleSetup.ts. Add to a reuse-safe prefab; demonstrates acquire/release hooks resetting a custom runtime counter. Enable Use Object Pool on SplineInstantiate. Hooks run while the root is inactive; native acceptance pending.
+
+Object Controller supports opt-in pooling in 5.7c for ordinary and Population Graph placement. On a reuse-safe prefab use PoolLifecycleSetup.ts; enable Use Object Pool and choose a total idle capacity. Two-generation staging preserves the old population on placement failure. Native performance testing pending.

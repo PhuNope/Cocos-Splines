@@ -61,8 +61,10 @@ try {
    static multiply(o){return o;}static fromEuler(o){return o;}static invert(o){return o;}static fromAxes(o){return o;}}
  class Mat4{constructor(){Object.assign(this,{m00:1,m05:1,m10:1,m12:0,m13:0,m14:0});}static invert(o,a){return Object.assign(o,a);}}
  class Node{
-   constructor(name){this.name=name;this.uuid=name;this.isValid=true;this.parent=null;this.children=[];this.components=[];this.position=new Vec3();this.scale=new Vec3(1,1,1);this.rotation=new Quat();this.worldRotation=new Quat();this.worldPosition=new Vec3();this.worldMatrix=new Mat4();}
+   constructor(name){this.name=name;this.uuid=name;this.isValid=true;this.parent=null;this.children=[];this.components=[];this.position=new Vec3();this.scale=new Vec3(1,1,1);this.rotation=new Quat();this.worldRotation=new Quat();this.worldPosition=new Vec3();this.worldMatrix=new Mat4();this.active=true;}
    getComponent(type){return this.components.find(x=>x instanceof type)||null;}
+   getComponents(){return this.components;}
+   setRotation(v){this.rotation=v.clone();}
    setParent(parent){this.removeFromParent();this.parent=parent;if(parent)parent.children.push(this);}
    removeFromParent(){if(this.parent){const i=this.parent.children.indexOf(this);if(i>=0)this.parent.children.splice(i,1);this.parent=null;}}
    setScale(v){this.scale=v.clone();}setWorldPosition(v){this.worldPosition=v.clone();}
@@ -75,10 +77,10 @@ try {
    readAttributeFormat(i,name){return {name:name==='POSITION'?'RGB32F':name==='TEXCOORD'?'RG32F':'RGB32F'};}
    readIndices(){return new Uint16Array([0,1,2,0,2,3]);}destroy(){this.destroyed=true;}}
  class MeshRenderer extends Component{constructor(){super();this.mesh=null;this.material=null;}getSharedMaterial(){return this.material;}setSharedMaterial(m){this.material=m;}}
- const made=[];
+ const made=[];let failPrefab=null;
  const cc={_decorator:{ccclass:()=>cl=>cl,property:()=>{},menu:()=>cl=>cl,executeInEditMode:()=>cl=>cl,requireComponent:()=>cl=>cl},
   Component,Node,Vec3,Quat,Mat4,Mesh,MeshRenderer,Color:class{},Material:class{},Enum:x=>x,
-  Prefab:class{},instantiate:prefab=>{const n=new Node('clone-'+prefab.name);made.push(n);return n;},
+  Prefab:class{},instantiate:prefab=>{if(prefab===failPrefab)throw Error('fixture instantiate failure');const n=new Node('clone-'+prefab.name);n.variant=prefab;made.push(n);return n;},
   gfx:{AttributeName:{ATTR_POSITION:'POSITION',ATTR_TEX_COORD:'TEXCOORD',ATTR_NORMAL:'NORMAL'},Format:{RGB32F:1,RG32F:2}},
   utils:{createMesh:d=>({generated:true,geometry:d,destroyed:false,destroy(){this.destroyed=true;}})}};
  const orig=Module._load;
@@ -100,6 +102,44 @@ try {
   assert.equal(ctrl.spawn(),0,'Existing manually saved children should prevent duplicate spawn');
   ctrl.spawnOnStart=false;ctrl.onEnable();assert.equal(ctrl.spawnedRoot.children.length,5);
   ctrl.onDisable();assert(made.slice(5).every(n=>!n.isValid));
+
+  // Two-generation ordinary placement and identity isolation.
+  ctrl.useObjectPool=true;ctrl.poolCapacity=10;ctrl.count=5;ctrl.respawn();
+  const generationA=ctrl.spawnedRoot.children.slice(),variantOrder=generationA.map(n=>n.variant),positionsA=generationA.map(n=>n.worldPosition.x);
+  ctrl.respawn();const generationB=ctrl.spawnedRoot.children.slice();
+  assert(generationB.every(n=>!generationA.includes(n)));assert.equal(ctrl.poolStats.created,10);assert.equal(ctrl.poolStats.idle,5);
+  ctrl.respawn();assert(ctrl.spawnedRoot.children.every(n=>generationA.includes(n)));
+  assert.deepEqual(ctrl.spawnedRoot.children.map(n=>n.variant),variantOrder);
+  assert.deepEqual(ctrl.spawnedRoot.children.map(n=>n.worldPosition.x),positionsA);assert.equal(ctrl.poolStats.created,10);
+  const beforeFail=ctrl.spawnedRoot.children.slice();
+  ctrl.prefabs=[{uuid:'broken',name:'broken'}];failPrefab=ctrl.prefabs[0];
+  assert.throws(()=>ctrl.respawn(),/fixture instantiate failure/);
+  assert.deepEqual(ctrl.spawnedRoot.children,beforeFail);assert(beforeFail.every(n=>n.isValid&&n.active));
+  failPrefab=null;ctrl.prefabs=variantOrder.filter((p,i,a)=>a.indexOf(p)===i);
+  ctrl.usePrefabWeights=true;ctrl.prefabWeights=ctrl.prefabs.map((_,i)=>i===0?1:0);
+  ctrl.respawn();assert(ctrl.spawnedRoot.children.every(n=>n.variant===ctrl.prefabs[0]));
+  ctrl.clear();assert.equal(ctrl.poolStats.active,0);assert(ctrl.poolStats.idle<=10);
+  ctrl.spawn();ctrl.onDisable();assert.equal(ctrl.poolStats.idle,0);
+  // Graph staging and partial failure rollback.
+  const {SplinePrefabPool}=require(path.join(tmp,'Core','SplinePrefabPool.js'));
+  const {stagePopulationGraphInstances}=require(path.join(tmp,'Core','SplinePopulationGraphHost.js'));
+  const gp=new SplinePrefabPool();gp.setCapacity(8);
+  const graphParent=new Node('graph-parent'),pa={name:'graph-A'},pb={name:'graph-B'};
+  const placement=(index,prefabSlot,scale=2)=>({index,prefabSlot,position:{x:index,y:0,z:0},
+      forward:{x:0,y:0,z:1},up:{x:0,y:1,z:0},scale});
+  const graphPlan=[placement(0,0),placement(1,1)];
+  let graph=stagePopulationGraphInstances(null,graphParent,[pa,pb],graphPlan,gp);
+  const first=graph.nodes.slice();assert(first.every(n=>n.active&&n.scale.x===2));
+  graph=stagePopulationGraphInstances(graph.root,graphParent,[pa,pb],graphPlan,gp);
+  assert.equal(gp.stats.idle,2);
+  graph=stagePopulationGraphInstances(graph.root,graphParent,[pa,pb],graphPlan,gp);
+  assert.deepEqual(graph.nodes,first);assert(first.every(n=>n.scale.x===2));
+  const snapshot=graph.root.children.slice();
+  assert.throws(()=>stagePopulationGraphInstances(graph.root,graphParent,[pa,pb],[placement(0,0),placement(1,1,Infinity)],gp),/invalid prefab scale/);
+  assert.deepEqual(graph.root.children,snapshot);assert(snapshot.every(n=>n.isValid&&n.active));assert.equal(gp.stats.active,2);
+  graph=stagePopulationGraphInstances(graph.root,graphParent,[pa,pb],graphPlan,undefined,gp);
+  assert.equal(gp.stats.active,0);assert(graph.nodes.every(n=>!first.includes(n)));
+  gp.dispose();
 
   const {SplineMorph}=require(path.join(tmp,'Components','SplineMorph.js'));
   const {SplineKnot,TangentMode}=require(path.join(tmp,'Core','SplineKnot.js'));

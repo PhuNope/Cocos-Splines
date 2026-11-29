@@ -23,6 +23,8 @@ import {DEFAULT_POPULATION_GRAPH,parsePopulationGraph,PopulationGraphRunner} fro
 import type {PopulationGraphPlan,PopulationGraphContext,PopulationGraphInstance,PopulationGraphMetrics,PopulationGraphResult} from '../Core/SplinePopulationGraph';
 import type {PopulationSurfaceRaycast} from '../Core/SplinePopulationSurfaceMath';
 import {samplePopulationGraphSource,stagePopulationGraphInstances} from '../Core/SplinePopulationGraphHost';
+import {SplinePrefabPool,type SplinePoolStats} from '../Core/SplinePrefabPool';
+import {stagePopulationPlacements,type PopulationPlacement} from '../Core/SplinePopulationStaging';
 const {ccclass,property,menu}=_decorator;
 // Offline legacy 'cc' mocks do not all implement this Cocos Editor decorator.
 // The real Creator decorator is always used when available.
@@ -141,7 +143,23 @@ export class SplineObjectController extends Component {
     placementGizmoSize=.12;
     @property({tooltip:'Draw estimated prefab sphere footprints in Scene view, when available.'})
     showPlacementFootprints=false;
+    @property({tooltip:'Runtime-only bounded prefab reuse for ordinary and graph placement.'}) useObjectPool=false;
+    @property({min:0,max:2048,step:1,tooltip:'Total idle instances across prefab variants.'}) poolCapacity=64;
     @property({type:Node,visible:false}) spawnedRoot:Node|null=null;
+    private pool:SplinePrefabPool|null=null;
+    public get poolStats():SplinePoolStats{return this.pool?.stats??{active:0,idle:0,created:0,reused:0,destroyed:0};}
+    public get poolLifecycleError():string{return this.pool?.lastLifecycleError??'';}
+    public clearIdlePool():void{this.pool?.clearIdle();}
+    private preparePool():SplinePrefabPool|undefined{
+        if(EDITOR_NOT_IN_PREVIEW||!this.useObjectPool)return undefined;
+        if(!Number.isInteger(this.poolCapacity)||this.poolCapacity<0||this.poolCapacity>2048)throw Error('Invalid spline pool capacity.');
+        if(!this.pool)this.pool=new SplinePrefabPool();
+        this.pool.setCapacity(this.poolCapacity);this.pool.retainPrefabs(this.prefabs.filter(p=>!!p));return this.pool;
+    }
+    private settlePool(pool:SplinePrefabPool|undefined):void{
+        if(pool)pool.retainPrefabs(this.prefabs.filter(p=>!!p));
+        else{this.pool?.dispose();this.pool=null;}
+    }
     private _runtimeSpawned=false;
     private _generated:Node[]=[];
     private _signature='';
@@ -391,7 +409,7 @@ export class SplineObjectController extends Component {
                 typeof CapsuleCollider==='function'&&c instanceof CapsuleCollider?[c.center,c.radius,c.cylinderHeight,c.direction]:null,
                 typeof MeshCollider==='function'&&c instanceof MeshCollider?[c.mesh?.uuid,c.mesh?.hash,c.mesh?.allowDataAccess,c.convex,c.center]:null];
         };
-        return JSON.stringify(['populationGraph',text,this.graphSamplesPerCurve,this.prefabs.map(p=>p?.uuid),
+        return JSON.stringify(['populationGraph',text,this.graphSamplesPerCurve,this.prefabs.map(p=>p?.uuid),this.useObjectPool,this.poolCapacity,
             this.parentNode?.uuid,matrix(this.parentNode||this.node),this.spawnedRoot?.isValid?matrix(this.spawnedRoot):matrix(this.parentNode||this.node),
             plan.nodes.filter(n=>n.type==='spline').map(n=>{
                 const s=this.graphSource(n.slot??0);return [s?.node?.uuid,s?.getRevision(),s?.closed,s?.enabled,s?.node?.isValid,s?.node?.activeInHierarchy,matrix(s?.node)];
@@ -427,7 +445,9 @@ export class SplineObjectController extends Component {
         const parent=this.parentNode||this.node;
         // Same generated-root ownership contract as ordinary Object Controller.
         // A new root is staged inactive; existing root transforms are preserved.
-        const staged=stagePopulationGraphInstances(previous,parent,this.prefabs,prepared.instances);
+        const pool=this.preparePool();
+        const staged=stagePopulationGraphInstances(previous,parent,this.prefabs,prepared.instances,pool,this.pool??undefined);
+        this.settlePool(pool);
         this.spawnedRoot=staged.root;this._generated=staged.nodes;
         this._signature=prepared.signature;this._runtimeSpawned=!EDITOR_NOT_IN_PREVIEW;
         this._graphMetrics=prepared.metrics;this._graphWarning='';
@@ -436,7 +456,7 @@ export class SplineObjectController extends Component {
     private signature():string{
         if(this.usePopulationGraph){const text=this.graphText();return this.graphSignature(parsePopulationGraph(text),text);}
         const spline=this.spline||this.node.parent?.getComponent(SplineContainer)||null;
-        return JSON.stringify([spline?.getRevision(),spline?.node.worldMatrix,this.prefabs.map(p=>p?.uuid),
+        return JSON.stringify([spline?.getRevision(),spline?.node.worldMatrix,this.prefabs.map(p=>p?.uuid),this.useObjectPool,this.poolCapacity,
             this.usePrefabWeights,this.usePrefabWeights?this.prefabWeights:null,this.parentNode?.uuid,
             this.modifiers?.getRevision(),this.noise?.node.uuid,this.noise?.getRevision(),this.method,this.count,this.spacing,this.startProgress,this.endProgress,this.offset,
             this.randomPosition,this.randomRotation,this.randomScale,this.scaleMultiplier,this.seed,
@@ -652,9 +672,11 @@ export class SplineObjectController extends Component {
     public respawn():number{
         if(this.usePopulationGraph)return this.respawnPopulationGraph();
         const prepared=this.preparePlacement(false);
-        if(!prepared){this.clear();this._signature=this.signature();return 0;}
+        const pool=this.preparePool();
+        if(!prepared){this.clear();this.settlePool(pool);this._signature=this.signature();return 0;}
         const {spline,variants,weights,start,closedLoop,span,steps,total,accepted,surfacePlan}=prepared;
-        this.clear();
+        const placements:PopulationPlacement[]=[];
+        if(!pool){this.clear();this.settlePool(undefined);}
         for(let i=0;i<total;i++){
             const d=this.method===InstantiateMethod.Distance?Math.min(span,i*steps):
                 (total>1?span*i/((closedLoop||!this.includeEndPoint)?total:total-1):0);
@@ -667,8 +689,8 @@ export class SplineObjectController extends Component {
                 selectWeightedPrefab(weights,this.rand(i,0)):
                 Math.min(variants.length-1,Math.floor(this.rand(i,0)*variants.length));
             const template=variants[variantIndex];
-            const node=instantiate(template);node.name=`Spline Object ${String(i).padStart(3,'0')}`;
-            node.setParent(this.ensureSpawnRoot('Spline Objects'));
+            const configure=(node:Node)=>{
+            node.name=`Spline Object ${String(i).padStart(3,'0')}`;
             const frame=new Quat();Quat.multiply(frame,spline.node.worldRotation,spline.evaluateRotation(progress));
             const jitter=(axis:number,range:number)=>(this.rand(i,axis)*2-1)*range;
             const delta=new Vec3(this.offset.x+(modifier?.offset.x||0)+(noise?.x||0)+jitter(1,this.randomPosition.x),
@@ -696,8 +718,17 @@ export class SplineObjectController extends Component {
             const s=node.scale.clone();const f=this.scaleMultiplier*(1+jitter(7,this.randomScale));
             s.x*=f*(modifier?.scale.x||1);s.y*=f*(modifier?.scale.y||1);s.z*=f*(modifier?.scale.z||1);
             node.setScale(s);
-            this._generated.push(node);
+            };
+            if(pool)placements.push({prefab:template,configure});
+            else{const node=instantiate(template);node.name=`Spline Object ${String(i).padStart(3,'0')}`;
+                node.setParent(this.ensureSpawnRoot('Spline Objects'));configure(node);this._generated.push(node);}
         }
+        if(pool){
+            const staged=stagePopulationPlacements(this.spawnedRoot?.isValid?this.spawnedRoot:null,
+                this.parentNode||this.node,placements,pool);
+            this.spawnedRoot=staged.root;this._generated=staged.nodes;this.settlePool(pool);
+        }
+        this._graphMetrics={computed:0,reused:0,nodes:0};this._graphWarning='';
         this._signature=this.signature();
         this._runtimeSpawned=!EDITOR_NOT_IN_PREVIEW;
         return this._generated.length;
@@ -709,10 +740,12 @@ export class SplineObjectController extends Component {
     }
     public clear():void{
         if(this.spawnedRoot?.isValid){
-            for(const n of [...this.spawnedRoot.children]){n.removeFromParent();n.destroy();}
+            for(const n of [...this.spawnedRoot.children]){if(this.pool?.release(n))continue;n.removeFromParent();n.destroy();}
         }
+        this.pool?.releaseAll();
+        if(EDITOR_NOT_IN_PREVIEW||!this.useObjectPool){this.pool?.dispose();this.pool=null;}
         this._generated=[];this._runtimeSpawned=false;this._graphMetrics={computed:0,reused:0,nodes:0};this._graphWarning='';
     }
-    onDisable():void{if(!EDITOR_NOT_IN_PREVIEW&&this._runtimeSpawned)this.clear();}
-    onDestroy():void{if(!EDITOR_NOT_IN_PREVIEW&&this._runtimeSpawned)this.clear();}
+    onDisable():void{if(!EDITOR_NOT_IN_PREVIEW&&this._runtimeSpawned)this.clear();this.pool?.dispose();this.pool=null;}
+    onDestroy():void{this.onDisable();}
 }

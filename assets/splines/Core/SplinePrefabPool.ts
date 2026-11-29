@@ -13,6 +13,7 @@ interface Entry{
 export class SplinePrefabPool{
     private idle:Entry[]=[];
     private leased=new Map<Node,Entry>();
+    private staged=new Set<Node>();
     private capacity=0;
     private lifecycleError='';
     public get lastLifecycleError():string{return this.lifecycleError;}
@@ -29,12 +30,17 @@ export class SplinePrefabPool{
             entry.node.active=false;entry.node.removeFromParent();entry.node.destroy();this.destroyed++;
         }
     }
-    public retainPrefab(prefab:Prefab|null):void{
-        const keep:Entry[]=[];
-        for(const e of this.idle)if(e.prefab===prefab&&e.node.isValid!==false)keep.push(e);else this.destroy(e);
+    public retainPrefab(prefab:Prefab|null):void{this.retainPrefabs(prefab?[prefab]:[]);}
+    public retainPrefabs(prefabs:readonly Prefab[]):void{
+        const allowed=new Set(prefabs),keep:Entry[]=[];
+        for(const e of this.idle)if(allowed.has(e.prefab)&&e.node.isValid!==false)keep.push(e);else this.destroy(e);
         this.idle=keep;
     }
     public acquire(prefab:Prefab,parent:Node,configure:(node:Node)=>void):Node{
+        const node=this.stage(prefab,parent,configure);this.activate(node);return node;
+    }
+    /** Prepare a lease without enabling its root. Used by population transactions. */
+    public stage(prefab:Prefab,parent:Node,configure:(node:Node)=>void):Node{
         if(EDITOR_NOT_IN_PREVIEW||!prefab||!parent||parent.isValid===false)throw Error('Invalid runtime spline pool acquire.');
         let entry:Entry|undefined;
         for(let i=this.idle.length-1;i>=0;i--){
@@ -59,17 +65,22 @@ export class SplinePrefabPool{
             dispatchSplinePoolLifecycle({node:n,prefab,reused:entry.reused},'acquire');
             if(n.isValid===false||n.parent!==parent||n.active!==false)
                 throw Error('Pool configuration must keep the node inactive under its lease parent.');
-            this.leased.set(n,entry);
-            n.active=entry.active;
+            this.leased.set(n,entry);this.staged.add(n);
             return n;
         }catch(error){
             this.lifecycleError=String(error);this.leased.delete(n);this.destroy(entry);throw error;
         }
     }
+    public activate(node:Node):void{
+        const e=this.leased.get(node);
+        if(!e||!this.staged.has(node)||!validNode(node)||node.active!==false)throw Error('Invalid staged spline pool lease.');
+        this.staged.delete(node);
+        try{node.active=e.active;}catch(error){this.lifecycleError=String(error);this.leased.delete(node);this.destroy(e);throw error;}
+    }
     /** Returns false for foreign or already returned nodes. */
     public release(node:Node):boolean{
         const e=this.leased.get(node);if(!e)return false;
-        this.leased.delete(node);
+        this.leased.delete(node);this.staged.delete(node);
         if(node.isValid===false)return true;
         // Deactivate while still in the Scene so component onDisable can
         // unregister spatial traffic before detaching the inactive object.
