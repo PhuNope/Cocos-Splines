@@ -651,7 +651,7 @@ try {
     assert(changer.target.worldPosition.x>-1.75&&changer.target.worldPosition.x<0);
     changer.pause();const frozen=changer.laneChangeProgress;changer.update(.25);near(changer.laneChangeProgress,frozen);
     changer.play();changer.update(.25);near(changer.target.worldPosition.x,0);
-    const barrier={};splineProximityRegistry.set(barrier,new Vec3(.5,0,changer.currentProgress*10+.625),.25);
+    const barrier={};splineProximityRegistry.set(barrier,new Vec3(.8,0,changer.currentProgress*10+.625),.25);
     changer.update(.25);assert(changer.isLaneChangeBlocked);near(changer.laneChangeProgress,.5);
     splineProximityRegistry.remove(barrier);changer.update(.25);changer.update(.25);
     assert.equal(changer.isChangingLane,false);assert.equal(changer.currentLaneId,1);

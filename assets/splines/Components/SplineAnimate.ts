@@ -295,7 +295,7 @@ export class SplineAnimate extends Component {
         if(!this.enableLanePlacement)return true;
         try{this.physicalLaneOffset();return true;}catch{return false;}
     }
-    public get currentLaneId():number{return this.laneOverride??this.headwayLaneId;}
+    public get currentLaneId():number{return this.laneTransition?.from??this.laneOverride??this.headwayLaneId;}
     public get targetLaneId():number|null{return this.laneTransition?.to??null;}
     public get isChangingLane():boolean{return this.laneTransition!==null;}
     public get isLaneChangeBlocked():boolean{return this.laneChangeHeld;}
@@ -333,7 +333,13 @@ export class SplineAnimate extends Component {
             }
             this.laneTransition={spline:s,from,to:laneId,start,end,elapsed:0,duration,
                 count:this.laneCount,width:this.laneWidth,authoredLane:this.headwayLaneId};
-            this.laneChangeHeld=false;this.syncSpatialTraffic();return true;
+            this.laneChangeHeld=false;
+            try{this.syncSpatialTraffic();}catch{
+                this.laneTransition=null;this.laneChangeHeld=true;
+                try{this.syncSpatialTraffic();}catch{this.clearSpatialTraffic();}
+                return false;
+            }
+            return true;
         }catch{return false;}
     }
     private laneSweepClear(s:SplineContainer,p:number,from:number,to:number):boolean{
