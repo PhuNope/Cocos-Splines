@@ -131,6 +131,7 @@ export class SplineAnimate extends Component {
     private laneTransition:{spline:SplineContainer;from:number;to:number;start:number;end:number;
         elapsed:number;duration:number;count:number;width:number;authoredLane:number;returning:boolean;offsetSpeed:boolean}|null=null;
     private laneRevision=0;
+    private laneTransferSerial=0;
     private laneChangeHeld=false;
     @property({tooltip:'Opt-in swept-sphere proximity avoidance against other opted-in followers.'})
     enableProximityAvoidance=false;
@@ -188,7 +189,7 @@ export class SplineAnimate extends Component {
     private _headwayBlocked=false;
     private _proximityBlocked=false;
     private _trafficWait:{junction:SplineJunction;entryIndex:number;exitIndex:number;
-        link:SplineJunctionLink;source:SplineContainer;progress:number;direction:Direction}|null=null;
+        link:SplineJunctionLink;source:SplineContainer;progress:number;direction:Direction;laneTransfer?:boolean}|null=null;
     private elapsed=0;
     private playing=false;
     private _previewNode:Node|null=null;
@@ -310,8 +311,7 @@ export class SplineAnimate extends Component {
     private laneChangeContextValid(s:SplineContainer):boolean{
         return this.enableLaneChange&&this.enabled!==false&&this.enableLanePlacement&&this.enableHeadway&&
             this.enableProximityAvoidance&&
-            !this.proximityUseColliderBounds&&!this._junctionOffsetBlend&&
-            this.junctionMode===JunctionMode.Off&&!this.isWaitingForTraffic&&
+            !this.proximityUseColliderBounds&&
             (this.loopMode!==LoopMode.Loop||!!s.closed)&&
             (this.target||this.node)!==s.node&&s.node?.isValid!==false&&s.count>=2&&
             Number.isFinite(this.headwayWorldGap)&&this.headwayWorldGap>=0&&
@@ -323,7 +323,7 @@ export class SplineAnimate extends Component {
     /** Validate settings only, without querying traffic or changing state. */
     public canRequestLaneChange(laneId:number,duration=1):boolean{
         const s=this.source(),from=this.currentLaneId;
-        if(EDITOR_NOT_IN_PREVIEW||!s||this.laneTransition||
+        if(EDITOR_NOT_IN_PREVIEW||!s||this.laneTransition||this._junctionOffsetBlend||this.isWaitingForTraffic||
            !this.laneChangeContextValid(s)||!Number.isInteger(laneId)||Math.abs(laneId-from)!==1||
            !Number.isFinite(duration)||duration<.1||duration>60)return false;
         try{
@@ -757,6 +757,29 @@ export class SplineAnimate extends Component {
     /** Only invoked when the destination exit has an acquired slot (or traffic
      * admission was explicitly disabled). No Reach event is emitted here.
      */
+    private laneTransferClear(source:SplineContainer,progress:number,link:SplineJunctionLink):boolean{
+        const c=this.laneTransition;if(!c)return true;
+        const s=link.spline;
+        try{
+            if(!s||s.enabled===false||s.node?.activeInHierarchy===false||!this.laneChangeContextValid(s))return false;
+            const p=link.getProgress(),arc=headwayWorldArc(s);
+            for(const lane of [c.from,c.to])if(!splineHeadwayRegistry.laneClear(this,s,p,arc,!!s.closed,lane,this.headwayWorldGap))return false;
+            const entry=this.blendedWorldPosition(source,progress),exit=this.pathWorldPosition(s,p);
+            const gap=Math.hypot(entry.x-exit.x,entry.y-exit.y,entry.z-exit.z);
+            if(gap>1e-6&&!(this.junctionOffsetBlendDistance>0&&Number.isFinite(this.junctionOffsetBlendDistance)))return false;
+            // Conservative transfer envelope. Do not acquire a traffic slot
+            // until both lane partitions and the entry correction are clear.
+            return !splineProximityRegistry.limit(this,t=>new Vec3(entry.x+(exit.x-entry.x)*t,
+                entry.y+(exit.y-entry.y)*t,entry.z+(exit.z-entry.z)*t),
+                this.proximityRadius,this.proximitySafetyGap,this.proximitySweepSamples).limited;
+        }catch{return false;}
+    }
+    private admitJunctionTransfer(junction:SplineJunction,destination:{index:number;link:SplineJunctionLink},source:SplineContainer,progress:number):boolean{
+        if(!this.laneTransferClear(source,progress,destination.link)){
+            splineTrafficGate.cancelWait(this);this.laneChangeHeld=true;return false;
+        }
+        return this.admitTraffic(junction,destination);
+    }
     private commitJunctionSwitch(junction:SplineJunction,entryIndex:number,
         destination:{index:number;link:SplineJunctionLink},dir:Direction,
         spline:SplineContainer,atProgress:number):void{
@@ -768,8 +791,10 @@ export class SplineAnimate extends Component {
         const newDir=destination.link.exitDirection;
         const exitDir:Direction=newDir===JunctionExitDirection.Forward?1:newDir===JunctionExitDirection.Backward?-1:dir;
         this._activeSpline=nextSpline;
+        this.laneTransferSerial++;
+        if(this.laneTransition){this.laneTransition.spline=nextSpline;this.laneChangeHeld=true;}
         this.resetJunctionBlend();
-        const hasSplineOffset=!!this.safeLaneOffset()||!!(this.splineOffset.x||this.splineOffset.y||this.splineOffset.z)||
+        const hasSplineOffset=!!this.laneTransition||!!this.safeLaneOffset()||!!(this.splineOffset.x||this.splineOffset.y||this.splineOffset.z)||
             !!this.modifiers?.keys?.some(k=>k.offset.x||k.offset.y||k.offset.z);
         if(hasSplineOffset&&this.junctionOffsetBlendDistance>0&&
             Math.hypot(difference.x,difference.y,difference.z)>1e-6){
@@ -789,7 +814,7 @@ export class SplineAnimate extends Component {
     private retryTrafficWait():boolean{
         const wait=this._trafficWait;
         if(!wait)return false;
-        if(!this.enableTrafficCapacity||this.source()!==wait.source||
+        if((!this.enableTrafficCapacity&&!wait.laneTransfer)||this.source()!==wait.source||
            !wait.junction.enabled||!SplineJunction.active.has(wait.junction)||
            this._travelDirection!==wait.direction||
            wait.junction.connections[wait.entryIndex]?.spline!==wait.source||
@@ -818,7 +843,7 @@ export class SplineAnimate extends Component {
         const alternate=this.alternateTrafficExit(wait.junction,wait.entryIndex,
             wait.source,wait.progress,wait.direction,destination);
         if(alternate)destination=alternate;
-        if(!this.admitTraffic(wait.junction,destination)){
+        if(!this.admitJunctionTransfer(wait.junction,destination,wait.source,wait.progress)){
             // A newly chosen exit may replace the old FIFO queue.
             wait.exitIndex=destination.index;
             wait.link=destination.link;
@@ -898,6 +923,15 @@ export class SplineAnimate extends Component {
             return;
         }
         const spline=this.source(),change=this.laneTransition;
+        // Retire a settled correction before changing the lateral arc. Preserve
+        // normalized progress when removing its cached blended arc.
+        if(this.enableLaneChange&&spline&&this._junctionOffsetBlend){
+            const p=this.currentProgress;
+            if(this.blendWeight(spline,p,this.offsetArc(spline))<=0){
+                this.resetJunctionBlend();this._raw=this.rawAtProgress(p,spline);
+                this.elapsed=this._raw*this.getDuration();
+            }
+        }
         if(change&&(!spline||change.spline!==spline||!this.laneChangeContextValid(spline)||
            change.count!==this.laneCount||change.width!==this.laneWidth||change.authoredLane!==this.headwayLaneId||
            change.offsetSpeed!==this.constantSpeedWithOffset)){
@@ -914,7 +948,8 @@ export class SplineAnimate extends Component {
         const beforeRotation=target.worldRotation;
         const startRotation={x:beforeRotation.x,y:beforeRotation.y,
             z:beforeRotation.z,w:beforeRotation.w};
-        const startSpline=spline;
+        const startSpline=spline,transferSerial=this.laneTransferSerial;
+        const laneFrozen=!!this._junctionOffsetBlend||this.isWaitingForTraffic;
         if(change)dt=Math.min(dt,.25); // bound longitudinal/lateral work while changing lanes
         const laneLegs:LaneSweepLeg[]|undefined=change?[]:undefined;
         if(this.speedProfile&&this.speedProfile.enabled!==false)this.advanceSpeedProfile(dt,laneLegs);
@@ -924,8 +959,12 @@ export class SplineAnimate extends Component {
             const rate=Math.max(0.01,multiplier)*followerControllerRate(this);
             this.advance(dt*rate,rate,false,laneLegs);
         }
-        if(this.playing&&change&&this.laneTransition===change&&this.source()===spline)
-            this.updateLaneChange(spline,dt,laneLegs!);
+        if(this.playing&&change&&this.laneTransition===change){
+            if(!laneFrozen&&!this._junctionOffsetBlend&&!this.isWaitingForTraffic&&
+               this.source()===spline&&this.laneTransferSerial===transferSerial)
+                this.updateLaneChange(spline,dt,laneLegs!);
+            else this.laneChangeHeld=true;
+        }
         if(!this.playing||!this.enableProximityAvoidance||!this.proximityPredictAgents||
            this.source()!==startSpline){
             splineProximityRegistry.clearVelocity(this);
@@ -1235,12 +1274,12 @@ export class SplineAnimate extends Component {
                 const rawAtMarker=this.rawAtProgress(hit.progress,spline);
                 const elapsed=Math.min(budget,Math.max(0,Math.abs(rawAtMarker-this._raw)*duration));
                 consume(elapsed);
-                if(!this.admitTraffic(junction,destination)){
+                if(!this.admitJunctionTransfer(junction,destination,spline,hit.progress)){
                     // Hold exactly at the Junction marker; consume this frame's
                     // remaining time, then retry admission in the next frame.
                     this._trafficWait={junction,entryIndex:e.entry,
                         exitIndex:destination.index,link:destination.link,
-                        source:spline,progress:hit.progress,direction:dir};
+                        source:spline,progress:hit.progress,direction:dir,laneTransfer:!!this.laneTransition};
                     this._raw=rawAtMarker;
                     this.elapsed=this._raw*duration;
                     this.syncSpatialTraffic();this.apply(this._raw);

@@ -66,7 +66,7 @@ export class SplineLaneChanger extends Component{
     public cancel():boolean{
         const c=this.command;if(!c||EDITOR_NOT_IN_PREVIEW||this.stateValue==='returning')return false;
         if(this.stateValue==='waiting'){this.finish('cancelled');return true;}
-        if(!this.live(c.follower)||c.follower!==this.follower||c.follower.currentSpline!==c.spline||
+        if(!this.live(c.follower)||c.follower!==this.follower||
            c.follower.laneChangeRevision!==c.revision||!c.follower.returnFromLaneChange(c.duration))return false;
         c.returning=true;c.to=c.from;c.revision=c.follower.laneChangeRevision;
         this.stateValue='returning';return true;
@@ -81,7 +81,8 @@ export class SplineLaneChanger extends Component{
         if(EDITOR_NOT_IN_PREVIEW||!Number.isFinite(dt)||dt<=0)return;
         const c=this.command;if(!c)return;
         const f=c.follower;
-        if(!this.live(f)||this.follower!==f||f.currentSpline!==c.spline||
+        if(!this.live(f)||this.follower!==f||
+           (this.stateValue==='waiting'&&f.currentSpline!==c.spline)||
            f.laneChangeRevision!==c.revision||owners.get(f)!==this){
             this.finish('failed','Follower, source or lane command changed.');return;
         }
@@ -90,6 +91,9 @@ export class SplineLaneChanger extends Component{
             c.remaining-=dt;if(c.remaining>1e-9)return;
             c.retries++;this.attempts=c.retries;this.attempt(c);return;
         }
+        // A valid runtime junction transfer preserves the command revision.
+        // Explicit source changes/seek/restart still invalidate the command.
+        c.spline=f.currentSpline!;
         if(f.isChangingLane)return;
         if(f.currentLaneId!==c.to){this.finish('failed','Lane transition ended on an unexpected lane.');return;}
         if(!c.returning)this.prior={follower:f,spline:c.spline,lane:c.from,revision:c.revision};

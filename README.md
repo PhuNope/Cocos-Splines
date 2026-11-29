@@ -148,6 +148,10 @@ Constant Speed With Offset can remain enabled. Longitudinal traversal uses the c
 
 During a lane transition the follower records accepted longitudinal traversal pieces and their real elapsed times, then samples a simultaneous longitudinal/SmootherStep lateral candidate before accepting the lateral increment. Closed seams and PingPong reversals retain separate progress pieces; unused frame time holds the final progress. The existing longitudinal and endpoint lateral sweeps remain authoritative. A combined conflict holds lateral motion while preserving committed longitudinal progress and events; this is a conservative sampled guard, not a fully coupled continuous trajectory integrator. Prediction uses the existing opt-in horizon and envelope flags. Junction Mode Off remains required until 5.5c2b. Native acceptance pending.
 
+### Lane change through junctions — Phase 5.5c2b (v2 preview)
+
+Active adjacent-lane transitions may cross a routed junction. The same follower lane layout/IDs apply on the destination; there is no lane remapping. Before acquiring the exit slot, both destination lane partitions and the straight entry-correction envelope must be clear. Spatial denial waits at the junction marker even without Traffic Capacity; a spatially denied follower does not reserve or queue for a slot until clear. Traffic signals/capacity remain authoritative when enabled. The lateral clock freezes during junction waiting, the transfer frame and an active junction offset blend. It resumes after the correction settles and the raw coordinate is remapped. The controller follows an admitted transfer without invalidating its command revision; explicit seek/restart/source changes still invalidate it. Junction Mode Off is no longer required. A noncoincident transfer requires positive Junction Offset Blend Distance. Existing restrictions on open Loop paths and own Collider Bounds remain. Sequential movement plus combined clearance guard, not fully coupled integration. Native acceptance pending.
+
 ## Documentation
 
 Start at [`docs/index.html`](docs/index.html) for the multi-page guide, Inspector usage, API references and TypeScript examples.

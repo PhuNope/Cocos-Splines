@@ -747,6 +747,47 @@ try {
     car.seek(.2);assert(lc.request(1));car.seek(.3);lc.lateUpdate(.1);assert.equal(lc.state,'failed');
     assert(lc.request(1));lc.onDisable();assert.equal(lc.state,'idle');assert(car.isChangingLane);
     car.onDisable();rival.onDestroy();assert.equal(splineHeadwayRegistry.get(car),null);
+    // Junction transfers preserve active transition identity and both lanes.
+    // Destination clearance is required even when Traffic Capacity is disabled.
+    const laneDest={...laneRoad,node:new Node('lane-destination'),
+        evaluateWorldPosition:p=>new Vec3(0,0,5+10*p)};
+    const lj=new SplineJunction();lj.node=new Node('lane-junction');
+    const le=new SplineJunctionLink();le.spline=laneRoad;le.progress=.5;
+    const lx=new SplineJunctionLink();lx.spline=laneDest;lx.progress=0;
+    lj.connections=[le,lx];let laneReaches=0,laneSwitches=0;
+    lj.onReach=[()=>laneReaches++];lj.onSwitch=[()=>laneSwitches++];lj.onEnable();
+    const jc=laneFollower(.46,0);jc.junctionMode=JunctionMode.FirstOther;
+    const jl=new SplineLaneChanger();jl.node=new Node('junction-lane-controller');jl.follower=jc;
+    const destBlock={};splineHeadwayRegistry.set(destBlock,laneDest,.02,1,1);
+    assert(jl.request(1));const commandRevision=jc.laneChangeRevision;
+    jc.update(.25);jl.lateUpdate(.25);
+    assert.equal(jc.currentSpline,laneRoad);near(jc.currentProgress,.5);
+    assert(jc.isWaitingForTraffic);assert(jc.isLaneChangeBlocked);
+    assert.equal(splineHeadwayRegistry.get(jc).secondaryLaneId,1);
+    assert.equal(laneReaches,1);assert.equal(laneSwitches,0);
+    jc.update(.25);assert.equal(laneReaches,1);near(jc.laneChangeProgress,0);
+    splineHeadwayRegistry.remove(destBlock);
+    jc.update(.25);jl.lateUpdate(.25);
+    assert.equal(jc.currentSpline,laneDest);assert.equal(jc.laneChangeRevision,commandRevision);
+    assert.equal(jl.state,'changing');assert.equal(laneSwitches,1);
+    assert.equal(splineHeadwayRegistry.get(jc).track,laneDest);
+    assert.equal(splineHeadwayRegistry.get(jc).secondaryLaneId,1);
+    near(jc.laneChangeProgress,0);
+    for(let i=0;i<4;i++)jc.update(.25);
+    jl.lateUpdate(.25);assert.equal(jl.state,'completed');assert.equal(jc.currentLaneId,1);
+    assert.equal(splineHeadwayRegistry.get(jc).secondaryLaneId,undefined);
+    jc.onDisable();jl.onDisable();
+    // A red signal still blocks an active lane transfer; the traffic gate
+    // owns admission and the lane clock remains frozen while waiting.
+    const redCar=laneFollower(.46,0);redCar.junctionMode=JunctionMode.FirstOther;
+    redCar.enableTrafficCapacity=true;lx.maxFollowers=1;lj.setTrafficSignal(1,JunctionTrafficSignal.Red);
+    assert(redCar.requestLaneChange(1,1));redCar.update(.25);
+    assert(redCar.isWaitingForTraffic);assert.equal(redCar.trafficQueuePosition,1);
+    near(redCar.laneChangeProgress,0);assert.equal(redCar.trafficReservation,null);
+    lj.setTrafficSignal(1,JunctionTrafficSignal.Green);redCar.update(.25);
+    assert.equal(redCar.currentSpline,laneDest);assert(redCar.trafficReservation);
+    assert(redCar.isChangingLane);near(redCar.laneChangeProgress,0);
+    redCar.onDisable();lj.onDisable();
     // Swept sphere over actual world path clamps before a registered obstacle.
     const collisionLeader=headFollower(.55);
     collisionLeader.enableHeadway=false;
