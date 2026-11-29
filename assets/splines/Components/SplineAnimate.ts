@@ -129,7 +129,7 @@ export class SplineAnimate extends Component {
     enableLaneChange=false;
     private laneOverride:number|null=null;
     private laneTransition:{spline:SplineContainer;from:number;to:number;start:number;end:number;
-        elapsed:number;duration:number;count:number;width:number;authoredLane:number;returning:boolean}|null=null;
+        elapsed:number;duration:number;count:number;width:number;authoredLane:number;returning:boolean;offsetSpeed:boolean}|null=null;
     private laneRevision=0;
     private laneChangeHeld=false;
     @property({tooltip:'Opt-in swept-sphere proximity avoidance against other opted-in followers.'})
@@ -309,7 +309,7 @@ export class SplineAnimate extends Component {
     }
     private laneChangeContextValid(s:SplineContainer):boolean{
         return this.enableLaneChange&&this.enabled!==false&&this.enableLanePlacement&&this.enableHeadway&&
-            this.enableProximityAvoidance&&!this.constantSpeedWithOffset&&
+            this.enableProximityAvoidance&&
             !this.proximityUseColliderBounds&&!this._junctionOffsetBlend&&
             this.junctionMode===JunctionMode.Off&&!this.isWaitingForTraffic&&
             (this.loopMode!==LoopMode.Loop||!!s.closed)&&
@@ -341,11 +341,11 @@ export class SplineAnimate extends Component {
             const end=laneLateralOffset({enabled:true,laneId,laneCount:this.laneCount,laneWidth:this.laneWidth});
             const p=this.currentProgress;
             if(!splineHeadwayRegistry.laneClear(this,s,p,headwayWorldArc(s),!!s.closed,laneId,this.headwayWorldGap)||
-               !this.laneSweepClear(s,p,start,end)){
+               !this.laneSweepClear(s,p,start,end,duration)){
                 this.laneChangeHeld=true;return false;
             }
             this.laneTransition={spline:s,from,to:laneId,start,end,elapsed:0,duration,
-                count:this.laneCount,width:this.laneWidth,authoredLane:this.headwayLaneId,returning:false};
+                count:this.laneCount,width:this.laneWidth,authoredLane:this.headwayLaneId,returning:false,offsetSpeed:this.constantSpeedWithOffset};
             this.laneChangeHeld=false;
             try{this.syncSpatialTraffic();}catch{
                 this.laneTransition=null;this.laneChangeHeld=true;
@@ -361,16 +361,24 @@ export class SplineAnimate extends Component {
         const c=this.laneTransition,s=this.source();
         if(EDITOR_NOT_IN_PREVIEW||!c||c.returning||!s||c.spline!==s||
            !this.laneChangeContextValid(s)||c.count!==this.laneCount||c.width!==this.laneWidth||
-           c.authoredLane!==this.headwayLaneId||!Number.isFinite(duration)||duration<.1||duration>60)return false;
+           c.authoredLane!==this.headwayLaneId||c.offsetSpeed!==this.constantSpeedWithOffset||!Number.isFinite(duration)||duration<.1||duration>60)return false;
         try{
             const current=this.physicalLaneOffset(),original=c.start;
             this.laneTransition={...c,start:current,end:original,elapsed:0,duration,returning:true};
             this.laneChangeHeld=false;this.laneRevision++;return true;
         }catch{return false;}
     }
-    private laneSweepClear(s:SplineContainer,p:number,from:number,to:number):boolean{
+    /** Predict other registered agents during the lateral sweep, using the
+     * same opt-in horizon and shape envelope as longitudinal avoidance. */
+    private laneSweepClear(s:SplineContainer,p:number,from:number,to:number,seconds:number):boolean{
+        const horizon=this.proximityPredictAgents&&Number.isFinite(this.proximityPredictionHorizon)&&
+            this.proximityPredictionHorizon>=.01&&this.proximityPredictionHorizon<=1?
+            Math.min(seconds,this.proximityPredictionHorizon):0;
         const report=splineProximityRegistry.limit(this,t=>this.pathWorldPosition(s,p,from+(to-from)*t),
-            this.proximityRadius,this.proximitySafetyGap,this.proximitySweepSamples);
+            this.proximityRadius,this.proximitySafetyGap,this.proximitySweepSamples,horizon,{
+                acceleration:this.proximityPredictAcceleration,
+                rotationEnvelope:this.proximityPredictRotationEnvelope,
+            });
         return !report.limited;
     }
     private updateLaneChange(s:SplineContainer,dt:number):void{
@@ -379,11 +387,25 @@ export class SplineAnimate extends Component {
             const p=this.currentProgress,next=Math.min(change.duration,change.elapsed+dt);
             const offset=laneChangeOffset(change.start,change.end,next,change.duration);
             if(!splineHeadwayRegistry.laneClear(this,s,p,headwayWorldArc(s),!!s.closed,change.returning?change.from:change.to,this.headwayWorldGap)||
-               !this.laneSweepClear(s,p,this.physicalLaneOffset(),offset)){
+               !this.laneSweepClear(s,p,this.physicalLaneOffset(),offset,next-change.elapsed)){
                 this.laneChangeHeld=true;return;
             }
-            change.elapsed=next;this.laneChangeHeld=false;
+            // Longitudinal traversal has already advanced with the old offset
+            // arc. Preserve its centerline progress when changing that arc;
+            // retaining raw time would introduce an untested longitudinal jump.
+            const oldElapsed=change.elapsed,oldRaw=this._raw,oldOverride=this.laneOverride;
+            change.elapsed=next;
             if(next>=change.duration){this.laneOverride=change.returning?change.from:change.to;this.laneTransition=null;}
+            try{
+                if(change.offsetSpeed){
+                    this._raw=this.rawAtProgress(p,s);
+                    this.elapsed=this._raw*this.getDuration();
+                }
+            }catch(error){
+                change.elapsed=oldElapsed;this._raw=oldRaw;this.laneOverride=oldOverride;
+                this.laneTransition=change;throw error;
+            }
+            this.laneChangeHeld=false;
             this.apply(this._raw);this.syncSpatialTraffic();
         }catch{this.laneChangeHeld=true;this.pause();}
     }
@@ -816,21 +838,24 @@ export class SplineAnimate extends Component {
     /** Seek by absolute arc distance, respecting eased movement and optional events. */
     public seekDistance(distance:number,fireEvents=false):void {
         const spline=this.source();if(!spline)return;
-        this.seek(this.rawAtProgress(toNormalizedDistance(spline,SplinePositionMode.Distance,0,distance),spline),fireEvents);
+        this.seekCoordinate(toNormalizedDistance(spline,SplinePositionMode.Distance,0,distance),fireEvents,true);
     }
     /** Seek by geometric Bezier t, not normalized arc fraction. */
     public seekAtT(t:number,fireEvents=false):void {
         const spline=this.source();if(!spline)return;
-        this.seek(this.rawAtProgress(toNormalizedDistance(spline,SplinePositionMode.SplineT,t,0),spline),fireEvents);
+        this.seekCoordinate(toNormalizedDistance(spline,SplinePositionMode.SplineT,t,0),fireEvents,true);
     }
     /** Seek does not dispatch triggers unless explicitly requested. */
     public seek(t:number,fireEvents=false):void {
+        this.seekCoordinate(t,fireEvents,false);
+    }
+    private seekCoordinate(t:number,fireEvents:boolean,normalized:boolean):void {
+        const previous=this.currentProgress;
         this.resetLaneChange();this.resetProfileRate();this.clearTraffic();
         this._arrivalDelivered=null;
-        const previous=this.currentProgress;
-        // An explicit seek intentionally cancels any in-progress junction interpolation.
+        // Reset transient offsets before mapping a geometric seek to raw time.
         this.resetJunctionBlend();
-        this._raw=clamp01(t);
+        this._raw=normalized?this.rawAtProgress(t,this.source()):clamp01(t);
         this.elapsed=this._raw*this.getDuration();
         const next=this.currentProgress;
         if(fireEvents&& !EDITOR_NOT_IN_PREVIEW){
@@ -860,7 +885,8 @@ export class SplineAnimate extends Component {
         }
         const spline=this.source(),change=this.laneTransition;
         if(change&&(!spline||change.spline!==spline||!this.laneChangeContextValid(spline)||
-           change.count!==this.laneCount||change.width!==this.laneWidth||change.authoredLane!==this.headwayLaneId)){
+           change.count!==this.laneCount||change.width!==this.laneWidth||change.authoredLane!==this.headwayLaneId||
+           change.offsetSpeed!==this.constantSpeedWithOffset)){
             this.laneChangeHeld=true;this.pause();return; // explicit seek/restart resets the transition
         }
         this.syncSpatialTraffic();

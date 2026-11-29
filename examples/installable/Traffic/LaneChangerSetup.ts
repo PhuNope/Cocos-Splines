@@ -10,7 +10,7 @@ export class CocosSplinesLaneChangerExampleV2 extends Component{
     public applyDemo():boolean{
         const f=this.follower,c=this.changer;if(!f||!c||f.isChangingLane)return false;
         f.enableLanePlacement=true;f.enableHeadway=true;f.enableProximityAvoidance=true;f.enableLaneChange=true;
-        f.constantSpeedWithOffset=false;f.proximityUseColliderBounds=false;f.junctionMode=JunctionMode.Off;
+        f.constantSpeedWithOffset=true;f.proximityUseColliderBounds=false;f.junctionMode=JunctionMode.Off;
         f.laneCount=2;f.laneWidth=3.5;f.headwayLaneId=0;
         c.follower=f;c.changeDuration=1.5;c.maxRetries=20;c.retryDelay=.25;return true;
     }

@@ -661,9 +661,47 @@ try {
     assert.equal(splineHeadwayRegistry.get(changer).secondaryLaneId,undefined);
     assert.equal(splineHeadwayRegistry.get(changer).laneId,1);
     changer.seek(.2);assert.equal(changer.currentLaneId,0);near(changer.target.worldPosition.x,-1.75);
-    changer.constantSpeedWithOffset=true;assert.equal(changer.requestLaneChange(1,1),false);
-    changer.constantSpeedWithOffset=false;assert(changer.requestLaneChange(1,1));changer.onDisable();
+    changer.constantSpeedWithOffset=true;assert(changer.requestLaneChange(1,1));changer.onDisable();
     assert.equal(splineHeadwayRegistry.get(changer),null);assert.equal(splineProximityRegistry.get(changer),null);
+    // 5.5c1: changing the offset arc must not move progress beyond the
+    // longitudinal traversal. Compare against a fixed-lane reference on
+    // a curved, varying-frame path where lane length is not constant.
+    const curvedLaneRoad={...laneRoad,node:new Node('curved-lane-road'),
+        evaluateWorldPosition:p=>new Vec3(6*Math.sin(p*Math.PI/2),0,6*(1-Math.cos(p*Math.PI/2))),
+        evaluateRotation:p=>new Quat(0,Math.sin(p*Math.PI/4),0,Math.cos(p*Math.PI/4))};
+    curvedLaneRoad.node.worldMatrix=road.node.worldMatrix;
+    const changingArc=laneFollower(.2,0),fixedArc=laneFollower(.2,0);
+    fixedArc.enableHeadway=false;fixedArc.enableProximityAvoidance=false;
+    for(const f of [changingArc,fixedArc]){
+        f.constantSpeedWithOffset=true;f.method=AnimateMethod.Speed;f.speed=2;f.easing=1; // SmoothStep raw/progress inversion
+        f.setCurrentSpline(curvedLaneRoad,.2);
+    }
+    assert(changingArc.requestLaneChange(1,1));
+    fixedArc.update(.25);changingArc.update(.25);
+    near(changingArc.currentProgress,fixedArc.currentProgress);
+    assert(changingArc.laneChangeProgress>.2);
+    // Explicit distance / geometric seeks must use the reset lane arc,
+    // not the previous transient arc or offset-blend state.
+    changingArc.seekDistance(3);near(changingArc.currentProgress,.3);
+    assert.equal(changingArc.currentLaneId,0);assert(!changingArc.isChangingLane);
+    assert(changingArc.requestLaneChange(1,1));changingArc.update(.25);
+    changingArc.seekAtT(.6);near(changingArc.currentProgress,.6);
+    changingArc.setCurrentSpline(curvedLaneRoad,.7,-1);fixedArc.setCurrentSpline(curvedLaneRoad,.7,-1);
+    assert(changingArc.requestLaneChange(1,1));
+    fixedArc.update(.25);changingArc.update(.25);
+    near(changingArc.currentProgress,fixedArc.currentProgress);
+    assert(changingArc.returnFromLaneChange(.25));
+    changingArc.update(.25);assert.equal(changingArc.currentLaneId,0);assert(!changingArc.isChangingLane);
+    changingArc.onDisable();fixedArc.onDisable();
+    // A moving obstacle clear of the instantaneous lateral segment may
+    // enter the sweep within the opt-in prediction horizon.
+    const predictedLane=laneFollower(.2,0),movingObstacle={};
+    splineProximityRegistry.set(movingObstacle,new Vec3(1.75,0,3),.25);
+    splineProximityRegistry.setVelocity(movingObstacle,{x:0,y:0,z:-4});
+    predictedLane.proximityPredictAgents=true;predictedLane.proximityPredictionHorizon=.5;
+    assert(!predictedLane.requestLaneChange(1,1));assert(predictedLane.isLaneChangeBlocked);
+    predictedLane.proximityPredictAgents=false;assert(predictedLane.requestLaneChange(1,1));
+    predictedLane.onDisable();splineProximityRegistry.remove(movingObstacle);
     // Controller: admission retries, single owner, cancel waiting, smooth
     // active return, previous lane, pause, stale command and cleanup.
     const {SplineLaneChanger}=require(path.join(out,'Components','SplineLaneChanger.js'));

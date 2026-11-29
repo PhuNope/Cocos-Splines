@@ -314,7 +314,9 @@ Follower speeds, junction routing, trains/wagons, projection, triggers và conne
 - [x] Phase 5.4b3 — selected-only opt-in Speed Profile Gizmos via Cocos-Gizmos v3 decorator, explicit source, speed key markers, exact zone boundary splits, colored sampled centerline guide, world-distance lookahead with forward/reverse preview and closed Loop seam, bounded diagnostic plan and offline tests. Base rate 1 preview only; no runtime follower/Scene mutation. Native acceptance pending.
 - [x] Phase 5.5a — opt-in scripted adjacent lane changes on same spline: SmootherStep lateral offset, runtime-only lane identity, target front/rear centerline gap and static registered proximity sweep, dual-lane headway during transition, pause/hold/resume, explicit reset on seek/restart/source change, bounded timestep, Inspector and offline tests. No junction/offset-speed/own collider-shape mode in this slice; native acceptance pending.
 - [x] Phase 5.5b — SplineLaneChanger component, single pending adjacent command, lane-only controller ownership, bounded admission retries with playing-time delay, waiting cancel, position-continuous return during active change retaining both reservations, fresh return-to-previous admission, command revision invalidation, installable example and offline integration tests. Native acceptance pending.
-- [ ] Phase 5.5c — junction/offset-arc compatibility, predictive combined sweep and scene diagnostics.
+- [x] Phase 5.5c1 — offset-arc compatibility: preserve normalized centerline progress when lateral offset updates the arc; geometric seeks remap after reset; freeze offset mode during transition; opt-in lateral prediction with existing horizon, acceleration and rotation-envelope flags; offline integration cases. Sequential longitudinal/lateral sweeps remain; native acceptance pending.
+- [ ] Phase 5.5c2 — junction compatibility and combined longitudinal/lateral predictive sweep.
+- [ ] Phase 5.5c3 — Lane Changer selected-only Scene gizmo diagnostics.
 - [ ] Phase 5.6 — Event Track.
 - [ ] Phase 5.7 — Object Pooling.
 
