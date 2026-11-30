@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added guarded AssetDB PNG source resolver for explicit ImageAsset descriptors, with bounded file decoding and sampler integration. Corrected repeat seam fixture. Native material extraction and Textured Albedo Inspector pending.
+
 - Added bounded source PNG decoder for static 8-bit noninterlaced images with palette/alpha, five filters, CRC and exact inflate checks. Native source asset resolution and material binding pending.
 
 - Added CPU source texture atlas sampling with source UV interpolation, explicit per-axis wrap, nearest/bilinear filtering, linear/sRGB color semantics and UV transform. Native source decoding and Inspector integration pending.

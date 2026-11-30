@@ -164,7 +164,9 @@ assert.deepEqual(sample(image,.75,.25),[255,255,255,255]);
 assert.deepEqual(sample(image,-5,5),[255,0,0,255]);
 assert.deepEqual(sample(image,1,0),[255,255,255,255]);
 assert.deepEqual(sample({...image,wrapU:'repeat',wrapV:'repeat'},-1.25,2.75),[0,255,0,255]);
-assert.deepEqual(sample({...image,wrapU:'repeat',wrapV:'repeat'},1,1),[0,0,255,255]);
+// At the exact repeat seam the top-origin row index wraps h to 0.
+assert.deepEqual(sample({...image,wrapU:'repeat',wrapV:'repeat'},1,1),[255,0,0,255]);
+assert.deepEqual(sample({...image,wrapU:'repeat',wrapV:'repeat'},0,0),[255,0,0,255]);
 assert.deepEqual(sample({...image,filter:'bilinear'},.5,.5),[128,128,128,255]);
 assert.deepEqual(sample({...image,filter:'bilinear',colorSpace:'srgb'},.5,.5),[188,188,188,255]);
 assert.deepEqual(sample({...image,filter:'bilinear',wrapU:'repeat'},0,.75),[128,128,0,255]);

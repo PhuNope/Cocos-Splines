@@ -1,0 +1,72 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+const {loadSourceTextureSlots,validateSourceDescriptors}=require('../dist/SplineGeometryTextureAssetSource');
+const {encodeBakedTexturePng}=require('../dist/SplineGeometryTexturePng');
+const {bakeGeometryTexture}=require('../dist/SplineGeometryTextureBake');
+const {pngCrc32}=require('../dist/SplinePngCrc');
+const raster={width:64,height:64,pixels:new Uint8Array(64*64*4)};
+for(let i=0;i<4096;i++)raster.pixels.set(i<2048?[255,0,0,255]:[0,0,255,255],i*4);
+const png=encodeBakedTexturePng(raster);
+const descriptor={slot:0,imageUuid:'source-image-001',width:64,height:64,wrapU:'repeat',wrapV:'clamp',filter:'nearest',colorSpace:'srgb',uvTransform:[1,1,0,0]};
+function colorChunk(name,data){
+ const b=Buffer.alloc(data.length+12);b.writeUInt32BE(data.length);b.write(name,4);b.set(data,8);
+ b.writeUInt32BE(pngCrc32(b.subarray(4,8),data),8+data.length);
+ return Buffer.concat([png.subarray(0,33),b,png.subarray(33)]);
+}
+async function run(){
+ const temp=fs.mkdtempSync(path.join(os.tmpdir(),'spline-source-assets-'));
+ try{
+  const root=path.join(temp,'assets');fs.mkdirSync(root);
+  const file=path.join(root,'source.png');fs.writeFileSync(file,png);
+  let url='db://assets/source.png',target=file,calls=[],checks=0,invalid=false;
+  const adapter={assetsRoot:root,request:async(channel,method,id)=>{
+   assert.equal(channel,'asset-db');assert.equal(id,descriptor.imageUuid);
+   calls.push(method);return method==='query-url'?url:target;
+  },assertCurrent:()=>{checks++;if(invalid)throw Error('selection changed');}};
+  const settings=[descriptor,{...descriptor,slot:2,wrapU:'clamp',uvTransform:[-1,1,1,0]}];
+  const slots=await loadSourceTextureSlots(settings,adapter);
+  assert.deepEqual(calls,['query-url','query-path']);
+  assert(checks>=4);assert.deepEqual(slots[0].pixels,raster.pixels);
+  assert.equal(slots[0].pixels,slots[1].pixels,'Repeated ImageAsset reads once');
+  assert.deepEqual(slots[1].uvTransform,[-1,1,1,0]);
+  assert.notEqual(slots[0].uvTransform,descriptor.uvTransform);
+  const geometry={positions:[0,0,0,1,0,0,0,1,0,1,1,0],normals:Array(4).fill([0,0,1]).flat(),
+   uvs:[0,0,1,0,0,1,1,1],indices:[0,1,2,1,3,2],triangleMaterialSlots:[0,2]};
+  const result=bakeGeometryTexture(geometry,{mode:'sourceTexture',resolution:64,sourceTextureSlots:slots});
+  assert.equal(result.report.coveredPixels,4096);
+  assert.deepEqual([...result.pixels.slice(0,4)],[255,0,0,255]);
+  assert.deepEqual([...result.pixels.slice(-4)],[0,0,255,255]);
+  assert.deepEqual(fs.readFileSync(file),png);
+  assert.throws(()=>validateSourceDescriptors([descriptor,descriptor]),/descriptor/);
+  assert.throws(()=>validateSourceDescriptors([descriptor,{...descriptor,slot:1,width:32}]),/dimensions/);
+  assert.throws(()=>validateSourceDescriptors([{...descriptor,width:4096,height:4096}]),/pixel budget/);
+  assert.throws(()=>validateSourceDescriptors([{...descriptor,imageUuid:'../source.png'}]),/descriptor/);
+  assert.throws(()=>validateSourceDescriptors([{...descriptor,uvTransform:Array(4)}]),/UV transform/);
+  calls=[];await assert.rejects(loadSourceTextureSlots([{...descriptor,filter:'mipmap'}],adapter),/descriptor/);assert.equal(calls.length,0);
+  invalid=true;await assert.rejects(loadSourceTextureSlots([descriptor],adapter),/selection changed/);invalid=false;
+  url='db://internal/source.png';await assert.rejects(loadSourceTextureSlots([descriptor],adapter),/project PNG/);
+  url='db://assets/other.png';await assert.rejects(loadSourceTextureSlots([descriptor],adapter),/URL\/path mismatch/);
+  target=path.join(temp,'outside.png');fs.writeFileSync(target,png);url='db://assets/source.png';
+  await assert.rejects(loadSourceTextureSlots([descriptor],adapter),/outside/);target=file;
+  if(process.platform!=='win32'){
+   const link=path.join(root,'linked.png');fs.symlinkSync(target,link);target=link;url='db://assets/linked.png';
+   await assert.rejects(loadSourceTextureSlots([descriptor],adapter),/non-linked/);
+   target=file;url='db://assets/source.png';
+  }
+  await assert.rejects(loadSourceTextureSlots([{...descriptor,width:65}],adapter),/dimensions/);
+  fs.writeFileSync(file,colorChunk('sRGB',Buffer.from([0])));
+  await assert.rejects(loadSourceTextureSlots([{...descriptor,colorSpace:'linear'}],adapter),/color metadata/);
+  assert.equal((await loadSourceTextureSlots([descriptor],adapter)).length,1);
+  const gamma=Buffer.alloc(4);gamma.writeUInt32BE(100000);
+  fs.writeFileSync(file,colorChunk('gAMA',gamma));
+  await assert.rejects(loadSourceTextureSlots([descriptor],adapter),/color metadata/);
+  assert.equal((await loadSourceTextureSlots([{...descriptor,colorSpace:'linear'}],adapter)).length,1);
+  const alpha={...raster,pixels:raster.pixels.slice()};alpha.pixels[3]=0;
+  fs.writeFileSync(file,encodeBakedTexturePng(alpha));
+  await assert.rejects(loadSourceTextureSlots([descriptor],adapter),/opaque/);
+  fs.writeFileSync(file,Buffer.alloc(18*1024*1024));
+  await assert.rejects(loadSourceTextureSlots([descriptor],adapter),/byte budget/);
+  console.log('SOURCE IMAGE ASSET V2 PASS: UUID, bounded project PNG, reuse, metadata, selection and sampler.');
+ }finally{fs.rmSync(temp,{recursive:true,force:true});}
+}
+run().catch(e=>{console.error(e);process.exitCode=1;});
