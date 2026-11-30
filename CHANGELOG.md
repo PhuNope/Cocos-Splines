@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added CPU Geometry Graph UV0 texture raster foundation for material-group colors and renderer-local normal diagnostics, bounded work and sampled overlap validation. PNG export, PBR and native Inspector remain pending.
+
 - Added fixed and automatic Shared Occupancy graph example presets, reproducible setup instructions, shipped-preset regression coverage and native acceptance checklist. Native execution pending.
 
 - Added automatic graph Shared Occupancy candidate footprints with deterministic downstream prefab selection, scale and parent stretch, manual floor, cache invalidation and diagnostics. Native acceptance pending.

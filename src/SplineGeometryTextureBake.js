@@ -1,0 +1,79 @@
+'use strict';
+/** CPU UV0 rasterizer for a single detached Geometry Graph output.
+ * Pixel centers, half-open top-left edges, top-origin RGBA8 rows.
+ * Reject sampled overlaps rather than silently overwriting another island.
+ * No Scene, GPU, filesystem, source material or renderer mutation.
+ */
+const RESOLUTIONS=Object.freeze([64,128,256,512,1024,2048]);
+const MAX_VERTICES=65536,MAX_INDICES=393216,MAX_WORK=32*1024*1024;
+const DEFAULT_PALETTE=Object.freeze([[220,90,65,255],[66,155,225,255],[100,190,125,255],[220,185,80,255]].map(Object.freeze));
+const finite=x=>typeof x==='number'&&Number.isFinite(x);
+const edge=(a,b,x,y)=>(b[0]-a[0])*(y-a[1])-(b[1]-a[1])*(x-a[0]);
+// Opposite directions on a shared edge have complementary ownership.
+const topLeft=(a,b)=>b[1]<a[1]||(b[1]===a[1]&&b[0]>a[0]);
+const inside=(e,inclusive)=>e>0||(e===0&&inclusive);
+function bakeGeometryTexture(geometry,{resolution=256,mode='materialId',palette=DEFAULT_PALETTE}={}){
+ if(!RESOLUTIONS.includes(resolution)||!['materialId','localNormal'].includes(mode))
+  throw Error('Invalid texture bake resolution or mode.');
+ if(!Array.isArray(palette)||palette.length!==4||Array.from(palette).some(c=>!Array.isArray(c)||c.length!==4||Array.from(c).some(v=>!Number.isInteger(v)||v<0||v>255)||c[3]!==255))
+  throw Error('Texture bake palette requires four opaque RGBA8 colors.');
+ const g=geometry;
+ if(!g||!['positions','normals','uvs','indices'].every(k=>Array.isArray(g[k])))
+  throw Error('Missing texture bake geometry.');
+ const n=g.positions.length/3,m=g.indices.length;
+ if(!Number.isInteger(n)||n<3||n>MAX_VERTICES||g.normals.length!==3*n||g.uvs.length!==2*n||
+    m<3||m>MAX_INDICES||m%3!==0)throw Error('Texture bake geometry exceeds limits or has mismatched streams.');
+ if(!Array.from(g.positions).every(v=>finite(v)&&Math.abs(v)<=1e8)||
+    !Array.from(g.normals).every(v=>finite(v)&&Math.abs(v)<=1e8)||
+    !Array.from(g.uvs).every(v=>finite(v)&&v>=-1e-8&&v<=1+1e-8)||
+    !Array.from(g.indices).every(i=>Number.isInteger(i)&&i>=0&&i<n))
+  throw Error('Texture bake requires finite geometry and UV0 inside the unit atlas.');
+ const slots=g.triangleMaterialSlots;
+ if(slots!==undefined&&(!Array.isArray(slots)||slots.length!==m/3||Array.from(slots).some(s=>!Number.isInteger(s)||s<0||s>3)))
+  throw Error('Invalid texture bake material slots.');
+ if(mode==='localNormal')for(let i=0;i<n;i++)
+  if(Math.hypot(...g.normals.slice(i*3,i*3+3))<1e-10)throw Error('Degenerate texture bake vertex normal.');
+ const size=resolution,clamp=v=>Math.max(0,Math.min(1,v)),uvs=[];
+ for(let i=0;i<n;i++)uvs.push([clamp(g.uvs[i*2])*size,(1-clamp(g.uvs[i*2+1]))*size]);
+ // Preflight total bounding-box work before allocating the pixel buffers.
+ const triangles=[];let work=0;
+ for(let t=0;t<m;t+=3){
+  let ids=g.indices.slice(t,t+3),[a,b,c]=ids.map(i=>uvs[i]);
+  let area=edge(a,b,c[0],c[1]);
+  if(!finite(area)||Math.abs(area)<1e-10)throw Error('Degenerate UV triangle at index '+t/3+'.');
+  if(area<0){ids=[ids[0],ids[2],ids[1]];[a,b,c]=ids.map(i=>uvs[i]);area=-area;}
+  const x0=Math.max(0,Math.ceil(Math.min(a[0],b[0],c[0])-.5)),x1=Math.min(size-1,Math.floor(Math.max(a[0],b[0],c[0])-.5));
+  const y0=Math.max(0,Math.ceil(Math.min(a[1],b[1],c[1])-.5)),y1=Math.min(size-1,Math.floor(Math.max(a[1],b[1],c[1])-.5));
+  work+=Math.max(0,x1-x0+1)*Math.max(0,y1-y0+1);
+  if(work>MAX_WORK)throw Error('Texture bake raster work budget exceeded.');
+  triangles.push({ids,a,b,c,area,x0,x1,y0,y1,slot:slots?.[t/3]??0});
+ }
+ const pixels=new Uint8Array(size*size*4),coverage=new Uint8Array(size*size);
+ const materialPixels=[0,0,0,0];let covered=0,emptyTriangles=0;
+ for(let t=0;t<triangles.length;t++){
+  const {ids,a,b,c,area,x0,x1,y0,y1,slot}=triangles[t],ab=topLeft(a,b),bc=topLeft(b,c),ca=topLeft(c,a);
+  let written=0;
+  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+   const px=x+.5,py=y+.5,e0=edge(b,c,px,py),e1=edge(c,a,px,py),e2=edge(a,b,px,py);
+   if(!inside(e0,bc)||!inside(e1,ca)||!inside(e2,ab))continue;
+   const index=y*size+x;
+   if(coverage[index])throw Error('Overlapping UV texel at '+x+','+y+' (triangle '+t+').');
+   coverage[index]=1;covered++;written++;materialPixels[slot]++;
+   const dst=index*4;
+   if(mode==='materialId')pixels.set(palette[slot],dst);
+   else{
+    const weights=[e0/area,e1/area,e2/area],normal=[0,0,0];
+    for(let j=0;j<3;j++)for(let k=0;k<3;k++)normal[k]+=g.normals[ids[j]*3+k]*weights[j];
+    const length=Math.hypot(...normal);
+    if(length<1e-10||!finite(length))throw Error('Degenerate interpolated texture normal.');
+    for(let k=0;k<3;k++)pixels[dst+k]=Math.round(clamp(normal[k]/length*.5+.5)*255);
+    pixels[dst+3]=255;
+   }
+  }
+  if(!written)emptyTriangles++;
+ }
+ if(!covered)throw Error('Texture bake has no covered texels at this resolution.');
+ return {width:size,height:size,pixels,coverage,report:{mode,resolution,triangles:triangles.length,
+  coveredPixels:covered,uncoveredPixels:size*size-covered,emptyTriangles,materialPixels,rasterWork:work}};
+}
+module.exports={bakeGeometryTexture,RESOLUTIONS};
