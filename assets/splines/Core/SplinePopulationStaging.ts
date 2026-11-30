@@ -61,6 +61,7 @@ export function stagePopulationBatch(plans:readonly PopulationBatchStagePlan[]):
     results:PopulationBatchStageResult[];cleanupErrors:string[];
 }{
     if(!Array.isArray(plans)||plans.length<1||plans.length>64)throw Error('Invalid population staging batch.');
+    const typedPlans:readonly PopulationBatchStagePlan[]=plans;
     const roots=new Set<Node>();
     const under=(node:Node,ancestor:Node):boolean=>{
         let depth=0;
@@ -70,9 +71,9 @@ export function stagePopulationBatch(plans:readonly PopulationBatchStagePlan[]):
         }
         return false;
     };
-    for(const p of plans){
+    for(const p of typedPlans){
         if(!p||!p.parent||p.parent.isValid===false||!Array.isArray(p.placements)||p.placements.length>2048||
-           Array.from(p.placements).some(x=>!x?.prefab||typeof x.configure!=='function'))
+           Array.from<PopulationPlacement>(p.placements).some(x=>!x?.prefab||typeof x.configure!=='function'))
             throw Error('Invalid population batch placement plan.');
         if(p.previous){
             if(p.previous.isValid===false||p.previous.parent!==p.parent||roots.has(p.previous)||
@@ -81,7 +82,7 @@ export function stagePopulationBatch(plans:readonly PopulationBatchStagePlan[]):
             roots.add(p.previous);
         }
     }
-    for(const p of plans)for(const root of roots){
+    for(const p of typedPlans)for(const root of roots){
         if(under(p.parent,root)||p.previous&&p.previous!==root&&under(p.previous,root))
             throw Error('Overlapping generated population roots/parents.');
     }
@@ -89,7 +90,7 @@ export function stagePopulationBatch(plans:readonly PopulationBatchStagePlan[]):
     const cleanupErrors:string[]=[];
     const attempt=(fn:()=>void,errors:string[])=>{try{fn();}catch(e){errors.push(String(e));}};
     try{
-        for(const p of plans){
+        for(const p of typedPlans){
             const root=p.previous??new Node('Spline Objects (Generated)');
             const entry={root,parent:p.parent,created:!p.previous,old:p.previous?[...p.previous.children]:[],
                 fresh:[] as {node:Node;active:boolean}[],detaching:false};
