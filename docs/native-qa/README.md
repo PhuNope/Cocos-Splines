@@ -152,3 +152,14 @@ Record exact preview SHA, both texture sets, GLB, source settings, target report
 | PM04 | Existing .mtl/meta, stale selection, incomplete PNG import or failed metadata update | No overwrite/Scene changes; preserve PNGs; distinguish material refresh pending | NOT RUN |
 
 Record exact Creator version, preview SHA, importer settings including compression, UUIDs and screenshots. Mock tests do not certify native import.
+
+## Embedded PBR GLB acceptance
+
+| ID | Action | Expected acceptance | Status |
+| --- | --- | --- | --- |
+| PG01 | Bake GLB + Embedded PBR from valid packed output | One GLB, no PNG/MTL sidecars; four images, all material refs valid | NOT RUN |
+| PG02 | Open in external glTF viewer and import in Creator 3.8.8 | All four maps resolve; compare reference at corresponding surface points | NOT RUN |
+| PG03 | Multiple slots, rotated/mirrored UVs and different source strengths | Shared atlas per output, correct normal/ORM and material primitive order | NOT RUN |
+| PG04 | Invalid UV, disabled tangents, stale selection, existing GLB/meta or size limit | No overwrite or partial successful export | NOT RUN |
+
+Record preview SHA, GLB, viewer/importer versions, screenshots and validator output. Offline tests do not certify native import or identical lighting/specular response.

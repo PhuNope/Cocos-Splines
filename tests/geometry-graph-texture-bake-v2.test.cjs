@@ -306,5 +306,63 @@ console.log('SOURCE TEXTURE V2 PASS: rotated source UV, wrap/filter, sRGB, mater
  assert.equal(JSON.stringify(snap),before);
  assert.throws(()=>buildPbrTextureSet(snap,{...settings,mode:'pbrGltfAtlas',resolution:2048}),/options/);
  assert.throws(()=>buildBakedTexture(snap,{...settings,mode:'pbrGltfAtlas'}),/buildPbrTextureSet/);
+ // Embedded GLB uses byte-identical glTF-target atlases and mesh accessors.
+ const {buildPbrGlb,writeNewBakedMesh}=require('../dist/SplineGeometryMeshBake');
+ const embeddedSettings={...settings,mode:'pbrGlb'};
+ const packed=buildPbrGlb(snap,embeddedSettings),packedBytes=packed.content;
+ assert.equal(packedBytes.readUInt32LE(0),0x46546c67);assert.equal(packedBytes.readUInt32LE(4),2);
+ assert.equal(packedBytes.readUInt32LE(8),packedBytes.length);
+ const endJson=20+packedBytes.readUInt32LE(12),pm=JSON.parse(packedBytes.subarray(20,endJson).toString('utf8'));
+ const pb=packedBytes.subarray(endJson+8);
+ assert.equal(packedBytes.readUInt32LE(endJson+4),0x004e4942);
+ assert.equal(pm.buffers.length,1);assert.equal(pm.buffers[0].uri,undefined);
+ assert.equal(packed.report.embeddedPbr,true);assert.equal(packed.report.textureCount,4);
+ assert.equal(packed.report.embeddedTextureBytes,e.report.fileBytes);
+ assert.equal(pm.images.length,4);assert.equal(pm.textures.length,4);
+ assert.deepEqual(pm.samplers,[{magFilter:9729,minFilter:9729,wrapS:33071,wrapT:33071}]);
+ assert.deepEqual(pm.accessors,model.accessors);
+ assert.deepEqual(pb.subarray(0,packed.report.geometryBytes),bin.subarray(0,packed.report.geometryBytes));
+ for(let i=0;i<4;i++){
+  const image=pm.images[i],view=pm.bufferViews[image.bufferView];
+  assert.equal(image.mimeType,'image/png');assert.equal(image.uri,undefined);
+  assert.equal(view.target,undefined);assert.equal(view.byteOffset%4,0);
+  assert(view.byteOffset>=packed.report.geometryBytes);
+  assert(view.byteOffset+view.byteLength<=pm.buffers[0].byteLength);
+  assert.deepEqual(pb.subarray(view.byteOffset,view.byteOffset+view.byteLength),e.files[i].content);
+  assert.equal(pm.textures[i].source,i);assert.equal(pm.textures[i].sampler,0);
+ }
+ for(const material of pm.materials){
+  assert.deepEqual(material.pbrMetallicRoughness,{baseColorFactor:[1,1,1,1],baseColorTexture:{index:0,texCoord:0},metallicFactor:1,roughnessFactor:1,metallicRoughnessTexture:{index:2,texCoord:0}});
+  assert.deepEqual(material.normalTexture,{index:1,texCoord:0,scale:1});
+  assert.deepEqual(material.occlusionTexture,{index:2,texCoord:0,strength:1});
+  assert.deepEqual(material.emissiveTexture,{index:3,texCoord:0});assert.deepEqual(material.emissiveFactor,[1,1,1]);
+  assert.equal(material.alphaMode,'OPAQUE');
+ }
+ // Multiple material primitives share the four images, not duplicate them.
+ const multi={...o,geometry:{...geometry,triangleMaterialSlots:[0,2]},
+  albedo:{...o.albedo,sourceTextureSlots:[color,{...color,slot:2}]},
+  emissive:{...o.emissive,sourceTextureSlots:[emission,{...emission,slot:2}]},
+  ormSlots:[...o.ormSlots,{slot:2,occlusionStrength:1,roughness:.2,metallic:.3}],
+  normalSlots:[...o.normalSlots,{slot:2}]};
+ const mb=buildPbrGlb({outputs:[multi]},embeddedSettings).content;
+ const mm=JSON.parse(mb.subarray(20,20+mb.readUInt32LE(12)).toString('utf8'));
+ assert.equal(mm.images.length,4);assert.equal(mm.materials.length,2);
+ assert.deepEqual(mm.meshes[0].primitives.map(p=>p.material),[0,1]);
+ assert.equal(mm.materials[1].normalTexture.index,1);
+ assert.deepEqual(buildPbrGlb(snap,embeddedSettings).content,packedBytes);
+ assert.equal(JSON.stringify(snap),before);
+ assert.throws(()=>buildPbrGlb(snap,{...embeddedSettings,resolution:2048}),/options/);
+ assert.throws(()=>buildPbrGlb(snap,settings),/options/);
+ assert.throws(()=>buildPbrGlb({outputs:[{...o,destinationTangents:undefined}]},embeddedSettings),/tangent/i);
+ assert.throws(()=>buildPbrGlb({outputs:[o,o]},embeddedSettings),/snapshot/);
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'embedded-pbr-'));
+ try{
+  const file=path.join(dir,'road.glb');
+  const saved=writeNewBakedMesh(file,dir,packedBytes);
+  assert.equal(saved.bytes,packedBytes.length);assert.deepEqual(fs.readdirSync(dir),['road.glb']);
+  assert.throws(()=>writeNewBakedMesh(file,dir,packedBytes),/EEXIST/);
+  assert.deepEqual(fs.readFileSync(file),packedBytes);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+ console.log('EMBEDDED PBR GLB: exact atlas PNG bytes, mesh accessors, shared material images, aligned BIN and exclusive write.');
  console.log('GLTF PBR ATLAS SET: all-channel UV target, reflected normal Y, binary mesh parity and aligned gutters.');
 }

@@ -5,7 +5,12 @@ const {partitionBakeGeometry,CHUNK_TRIANGLE_COUNTS,MAX_CHUNKS}=require('./Spline
 const {optimizeBakeGeometry,inspectBakeGeometry}=require('./SplineGeometryMeshOptimize');
 const MAX_VERTICES=65536,MAX_INDICES=393216,MAX_BYTES=8*1024*1024;
 const MAX_CHUNK_BYTES=16*1024*1024;
-function buildBakedModel(snapshot,{chunkTriangles,optimize=false,format='gltf'}={}){
+const MAX_FILE_BYTES=24*1024*1024;
+const {buildPbrTextureSet,validateTextureOptions}=require('./SplineGeometryTexturePng');
+function buildBakedModel(snapshot,options={}){
+ return encodeModel(snapshot,options);
+}
+function encodeModel(snapshot,{chunkTriangles,optimize=false,format='gltf'}={},atlas){
  if(typeof optimize!=='boolean'||!['gltf','glb'].includes(format))throw Error('Invalid Bake export options.');
  const chunked=chunkTriangles!==undefined;
  if(chunked&&!CHUNK_TRIANGLE_COUNTS.includes(chunkTriangles))throw Error('Invalid chunk triangle budget.');
@@ -131,10 +136,39 @@ function buildBakedModel(snapshot,{chunkTriangles,optimize=false,format='gltf'}=
   }
  }
  if(offset>(chunked?MAX_CHUNK_BYTES:MAX_BYTES))throw Error('Bake binary exceeds byte budget.');
+ // Geometry budget remains separate from the bounded embedded PNG budget.
+ const geometryBytes=offset;
+ if(atlas){
+  model.images=[];model.textures=[];
+  // No mip filtering: atlas gutter is bounded, and no mip chain is baked.
+  model.samplers=[{magFilter:9729,minFilter:9729,wrapS:33071,wrapT:33071}];
+  for(const {channel,content} of atlas.files){
+   const pad=(4-offset%4)%4;
+   if(pad){buffers.push(Buffer.alloc(pad));offset+=pad;}
+   const bufferView=model.bufferViews.length;
+   model.bufferViews.push({buffer:0,byteOffset:offset,byteLength:content.length});
+   const source=model.images.length;
+   model.images.push({name:channel,mimeType:'image/png',bufferView});
+   model.textures.push({name:channel,sampler:0,source});
+   offset+=content.length;buffers.push(content);
+   if(offset>MAX_FILE_BYTES)throw Error('Embedded PBR GLB exceeds 24 MiB file budget.');
+  }
+  // Preserve physical slot order and primitive identity; share one atlas
+  // across all material slots in this selected graph output.
+  for(const material of model.materials){
+   material.pbrMetallicRoughness={baseColorFactor:[1,1,1,1],baseColorTexture:{index:0,texCoord:0},
+    metallicFactor:1,roughnessFactor:1,metallicRoughnessTexture:{index:2,texCoord:0}};
+   material.normalTexture={index:1,texCoord:0,scale:1};
+   material.occlusionTexture={index:2,texCoord:0,strength:1};
+   material.emissiveTexture={index:3,texCoord:0};material.emissiveFactor=[1,1,1];
+   material.alphaMode='OPAQUE';material.doubleSided=false;
+  }
+ }
  const binary=Buffer.concat(buffers);
  const report={format,optimize,chunked,input:inputStats,beforeVertices,vertices:afterVertices,
   removedVertices:beforeVertices-afterVertices,triangles:outputTriangles,meshCount:model.meshes.length,primitives,materialCount:model.materials.length,
-  binaryBytes:offset,vertexBytesSaved,...(tangentVertices?{tangentVertices}:{}),outputs:outputStats};
+  binaryBytes:offset,vertexBytesSaved,...(tangentVertices?{tangentVertices}:{}),outputs:outputStats,
+  ...(atlas?{embeddedPbr:true,geometryBytes,embeddedTextureBytes:atlas.report.fileBytes,textureCount:4,textureReport:atlas.report}:{})};
  model.buffers.push({byteLength:offset,...(format==='gltf'?{uri:'data:application/octet-stream;base64,'+binary.toString('base64')}:{})});
  // glTF extras are informational, not used to render or import the model.
  if(optimize||format==='glb')model.extras={cocosSplinesBake:report};
@@ -142,12 +176,24 @@ function buildBakedModel(snapshot,{chunkTriangles,optimize=false,format='gltf'}=
  if(format==='glb'){
   const json=Buffer.from(JSON.stringify(model),'utf8'),jsonPad=(4-json.length%4)%4,binPad=(4-binary.length%4)%4;
   const total=12+8+json.length+jsonPad+8+binary.length+binPad;
+  if(atlas&&total>MAX_FILE_BYTES)throw Error('Embedded PBR GLB exceeds 24 MiB file budget.');
   const header=Buffer.alloc(20);header.writeUInt32LE(0x46546c67,0);header.writeUInt32LE(2,4);header.writeUInt32LE(total,8);
   header.writeUInt32LE(json.length+jsonPad,12);header.writeUInt32LE(0x4e4f534a,16);
   const binHeader=Buffer.alloc(8);binHeader.writeUInt32LE(binary.length+binPad,0);binHeader.writeUInt32LE(0x004e4942,4);
   content=Buffer.concat([header,json,Buffer.alloc(jsonPad,0x20),binHeader,binary,Buffer.alloc(binPad)]);
  }else content=JSON.stringify(model,null,2)+'\n';
  return {content,report:{...report,fileBytes:Buffer.byteLength(content)}};
+}
+/** A single detached PBR snapshot drives both atlas and full-resolution mesh. */
+function buildPbrGlb(snapshot,options){
+ const settings=validateTextureOptions(options);
+ if(settings.mode!=='pbrGlb')throw Error('Invalid embedded PBR GLB options.');
+ const atlas=buildPbrTextureSet(snapshot,{...settings,mode:'pbrGltfAtlas'});
+ const o=snapshot.outputs[0];
+ // Destination frames are the same Float32 stream used by normal baking.
+ // No second graph evaluation, no tangent regeneration after UV reflection.
+ const geometry={...o.geometry,tangents:o.destinationTangents};
+ return encodeModel({outputs:[{outputId:o.outputId,geometry}]},{format:'glb'},atlas);
 }
 function encodeBakedGltf(snapshot,options={}){return buildBakedModel(snapshot,{...options,format:'gltf'}).content;}
 function writeNewBakedMesh(file,assetsRoot,content,{filesystem=fs}={}){
@@ -156,7 +202,7 @@ function writeNewBakedMesh(file,assetsRoot,content,{filesystem=fs}={}){
  const root=path.resolve(assetsRoot),target=path.resolve(file),rel=path.relative(root,target);
  if(!rel||rel==='..'||rel.startsWith('..'+path.sep)||path.isAbsolute(rel))throw Error('Bake destination must be inside Project/assets.');
  const isGlb=path.extname(target).toLowerCase()==='.glb';
- if((isGlb?!Buffer.isBuffer(content):typeof content!=='string')||Buffer.byteLength(content)>24*1024*1024)throw Error('Invalid Bake content type or size.');
+ if((isGlb?!Buffer.isBuffer(content):typeof content!=='string')||Buffer.byteLength(content)>MAX_FILE_BYTES)throw Error('Invalid Bake content type or size.');
  if(isGlb&&(content.length<20||content.readUInt32LE(0)!==0x46546c67||content.readUInt32LE(4)!==2||content.readUInt32LE(8)!==content.length))throw Error('Invalid GLB header.');
  let cursor=root;
  for(const segment of ['',...rel.split(path.sep).slice(0,-1)]){
@@ -174,4 +220,4 @@ function writeNewBakedMesh(file,assetsRoot,content,{filesystem=fs}={}){
  }catch(e){if(fd!==undefined)try{filesystem.unlinkSync(target);}catch{}throw e;}
  finally{if(fd!==undefined)filesystem.closeSync(fd);}
 }
-module.exports={encodeBakedGltf,buildBakedModel,writeNewBakedMesh};
+module.exports={encodeBakedGltf,buildBakedModel,buildPbrGlb,writeNewBakedMesh};

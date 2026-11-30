@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added experimental single-output GLB + Embedded PBR: one snapshot for mesh and glTF atlas, four aligned embedded PNG images, shared ORM and material refs, 24 MiB cap and offline parity tests. Native importer acceptance pending.
+
 - Added experimental PBR Atlas + Creator Material for 3.8.8: real Texture2D subasset UUIDs, new texture sampler metadata, sibling opaque builtin-standard .mtl with unit factors and exclusive write. Preserve PNGs on material failure. Native acceptance pending.
 
 - Added experimental glTF/GLB PBR Atlas Set: all four PNG channels align with exported UV V; normal also uses exported tangent W. Explicit target report, distinct default filename, asymmetric pixel/GLB accessor regression and native PA01–PA04 checklist. Material binding/embedding pending.
