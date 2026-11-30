@@ -60,7 +60,10 @@ export function createTerrainDensitySampler(source:TerrainWeightSource):TerrainD
             for(let i=0;i<4;i++)if(ids![i]>=0){sum+=a[i]*densities[i];total+=a[i];}
             return [sum,total];
         };
-        const a=read(x0,z0),b=read(x1,z0),c=read(x0,z1),d=read(x1,z1);
+        // At the last texel or on a one-texel map, neighboring coordinates
+        // collapse. Reuse the same sample within this call (never across paint edits).
+        const a=read(x0,z0),b=x1===x0?a:read(x1,z0);
+        const c=z1===z0?a:read(x0,z1),d=z1===z0?b:x1===x0?c:read(x1,z1);
         const mix=(i:number)=>{const top=a[i]+(b[i]-a[i])*(u-x0),bottom=c[i]+(d[i]-c[i])*(u-x0);return top+(bottom-top)*(v-z0);};
         const total=mix(1);
         if(total<=1e-10)throw Error('Terrain active blend weights are zero.');

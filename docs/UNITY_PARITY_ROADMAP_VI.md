@@ -351,7 +351,8 @@ Editor 3.8.8 smoke checks, example scenes, docs, performance, breaking-change mi
 - [x] Phase 4.8f3b — Editor PNG-to-density draft importer, bounded PNG/RGBA dimensions, channel selection, area-weighted aspect-preserving downsample, JSON budget preflight, async selection/draft guards, no scene commit until Apply; offline decoder adapter and Inspector tests.
 - [x] Phase 4.8f3c1 — Terrain layer density node using explicit Terrain Nodes and Creator 3.8.8 public getBlockLayers/getWeight APIs, per-block layer-ID mapping, normalized local bilinear weights, manual terrain paint revision, diagnostics, examples and headless adapter tests. Native Creator acceptance pending.
 - [x] Phase 4.8f3c2 — static CPU-readable MeshRenderer submesh density masks, bounded vertical BVH query, nearest-hit/no-fallthrough semantics, explicit slots, diagnostics, editor and example; shorten terrain revision tooltip to pass compact Inspector gate.
-- [ ] Phase 4.8f3c3 — native Terrain paint/transform and MeshRenderer material density acceptance.
+- [x] Phase 4.8f3c2a — density preflight hardening: validate complete material candidate batch before mesh queries, reject sparse mesh sources/invalid slot counts, deduplicate collapsed Terrain weight texels per sample without caching paint values, add offline regression cases and native density acceptance protocol. CI and native evidence tracked separately.
+- [ ] Phase 4.8f3c3 — native Terrain paint/transform and MeshRenderer material density acceptance (see docs/native-qa/README.md).
 
 ## Chính sách legacy
 

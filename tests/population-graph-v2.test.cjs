@@ -328,7 +328,18 @@ try{
   assert(sampler(v(4.999,0,0),policy)<.001);
   assert.equal(sampler(v(5,0,0),policy),0);
   assert.equal(sampler(v(7.5,0,4),policy),.5);
+  const cornerReads=reads;
   assert.equal(sampler(v(10,0,4),policy),1);
+  assert.equal(reads-cornerReads,1);
+  let oneReads=0,paint=1;
+  const one=createTerrainDensitySampler({...source,weightMapSize:1,weightAt:()=>{
+   oneReads++;return {x:paint,y:1-paint,z:0,w:0};
+  }});
+  assert.equal(one(v(2.5,0,2),policy),1);
+  assert.equal(oneReads,1);
+  paint=0;
+  assert.equal(one(v(2.5,0,2),policy),0);
+  assert.equal(oneReads,2);
   assert.equal(sampler(v(-.01),policy),0);
   assert.equal(sampler(v(10.01),{...policy,outsideDensity:.8}),.8);
   const before=reads;
@@ -363,6 +374,8 @@ try{
   const {buildProximityTriangleMesh}=require(dir+'/Core/SplineProximityMesh.js');
   const quad=(a,b,y)=>buildProximityTriangleMesh([v(a,y,-1),v(b,y,-1),v(b,y,1),v(a,y,1)],[0,1,2,0,2,3]);
   const lower=quad(0,10,-1),upper=quad(0,5,2);
+  assert.throws(()=>createMaterialDensitySource(new Array(2)),/Invalid material mesh sources/);
+  assert.throws(()=>createMaterialDensitySource([lower,,upper]),/Invalid material mesh sources/);
   const material=createMaterialDensitySource([lower,upper]);
   assert.equal(material.hit(v(0),5,10),1);assert.equal(material.hit(v(5),5,10),1);
   assert.equal(material.hit(v(5.01),5,10),0);assert.equal(material.hit(v(10),5,10),0);
@@ -383,6 +396,16 @@ try{
   assert.throws(()=>run([node],ctx),/material density snapshot/);
   for(const change of [{materialDensities:[]},{materialDensities:[2,0]},{slot:8},{rayHeight:-1},{rayHeight:0,rayDepth:0},{seed:1.2}])
    assert.throws(()=>chain([{...node,...change}]));
+  const matPolicy={densities:[1,0],rayHeight:5,rayDepth:10,outsideDensity:0,seed:0};
+  let queries=0,earlyRejects=0;
+  const counted={slotCount:2,hit:()=>{queries++;return 1;}};
+  for(const invalid of [[base[0],{...base[1],position:v(NaN)}],[base[0],base[0]],[base[0],,base[2]]]){
+   assert.throws(()=>planMaterialDensity(invalid,counted,matPolicy,()=>earlyRejects++),/candidate/);
+  }
+  assert.throws(()=>planMaterialDensity(base,{hit:counted.hit},matPolicy),/input/);
+  assert.equal(queries,0);assert.equal(earlyRejects,0);
+  assert.deepEqual(planMaterialDensity(base,counted,matPolicy),[]);
+  assert.equal(queries,base.length);
   let rejected=0;assert.throws(()=>planMaterialDensity(base,{slotCount:2,hit:p=>p.x===10?2:1},{densities:[1,0],rayHeight:5,rayDepth:10,outsideDensity:0,seed:0},()=>rejected++));assert.equal(rejected,0);
   const demo=JSON.parse(fs.readFileSync(root+'/examples/installable/Population/MaterialDensityPopulationGraph.json','utf8'));
   assert(runner.evaluate(compilePopulationGraph(demo),mc,true).instances.length>0);

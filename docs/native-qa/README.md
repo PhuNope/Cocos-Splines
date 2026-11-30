@@ -30,3 +30,20 @@ Use one record per build + Creator version + target/device. Copy the table below
 | N10 | NOT RUN | |
 
 See examples/installable/Performance/NATIVE_QA.md for criteria. Neither the comparator nor CI creates a tag or release.
+
+## Population density acceptance (Phase 4.8f3c3)
+
+Use Creator 3.8.8 and a fresh project with the preview extension and its matching Gizmos dependency. Install Examples, create a straight open spline, and assign one visible prefab to SplineObjectController in Population Graph mode. Use the installed Population/TerrainDensityPopulationGraph.json or MaterialDensityPopulationGraph.json as the starting graph. Record the exact preview SHA, Creator version, target, graph JSON, source asset UUIDs, transforms and console output. All cases below are NOT RUN until exercised in the actual Editor. Use density 0 or 1 for deterministic binary cases; inspect original candidate indices in placement diagnostics.
+
+| ID | Setup / action | Expected result | Status |
+| --- | --- | --- | --- |
+| D01 | Terrain with two adjacent blocks, two layers, opposite channel mappings; assign node in graphTerrainNodes slot 0 and configure actual global layer IDs | Density follows global layer ID, not channel index; no unintended blending across block boundary | NOT RUN |
+| D02 | Paint a region from density 1 layer to density 0 layer; increment graphTerrainRevision and respawn | Newly disallowed candidates disappear; unaffected candidate indices remain stable | NOT RUN |
+| D03 | Translate, rotate about Y and nonuniformly scale Terrain; position spline over known local region | Density follows transformed Terrain; outside region obeys outsideDensity | NOT RUN |
+| D04 | CPU-readable indexed MeshRenderer with two triangle-list submeshes; assign graphMaterialNodes slot 0 and densities [1,0] | Accepted indices match first primitive, independent of material name; swapping densities reverses classification | NOT RUN |
+| D05 | Overlap two submesh surfaces vertically; upper density 0, lower density 1 | Nearest hit from ray top rejects; does not fall through to lower surface; shortening ray changes hit only as expected | NOT RUN |
+| D06 | Translate/rotate/scale the mesh; edit in-place mesh data and increment graphMaterialRevision | World-space vertical ray follows current geometry; repeated unchanged respawn is deterministic | NOT RUN |
+| D07 | Remove required source, disable it, or disable mesh CPU access; attempt respawn with existing valid population | Error is surfaced, no partial replacement of existing generated instances | NOT RUN |
+| D08 | Save/reopen scene, then test prefab instance overrides and Undo/Redo for graph and source assignments | Authored graph, ordered source slots, revision fields and original prefab state serialize correctly | NOT RUN |
+
+For every case attach before/after screenshots or scene reproduction, placement diagnostics and console output. Separate Editor and Play results; do not infer native success from offline tests. D01–D08 supplement N01–N10 and do not replace them.

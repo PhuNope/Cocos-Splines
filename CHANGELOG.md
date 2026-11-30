@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Hardened Population Graph material-density batch validation and sparse source rejection; collapsed Terrain weight samples reuse reads within one sample only. Added native density acceptance protocol and offline regression cases; Creator validation remains pending.
+
 - Added headway/proximity indexing, shared geometry/offset sampling, modifier and container caches, mesh deformation and graph preparation optimizations; headless integration and operation-count regressions.
 - Added installable native profiling fixture and offline multi-run comparison. Native Creator 3.8.8 acceptance and device baselines are still NOT RUN.
 - Unified preview/local distribution inputs, including all bundled examples; validates manifest paths, script metadata and actual example installation from extracted package. Local audit dry-run creates no archive.

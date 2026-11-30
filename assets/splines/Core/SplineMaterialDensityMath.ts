@@ -14,7 +14,7 @@ export function validateMaterialDensity(p:MaterialDensityPolicy,slots?:number):v
 }
 export function createMaterialDensitySource(meshes:readonly ProximityTriangleMesh[]):MaterialDensitySource{
     if(!Array.isArray(meshes)||meshes.length<1||meshes.length>16||
-       meshes.some(m=>!m?.root)||meshes.reduce((n,m)=>n+m.triangleCount,0)>16384)
+       Array.from(meshes).some(m=>!m?.root)||meshes.reduce((n,m)=>n+m.triangleCount,0)>16384)
         throw Error('Invalid material mesh sources (max 16 submeshes, 16384 triangles).');
     const fields=meshes.slice();
     return {slotCount:fields.length,hit(p,height,depth){
@@ -47,13 +47,17 @@ export function createMaterialDensitySource(meshes:readonly ProximityTriangleMes
     }};
 }
 export function planMaterialDensity(candidates:readonly PopulationCandidate[],source:MaterialDensitySource,p:MaterialDensityPolicy,onReject?:(index:number)=>void):number[]{
+    if(!source||!Number.isInteger(source.slotCount)||source.slotCount<1||source.slotCount>16||
+       typeof source.hit!=='function'||!Array.isArray(candidates)||candidates.length>2048)throw Error('Invalid material density input.');
     validateMaterialDensity(p,source.slotCount);
-    if(typeof source.hit!=='function'||!Array.isArray(candidates)||candidates.length>2048)throw Error('Invalid material density input.');
+    // Validate the entire batch before invoking any external mesh query.
     let last=-1;
-    const values=candidates.map(c=>{
+    for(const c of candidates){
         if(!c||!Number.isInteger(c.index)||c.index<=last||c.index>2047||!bound(c.progress,0,1)||
            !c.position||![c.position.x,c.position.y,c.position.z].every(x=>bound(x,-1e6,1e6)))throw Error('Invalid material density candidate.');
         last=c.index;
+    }
+    const values=candidates.map(c=>{
         const slot=source.hit(c.position,p.rayHeight,p.rayDepth);
         if(slot===null)return p.outsideDensity;
         if(!Number.isInteger(slot)||slot<0||slot>=source.slotCount)throw Error('Invalid material density hit slot.');
