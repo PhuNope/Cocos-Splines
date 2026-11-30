@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added triangle-local tangent normal CPU atlas core with signed source/destination UV derivative bases and rotated/mirrored normal reprojection. Shared native tangent streams and Inspector integration pending.
+
 - Added experimental LDR Emissive atlas export for opaque builtin-standard constant/map groups, respecting shader map replacement and linear emissive scale. HDR rejected; native acceptance pending.
 
 - Connected experimental Sampled ORM Inspector export to builtin PBR/AO Texture2D descriptors, common AssetDB budget and decoded source reuse. Native acceptance pending.

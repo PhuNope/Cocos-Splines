@@ -1,0 +1,88 @@
+'use strict';
+/** Triangle-local UV derivative basis. This is NOT MikkTSpace or native
+ * per-vertex tangent generation; use only where this basis is the contract.
+ */
+const {sourceTextureSamplers}=require('./SplineGeometryTextureSampler');
+const finite=n=>typeof n==='number'&&Number.isFinite(n);
+const sub=(a,b)=>a.map((v,i)=>v-b[i]);
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+const length=a=>Math.hypot(...a);
+function unit(a,label){
+ const l=length(a);
+ if(!Number.isFinite(l)||l<1e-12)throw Error('Degenerate '+label+' for normal bake.');
+ return a.map(v=>v/l);
+}
+function triangleUvDerivatives(positions,uvs,ids){
+ const p=ids.map(i=>positions.slice(3*i,3*i+3)),uv=ids.map(i=>uvs.slice(2*i,2*i+2));
+ const e1=sub(p[1],p[0]),e2=sub(p[2],p[0]),d1=sub(uv[1],uv[0]),d2=sub(uv[2],uv[0]);
+ const area=length(cross(e1,e2)),scale=length(e1)*length(e2);
+ if(!Number.isFinite(area)||!Number.isFinite(scale)||scale<1e-24||area<=scale*1e-10)
+  throw Error('Degenerate position triangle for normal bake.');
+ const det=d1[0]*d2[1]-d1[1]*d2[0],uvScale=length(d1)*length(d2);
+ if(!Number.isFinite(det)||!Number.isFinite(uvScale)||uvScale<1e-24||Math.abs(det)<=uvScale*1e-10)
+  throw Error('Degenerate UV derivatives for normal bake.');
+ // Normalize derivatives before projecting. Direction and sign matter, not length.
+ const sign=Math.sign(det);
+ const tangent=unit(e1.map((v,i)=>sign*(v*d2[1]-e2[i]*d1[1])),'UV tangent');
+ const bitangent=unit(e2.map((v,i)=>sign*(v*d1[0]-e1[i]*d2[0])),'UV bitangent');
+ return {tangent,bitangent};
+}
+function orthonormalFrame(derivatives,normal){
+ const n=unit(normal,'interpolated normal');
+ const d=dot(n,derivatives.tangent),t=unit(derivatives.tangent.map((v,i)=>v-d*n[i]),'projected tangent');
+ const b=cross(n,t),h=dot(b,derivatives.bitangent);
+ if(!Number.isFinite(h)||Math.abs(h)<1e-8)throw Error('Ambiguous tangent handedness for normal bake.');
+ return {tangent:t,bitangent:b.map(v=>v*Math.sign(h)),normal:n,handedness:Math.sign(h)};
+}
+function reprojectNormal(source,destination,sample){
+ const s=unit(sample,'source map normal');
+ const local=source.tangent.map((v,i)=>v*s[0]+source.bitangent[i]*s[1]+source.normal[i]*s[2]);
+ return unit([dot(local,destination.tangent),dot(local,destination.bitangent),dot(local,destination.normal)],'destination normal');
+}
+function normalBakeSamplers(g,slots,used){
+ if(!Array.isArray(slots)||slots.length!==used.size||slots.length<1||slots.length>4)
+  throw Error('Normal bake requires exact material slot descriptors.');
+ const seen=new Set(),maps=[];
+ for(const s of slots){
+  if(!s||typeof s!=='object'||Array.isArray(s)||Object.keys(s).some(k=>!['slot','normalMap'].includes(k))||!used.has(s.slot)||seen.has(s.slot))
+   throw Error('Invalid normal bake slot descriptor.');
+  seen.add(s.slot);
+  if(s.normalMap!==undefined){
+   if(!s.normalMap||s.normalMap.slot!==s.slot||s.normalMap.colorSpace!=='linear')
+    throw Error('Normal bake requires linear source maps with matching slots.');
+   maps.push(s.normalMap);
+  }
+ }
+ const texture=maps.length?sourceTextureSamplers(maps,new Set(maps.map(m=>m.slot)),{linearFloat:true}):null;
+ const sourceUvs=g.sourceUvs===undefined?g.uvs:g.sourceUvs;
+ if(!Array.isArray(sourceUvs)||sourceUvs.length!==g.uvs.length||Array.from(sourceUvs).some(v=>!finite(v)||Math.abs(v)>1e8))
+  throw Error('Invalid Source UV stream for normal bake.');
+ const rgba=new Float64Array(4);
+ // Preflight geometry and basis per triangle before raster allocation.
+ function triangle(ids,slot){
+  const dest=triangleUvDerivatives(g.positions,g.uvs,ids);
+  const srcSample=texture?.samplers.get(slot);
+  const src=srcSample?triangleUvDerivatives(g.positions,sourceUvs,ids):null;
+  const normals=ids.map(i=>unit(g.normals.slice(i*3,i*3+3),'vertex normal'));
+  // Reject invalid corner bases even if a tiny triangle gets no texel.
+  for(const n of normals){orthonormalFrame(dest,n);if(src)orthonormalFrame(src,n);}
+  const uv=ids.map(i=>sourceUvs.slice(i*2,i*2+2));
+  return (w0,w1,w2,dst,offset)=>{
+   const normal=normals[0].map((v,k)=>v*w0+normals[1][k]*w1+normals[2][k]*w2);
+   const destination=orthonormalFrame(dest,normal);
+   if(!srcSample){dst.set([128,128,255,255],offset);return;}
+   const source=orthonormalFrame(src,normal);
+   const u=uv[0][0]*w0+uv[1][0]*w1+uv[2][0]*w2,v=uv[0][1]*w0+uv[1][1]*w1+uv[2][1]*w2;
+   srcSample(u,v,rgba,0);
+   // Standard signed RGB encoding (no green inversion or normal strength).
+   // Snap neutral 128 to zero only for the exact canonical flat RGB texel.
+   const sample=rgba[0]===128&&rgba[1]===128&&rgba[2]===255?[0,0,1]:[rgba[0]/127.5-1,rgba[1]/127.5-1,rgba[2]/127.5-1];
+   const result=reprojectNormal(source,destination,sample);
+   for(let k=0;k<3;k++)dst[offset+k]=Math.round(Math.max(0,Math.min(1,result[k]*.5+.5))*255);
+   dst[offset+3]=255;
+  };
+ }
+ return {triangle,sourcePixels:texture?.sourcePixels??0,texturedSlots:maps.length,constantSlots:slots.length-maps.length};
+}
+module.exports={triangleUvDerivatives,orthonormalFrame,reprojectNormal,normalBakeSamplers};

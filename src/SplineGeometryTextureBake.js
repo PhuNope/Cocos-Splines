@@ -6,6 +6,7 @@
  */
 const {sourceTextureSamplers}=require('./SplineGeometryTextureSampler');
 const {ormTextureSamplers}=require('./SplineGeometryOrmSampler');
+const {normalBakeSamplers}=require('./SplineGeometryNormalFrame');
 const RESOLUTIONS=Object.freeze([64,128,256,512,1024,2048]);
 const MAX_VERTICES=65536,MAX_INDICES=393216,MAX_WORK=32*1024*1024;
 const DEFAULT_PALETTE=Object.freeze([[220,90,65,255],[66,155,225,255],[100,190,125,255],[220,185,80,255]].map(Object.freeze));
@@ -16,8 +17,8 @@ const edge=(a,b,x,y)=>a[0]<b[0]||(a[0]===b[0]&&a[1]<=b[1])?edgeRaw(a,b,x,y):-edg
 // Opposite directions on a shared edge have complementary ownership.
 const topLeft=(a,b)=>b[1]<a[1]||(b[1]===a[1]&&b[0]>a[0]);
 const inside=(e,inclusive)=>e>0||(e===0&&inclusive);
-function bakeGeometryTexture(geometry,{resolution=256,mode='materialId',palette=DEFAULT_PALETTE,albedoSlots,sourceTextureSlots,ormSlots}={}){
- if(!RESOLUTIONS.includes(resolution)||!['materialId','localNormal','constantAlbedo','sourceTexture','mixedAlbedo','sampledOrm'].includes(mode))
+function bakeGeometryTexture(geometry,{resolution=256,mode='materialId',palette=DEFAULT_PALETTE,albedoSlots,sourceTextureSlots,ormSlots,normalSlots}={}){
+ if(!RESOLUTIONS.includes(resolution)||!['materialId','localNormal','constantAlbedo','sourceTexture','mixedAlbedo','sampledOrm','triangleNormal'].includes(mode))
   throw Error('Invalid texture bake resolution or mode.');
  if(!Array.isArray(palette)||palette.length!==4||Array.from(palette).some(c=>!Array.isArray(c)||c.length!==4||Array.from(c).some(v=>!Number.isInteger(v)||v<0||v>255)||c[3]!==255))
   throw Error('Texture bake palette requires four opaque RGBA8 colors.');
@@ -58,6 +59,7 @@ function bakeGeometryTexture(geometry,{resolution=256,mode='materialId',palette=
    throw Error('Invalid Source UV stream for texture bake.');
   texture=mode==='sampledOrm'?ormTextureSamplers(ormSlots,used):sourceTextureSamplers(sourceTextureSlots,texturedSlots);
  }
+ const normalBake=mode==='triangleNormal'?normalBakeSamplers(g,normalSlots,used):null;
  if(mode==='localNormal')for(let i=0;i<n;i++)
   if(Math.hypot(...g.normals.slice(i*3,i*3+3))<1e-10)throw Error('Degenerate texture bake vertex normal.');
  const size=resolution,clamp=v=>Math.max(0,Math.min(1,v)),uvs=[];
@@ -73,7 +75,8 @@ function bakeGeometryTexture(geometry,{resolution=256,mode='materialId',palette=
   const y0=Math.max(0,Math.ceil(Math.min(a[1],b[1],c[1])-.5)),y1=Math.min(size-1,Math.floor(Math.max(a[1],b[1],c[1])-.5));
   work+=Math.max(0,x1-x0+1)*Math.max(0,y1-y0+1);
   if(work>MAX_WORK)throw Error('Texture bake raster work budget exceeded.');
-  triangles.push({ids,a,b,c,area,x0,x1,y0,y1,slot:slots?.[t/3]??0});
+  const slot=slots?.[t/3]??0;
+  triangles.push({ids,a,b,c,area,x0,x1,y0,y1,slot,...(normalBake?{normalWriter:normalBake.triangle(ids,slot)}:{})});
  }
  const pixels=new Uint8Array(size*size*4),coverage=new Uint8Array(size*size);
  const materialPixels=[0,0,0,0];let covered=0,emptyTriangles=0;
@@ -89,6 +92,7 @@ function bakeGeometryTexture(geometry,{resolution=256,mode='materialId',palette=
    const dst=index*4;
    if(mode==='materialId')pixels.set(palette[slot],dst);
    else if(albedo.has(slot))pixels.set(albedo.get(slot),dst);
+   else if(normalBake)triangles[t].normalWriter(e0/area,e1/area,e2/area,pixels,dst);
    else if(texture){
     const w0=e0/area,w1=e1/area,w2=e2/area;
     const u=samplingUvs[ids[0]*2]*w0+samplingUvs[ids[1]*2]*w1+samplingUvs[ids[2]*2]*w2;
@@ -110,7 +114,9 @@ function bakeGeometryTexture(geometry,{resolution=256,mode='materialId',palette=
   coveredPixels:covered,uncoveredPixels:size*size-covered,emptyTriangles,materialPixels,rasterWork:work,
   ...(texture?{sourcePixels:texture.sourcePixels,colorSpace:texture.colorSpace,sourceUvStream:g.sourceUvs===undefined?'uv0':'sourceUvs'}:{}),
   ...(mixed?{constantSlots:albedo.size,texturedSlots:texturedSlots.size,colorSpace:'srgb',sourcePixels:texture?.sourcePixels??0}:{}),
-  ...(mode==='sampledOrm'?{channels:'ORM',constantSlots:texture.constantSlots,texturedSlots:texture.texturedSlots,pbrMaps:texture.pbrMaps,occlusionMaps:texture.occlusionMaps}:{})}};
+  ...(mode==='sampledOrm'?{channels:'ORM',constantSlots:texture.constantSlots,texturedSlots:texture.texturedSlots,pbrMaps:texture.pbrMaps,occlusionMaps:texture.occlusionMaps}:{}),
+  ...(normalBake?{channels:'normal',colorSpace:'linear',basis:'triangle-local',sourcePixels:normalBake.sourcePixels,
+    constantSlots:normalBake.constantSlots,texturedSlots:normalBake.texturedSlots,sourceUvStream:g.sourceUvs===undefined?'uv0':'sourceUvs'}:{})}};
 }
 
 /** Bounded multi-source breadth-first dilation. Four-connected Manhattan
