@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added fixed and automatic Shared Occupancy graph example presets, reproducible setup instructions, shipped-preset regression coverage and native acceptance checklist. Native execution pending.
+
 - Added automatic graph Shared Occupancy candidate footprints with deterministic downstream prefab selection, scale and parent stretch, manual floor, cache invalidation and diagnostics. Native acceptance pending.
 
 - Added Population Graph Shared Occupancy node with explicit world-space candidate radius/clearance, host peer snapshots, peer rejection diagnostics and batch dependencies. Visual editor schema and offline regressions updated; native acceptance pending.

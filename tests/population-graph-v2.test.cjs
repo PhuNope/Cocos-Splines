@@ -74,6 +74,29 @@ try{
  assert.throws(()=>compilePopulationGraph(lateScale),/must follow/);
  assert.throws(()=>occupancyVisual.parse(JSON.stringify(lateScale)),/must follow/);
  assert.deepEqual(occupancyVisual.parse(JSON.stringify(automatic)).nodes,autoPlan.nodes);
+ // Shipped presets are evaluated as-is, against the documented 10-unit fixture.
+ const readPreset=file=>JSON.parse(fs.readFileSync(root+'/examples/installable/Population/'+file+'.json','utf8'));
+ const fixedPreset=readPreset('SharedOccupancyPopulationGraph');
+ const fixedResult=new PopulationGraphRunner().evaluate(compilePopulationGraph(fixedPreset),{...oc,prefabSlotCount:1},true);
+ assert.deepEqual(fixedResult.instances.map(p=>p.index),[2,3]);
+ assert.deepEqual(fixedResult.diagnostics.filter(d=>d.reason==='peer').map(d=>d.index),[0,1,4,5]);
+ const automaticPreset=readPreset('AutoFootprintPopulationGraph');
+ const autoPresetContext={...oc,prefabFootprints:{radii:[.5,1.5],parentStretch:1}};
+ const presetResult=new PopulationGraphRunner().evaluate(compilePopulationGraph(automaticPreset),autoPresetContext,true);
+ // Independent baseline evaluates the same transforms and weighted selection
+ // with the filter removed, then checks the sphere distance directly.
+ const baseline=JSON.parse(JSON.stringify(automaticPreset));
+ baseline.nodes=baseline.nodes.filter(n=>n.type!=='sharedOccupancy');
+ baseline.nodes.find(n=>n.type==='prefab').input='scale';
+ const allPreset=new PopulationGraphRunner().evaluate(compilePopulationGraph(baseline),ctx).instances;
+ const expectedPreset=allPreset.filter(p=>Math.min(p.position.x,10-p.position.x)>1.5+Math.max(.25,[.5,1.5][p.prefabSlot]*p.scale));
+ assert(expectedPreset.length>0&&expectedPreset.length<allPreset.length);
+ assert.deepEqual(presetResult.instances,expectedPreset);
+ assert.equal(presetResult.diagnostics.length,6);
+ for(const d of presetResult.diagnostics){
+  const p=allPreset.find(p=>p.index===d.index);
+  assert.equal(d.radius,Math.max(.25,[.5,1.5][p.prefabSlot]*p.scale));
+ }
  const before=JSON.stringify(first.instances);
  first.instances[0].position.x=999;
  assert.equal(JSON.stringify(runner.evaluate(plan,ctx).instances),before);

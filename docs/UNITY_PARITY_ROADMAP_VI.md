@@ -198,7 +198,8 @@ Deterministic sampling/cache, nearest point, spline data, noise layers, connecto
 - [ ] Phase 3.8c2b2b3e2 — native footprint save/reopen, pooling and prefab override acceptance.
 - [x] Phase 4.8f3d1 — Population Graph sharedOccupancy candidate filter with explicit World radius/clearance, host peer snapshots, graph dependency scheduling and virtual Editor/runtime batch parity, visual schema and peer rejection diagnostics. Offline regressions added; native acceptance pending.
 - [x] Phase 4.8f3d2 — opt-in automatic graph candidate footprint using downstream deterministic prefab selection, upstream cumulative scale, parent stretch, manual radius floor, cache dependencies and trace radii; native acceptance pending.
-- [ ] Phase 4.8f3d3 — native graph/peer/automatic footprint acceptance and installable graph preset.
+- [x] Phase 4.8f3d3a — installable fixed/automatic Shared Occupancy graph presets, scene recipe, exact fixture regressions and native acceptance protocol G01–G09.
+- [ ] Phase 4.8f3d3b — execute native Creator graph/peer/automatic footprint acceptance; native evidence remains NOT RUN.
 
 ### Phase 3.8d — Placement Debug Gizmos (v2 preview)
 

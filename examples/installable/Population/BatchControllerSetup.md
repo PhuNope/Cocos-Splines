@@ -15,7 +15,7 @@ Call `batch.previewBatchPlacement()` for the simulated counts A=2, B=2, C=2 (14 
 
 Select the Batch Controller Node in the Editor and click **Analyze Batch** for a static-input simulation without spawning. Check Total 14 / Accepted 6 / Rejected 8, then compare Play results. Try an invalid peer, switch selection while analyzing, and verify that no generated objects or Undo entries are created by analysis.
 
-Editor ownership staging is now an internal API; Analyze Batch is still read-only. The native Respawn Batch action and Undo/Redo bridge are not yet exposed. Editor transaction creates an empty generated root for a fresh empty publisher, unlike legacy ordinary non-pooled runtime spawning.
+Editor ownership staging is now an internal API; Analyze Batch is still read-only. The native Respawn Batch action now requests a Scene snapshot; native Undo/Redo acceptance remains pending. Editor transaction creates an empty generated root for a fresh empty publisher, unlike legacy ordinary non-pooled runtime spawning.
 
 Use Respawn Batch… in Edit mode to replace the generated populations after confirming. A successful action requests one Scene snapshot. If the snapshot fails, the population may already be committed; inspect the Scene/history before retrying. Test Undo, Redo and Save/Reopen using the native QA protocol. Analyze Batch remains read-only.
 
@@ -24,3 +24,5 @@ Optional: enable Publish Prefab Footprints on A and use supported mesh/collider 
 Graph consumer option: switch B to Population Graph and insert Shared Occupancy after Count, before Weighted Prefab. Set count 6, clearance .5, footprintRadius .5; keep A as its explicit lower-priority peer. Analyze Batch should show B retaining original indexes 2 and 3 under the recipe's manual radius settings. The ordinary Avoid Peer Population toggle is not required in graph mode. Native acceptance pending.
 
 Enable Auto Footprint in the graph Shared Occupancy node to use the downstream Weighted Prefab choice, upstream graph scale and parent stretch. Move all Scale/Offset/Surface nodes before this automatic filter. The manual footprint radius is a minimum; supported readable prefab geometry is required for selectable slots. Native acceptance pending.
+
+For graph consumers, Install Examples now provides SharedOccupancyPopulationGraph.json and AutoFootprintPopulationGraph.json. Follow SharedOccupancyGraphSetup.md for exact slot requirements and reference tests.

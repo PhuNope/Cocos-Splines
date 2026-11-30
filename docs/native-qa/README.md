@@ -64,3 +64,21 @@ Use Creator 3.8.8 with the exact preview SHA and the installed Population/BatchC
 | B08 | Snapshot failure using controlled Editor adapter if available | UI distinguishes committed Scene from failed history; no false rollback claim | NOT RUN |
 
 Do not certify Undo/Redo solely from successful scene:snapshot IPC or mocked regression results.
+
+## Graph shared occupancy / footprint acceptance (Phase 4.8f3d3b, 3.8c2b2b3e2)
+
+Use the installed Population/SharedOccupancyGraphSetup.md recipe and exact preview SHA on Creator 3.8.8. Record scene and prefab UUIDs, bounds, transforms, candidate diagnostics and generated hierarchy. All native statuses remain NOT RUN.
+
+| ID | Action | Expected acceptance | Status |
+| --- | --- | --- | --- |
+| G01 | Install Examples into fresh project and reinstall over edited preset | Both graph JsonAssets import; existing edited file preserved | NOT RUN |
+| G02 | Fixed preset, 10-unit A/B fixture, reversed batch input | Analyze Batch total 8, accepted 4, rejected 4; B indexes 2,3 | NOT RUN |
+| G03 | Automatic preset with .5/1.5 sphere prefabs; change weights and seed | Candidate footprint follows original index and selected slot; match independent sphere rule | NOT RUN |
+| G04 | Translate and nonuniformly scale B parent; update A published radius | Analyze/Respawn agree under static inputs; parent stretch conservatively bounds footprint | NOT RUN |
+| G05 | Publish A footprints, reorder generated children, add untracked child | Radii follow Node references; untracked child uses manual fallback | NOT RUN |
+| G06 | Save/reopen and Undo/Redo batch; test prefab override serialization | Node/radius arrays retain correct associations, no orphan or duplicate children | NOT RUN |
+| G07 | Runtime pooled respawn, vary weights/scale and pool capacity | Reused nodes receive new planned radii; released nodes are not published | NOT RUN |
+| G08 | Missing peer, equal priority, unreadable positive-weight prefab, late scale node | Error before destructive replacement; zero-weight unreadable slot is not queried | NOT RUN |
+| G09 | Graph publisher B and graph consumer C with virtual batch; compare Analyze, Edit Respawn and Play | Same dependency order and candidate indexes under static inputs; no stale internal peer read | NOT RUN |
+
+Offline fixtures and successful Scene snapshots do not certify native behavior.

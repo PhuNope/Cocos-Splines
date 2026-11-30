@@ -38,10 +38,17 @@ try {
  assert.equal(demo.output,'output');
  assert.deepEqual(demo.nodes.map(n=>n.type),
    ['spline','offset','width','ribbon','output']);
- for(const [file,type] of [['SpacingPopulationGraph','spacing'],['RandomPopulationGraph','random'],['JitterPopulationGraph','jitter'],['TransformPopulationGraph','rotation'],['SurfacePopulationGraph','surface'],['SurfaceDensityPopulationGraph','surface'],['SpatialDensityPopulationGraph','spatialDensity'],['TextureDensityPopulationGraph','textureDensity'],['TerrainDensityPopulationGraph','terrainDensity'],['MaterialDensityPopulationGraph','materialDensity']]){
+ for(const [file,type] of [['SpacingPopulationGraph','spacing'],['RandomPopulationGraph','random'],['JitterPopulationGraph','jitter'],['TransformPopulationGraph','rotation'],['SurfacePopulationGraph','surface'],['SurfaceDensityPopulationGraph','surface'],['SpatialDensityPopulationGraph','spatialDensity'],['TextureDensityPopulationGraph','textureDensity'],['TerrainDensityPopulationGraph','terrainDensity'],['MaterialDensityPopulationGraph','materialDensity'],['SharedOccupancyPopulationGraph','sharedOccupancy'],['AutoFootprintPopulationGraph','sharedOccupancy']]){
   const g=JSON.parse(fs.readFileSync(path.join(first.folder,'Population/'+file+'.json'),'utf8'));
   assert(g.nodes.some(n=>n.type===type));
  }
+ const readPreset=file=>JSON.parse(fs.readFileSync(path.join(first.folder,'Population/'+file+'.json'),'utf8'));
+ const fixedPreset=readPreset('SharedOccupancyPopulationGraph'),autoPreset=readPreset('AutoFootprintPopulationGraph');
+ assert.deepEqual(fixedPreset.nodes.find(n=>n.type==='prefab').weights,[1]);
+ assert.equal(fixedPreset.nodes.find(n=>n.type==='sharedOccupancy').autoFootprint,undefined);
+ assert.deepEqual(autoPreset.nodes.find(n=>n.type==='prefab').weights,[1,3]);
+ assert.equal(autoPreset.nodes.find(n=>n.type==='sharedOccupancy').autoFootprint,true);
+ assert(fs.readFileSync(path.join(first.folder,'Population/SharedOccupancyGraphSetup.md'),'utf8').includes('G01–G09'));
  assert(fs.readFileSync(path.join(first.folder,'Population/PopulationGraphSetup.ts'),'utf8').includes('populationGraphAsset'));
  const populationGraph=JSON.parse(fs.readFileSync(path.join(first.folder,'Population/BasicPopulationGraph.json'),'utf8'));
  assert.equal(populationGraph.version,1);assert.equal(populationGraph.nodes.find(n=>n.type==='prefab').weights.length,2);

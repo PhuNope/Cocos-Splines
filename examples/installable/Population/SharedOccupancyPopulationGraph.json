@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "output": "output",
+  "nodes": [
+    {
+      "id": "source",
+      "type": "spline"
+    },
+    {
+      "id": "distribution",
+      "type": "count",
+      "input": "source",
+      "count": 6
+    },
+    {
+      "id": "peers",
+      "type": "sharedOccupancy",
+      "input": "distribution",
+      "clearance": 0.5,
+      "footprintRadius": 0.5
+    },
+    {
+      "id": "prefabs",
+      "type": "prefab",
+      "input": "peers",
+      "weights": [
+        1
+      ],
+      "seed": 55
+    },
+    {
+      "id": "output",
+      "type": "output",
+      "input": "prefabs"
+    }
+  ]
+}
