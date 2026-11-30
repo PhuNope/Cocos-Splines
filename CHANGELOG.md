@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added explicit runtime SplineObjectController.respawnBatch scheduling with deterministic priority order, topology preflight, external peer readiness and partial failure reports. Existing individual spawn behavior unchanged; native Creator acceptance pending.
+
 - Hardened Population Graph material-density batch validation and sparse source rejection; collapsed Terrain weight samples reuse reads within one sample only. Added native density acceptance protocol and offline regression cases; Creator validation remains pending.
 
 - Added headway/proximity indexing, shared geometry/offset sampling, modifier and container caches, mesh deformation and graph preparation optimizations; headless integration and operation-count regressions.

@@ -186,7 +186,8 @@ Deterministic sampling/cache, nearest point, spline data, noise layers, connecto
 - [x] Pipeline order Surface Conform → Collider Avoidance → Shared Occupancy → Density/World Spacing; per-candidate Auto Prefab Footprint is reused on the follower when already active.
 - [x] Peer node position/radius/priority changes invalidate follower Rebuild On Change signature only while opted in; Inspector conditional controls, mock runtime and pure regressions.
 - [ ] Native Cocos Creator 3.8.8 multi-controller Play/Undo/Prefab/save-reopen acceptance and large-scene performance profiling.
-- [ ] Later: explicit batch scheduling, serializing exact per-instance footprint radii, preview rejected placements in Gizmos and Phase 4 graph nodes.
+- [x] Phase 3.8c2b2b3a — explicit runtime Population Batch Scheduling API: stable priority/input order, full dependency topology preflight, external peer readiness, sequential live peer snapshots, reentrancy guard, partial failure report and headless regression cases. Native acceptance pending; not an atomic Scene transaction.
+- [ ] Later: batch Inspector/native Undo workflow, serializing exact per-instance footprint radii, preview rejected placements in Gizmos and Phase 4 graph nodes.
 
 ### Phase 3.8d — Placement Debug Gizmos (v2 preview)
 

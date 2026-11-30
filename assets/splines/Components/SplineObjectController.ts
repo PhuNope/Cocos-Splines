@@ -47,6 +47,24 @@ export class SplinePopulationExclusion implements PopulationExclusion {
     @property({range:[0,1,0.001],slide:true}) endProgress=0;
 }
 
+/** Result of an explicit synchronous batch. Completed controllers are not rolled back. */
+export interface PopulationBatchResult {
+    completed:ReadonlyArray<{controller:SplineObjectController;count:number}>;
+    failed:SplineObjectController|null;
+    error:string|null;
+    skipped:ReadonlyArray<SplineObjectController>;
+}
+function populationSceneRoot(node:Node):Node{
+    let cursor=node,depth=0;
+    const seen=new Set<Node>();
+    while(cursor?.parent){
+        if(seen.has(cursor)||++depth>128)throw Error('Cyclic/invalid Scene hierarchy.');
+        seen.add(cursor);cursor=cursor.parent;
+    }
+    if(!cursor||cursor.isValid===false)throw Error('Unloaded peer Scene.');
+    return cursor;
+}
+
 /** Distribute multiple prefab variants over arc distance with deterministic jitter,
  * lane offsets and keyframed modifiers. Only runtime-owned instances are cleared
  * on disable; manually saved instances remain intact.
@@ -347,7 +365,7 @@ export class SplineObjectController extends Component {
      * Read generated children from Scene so saved/reopened peer populations work.
      * Does not modify, clear or generate peers.
      */
-    private peerOccupants():SharedOccupant[]{
+    private peerControllers():SplineObjectController[]{
         const refs=this.occupancyPeerNodes;
         if(!Array.isArray(refs)||refs.length<1||refs.length>16||
            !Number.isInteger(this.occupancyPriority)||
@@ -357,22 +375,12 @@ export class SplineObjectController extends Component {
            !Number.isFinite(this.peerOccupancyClearance)||
            this.peerOccupancyClearance<0||this.peerOccupancyClearance>10000)
             throw Error('Shared Occupancy needs 1–16 peers and valid priority/radius/clearance.');
-        const rootOf=(node:Node):Node=>{
-            let cursor=node,depth=0;
-            const seen=new Set<Node>();
-            while(cursor?.parent){
-                if(seen.has(cursor)||++depth>128)throw Error('Cyclic/invalid Scene hierarchy.');
-                seen.add(cursor);cursor=cursor.parent;
-            }
-            if(!cursor)throw Error('Unloaded peer Scene.');
-            return cursor;
-        };
-        const sceneRoot=rootOf(this.node),seen=new Set<Node>();
-        const entries:SharedOccupant[]=[];
+        const sceneRoot=populationSceneRoot(this.node),seen=new Set<Node>();
+        const peers:SplineObjectController[]=[];
         for(const peerNode of refs){
             if(!peerNode||seen.has(peerNode)||peerNode===this.node||
                peerNode.isValid===false||peerNode.activeInHierarchy===false||
-               rootOf(peerNode)!==sceneRoot)
+               populationSceneRoot(peerNode)!==sceneRoot)
                 throw Error('Shared Occupancy peer must be a distinct, active Node in the same Scene.');
             seen.add(peerNode);
             const peer=peerNode.getComponent(SplineObjectController);
@@ -382,8 +390,16 @@ export class SplineObjectController extends Component {
                !Number.isFinite(peer.sharedOccupancyRadius)||
                peer.sharedOccupancyRadius<0||peer.sharedOccupancyRadius>100)
                 throw Error('Shared Occupancy peer must have valid, strictly LOWER priority and footprint radius.');
+            peers.push(peer);
+        }
+        return peers;
+    }
+    private peerOccupants(skip?:ReadonlySet<SplineObjectController>):SharedOccupant[]{
+        const sceneRoot=populationSceneRoot(this.node),entries:SharedOccupant[]=[];
+        for(const peer of this.peerControllers()){
+            if(skip?.has(peer))continue;
             const generated=peer.spawnedRoot;
-            if(!generated?.isValid||rootOf(generated)!==sceneRoot||
+            if(!generated?.isValid||populationSceneRoot(generated)!==sceneRoot||
                !Array.isArray(generated.children)||generated.children.length>2048)
                 throw Error('Peer population must already exist in the same Scene; spawn lower priority first.');
             for(const instance of generated.children){
@@ -708,6 +724,64 @@ export class SplineObjectController extends Component {
         }
         return {spline,variants,weights,start,closedLoop,span,steps,total,accepted,
             surfacePlan,diagnostics};
+    }
+    private static batchRunning=false;
+    /**
+     * Explicit runtime-only scheduling. Sort by priority, then input order.
+     * Validate the complete dependency topology before any spawn. External peers
+     * must already exist; included peers are sampled only after their new spawn.
+     * A failure stops the batch; earlier commits (and lifecycle side effects)
+     * are not rolled back. Does not change spawnOnStart or rebuildOnChange.
+     */
+    public static respawnBatch(controllers:readonly SplineObjectController[]):PopulationBatchResult{
+        if(EDITOR_NOT_IN_PREVIEW)throw Error('Population batch is runtime-only; no Editor Undo transaction.');
+        if(this.batchRunning)throw Error('Population batch is already running.');
+        if(!Array.isArray(controllers)||controllers.length<1||controllers.length>64)
+            throw Error('Population batch requires 1–64 controllers.');
+        this.batchRunning=true;
+        try{
+            const owners=new Set<SplineObjectController>(),nodes=new Set<Node>();
+            const validate=(c:SplineObjectController)=>{
+                if(!(c instanceof SplineObjectController)||c.isValid===false||c.enabled===false||
+                   !c.node||c.node.isValid===false||c.node.activeInHierarchy===false||
+                   !Number.isInteger(c.occupancyPriority)||c.occupancyPriority<0||c.occupancyPriority>32767)
+                    throw Error('Population batch requires active controllers and valid priorities.');
+            };
+            let scene:Node|null=null;
+            const ordered=Array.from(controllers,(c,index)=>{
+                validate(c);
+                const root=populationSceneRoot(c.node);
+                if(scene&&scene!==root)throw Error('Population batch controllers must share one Scene.');
+                scene=root;
+                if(owners.has(c)||nodes.has(c.node))throw Error('Duplicate population batch controller or Node.');
+                owners.add(c);nodes.add(c.node);
+                return {controller:c,index,priority:c.occupancyPriority,node:c.node,peers:[] as SplineObjectController[]};
+            }).sort((a,b)=>a.priority-b.priority||a.index-b.index);
+            const dependencies=(c:SplineObjectController)=>!c.usePopulationGraph&&c.avoidPeerPopulation?c.peerControllers():[];
+            for(const item of ordered){
+                const c=item.controller;
+                item.peers=dependencies(c);
+                // External peer roots must exist now, but included peers may not
+                // have generated roots yet. Never read stale included instances.
+                if(item.peers.length)c.peerOccupants(owners);
+            }
+            const completed:{controller:SplineObjectController;count:number}[]=[];
+            for(let i=0;i<ordered.length;i++){
+                const item=ordered[i],c=item.controller;
+                try{
+                    validate(c);
+                    const peers=dependencies(c);
+                    if(c.node!==item.node||populationSceneRoot(c.node)!==scene||
+                       c.occupancyPriority!==item.priority||peers.length!==item.peers.length||
+                       peers.some((peer,index)=>peer!==item.peers[index]))
+                        throw Error('Population batch topology changed during execution.');
+                    completed.push({controller:c,count:c.respawn()});
+                }catch(error){
+                    return {completed,failed:c,error:String(error),skipped:ordered.slice(i+1).map(x=>x.controller)};
+                }
+            }
+            return {completed,failed:null,error:null,skipped:[]};
+        }finally{this.batchRunning=false;}
     }
     /** Only clear old generated instances AFTER all placement validation. */
     public respawn():number{

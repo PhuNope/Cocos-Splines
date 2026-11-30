@@ -37,7 +37,7 @@ Spline placement + seed jitter → Surface/Terrain Conform (nếu bật) → Obs
 ## Giới hạn
 
 - Đây là bán kính **cấu hình thủ công cho published instances**. Hãy đặt đủ lớn cho prefab có mesh dài, cây hoặc cấu trúc bất đối xứng. Nếu để 0, chỉ những tâm trùng nhau hoặc nằm trong bán kính còn lại mới bị loại. Auto footprint của controller *đang spawn* được dùng khi đã bật trong pipeline chính xác; auto footprint của peer **không được suy ra** từ các child sau khi Save/Reopen.
-- Không hỗ trợ một nút tự động phân bố tất cả controllers theo priority, không làm collision giữa các spawned instances của chính B (dùng Min World Spacing), không hỗ trợ Physics OBB của từng prefab và không kiểm tra hàng rào giữa nhiều Scene.
+- Không tự quét Scene hoặc tự động batch khi Enable; API runtime explicit bên dưới hỗ trợ điều phối có chủ đích. Không làm collision giữa các spawned instances của chính B (dùng Min World Spacing), không hỗ trợ Physics OBB của từng prefab và không kiểm tra hàng rào giữa nhiều Scene.
 - Các controller có cùng Priority không được reference nhau. Không tự động định nghĩa winner bằng thứ tự Hierarchy hoặc thời điểm thao tác.
 
 ## Checklist Cocos Creator 3.8.8
@@ -53,3 +53,18 @@ Spline placement + seed jitter → Surface/Terrain Conform (nếu bật) → Obs
 - [ ] Test performance với 2.048 ứng viên và 16 peers (≤32.768 object), đặc biệt tránh chi phí Rebuild On Change liên tục.
 
 **Chỉ đẩy lên nhánh `v2`; không tag/release khi chưa yêu cầu chốt. Native Cocos 3.8.8 smoke test vẫn cần thực hiện.**
+
+## Explicit runtime batch (Phase 3.8c2b2b3a)
+
+```ts
+// Tắt Spawn On Start cho các controller do script quản lý.
+// Gọi từ start() khi các Node đã active, không gọi trong onLoad().
+const report = SplineObjectController.respawnBatch([controllerC, controllerA, controllerB]);
+if (report.failed) console.warn(report.error);
+```
+
+- Danh sách explicit 1–64 controller active trong cùng Scene, mỗi Node một controller; sort theo Occupancy Priority tăng dần, bằng priority giữ thứ tự input. Peer vẫn phải có priority thấp hơn nghiêm ngặt. Không mở rộng danh sách qua peer refs.
+- Validate toàn bộ topology và external peer roots trước khi gọi respawn đầu tiên; lỗi preflight throw. Peer trong batch được đọc sau khi respawn, không dùng population cũ. External peer không được respawn; phải có generated root hợp lệ. Graph mode vẫn không consume shared occupancy; có thể làm publisher cho controller thường.
+- Kết quả gồm completed (controller và count), failed, error, skipped. Nếu có lỗi trong lúc chạy, dừng ngay, không chạy controller sau; không rollback controller đã thành công hoặc side effects trong prefab lifecycle. Không hứa atomicity cho controller legacy khi instantiate lỗi. Nếu một publisher không có input hợp lệ và không có generated root, consumer sẽ fail theo contract hiện có.
+- Không gọi batch lồng nhau. Nếu callback đổi topology của controller chưa chạy, batch dừng khi đến controller đó. Không thay đổi Spawn On Start/Rebuild On Change và không cung cấp native Editor Undo; API chỉ dùng runtime/Play.
+- Native acceptance: tắt Spawn On Start cho A/B/C, dùng input đảo thứ tự, so sánh kết quả với manual A→B→C; test external peer, invalid dependency, failure report và lifecycle callback. NOT RUN trên Creator 3.8.8.

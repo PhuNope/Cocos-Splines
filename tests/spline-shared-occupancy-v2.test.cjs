@@ -108,6 +108,47 @@ try{
   const stableSignature=child.signature();
   peer.sharedOccupancyRadius=5;source[1].worldPosition.x=6;
   assert.equal(child.signature(),stableSignature,'Peer signature ignored while opted out');
+  // Explicit runtime batch: included peers need not have spawned yet.
+  const a=new SplineObjectController(),b=new SplineObjectController(),c=new SplineObjectController();
+  for(const [i,x] of [a,b,c].entries()){
+   x.node=new Node('Batch'+i);x.node.components=[x];x.node.setParent(scene);
+   x.spline=spline;x.prefabs=[{}];x.count=i===0?2:6;x.alignToSpline=false;
+   x.occupancyPriority=i;x.sharedOccupancyRadius=i===0?1:.5;
+  }
+  b.avoidPeerPopulation=true;b.occupancyPeerNodes=[a.node];b.peerOccupancyClearance=.5;
+  c.avoidPeerPopulation=true;c.occupancyPeerNodes=[a.node,b.node];
+  assert.equal(a.spawnedRoot,null);assert.equal(b.spawnedRoot,null);
+  const firstBatch=SplineObjectController.respawnBatch([c,b,a]);
+  assert.equal(firstBatch.failed,null);assert.equal(firstBatch.error,null);
+  assert.deepEqual(firstBatch.completed.map(x=>x.controller),[a,b,c]);
+  assert.deepEqual(firstBatch.completed.map(x=>x.count),[2,2,0]);
+  assert.deepEqual(firstBatch.skipped,[]);
+  const originalA=a.spawnedRoot.children.slice();
+  b.occupancyPeerNodes=[c.node];
+  assert.throws(()=>SplineObjectController.respawnBatch([a,b,c]),/LOWER priority/);
+  assert.deepEqual(a.spawnedRoot.children,originalA);
+  b.occupancyPeerNodes=[a.node];
+  assert.throws(()=>SplineObjectController.respawnBatch([a,a]),/Duplicate/);
+  assert.throws(()=>SplineObjectController.respawnBatch([a,,b]),/active controllers/);
+  assert.throws(()=>SplineObjectController.respawnBatch([]),/1–64/);
+  b.node.setParent(other);assert.throws(()=>SplineObjectController.respawnBatch([a,b]),/one Scene/);b.node.setParent(scene);
+  const saved=a.spawnedRoot;a.spawnedRoot=null;
+  assert.throws(()=>SplineObjectController.respawnBatch([b]),/already exist/);a.spawnedRoot=saved;
+  assert.equal(SplineObjectController.respawnBatch([b]).failed,null);
+  assert.deepEqual(a.spawnedRoot.children,originalA,'External peer not respawned');
+  const oldB=b.respawn,oldA=a.respawn;
+  b.respawn=()=>{throw Error('synthetic spawn failure');};
+  const partial=SplineObjectController.respawnBatch([c,b,a]);
+  assert.deepEqual(partial.completed.map(x=>x.controller),[a]);
+  assert.equal(partial.failed,b);assert.match(partial.error,/synthetic/);assert.deepEqual(partial.skipped,[c]);
+  b.respawn=oldB;
+  a.respawn=function(){assert.throws(()=>SplineObjectController.respawnBatch([a]),/already running/);b.occupancyPriority=3;return oldA.call(a);};
+  const changed=SplineObjectController.respawnBatch([a,b]);
+  assert.equal(changed.failed,b);assert.match(changed.error,/topology changed/);
+  b.occupancyPriority=1;a.respawn=oldA;
+  c.avoidPeerPopulation=false;c.occupancyPriority=0;
+  assert.deepEqual(SplineObjectController.respawnBatch([c,a]).completed.map(x=>x.controller),[c,a]);
+  assert.equal(SplineObjectController.respawnBatch([b,a]).failed,null,'Lease released after failure');
  }finally{Module._load=previousLoad;}
  const pkg=require(root+'/package.json');
  assert(pkg.scripts.test.includes('spline-shared-occupancy-v2.test.cjs'));
