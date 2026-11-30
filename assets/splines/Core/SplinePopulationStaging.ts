@@ -42,3 +42,111 @@ export function stagePopulationPlacements(previous:Node|null,parent:Node,placeme
     for(const node of old)retire(node,retirePool);
     return {root,nodes:staged.map(e=>e.node)};
 }
+
+export interface PopulationBatchStagePlan {
+    previous:Node|null;
+    parent:Node;
+    placements:readonly PopulationPlacement[];
+}
+export interface PopulationBatchStageResult {
+    root:Node;
+    nodes:Node[];
+}
+/** Editor-only callers own serialization/Undo. This synchronous transaction
+ * keeps all original children until every new instance has been configured.
+ * Rollback restores original child identity and order; it cannot undo arbitrary
+ * prefab script side effects. Old children are destroyed only after publication.
+ */
+export function stagePopulationBatch(plans:readonly PopulationBatchStagePlan[]):{
+    results:PopulationBatchStageResult[];cleanupErrors:string[];
+}{
+    if(!Array.isArray(plans)||plans.length<1||plans.length>64)throw Error('Invalid population staging batch.');
+    const roots=new Set<Node>();
+    const under=(node:Node,ancestor:Node):boolean=>{
+        let depth=0;
+        for(let p:Node|null=node;p;p=p.parent){
+            if(p===ancestor)return true;
+            if(++depth>128)throw Error('Invalid population parent hierarchy.');
+        }
+        return false;
+    };
+    for(const p of plans){
+        if(!p||!p.parent||p.parent.isValid===false||!Array.isArray(p.placements)||p.placements.length>2048||
+           p.placements.some(x=>!x?.prefab||typeof x.configure!=='function'))
+            throw Error('Invalid population batch placement plan.');
+        if(p.previous){
+            if(p.previous.isValid===false||p.previous.parent!==p.parent||roots.has(p.previous)||
+               p.previous.children.length>2048||p.previous.children.some(n=>!n||n.isValid===false))
+                throw Error('Invalid or duplicate generated population root.');
+            roots.add(p.previous);
+        }
+    }
+    for(const p of plans)for(const root of roots){
+        if(under(p.parent,root)||p.previous&&p.previous!==root&&under(p.previous,root))
+            throw Error('Overlapping generated population roots/parents.');
+    }
+    const entries:{root:Node;parent:Node;created:boolean;old:Node[];fresh:{node:Node;active:boolean}[];detaching:boolean}[]=[];
+    const cleanupErrors:string[]=[];
+    const attempt=(fn:()=>void,errors:string[])=>{try{fn();}catch(e){errors.push(String(e));}};
+    try{
+        for(const p of plans){
+            const root=p.previous??new Node('Spline Objects (Generated)');
+            const entry={root,parent:p.parent,created:!p.previous,old:p.previous?[...p.previous.children]:[],
+                fresh:[] as {node:Node;active:boolean}[],detaching:false};
+            entries.push(entry);
+            if(entry.created){root.active=false;root.setParent(p.parent);}
+            for(const placement of p.placements){
+                const node=instantiate(placement.prefab);
+                entry.fresh.push({node,active:node.active!==false});
+                node.active=false;node.setParent(root);placement.configure(node);
+                if(node.isValid===false||node.parent!==root||node.active!==false)
+                    throw Error('Invalid staged batch instance.');
+            }
+        }
+        // Check complete ownership before detaching a single original child.
+        for(const e of entries){
+            const expected=[...e.old,...e.fresh.map(x=>x.node)];
+            if(e.root.isValid===false||e.root.parent!==e.parent||
+               e.root.children.length!==expected.length||e.root.children.some((n,i)=>n!==expected[i])||
+               expected.some(n=>n.isValid===false)||e.fresh.some(x=>x.node.active!==false))
+                throw Error('Population batch hierarchy changed during staging.');
+        }
+        for(const e of entries){
+            e.detaching=true;
+            for(const old of e.old)old.removeFromParent();
+        }
+        for(const e of entries){
+            for(const x of e.fresh)x.node.active=x.active;
+            if(e.created)e.root.active=true;
+        }
+        for(const e of entries){
+            if(e.root.isValid===false||e.root.parent!==e.parent||
+               e.root.children.length!==e.fresh.length||
+               e.root.children.some((n,i)=>n!==e.fresh[i].node||n.isValid===false)||
+               e.old.some(n=>n.parent!==null||n.isValid===false))
+                throw Error('Population batch hierarchy changed during publication.');
+        }
+    }catch(error){
+        const failures:string[]=[];
+        for(const e of entries.slice().reverse()){
+            for(const x of e.fresh.slice().reverse())attempt(()=>{
+                if(x.node.isValid!==false){x.node.active=false;x.node.removeFromParent();x.node.destroy();}
+            },failures);
+            if(e.created)attempt(()=>{e.root.removeFromParent();e.root.destroy();},failures);
+            else if(e.detaching){
+                // Reattach all originals in their original order, even if a
+                // detach threw after mutating only some of the children.
+                for(const old of e.old)attempt(()=>{
+                    if(old.isValid===false)throw Error('Original population child was destroyed.');
+                    old.removeFromParent();
+                },failures);
+                for(const old of e.old)attempt(()=>{if(old.isValid!==false)old.setParent(e.root);},failures);
+            }
+        }
+        throw Error(String(error)+(failures.length?'; rollback failed: '+failures.join('; '):''));
+    }
+    // Irreversible retirement is outside the rollback region. All originals
+    // are already detached; report cleanup failures rather than claiming rollback.
+    for(const e of entries)for(const old of e.old)attempt(()=>old.destroy(),cleanupErrors);
+    return {results:entries.map(e=>({root:e.root,nodes:e.fresh.map(x=>x.node)})),cleanupErrors};
+}

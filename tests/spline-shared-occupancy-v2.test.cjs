@@ -50,13 +50,15 @@ try{
   destroy(){this.isValid=false;}
  }
  class Component{constructor(){this.node=new Node();this.enabled=true;}}
+ let instantiateCalls=0,failAt=-1;
+ const env={EDITOR_NOT_IN_PREVIEW:false};
  const cc={_decorator:{ccclass:()=>c=>c,property:()=>{},menu:()=>c=>c},Component,Node,Vec3,Quat,
    Prefab:class{},Enum:x=>x,Collider:class{},
-   instantiate:()=>new Node('Instance')};
+   instantiate:()=>{if(++instantiateCalls===failAt)throw Error('synthetic instantiate failure');return new Node('Instance');}};
  const previousLoad=Module._load;
  Module._load=function(name,parent,isMain){
   if(name==='cc')return cc;
-  if(name==='cc/env')return {EDITOR_NOT_IN_PREVIEW:false};
+  if(name==='cc/env')return env;
   if(name==='../Core/SplineContainer')return {SplineContainer:class SplineContainer{}};
   if(name==='./SplineModifiers')return {SplineModifiers:class SplineModifiers{}};
   if(name==='./SplineNoise')return {SplineNoise:class SplineNoise{}};
@@ -253,6 +255,56 @@ try{
   assert.equal(invalidStartup.state,'failed');assert.match(invalidStartup.lastError,/Disable Spawn On Start/);
   assert.deepEqual(a.spawnedRoot.children,startupNodes);b.spawnOnStart=false;
   assert.equal(invalidStartup.runBatch().failed,null,'Explicit request can recover startup failure');
+  assert.throws(()=>batch.respawnEditorBatch(),/Edit mode/);
+  env.EDITOR_NOT_IN_PREVIEW=true;
+  try{
+   batch.controllers=[b,a];
+   const originalRoots=[a.spawnedRoot,b.spawnedRoot],oldChildren=originalRoots.map(r=>r.children.slice());
+   const callsBefore=instantiateCalls;
+   b.occupancyPeerNodes=[b.node];
+   assert.throws(()=>batch.respawnEditorBatch(),/distinct/);
+   assert.equal(instantiateCalls,callsBefore,'Topology errors instantiate nothing');
+   b.occupancyPeerNodes=[a.node];
+   failAt=instantiateCalls+3;
+   assert.throws(()=>batch.respawnEditorBatch(),/synthetic instantiate failure/);
+   failAt=-1;
+   for(let i=0;i<2;i++){
+    assert.deepEqual(originalRoots[i].children,oldChildren[i]);
+    assert(oldChildren[i].every(n=>n.isValid));
+   }
+   const result=batch.respawnEditorBatch();
+   assert.deepEqual(result.completed.map(x=>x.controller),[a,b]);
+   assert.deepEqual(result.completed.map(x=>x.count),[2,2]);assert.deepEqual(result.cleanupErrors,[]);
+   assert.deepEqual([a.spawnedRoot,b.spawnedRoot],originalRoots);
+   assert(oldChildren.flat().every(n=>!n.isValid));
+   const kept=a.spawnedRoot.children.slice();
+   b.parentNode=a.spawnedRoot;
+   assert.throws(()=>batch.respawnEditorBatch(),/generated population root|overlaps/);
+   assert.deepEqual(a.spawnedRoot.children,kept);b.parentNode=null;
+   // A fresh empty publisher receives an empty root in the Editor transaction.
+   fresh.useObjectPool=false;fresh.poolCapacity=0;b.occupancyPeerNodes=[fresh.node];
+   batch.controllers=[b,fresh];
+   const emptyEditor=batch.respawnEditorBatch();
+   assert.deepEqual(emptyEditor.completed.map(x=>x.count),[0,6]);
+   assert(fresh.spawnedRoot?.isValid);assert.equal(fresh.spawnedRoot.children.length,0);
+   b.occupancyPeerNodes=[a.node];
+   const {stagePopulationBatch}=require(tmp+'/Core/SplinePopulationStaging.js');
+   const standalone=new Node('Parent');standalone.setParent(scene);
+   const rootA=new Node('GeneratedA');rootA.setParent(standalone);
+   const oldA1=new Node('Old1'),oldA2=new Node('Old2');oldA1.setParent(rootA);oldA2.setParent(rootA);
+   const otherParent=new Node('OtherParent');otherParent.setParent(scene);
+   assert.throws(()=>stagePopulationBatch([
+    {previous:rootA,parent:standalone,placements:[{prefab:{},configure:()=>{}}]},
+    {previous:null,parent:otherParent,placements:[{prefab:{},configure:()=>{throw Error('configure failure');}}]}
+   ]),/configure failure/);
+   assert.deepEqual(rootA.children,[oldA1,oldA2]);assert.equal(otherParent.children.length,0);
+   const originalDetach=oldA2.removeFromParent;
+   let detachFailed=false;
+   oldA2.removeFromParent=function(){originalDetach.call(this);if(!detachFailed){detachFailed=true;throw Error('detach failure');}};
+   assert.throws(()=>stagePopulationBatch([{previous:rootA,parent:standalone,placements:[{prefab:{},configure:()=>{}}]}]),/detach failure/);
+   oldA2.removeFromParent=originalDetach;
+   assert.deepEqual(rootA.children,[oldA1,oldA2]);assert(oldA1.isValid&&oldA2.isValid);
+  }finally{failAt=-1;env.EDITOR_NOT_IN_PREVIEW=false;}
  }finally{Module._load=previousLoad;}
  const pkg=require(root+'/package.json');
  assert(pkg.scripts.test.includes('spline-shared-occupancy-v2.test.cjs'));

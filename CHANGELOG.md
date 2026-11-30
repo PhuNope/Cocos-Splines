@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added internal Edit-mode population batch ownership staging with full placement planning, inactive staged instances, cross-root guards and pre-retirement rollback. Native Inspector mutation and Undo snapshot bridge remain pending.
+
 - Added read-only Batch Diagnostics Inspector with explicit Analyze Batch, compact per-controller summaries, dependency and partial failure reporting, bounded Scene IPC and stale selection protection. Native acceptance pending.
 
 - Added read-only batch placement simulation using virtual accepted peer positions, rejection summaries, stable candidate indexes and partial failure diagnostics. No instantiation or pool changes; native acceptance pending.

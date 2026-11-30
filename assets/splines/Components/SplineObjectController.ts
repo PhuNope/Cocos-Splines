@@ -24,9 +24,9 @@ import {terrainDensitySource} from '../Core/SplineTerrainDensityAdapter';
 import {DEFAULT_POPULATION_GRAPH,parsePopulationGraph,PopulationGraphRunner} from '../Core/SplinePopulationGraph';
 import type {PopulationGraphPlan,PopulationGraphContext,PopulationGraphInstance,PopulationGraphMetrics,PopulationGraphResult} from '../Core/SplinePopulationGraph';
 import type {PopulationSurfaceRaycast} from '../Core/SplinePopulationSurfaceMath';
-import {samplePopulationGraphSource,stagePopulationGraphInstances} from '../Core/SplinePopulationGraphHost';
+import {samplePopulationGraphSource,stagePopulationGraphInstances,graphPopulationPlacements} from '../Core/SplinePopulationGraphHost';
 import {SplinePrefabPool,type SplinePoolStats} from '../Core/SplinePrefabPool';
-import {stagePopulationPlacements,type PopulationPlacement} from '../Core/SplinePopulationStaging';
+import {stagePopulationPlacements,stagePopulationBatch,type PopulationPlacement,type PopulationBatchStagePlan} from '../Core/SplinePopulationStaging';
 const {ccclass,property,menu}=_decorator;
 // Offline legacy 'cc' mocks do not all implement this Cocos Editor decorator.
 // The real Creator decorator is always used when available.
@@ -901,15 +901,112 @@ export class SplineObjectController extends Component {
             return {completed,failed:null,error:null,skipped:[]};
         }finally{this.batchRunning=false;}
     }
+    /** Editor-only synchronous ownership transaction. No native Undo snapshot
+     * here: the Editor bridge must explicitly own that workflow. All placement
+     * plans are prepared before any scene node is instantiated. */
+    public static respawnEditorBatch(controllers:readonly SplineObjectController[]):{
+        completed:ReadonlyArray<{controller:SplineObjectController;count:number}>;cleanupErrors:string[];
+    }{
+        if(!EDITOR_NOT_IN_PREVIEW)throw Error('Editor population batch requires Edit mode.');
+        if(this.batchRunning)throw Error('Population batch is already running.');
+        this.batchRunning=true;
+        try{
+            const {ordered,owners,scene}=this.prepareBatch(controllers);
+            const roots=new Set<Node>();
+            const under=(node:Node,ancestor:Node)=>{
+                let depth=0;
+                for(let p:Node|null=node;p;p=p.parent){
+                    if(p===ancestor)return true;
+                    if(++depth>128)throw Error('Invalid population hierarchy.');
+                }
+                return false;
+            };
+            for(const {controller:c} of ordered){
+                const root=c.spawnedRoot;
+                if(root){
+                    if(root.isValid===false||roots.has(root)||root.parent!==(c.parentNode||c.node)||
+                       populationSceneRoot(root)!==scene)throw Error('Invalid or duplicate generated population root.');
+                    roots.add(root);
+                }
+            }
+            // A batch must not delete another member, its explicit inputs, or
+            // an external publisher along with its generated children.
+            for(const item of ordered){
+                const c=item.controller,parent=c.parentNode||c.node;
+                if(parent.isValid===false||populationSceneRoot(parent)!==scene)
+                    throw Error('Invalid population batch parent Scene.');
+                const refs=[c.node,parent,c.spline?.node,c.graphSplineB?.node,c.graphSplineC?.node,
+                    c.modifiers?.node,c.noise?.node,...c.graphTerrainNodes,...c.graphMaterialNodes,
+                    ...c.surfaceColliders.map(x=>x?.node),...c.obstacleColliders.map(x=>x?.node),
+                    ...item.peers.filter(p=>!owners.has(p)).flatMap(p=>[p.node,p.spawnedRoot])];
+                for(const ref of refs)if(ref)for(const root of roots)if(under(ref,root))
+                    throw Error('Population batch input overlaps a generated root.');
+            }
+            const virtual=new Map<SplineObjectController,SharedOccupant[]>();
+            const plans:PopulationBatchStagePlan[]=[];
+            for(const item of ordered){
+                const c=item.controller,occupied=item.externalOccupants.slice();
+                for(const peer of item.peers)if(owners.has(peer)){
+                    const values=virtual.get(peer);
+                    if(!values)throw Error('Missing internal population plan.');
+                    for(const value of values)occupied.push(value);
+                }
+                if(item.peers.length)filterSharedOccupancy([],occupied,c.peerOccupancyClearance);
+                let diagnostics:PlacementDiagnostic[],placements:PopulationPlacement[];
+                if(item.graph){
+                    const graph=c.prepareGraphPlacement(true);
+                    diagnostics=graph.diagnostics!;
+                    placements=graphPopulationPlacements(c.prefabs,graph.instances);
+                }else{
+                    const ordinary=c.preparePlacement(true,occupied);
+                    diagnostics=ordinary?.diagnostics??[];
+                    placements=ordinary?c.ordinaryPlacements(ordinary):[];
+                }
+                const summary=summarizePlacementDiagnostics(diagnostics);
+                if(summary.accepted!==placements.length)throw Error('Population batch placement count mismatch.');
+                const kept=diagnostics.filter(d=>d.reason==='accepted');
+                virtual.set(c,kept.map(d=>({position:{...d.position},radius:c.sharedOccupancyRadius})));
+                plans.push({previous:c.spawnedRoot,parent:c.parentNode||c.node,placements});
+            }
+            // Edit-mode batches intentionally publish empty roots too, unlike
+            // legacy individual non-pooled respawn; no runtime pool is touched.
+            const staged=stagePopulationBatch(plans);
+            const completed=ordered.map(({controller:c},i)=>{
+                const result=staged.results[i];
+                c.spawnedRoot=result.root;c._generated=result.nodes;
+                c._runtimeSpawned=false;c._signature='';c._graphWarning='';
+                c._graphMetrics={computed:0,reused:0,nodes:0};
+                return {controller:c,count:result.nodes.length};
+            });
+            return {completed,cleanupErrors:staged.cleanupErrors};
+        }finally{this.batchRunning=false;}
+    }
     /** Only clear old generated instances AFTER all placement validation. */
     public respawn():number{
         if(this.usePopulationGraph)return this.respawnPopulationGraph();
         const prepared=this.preparePlacement(false);
         const pool=this.preparePool();
         if(!prepared){this.clear();this.settlePool(pool);this._signature=this.signature();return 0;}
+        if(!pool){this.clear();this.settlePool(undefined);}
+        const placements=this.ordinaryPlacements(prepared);
+        if(!pool)for(const placement of placements){
+            const node=instantiate(placement.prefab);
+            node.setParent(this.ensureSpawnRoot('Spline Objects'));
+            placement.configure(node);this._generated.push(node);
+        }
+        if(pool){
+            const staged=stagePopulationPlacements(this.spawnedRoot?.isValid?this.spawnedRoot:null,
+                this.parentNode||this.node,placements,pool);
+            this.spawnedRoot=staged.root;this._generated=staged.nodes;this.settlePool(pool);
+        }
+        this._graphMetrics={computed:0,reused:0,nodes:0};this._graphWarning='';
+        this._signature=this.signature();
+        this._runtimeSpawned=!EDITOR_NOT_IN_PREVIEW;
+        return this._generated.length;
+    }
+    private ordinaryPlacements(prepared:NonNullable<ReturnType<SplineObjectController['preparePlacement']>>):PopulationPlacement[]{
         const {spline,variants,weights,start,closedLoop,span,steps,total,accepted,surfacePlan}=prepared;
         const placements:PopulationPlacement[]=[];
-        if(!pool){this.clear();this.settlePool(undefined);}
         for(let i=0;i<total;i++){
             const d=this.method===InstantiateMethod.Distance?Math.min(span,i*steps):
                 (total>1?span*i/((closedLoop||!this.includeEndPoint)?total:total-1):0);
@@ -952,19 +1049,9 @@ export class SplineObjectController extends Component {
             s.x*=f*(modifier?.scale.x||1);s.y*=f*(modifier?.scale.y||1);s.z*=f*(modifier?.scale.z||1);
             node.setScale(s);
             };
-            if(pool)placements.push({prefab:template,configure});
-            else{const node=instantiate(template);node.name=`Spline Object ${String(i).padStart(3,'0')}`;
-                node.setParent(this.ensureSpawnRoot('Spline Objects'));configure(node);this._generated.push(node);}
+            placements.push({prefab:template,configure});
         }
-        if(pool){
-            const staged=stagePopulationPlacements(this.spawnedRoot?.isValid?this.spawnedRoot:null,
-                this.parentNode||this.node,placements,pool);
-            this.spawnedRoot=staged.root;this._generated=staged.nodes;this.settlePool(pool);
-        }
-        this._graphMetrics={computed:0,reused:0,nodes:0};this._graphWarning='';
-        this._signature=this.signature();
-        this._runtimeSpawned=!EDITOR_NOT_IN_PREVIEW;
-        return this._generated.length;
+        return placements;
     }
     private ensureSpawnRoot(name:string):Node{
         if(this.spawnedRoot?.isValid)return this.spawnedRoot;

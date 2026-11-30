@@ -3,7 +3,7 @@
  */
 import {Node,Prefab,Vec3,Quat} from 'cc';
 import type {SplinePrefabPool} from './SplinePrefabPool';
-import {stagePopulationPlacements} from './SplinePopulationStaging';
+import {stagePopulationPlacements,type PopulationPlacement} from './SplinePopulationStaging';
 import {SplineContainer} from './SplineContainer';
 import {createWorldFrameField} from './SplineWorldFrames';
 import type {PopulationGraphSource,PopulationGraphInstance} from './SplinePopulationGraph';
@@ -23,7 +23,11 @@ export function samplePopulationGraphSource(source:SplineContainer,samples:numbe
 }
 export function stagePopulationGraphInstances(previous:Node|null,parent:Node,prefabs:ReadonlyArray<Prefab>,
     instances:ReadonlyArray<PopulationGraphInstance>,pool?:SplinePrefabPool,retirePool=pool):{root:Node;nodes:Node[]}{
-    return stagePopulationPlacements(previous,parent,instances.map(p=>({
+    return stagePopulationPlacements(previous,parent,graphPopulationPlacements(prefabs,instances),pool,retirePool);
+}
+export function graphPopulationPlacements(prefabs:ReadonlyArray<Prefab>,
+    instances:ReadonlyArray<PopulationGraphInstance>):PopulationPlacement[]{
+    return instances.map(p=>({
         prefab:prefabs[p.prefabSlot],
         configure:(node:Node)=>{
             node.name='Spline Object '+String(p.index).padStart(3,'0');
@@ -37,5 +41,5 @@ export function stagePopulationGraphInstances(previous:Node|null,parent:Node,pre
             if(![s.x,s.y,s.z].every(v=>Number.isFinite(v)))throw Error('Population Graph produced invalid prefab scale.');
             node.setScale(s);
         }
-    })),pool,retirePool);
+    }));
 }

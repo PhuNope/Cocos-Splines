@@ -41,6 +41,10 @@ export class SplinePopulationBatchController extends Component{
     public previewBatchPlacement(startup=this.runOnStart):PopulationBatchPlacementPreview{
         return SplineObjectController.previewBatchPlacement(this.readMembers(startup));
     }
+    /** Internal Editor transaction API; the native Undo bridge is separate. */
+    public respawnEditorBatch(){
+        return SplineObjectController.respawnEditorBatch(this.readMembers(false));
+    }
     private readMembers(startup:boolean):SplineObjectController[]{
         if(this.isValid===false||this.enabled===false||!this.node||
            this.node.isValid===false||this.node.activeInHierarchy===false)

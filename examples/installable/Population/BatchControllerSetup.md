@@ -14,3 +14,5 @@ Before Play, or from a runtime script, call `batch.previewBatch()` to inspect or
 Call `batch.previewBatchPlacement()` for the simulated counts A=2, B=2, C=2 (14 candidates, 8 rejected). Compare accepted indexes and peer rejection totals with Play results. The preview uses planned internal centers, never the old generated children. It does not simulate prefab lifecycle effects or changing Physics targets and does not modify the Scene.
 
 Select the Batch Controller Node in the Editor and click **Analyze Batch** for a static-input simulation without spawning. Check Total 14 / Accepted 6 / Rejected 8, then compare Play results. Try an invalid peer, switch selection while analyzing, and verify that no generated objects or Undo entries are created by analysis.
+
+Editor ownership staging is now an internal API; Analyze Batch is still read-only. The native Respawn Batch action and Undo/Redo bridge are not yet exposed. Editor transaction creates an empty generated root for a fresh empty publisher, unlike legacy ordinary non-pooled runtime spawning.
