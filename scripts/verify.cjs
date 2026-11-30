@@ -15,6 +15,7 @@ checkRel('dist/SplineGeometryMeshBake.js');
 checkRel('dist/SplineGeometryMeshChunk.js');
 checkRel('dist/SplineGeometryMeshOptimize.js');
 checkRel('dist/SplineGeometryTextureBake.js');
+checkRel('dist/SplineGeometryTextureSampler.js');
 checkRel('dist/SplineGeometryTexturePng.js');
 checkRel('dist/SplineGeometryGraphAssetWorkflow.js');
 for(const [name,method] of Object.entries({

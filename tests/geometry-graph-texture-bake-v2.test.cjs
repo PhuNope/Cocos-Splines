@@ -149,3 +149,64 @@ assert.throws(()=>bakeGeometryTexture(g,{resolution:64,mode:'constantAlbedo',alb
 assert.throws(()=>buildBakedTexture(snapshot,{...options,mode:'constantAlbedo'}),/exact material/);
 const constantBuilt=buildBakedTexture({outputs:[{...snapshot.outputs[0],albedoSlots}]},{...options,mode:'constantAlbedo'});
 assert.equal(constantBuilt.report.mode,'constantAlbedo');assert.equal(constantBuilt.report.coveredPixels,1024);
+
+const {sourceTextureSamplers}=require('../dist/SplineGeometryTextureSampler');
+const colors=new Uint8Array([255,0,0,255,0,255,0,255,0,0,255,255,255,255,255,255]);
+const image={slot:0,width:2,height:2,pixels:colors,wrapU:'clamp',wrapV:'clamp',filter:'nearest',colorSpace:'linear'};
+const sample=(settings,u,v)=>{
+ const {samplers}=sourceTextureSamplers([settings],new Set([0])),dst=new Uint8Array(4);
+ samplers.get(0)(u,v,dst,0);return [...dst];
+};
+assert.deepEqual(sample(image,.25,.75),[255,0,0,255]);
+assert.deepEqual(sample(image,.75,.75),[0,255,0,255]);
+assert.deepEqual(sample(image,.25,.25),[0,0,255,255]);
+assert.deepEqual(sample(image,.75,.25),[255,255,255,255]);
+assert.deepEqual(sample(image,-5,5),[255,0,0,255]);
+assert.deepEqual(sample(image,1,0),[255,255,255,255]);
+assert.deepEqual(sample({...image,wrapU:'repeat',wrapV:'repeat'},-1.25,2.75),[0,255,0,255]);
+assert.deepEqual(sample({...image,wrapU:'repeat',wrapV:'repeat'},1,1),[0,0,255,255]);
+assert.deepEqual(sample({...image,filter:'bilinear'},.5,.5),[128,128,128,255]);
+assert.deepEqual(sample({...image,filter:'bilinear',colorSpace:'srgb'},.5,.5),[188,188,188,255]);
+assert.deepEqual(sample({...image,filter:'bilinear',wrapU:'repeat'},0,.75),[128,128,0,255]);
+assert.deepEqual(sample({...image,filter:'bilinear'},0,.75),[255,0,0,255]);
+assert.deepEqual(sample({...image,uvTransform:[-1,1,1,0]},.25,.75),[0,255,0,255]);
+const one={...image,width:1,height:1,pixels:new Uint8Array([17,34,51,255]),filter:'bilinear',wrapU:'repeat',wrapV:'repeat'};
+assert.deepEqual(sample(one,-.1,2.8),[17,34,51,255]);
+for(const bad of [{...image,wrapU:'mirror'},{...image,filter:'trilinear'},{...image,colorSpace:'guess'},
+ {...image,width:4097},{...image,pixels:new Uint8Array(16)},{...image,uvTransform:[1,1,0,NaN]}])
+ assert.throws(()=>sample(bad,.5,.5),/Source Texture/);
+// Atlas and source UV streams intentionally differ (rotated source).
+const textured={...g,triangleMaterialSlots:[0,0],sourceUvs:[0,1,0,0,1,1,1,0]};
+const texOptions={mode:'sourceTexture',resolution:64,sourceTextureSlots:[image]};
+const rotated=bakeGeometryTexture(textured,texOptions);
+const pixel=(r,x,y)=>[...r.pixels.slice((y*r.width+x)*4,(y*r.width+x)*4+4)];
+assert.deepEqual(pixel(rotated,0,0),[0,255,0,255]);
+assert.deepEqual(pixel(rotated,63,0),[255,255,255,255]);
+assert.deepEqual(pixel(rotated,0,63),[255,0,0,255]);
+assert.deepEqual(pixel(rotated,63,63),[0,0,255,255]);
+assert.equal(rotated.report.sourceUvStream,'sourceUvs');
+assert.equal(rotated.report.sourcePixels,4);
+assert.equal(rotated.report.colorSpace,'linear');
+const fallback=bakeGeometryTexture({...textured,sourceUvs:undefined},texOptions);
+assert.equal(fallback.report.sourceUvStream,'uv0');
+assert.deepEqual(pixel(fallback,0,0),[255,0,0,255]);
+assert.deepEqual(pixel(fallback,63,63),[255,255,255,255]);
+assert.deepEqual(bakeGeometryTexture({...textured,indices:[2,1,0,2,3,1]},texOptions),rotated);
+const multiTexture=bakeGeometryTexture(g,{...texOptions,sourceTextureSlots:[image,{...one,slot:1}]});
+assert.deepEqual(pixel(multiTexture,0,63),[0,0,255,255]);
+assert.deepEqual(pixel(multiTexture,63,0),[17,34,51,255]);
+assert.throws(()=>bakeGeometryTexture(g,texOptions),/exact material slot/);
+assert.throws(()=>bakeGeometryTexture(g,{...texOptions,sourceTextureSlots:[image,{...image,slot:1,colorSpace:'srgb'}]}),/one color space/);
+assert.throws(()=>bakeGeometryTexture({...textured,sourceUvs:Array(8)},texOptions),/Source UV stream/);
+assert.throws(()=>bakeGeometryTexture({...textured,sourceUvs:[1,2]},texOptions),/Source UV stream/);
+assert.throws(()=>bakeGeometryTexture({...textured,sourceUvs:Array(8).fill(Infinity)},texOptions),/Source UV stream/);
+const large=new Uint8Array(2048*2048*4);for(let i=3;i<large.length;i+=4)large[i]=255;
+assert.throws(()=>sourceTextureSamplers([{...image,width:2048,height:2048,pixels:large},{...one,slot:1}],new Set([0,1])),/aggregate pixel budget/);
+const beforeTexture=JSON.stringify(textured),beforeColors=colors.slice();
+const texturedIsland=bakeGeometryTexture({...textured,uvs:small.uvs},texOptions);
+const texturePadded=dilateTextureGutter(texturedIsland,4);
+assert.equal(texturePadded.report.paddedPixels,536);
+checkPng(texturePadded);
+assert.deepEqual(bakeGeometryTexture(textured,texOptions),rotated);
+assert.equal(JSON.stringify(textured),beforeTexture);assert.deepEqual(colors,beforeColors);
+console.log('SOURCE TEXTURE V2 PASS: rotated source UV, wrap/filter, sRGB, material slots, budgets, PNG roundtrip.');
