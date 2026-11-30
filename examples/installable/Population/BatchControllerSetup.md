@@ -8,3 +8,5 @@
 6. Disable or remove the batch component during Play: member populations remain owned by their Object Controllers. Re-enable does not schedule a second start. Manual runBatch is explicit. Save/reopen to check serialized references and Run On Start.
 
 No authored scene is included. Native acceptance remains NOT RUN; record Creator version, build SHA, screenshots and console output. Not an Editor Undo action.
+
+Before Play, or from a runtime script, call `batch.previewBatch()` to inspect ordered controller rows, internal/external peers, external occupant count and startup flags. This read-only preflight does not predict accepted placement counts or spawn anything. Invalid configuration throws without replacing the last execution report. Automatic startup failures are available through lastError; no runtime warning is emitted.

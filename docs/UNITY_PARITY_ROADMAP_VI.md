@@ -188,7 +188,8 @@ Deterministic sampling/cache, nearest point, spline data, noise layers, connecto
 - [ ] Native Cocos Creator 3.8.8 multi-controller Play/Undo/Prefab/save-reopen acceptance and large-scene performance profiling.
 - [x] Phase 3.8c2b2b3a — explicit runtime Population Batch Scheduling API: stable priority/input order, full dependency topology preflight, external peer readiness, sequential live peer snapshots, reentrancy guard, partial failure report and headless regression cases. Native acceptance pending; not an atomic Scene transaction.
 - [x] Phase 3.8c2b2b3b — runtime SplinePopulationBatchController, native serialized component-reference array and opt-in start, state/error/detached partial report, same-Scene and startup guards, installable setup recipe and headless regression cases. Native Inspector/Play acceptance pending.
-- [ ] Phase 3.8c2b2b3c — read-only batch diagnostics/plan preview; later native Editor transaction/Undo workflow, serializing exact per-instance footprint radii and Phase 4 graph nodes.
+- [x] Phase 3.8c2b2b3c1 — read-only batch topology preview API, shared runtime preflight, internal/external dependencies and occupant count, startup flags, external snapshot validation and state isolation. Remove runtime warning to restore Editor-only logging contract. Offline regression cases added; native acceptance pending.
+- [ ] Phase 3.8c2b2b3c2 — simulated placement preview with virtual internal peer snapshots and candidate rejection summaries; later native Inspector diagnostics, Editor transaction/Undo workflow, serializing exact per-instance footprint radii and Phase 4 graph nodes.
 
 ### Phase 3.8d — Placement Debug Gizmos (v2 preview)
 

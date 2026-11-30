@@ -54,6 +54,27 @@ export interface PopulationBatchResult {
     error:string|null;
     skipped:ReadonlyArray<SplineObjectController>;
 }
+/** Read-only dependency plan, not a prediction of prefab placement counts. */
+export interface PopulationBatchPlanEntry {
+    controller:SplineObjectController;
+    inputIndex:number;
+    priority:number;
+    mode:'ordinary'|'graph';
+    internalPeers:ReadonlyArray<SplineObjectController>;
+    externalPeers:ReadonlyArray<SplineObjectController>;
+    externalOccupantCount:number;
+    spawnOnStart:boolean;
+    rebuildOnChange:boolean;
+}
+interface PopulationBatchEntry {
+    controller:SplineObjectController;
+    index:number;
+    priority:number;
+    node:Node;
+    graph:boolean;
+    peers:SplineObjectController[];
+    externalOccupantCount:number;
+}
 /** Internal shared Scene ancestry validation for population orchestration. */
 export function populationSceneRoot(node:Node):Node{
     let cursor=node,depth=0;
@@ -385,7 +406,7 @@ export class SplineObjectController extends Component {
                 throw Error('Shared Occupancy peer must be a distinct, active Node in the same Scene.');
             seen.add(peerNode);
             const peer=peerNode.getComponent(SplineObjectController);
-            if(!peer||peer===this||peer.enabled===false||
+            if(!peer||peer===this||peer.isValid===false||peer.enabled===false||
                !Number.isInteger(peer.occupancyPriority)||
                peer.occupancyPriority<0||peer.occupancyPriority>=this.occupancyPriority||
                !Number.isFinite(peer.sharedOccupancyRadius)||
@@ -727,53 +748,77 @@ export class SplineObjectController extends Component {
             surfacePlan,diagnostics};
     }
     private static batchRunning=false;
+    private static validateBatchMember(c:SplineObjectController):void{
+        if(!(c instanceof SplineObjectController)||c.isValid===false||c.enabled===false||
+           !c.node||c.node.isValid===false||c.node.activeInHierarchy===false||
+           !Number.isInteger(c.occupancyPriority)||c.occupancyPriority<0||c.occupancyPriority>32767)
+            throw Error('Population batch requires active controllers and valid priorities.');
+    }
+    private static batchDependencies(c:SplineObjectController):SplineObjectController[]{
+        return !c.usePopulationGraph&&c.avoidPeerPopulation?c.peerControllers():[];
+    }
+    /** Single preflight for read-only inspection and actual execution. */
+    private static prepareBatch(controllers:readonly SplineObjectController[]){
+        if(!Array.isArray(controllers)||controllers.length<1||controllers.length>64)
+            throw Error('Population batch requires 1–64 controllers.');
+        const owners=new Set<SplineObjectController>(),nodes=new Set<Node>();
+        let scene:Node|null=null;
+        const ordered=Array.from(controllers,(c,index):PopulationBatchEntry=>{
+            this.validateBatchMember(c);
+            const root=populationSceneRoot(c.node);
+            if(scene&&scene!==root)throw Error('Population batch controllers must share one Scene.');
+            scene=root;
+            if(owners.has(c)||nodes.has(c.node))throw Error('Duplicate population batch controller or Node.');
+            owners.add(c);nodes.add(c.node);
+            return {controller:c,index,priority:c.occupancyPriority,node:c.node,graph:c.usePopulationGraph,
+                peers:[],externalOccupantCount:0};
+        }).sort((a,b)=>a.priority-b.priority||a.index-b.index);
+        for(const item of ordered){
+            const c=item.controller;
+            item.peers=this.batchDependencies(c);
+            if(item.peers.length){
+                // Only external snapshots are required now. Internal peers
+                // will publish fresh occupants after their own respawn.
+                const external=c.peerOccupants(owners);
+                filterSharedOccupancy([],external,c.peerOccupancyClearance);
+                item.externalOccupantCount=external.length;
+            }
+        }
+        return {ordered,owners,scene};
+    }
+    /** May be called in Edit or Play mode. Never evaluates placement, spawns,
+     * reserves occupancy, changes flags or updates the last execution report. */
+    public static previewBatch(controllers:readonly SplineObjectController[]):PopulationBatchPlanEntry[]{
+        const {ordered,owners}=this.prepareBatch(controllers);
+        return ordered.map(item=>({
+            controller:item.controller,inputIndex:item.index,priority:item.priority,
+            mode:item.graph?'graph':'ordinary',
+            internalPeers:item.peers.filter(peer=>owners.has(peer)),
+            externalPeers:item.peers.filter(peer=>!owners.has(peer)),
+            externalOccupantCount:item.externalOccupantCount,
+            spawnOnStart:item.controller.spawnOnStart,rebuildOnChange:item.controller.rebuildOnChange,
+        }));
+    }
     /**
      * Explicit runtime-only scheduling. Sort by priority, then input order.
-     * Validate the complete dependency topology before any spawn. External peers
+     * Validate complete dependency topology before any spawn. External peers
      * must already exist; included peers are sampled only after their new spawn.
-     * A failure stops the batch; earlier commits (and lifecycle side effects)
-     * are not rolled back. Does not change spawnOnStart or rebuildOnChange.
+     * A failure stops the batch; earlier commits are not rolled back.
      */
     public static respawnBatch(controllers:readonly SplineObjectController[]):PopulationBatchResult{
         if(EDITOR_NOT_IN_PREVIEW)throw Error('Population batch is runtime-only; no Editor Undo transaction.');
         if(this.batchRunning)throw Error('Population batch is already running.');
-        if(!Array.isArray(controllers)||controllers.length<1||controllers.length>64)
-            throw Error('Population batch requires 1–64 controllers.');
         this.batchRunning=true;
         try{
-            const owners=new Set<SplineObjectController>(),nodes=new Set<Node>();
-            const validate=(c:SplineObjectController)=>{
-                if(!(c instanceof SplineObjectController)||c.isValid===false||c.enabled===false||
-                   !c.node||c.node.isValid===false||c.node.activeInHierarchy===false||
-                   !Number.isInteger(c.occupancyPriority)||c.occupancyPriority<0||c.occupancyPriority>32767)
-                    throw Error('Population batch requires active controllers and valid priorities.');
-            };
-            let scene:Node|null=null;
-            const ordered=Array.from(controllers,(c,index)=>{
-                validate(c);
-                const root=populationSceneRoot(c.node);
-                if(scene&&scene!==root)throw Error('Population batch controllers must share one Scene.');
-                scene=root;
-                if(owners.has(c)||nodes.has(c.node))throw Error('Duplicate population batch controller or Node.');
-                owners.add(c);nodes.add(c.node);
-                return {controller:c,index,priority:c.occupancyPriority,node:c.node,peers:[] as SplineObjectController[]};
-            }).sort((a,b)=>a.priority-b.priority||a.index-b.index);
-            const dependencies=(c:SplineObjectController)=>!c.usePopulationGraph&&c.avoidPeerPopulation?c.peerControllers():[];
-            for(const item of ordered){
-                const c=item.controller;
-                item.peers=dependencies(c);
-                // External peer roots must exist now, but included peers may not
-                // have generated roots yet. Never read stale included instances.
-                if(item.peers.length)c.peerOccupants(owners);
-            }
+            const {ordered,scene}=this.prepareBatch(controllers);
             const completed:{controller:SplineObjectController;count:number}[]=[];
             for(let i=0;i<ordered.length;i++){
                 const item=ordered[i],c=item.controller;
                 try{
-                    validate(c);
-                    const peers=dependencies(c);
+                    this.validateBatchMember(c);
+                    const peers=this.batchDependencies(c);
                     if(c.node!==item.node||populationSceneRoot(c.node)!==scene||
-                       c.occupancyPriority!==item.priority||peers.length!==item.peers.length||
+                       c.occupancyPriority!==item.priority||c.usePopulationGraph!==item.graph||peers.length!==item.peers.length||
                        peers.some((peer,index)=>peer!==item.peers[index]))
                         throw Error('Population batch topology changed during execution.');
                     completed.push({controller:c,count:c.respawn()});

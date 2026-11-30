@@ -1,6 +1,6 @@
 import {_decorator,Component} from 'cc';
 import {EDITOR_NOT_IN_PREVIEW} from 'cc/env';
-import {SplineObjectController,populationSceneRoot,type PopulationBatchResult} from './SplineObjectController';
+import {SplineObjectController,populationSceneRoot,type PopulationBatchResult,type PopulationBatchPlanEntry} from './SplineObjectController';
 const {ccclass,property,menu}=_decorator;
 export type PopulationBatchState='idle'|'running'|'completed'|'failed';
 
@@ -27,31 +27,37 @@ export class SplinePopulationBatchController extends Component{
     start():void{
         if(EDITOR_NOT_IN_PREVIEW||this.startupAttempted)return;
         this.startupAttempted=true;
-        if(this.runOnStart){
-            this.execute(true);
-            if(this.stateValue==='failed')console.warn('[SplinePopulationBatchController] '+this.errorValue);
-        }
+        if(this.runOnStart)this.execute(true);
     }
     /** Explicit runtime request. Null means preflight failure; inspect lastError.
      * A partial execution returns its report and retains the successful members. */
     public runBatch():PopulationBatchResult|null{return this.execute(false);}
+    /** Same preflight as runBatch, with optional startup conflict checks.
+     * Throws on invalid input, without changing state or lastReport. */
+    public previewBatch(startup=this.runOnStart):PopulationBatchPlanEntry[]{
+        return SplineObjectController.previewBatch(this.readMembers(startup));
+    }
+    private readMembers(startup:boolean):SplineObjectController[]{
+        if(this.isValid===false||this.enabled===false||!this.node||
+           this.node.isValid===false||this.node.activeInHierarchy===false)
+            throw Error('Population batch component must be active.');
+        if(!Array.isArray(this.controllers)||this.controllers.length<1||this.controllers.length>64)
+            throw Error('Population batch requires 1–64 controllers.');
+        const scene=populationSceneRoot(this.node),members=Array.from(this.controllers);
+        for(const member of members){
+            if(!(member instanceof SplineObjectController)||!member.node||populationSceneRoot(member.node)!==scene)
+                throw Error('Population batch member must belong to the same Scene.');
+            if(startup&&member.spawnOnStart)
+                throw Error('Disable Spawn On Start on every batch member before Play.');
+        }
+        return members;
+    }
     private execute(startup:boolean):PopulationBatchResult|null{
         if(this.stateValue==='running')throw Error('Population batch component is already running.');
         this.stateValue='running';this.errorValue='';this.reportValue=null;
         try{
             if(EDITOR_NOT_IN_PREVIEW)throw Error('Population batch is runtime-only.');
-            if(this.isValid===false||this.enabled===false||!this.node||
-               this.node.isValid===false||this.node.activeInHierarchy===false)
-                throw Error('Population batch component must be active.');
-            if(!Array.isArray(this.controllers)||this.controllers.length<1||this.controllers.length>64)
-                throw Error('Population batch requires 1–64 controllers.');
-            const scene=populationSceneRoot(this.node),members=Array.from(this.controllers);
-            for(const member of members){
-                if(!(member instanceof SplineObjectController)||!member.node||populationSceneRoot(member.node)!==scene)
-                    throw Error('Population batch member must belong to the same Scene.');
-                if(startup&&member.spawnOnStart)
-                    throw Error('Disable Spawn On Start on every batch member before Play.');
-            }
+            const members=this.readMembers(startup);
             const r=SplineObjectController.respawnBatch(members);
             this.reportValue=r;
             this.errorValue=r.error??'';

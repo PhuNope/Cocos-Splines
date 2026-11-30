@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added read-only population batch dependency preview sharing execution preflight, external occupancy validation and startup diagnostics. Removed runtime warning from batch startup; errors remain available in state/report. Placement simulation and native validation remain pending.
+
 - Added SplinePopulationBatchController with native Inspector member references, opt-in once-at-start batch, manual runtime API and detached execution report. Member ownership unchanged; native acceptance pending.
 
 - Added explicit runtime SplineObjectController.respawnBatch scheduling with deterministic priority order, topology preflight, external peer readiness and partial failure reports. Existing individual spawn behavior unchanged; native Creator acceptance pending.

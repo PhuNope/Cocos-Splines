@@ -118,6 +118,14 @@ try{
   b.avoidPeerPopulation=true;b.occupancyPeerNodes=[a.node];b.peerOccupancyClearance=.5;
   c.avoidPeerPopulation=true;c.occupancyPeerNodes=[a.node,b.node];
   assert.equal(a.spawnedRoot,null);assert.equal(b.spawnedRoot,null);
+  const plan=SplineObjectController.previewBatch([c,b,a]);
+  assert.deepEqual(plan.map(x=>x.controller),[a,b,c]);
+  assert.deepEqual(plan.map(x=>x.inputIndex),[2,1,0]);
+  assert.deepEqual(plan.map(x=>x.internalPeers),[[],[a],[a,b]]);
+  assert.deepEqual(plan.map(x=>x.externalOccupantCount),[0,0,0]);
+  assert.equal(a.spawnedRoot,null);assert.equal(b.spawnedRoot,null);assert.equal(c.spawnedRoot,null);
+  plan[1].internalPeers.length=0;plan.pop();
+  assert.equal(SplineObjectController.previewBatch([c,b,a])[1].internalPeers.length,1);
   const firstBatch=SplineObjectController.respawnBatch([c,b,a]);
   assert.equal(firstBatch.failed,null);assert.equal(firstBatch.error,null);
   assert.deepEqual(firstBatch.completed.map(x=>x.controller),[a,b,c]);
@@ -126,6 +134,7 @@ try{
   const originalA=a.spawnedRoot.children.slice();
   b.occupancyPeerNodes=[c.node];
   assert.throws(()=>SplineObjectController.respawnBatch([a,b,c]),/LOWER priority/);
+  assert.throws(()=>SplineObjectController.previewBatch([a,b,c]),/LOWER priority/);
   assert.deepEqual(a.spawnedRoot.children,originalA);
   b.occupancyPeerNodes=[a.node];
   assert.throws(()=>SplineObjectController.respawnBatch([a,a]),/Duplicate/);
@@ -134,6 +143,14 @@ try{
   b.node.setParent(other);assert.throws(()=>SplineObjectController.respawnBatch([a,b]),/one Scene/);b.node.setParent(scene);
   const saved=a.spawnedRoot;a.spawnedRoot=null;
   assert.throws(()=>SplineObjectController.respawnBatch([b]),/already exist/);a.spawnedRoot=saved;
+  const externalPlan=SplineObjectController.previewBatch([b]);
+  assert.deepEqual(externalPlan[0].externalPeers,[a]);
+  assert.equal(externalPlan[0].externalOccupantCount,2);
+  assert.equal(externalPlan[0].internalPeers.length,0);
+  const savedX=originalA[0].worldPosition.x;originalA[0].worldPosition.x=NaN;
+  assert.throws(()=>SplineObjectController.previewBatch([b]),/invalid World position/);
+  assert.throws(()=>SplineObjectController.respawnBatch([b]),/invalid World position/);
+  originalA[0].worldPosition.x=savedX;
   assert.equal(SplineObjectController.respawnBatch([b]).failed,null);
   assert.deepEqual(a.spawnedRoot.children,originalA,'External peer not respawned');
   const oldB=b.respawn,oldA=a.respawn;
@@ -154,8 +171,14 @@ try{
   batch.node=new Node('BatchOwner');batch.node.setParent(scene);
   batch.controllers=[b,a];assert.equal(batch.runOnStart,false);assert.equal(batch.state,'idle');
   batch.start();assert.equal(batch.state,'idle','Default startup is opt-in');
+  const componentPlan=batch.previewBatch();
+  assert.deepEqual(componentPlan.map(x=>x.controller),[a,b]);
+  assert.equal(componentPlan[0].spawnOnStart,true);
+  assert.throws(()=>batch.previewBatch(true),/Disable Spawn On Start/);
+  assert.equal(batch.state,'idle');assert.equal(batch.lastReport,null);assert.equal(batch.lastError,'');
   const report=batch.runBatch();assert.equal(batch.state,'completed');assert.equal(batch.lastError,'');
   assert.deepEqual(report.completed.map(x=>x.controller),[a,b]);
+  batch.previewBatch();assert.equal(batch.state,'completed');assert.equal(batch.lastReport.completed.length,2);
   report.completed[0].count=999;report.completed.pop();
   assert.equal(batch.lastReport.completed[0].count,2);assert.equal(batch.lastReport.completed.length,2);
   const preserved=a.spawnedRoot.children.slice();
@@ -177,7 +200,7 @@ try{
   startup.start();assert.deepEqual(a.spawnedRoot.children,startupNodes,'Start only runs once');
   const invalidStartup=new SplinePopulationBatchController();invalidStartup.node=batch.node;
   invalidStartup.controllers=[a,b];invalidStartup.runOnStart=true;b.spawnOnStart=true;
-  const originalWarn=console.warn;try{console.warn=()=>{};invalidStartup.start();}finally{console.warn=originalWarn;}
+  invalidStartup.start();
   assert.equal(invalidStartup.state,'failed');assert.match(invalidStartup.lastError,/Disable Spawn On Start/);
   assert.deepEqual(a.spawnedRoot.children,startupNodes);b.spawnOnStart=false;
   assert.equal(invalidStartup.runBatch().failed,null,'Explicit request can recover startup failure');
