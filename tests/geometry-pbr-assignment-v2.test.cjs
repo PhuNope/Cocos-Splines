@@ -28,5 +28,32 @@ function harness(){
  h=harness();h.stale();await assert.rejects(commitAssignment(plan,ids[4],h.adapter),/selection changed/);assert.equal(h.calls.length,0);
  h=harness();h.state.slots[1]=ids[4];h.state.slots[2]=ids[4];
  const noChange=await commitAssignment(prepareAssignment(h.state,'road'),ids[4],h.adapter);assert.equal(noChange.changed,false);assert.equal(h.snapshots,0);
+ // Persistent history and per-slot restoration across a simulated reload.
+ const {prepareRecordedAssignment,commitRecordedAssignment,prepareMaterialSwitch,commitMaterialSwitch}=require('../dist/SplinePbrMaterialAssignment');
+ let s={...clone(base),history:''},writes=0,snapshots=0,failHistory=false;
+ const adapter={read:async()=>clone(s),assertCurrent(){},write:async(i,v)=>{writes++;s.slots[i]=v;},
+  writeHistory:async v=>{s.history=v;if(failHistory&&v!=='')throw Error('history write failed');},snapshot:async()=>{snapshots++;return true;}};
+ await commitRecordedAssignment(prepareRecordedAssignment(s,'road'),ids[4],adapter);
+ assert.equal(s.slots[0],ids[0]);assert.equal(s.slots[1],ids[4]);assert.equal(s.slots[2],ids[4]);
+ const saved=JSON.stringify(s);s=JSON.parse(saved);
+ assert.throws(()=>prepareRecordedAssignment(s,'road'),/Restore Original/);
+ await commitMaterialSwitch(prepareMaterialSwitch(s,'road','original'),adapter);
+ assert.deepEqual(s.slots,base.slots);assert(s.history);
+ await commitMaterialSwitch(prepareMaterialSwitch(s,'road','baked'),adapter);
+ assert.equal(JSON.stringify(s),saved);assert.equal(snapshots,3);
+ s.slots[1]=ids[3];assert.throws(()=>prepareMaterialSwitch(s,'road','original'),/independently/);s=JSON.parse(saved);
+ s.geometry.uvs[1]=.5;await commitMaterialSwitch(prepareMaterialSwitch(s,'road','original'),adapter);
+ assert.deepEqual(s.slots,base.slots);assert.throws(()=>prepareMaterialSwitch(s,'road','baked'),/Geometry changed/);
+ await commitRecordedAssignment(prepareRecordedAssignment(s,'road'),ids[3],adapter);
+ assert.equal(s.slots[1],ids[3]);
+ const beforeForget=s.slots.slice();
+ await commitMaterialSwitch(prepareMaterialSwitch(s,'road','forget'),adapter);
+ assert.equal(s.history,'');assert.deepEqual(s.slots,beforeForget);
+ assert.throws(()=>prepareMaterialSwitch(s,'road','original'),/No saved/);
+ s={...clone(base),history:''};failHistory=true;
+ await assert.rejects(commitRecordedAssignment(prepareRecordedAssignment(s,'road'),ids[4],adapter),/restored/);
+ assert.deepEqual(s.slots,base.slots);assert.equal(s.history,'');
+ failHistory=false;s.history='malformed';assert.throws(()=>prepareRecordedAssignment(s,'road'),/history/);
+ console.log('PBR MATERIAL HISTORY: persistent refs, original/baked switch, geometry and conflict guards, record rollback.');
  console.log('PBR ASSIGNMENT V2 PASS: physical slots, stale guards, rollback, snapshot and no-op.');
 })().catch(e=>{console.error(e);process.exitCode=1;});

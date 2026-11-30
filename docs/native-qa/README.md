@@ -242,3 +242,14 @@ Record preview SHA, reports, files, import settings and screenshots. No native L
 | LG04 | Missing sibling/prefab, stale scene, malformed package, cancel | No successful partial hierarchy, no file mutations | NOT RUN |
 
 Record preview SHA, Creator version, imported asset UUIDs, hierarchy, Inspector, camera screenshots and console. Mock tests do not certify native import or scene history.
+
+## PBR material history acceptance
+
+| ID | Action | Expected acceptance | Status |
+| --- | --- | --- | --- |
+| MR01 | Bake + Assign, save/reopen Scene | Original and baked UUID record persists; selected output can restore/reapply | NOT RUN |
+| MR02 | Two outputs with distinct original refs, switch either output | Unrelated output untouched; native Undo/Redo restores history and refs | NOT RUN |
+| MR03 | Manual slot edit, changed layout, deleted material, geometry change | Conflict rejected; geometry-only change permits original restoration but not stale baked reapply | NOT RUN |
+| MR04 | Forget record, then undo; re-bake from restored original | No file edits; record-only forget, new bake replaces only its record | NOT RUN |
+
+Capture exact preview SHA, saved Scene/Prefab, UUIDs, Inspector state and history. Offline mocks do not certify native serialization.

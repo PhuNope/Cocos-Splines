@@ -129,6 +129,9 @@ export class SplineGeometryGraphRenderer extends Component {
     materialC:Material|null=null;
     @property({type:Material,tooltip:'Physical material primitive 3 (output/group order). Empty respects MeshRenderer material.'})
     materialD:Material|null=null;
+    /** Editor-authored material restore records; serialized with the Scene. */
+    @property({visible:false})
+    pbrMaterialHistory='';
     @property({tooltip:'Rebuild when graph, spline geometry, or output transform changes.'})
     rebuildOnChange=true;
     @property({tooltip:'Selected-only wireframe of generated mesh through Cocos-Gizmos v3.'})
@@ -621,7 +624,7 @@ export class SplineGeometryGraphRenderer extends Component {
             throw Error('Rendered material layout changed; rebuild before assigning.');
         const overrides=[this.material,this.materialB,this.materialC,this.materialD];
         return {groups,geometry:snapshot.outputs.find(o=>o.outputId===outputId)!.geometry,
-            slots:overrides.map(m=>m===null?null:m.uuid||'')};
+            slots:overrides.map(m=>m===null?null:m.uuid||''),history:this.pbrMaterialHistory};
     }
     private source():SplineContainer|null{
         return this.spline||this.getComponent(SplineContainer);

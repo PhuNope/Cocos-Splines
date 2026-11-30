@@ -17,7 +17,7 @@ let lodGroupBusy=false;
 const {validateTextureOptions,buildBakedTexture,writeNewBakedTexture,buildPbrTextureSet,writeNewPbrTextureSet}=require('./SplineGeometryTexturePng');
 const {loadSourceTextureSlots,loadOrmTextureSlots,loadNormalTextureSlots,loadPbrTextureSlots,loadPbrOutputSlots}=require('./SplineGeometryTextureAssetSource');
 const {preflightPbrMaterial,createPbrMaterial}=require('./SplinePbrMaterialAsset');
-const {prepareAssignment,commitAssignment,digest}=require('./SplinePbrMaterialAssignment');
+const {prepareRecordedAssignment,commitRecordedAssignment,prepareMaterialSwitch,commitMaterialSwitch,digest}=require('./SplinePbrMaterialAssignment');
 const {planKnotPositions,planSurfaceKnotPositions,transformFrame,validatedKnots}=require('./SplineKnotEditMath');
 const {commitKnotEdits}=require('./SplineBatchEditTransaction');
 const {commitJunctionTangent}=require('./SplineJunctionTangentTransaction');
@@ -1227,6 +1227,33 @@ const methods={
             return await invokeScene('rebuildGeometryGraph',id);
         }catch(error){return alertError('rebuild-geometry-graph',error);}
     },
+    async switchPbrMaterials(outputId,action,expectedUuid){
+        if(meshBakeBusy||lodGroupBusy)return {ok:false,error:'Another Bake or LOD setup is pending.'};
+        meshBakeBusy=true;
+        try{
+            const nodeUuid=singleGraphSelection(),root=Editor.Project?.path;
+            if(nodeUuid!==expectedUuid)throw Error('Selection changed before material switch.');
+            const assertCurrent=()=>{if(singleGraphSelection()!==nodeUuid||Editor.Project?.path!==root)throw Error('Selection or project changed.');};
+            const read=()=>invokeScene('queryPbrAssignment',nodeUuid,outputId);
+            const change=prepareMaterialSwitch(await read(),outputId,action);assertCurrent();
+            const label=action==='original'?'Restore Original Materials':action==='baked'?'Use Baked Materials':'Forget Material Record';
+            const confirm=await Editor.Dialog.info(label+'?',{title:label,
+                detail:action==='forget'?'Remove saved references for '+outputId+' only. Current material references and all files remain unchanged.':
+                    'Output '+outputId+'; physical slots '+change.plan.indices.map(i=>'ABCD'[i]).join(', ')+'. No asset files are modified.',
+                buttons:[label,'Cancel'],default:1,cancel:1});
+            if(confirm?.response!==0)return {ok:false,canceled:true};
+            assertCurrent();
+            for(const uuid of change.required){
+                const asset=await Editor.Message.request('asset-db','query-asset-info',uuid);assertCurrent();
+                if(asset?.uuid!==uuid||asset.type!=='cc.Material')throw Error('Recorded Material asset missing: '+uuid);
+            }
+            const result=await commitMaterialSwitch(change,{read,assertCurrent,snapshot,
+                write:(index,value)=>property(nodeUuid,change.plan.componentIndex,['material','materialB','materialC','materialD'][index],{uuid:value},'cc.Material',false),
+                writeHistory:value=>property(nodeUuid,change.plan.componentIndex,'pbrMaterialHistory',value,'String',false)});
+            return {ok:true,...result,message:result.changed?label+' completed. Save Scene to persist.':'Already using requested materials.'};
+        }catch(error){return alertError('switch-pbr-materials',error);}
+        finally{meshBakeBusy=false;}
+    },
     async bakeGeometryGraphTexture(options,expectedUuid){
         if(meshBakeBusy)return {ok:false,error:'Another Geometry Graph Bake is pending.'};
         meshBakeBusy=true;
@@ -1255,7 +1282,7 @@ const methods={
             if(pbrSet){
                 if(!embedded&&!choice.filePath.endsWith('_albedo.png'))throw Error('PBR Atlas filename must end in _albedo.png.');
                 if(createMaterial)preflightPbrMaterial(choice.filePath,assets);
-                const assignmentBefore=assignMaterial?prepareAssignment(await invokeScene('queryPbrAssignment',nodeUuid,settings.outputId),settings.outputId):null;
+                const assignmentBefore=assignMaterial?prepareRecordedAssignment(await invokeScene('queryPbrAssignment',nodeUuid,settings.outputId),settings.outputId):null;
                 if(!matches())throw Error('Selection or project changed during assignment preflight.');
                 if(settings.lodPack){
                     preflightPbrLodPackage(choice.filePath,assets);
@@ -1345,9 +1372,9 @@ const methods={
                             if(!asset||asset.uuid!==uuid||asset.type!=='cc.Material')throw Error('New Material asset is not imported yet.');
                             const now=await invokeScene('snapshotGeometryGraphPbrForBake',nodeUuid,settings.outputId);assertCurrent();
                             if(!now?.ok||digest(now.snapshot)!==sourceDigest)throw Error('Source geometry or material settings changed; bake again before assigning.');
-                            assignment=await commitAssignment(assignmentBefore,uuid,{
+                            assignment=await commitRecordedAssignment(assignmentBefore,uuid,{
                                 read:()=>invokeScene('queryPbrAssignment',nodeUuid,settings.outputId),assertCurrent,
-                                write:(index,value)=>property(nodeUuid,assignmentBefore.componentIndex,['material','materialB','materialC','materialD'][index],{uuid:value},'cc.Material',false),snapshot
+                                write:(index,value)=>property(nodeUuid,assignmentBefore.componentIndex,['material','materialB','materialC','materialD'][index],{uuid:value},'cc.Material',false),writeHistory:value=>property(nodeUuid,assignmentBefore.componentIndex,'pbrMaterialHistory',value,'String',false),snapshot
                             });
                         }else assignment={canceled:true};
                     }catch(error){assignmentError=String(error?.message||error);}

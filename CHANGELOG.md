@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added persistent per-output PBR material history with confirmed Original/Baked/Forget Inspector actions, native serialized record and slot transaction, stale atlas/reference guards and rollback regressions. Native persistence/Undo pending.
+
 - Added experimental Create PBR LOD Group menu for imported LOD packages: real prefab UUID resolution, new static hierarchy, native LOD/LODGroup ratios and bounds, snapshot and cleanup guards. Native acceptance pending.
 
 - Added All LODs PBR GLB package: shared source/material capture, independent LOD0/1/2 atlas and tangent streams, three sibling GLBs with exclusive reservation and rollback, per-level reports and 48 MiB combined budget. Native acceptance pending.

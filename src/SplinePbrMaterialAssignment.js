@@ -22,7 +22,7 @@ function state(raw,outputId){
  });
  if(!indices.length)throw Error('Selected output is not rendered.');
  return {sceneUuid:raw.sceneUuid,componentUuid:raw.componentUuid,componentIndex:raw.componentIndex,
-  outputId,groups,indices,slots:raw.slots.slice(),geometryDigest:digest(raw.geometry)};
+  outputId,groups,indices,slots:raw.slots.slice(),geometryDigest:digest(raw.geometry),history:raw.history??''};
 }
 function prepareAssignment(raw,outputId){
  const s=state(raw,outputId);
@@ -35,21 +35,35 @@ function sameLayout(a,b){
   a.geometryDigest===b.geometryDigest&&same(a.groups,b.groups);
 }
 async function commitAssignment(plan,materialUuid,adapter){
- if(!plan||!UUID.test(materialUuid||'')||!adapter||['read','write','snapshot','assertCurrent'].some(k=>typeof adapter[k]!=='function'))
+ if(!UUID.test(materialUuid||''))throw Error('Invalid material UUID.');
+ const slots=plan.slots.slice();for(const i of plan.indices)slots[i]=materialUuid;
+ return commitMaterialState(plan,slots,plan.history,adapter);
+}
+async function commitMaterialState(plan,target,nextHistory,adapter){
+ if(!plan||!Array.isArray(target)||target.length!==4||!adapter||['read','write','snapshot','assertCurrent'].some(k=>typeof adapter[k]!=='function'))
   throw Error('Invalid PBR assignment transaction.');
+ const changeHistory=nextHistory!==plan.history;
+ if(changeHistory&&typeof adapter.writeHistory!=='function')throw Error('Missing serialized history writer.');
+ if(target.some((v,i)=>v!==plan.slots[i]&&(!plan.indices.includes(i)||!UUID.test(v||''))))throw Error('Invalid target material references.');
  const read=async()=>state(await adapter.read(),plan.outputId);
+ let expectedHistory=plan.history;
  const check=(actual,expected)=>{
-  if(!sameLayout(actual,plan)||!same(actual.slots,expected))
+  if(!sameLayout(actual,plan)||!same(actual.slots,expected)||actual.history!==expectedHistory)
    throw Error('Renderer layout or material references changed; assignment aborted.');
  };
  adapter.assertCurrent();check(await read(),plan.slots);adapter.assertCurrent();
- const expected=plan.slots.slice(),writes=plan.indices.filter(i=>expected[i]!==materialUuid),attempted=[];
- if(!writes.length)return {changed:false,count:0};
- let snapshotAttempted=false;
+ const expected=plan.slots.slice(),writes=plan.indices.filter(i=>expected[i]!==target[i]),attempted=[];
+ if(!writes.length&&!changeHistory)return {changed:false,count:0};
+ let snapshotAttempted=false,historyAttempted=false;
  try{
   for(const i of writes){
    adapter.assertCurrent();check(await read(),expected);adapter.assertCurrent();
-   attempted.push(i);await adapter.write(i,materialUuid);expected[i]=materialUuid;
+   attempted.push(i);await adapter.write(i,target[i]);expected[i]=target[i];
+   check(await read(),expected);adapter.assertCurrent();
+  }
+  if(changeHistory){
+   adapter.assertCurrent();check(await read(),expected);adapter.assertCurrent();
+   historyAttempted=true;await adapter.writeHistory(nextHistory);expectedHistory=nextHistory;
    check(await read(),expected);adapter.assertCurrent();
   }
   snapshotAttempted=true;
@@ -58,13 +72,22 @@ async function commitAssignment(plan,materialUuid,adapter){
   return {changed:true,count:writes.length,snapshotRecorded:true};
  }catch(error){
   const failures=[];
+  if(historyAttempted)try{
+   const actual=await read();
+   if(!sameLayout(actual,plan))throw Error('Renderer identity/layout changed.');
+   if(actual.history!==plan.history){
+    if(actual.history!==nextHistory)throw Error('History changed independently.');
+    await adapter.writeHistory(plan.history);
+    const verified=await read();if(!sameLayout(verified,plan)||verified.history!==plan.history)throw Error('History rollback verification failed.');
+   }
+  }catch(e){failures.push('history: '+String(e?.message||e));}
   // Never overwrite a concurrent third-party change, or a replaced component.
   for(const i of attempted.reverse()){
    try{
     const actual=await read();
     if(!sameLayout(actual,plan))throw Error('Renderer identity/layout changed.');
     if(actual.slots[i]===plan.slots[i])continue;
-    if(actual.slots[i]!==materialUuid)throw Error('Material was changed independently.');
+    if(actual.slots[i]!==target[i])throw Error('Material was changed independently.');
     await adapter.write(i,plan.slots[i]);
     const verified=await read();
     if(!sameLayout(verified,plan)||verified.slots[i]!==plan.slots[i])throw Error('Rollback verification failed.');
@@ -74,4 +97,69 @@ async function commitAssignment(plan,materialUuid,adapter){
    (snapshotAttempted?' Scene history may be uncertain; inspect native Undo before retrying.':''));
  }
 }
-module.exports={prepareAssignment,commitAssignment,digest};
+// Bounded versioned records stored as one hidden serialized string. Never
+// trust edited Scene JSON; validate before use, including physical group IDs.
+function readHistory(value){
+ if(value==='')return [];
+ if(typeof value!=='string'||value.length>16384)throw Error('Invalid PBR material history.');
+ let h;try{h=JSON.parse(value);}catch{throw Error('Invalid PBR material history JSON.');}
+ const validOutput=id=>typeof id==='string'&&/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(id);
+ if(h?.version!==1||!Array.isArray(h.records)||h.records.length>4)throw Error('Unsupported PBR material history.');
+ const ids=new Set();
+ for(const r of h.records){
+  if(!r||!validOutput(r.outputId)||ids.has(r.outputId)||!UUID.test(r.baked||'')||
+     typeof r.geometryDigest!=='string'||!/^[0-9a-f]{64}$/.test(r.geometryDigest)||
+     !Array.isArray(r.groups)||r.groups.length<1||r.groups.length>4||
+     !Array.isArray(r.original)||r.original.length<1||r.original.length>4)
+   throw Error('Invalid PBR material history record.');
+  ids.add(r.outputId);
+  const keys=new Set(),indices=[];
+  for(let i=0;i<r.groups.length;i++){
+   const g=r.groups[i];
+   if(!g||!validOutput(g.outputId)||!Number.isInteger(g.slot)||g.slot<0||g.slot>3||keys.has(g.outputId+':'+g.slot))
+    throw Error('Invalid recorded material layout.');
+   keys.add(g.outputId+':'+g.slot);if(g.outputId===r.outputId)indices.push(i);
+  }
+  if(!indices.length||indices.length!==r.original.length||r.original.some((v,i)=>v?.index!==indices[i]||!UUID.test(v.uuid||'')))
+   throw Error('Invalid recorded original material references.');
+ }
+ return h.records;
+}
+function encodeHistory(records){return records.length?JSON.stringify({version:1,records}):'';}
+function requireOriginal(plan){
+ const records=readHistory(plan.history),record=records.find(r=>r.outputId===plan.outputId);
+ if(record&&(!same(record.groups,plan.groups)||record.original.some(v=>plan.slots[v.index]!==v.uuid)))
+  throw Error('Restore Original Materials or forget the previous record before Bake + Assign.');
+ return records;
+}
+function prepareRecordedAssignment(raw,outputId){
+ const plan=prepareAssignment(raw,outputId);requireOriginal(plan);return plan;
+}
+async function commitRecordedAssignment(plan,uuid,adapter){
+ if(!UUID.test(uuid||''))throw Error('Invalid baked Material UUID.');
+ const records=requireOriginal(plan),record={outputId:plan.outputId,groups:plan.groups,geometryDigest:plan.geometryDigest,
+  original:plan.indices.map(index=>({index,uuid:plan.slots[index]})),baked:uuid};
+ const next=encodeHistory([...records.filter(r=>r.outputId!==plan.outputId),record]);
+ const slots=plan.slots.slice();for(const i of plan.indices)slots[i]=uuid;
+ return commitMaterialState(plan,slots,next,adapter);
+}
+function prepareMaterialSwitch(raw,outputId,action){
+ if(!['original','baked','forget'].includes(action))throw Error('Invalid material history action.');
+ const plan=state(raw,outputId),records=readHistory(plan.history),record=records.find(r=>r.outputId===outputId);
+ if(!record)throw Error('No saved PBR material record for this output. Bake + Assign first.');
+ if(action==='forget')return {plan,slots:plan.slots.slice(),history:encodeHistory(records.filter(r=>r!==record)),required:[]};
+ if(!same(record.groups,plan.groups))throw Error('Material layout changed; refusing to restore references.');
+ const original=record.original.every(v=>plan.slots[v.index]===v.uuid);
+ const baked=record.original.every(v=>plan.slots[v.index]===record.baked);
+ if(!original&&!baked)throw Error('Material references changed independently; refusing to overwrite.');
+ // Original restoration remains safe when only geometry changes. Reapplying
+ // a stale atlas is not safe, even if the material references still match.
+ if(action==='baked'&&record.geometryDigest!==plan.geometryDigest)throw Error('Geometry changed since bake; bake again from Original Materials.');
+ const slots=plan.slots.slice();
+ for(const v of record.original)slots[v.index]=action==='original'?v.uuid:record.baked;
+ return {plan,slots,history:plan.history,required:[...new Set(record.original.map(v=>slots[v.index]))]};
+}
+async function commitMaterialSwitch(change,adapter){
+ return commitMaterialState(change.plan,change.slots,change.history,adapter);
+}
+module.exports={prepareAssignment,commitAssignment,prepareRecordedAssignment,commitRecordedAssignment,prepareMaterialSwitch,commitMaterialSwitch,digest};

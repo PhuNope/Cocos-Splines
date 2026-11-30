@@ -507,6 +507,9 @@
           "saveSharedGeometryGraphEdit"
         ]
       },
+      "switch-pbr-materials": {
+        "methods": ["switchPbrMaterials"]
+      },
       "bake-geometry-graph-texture": {
         "methods": ["bakeGeometryGraphTexture"]
       },

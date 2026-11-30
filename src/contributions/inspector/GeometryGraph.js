@@ -32,6 +32,9 @@ const template=base.template+[
  '<label>PBR GLB chunks <select class="spl-vg-pbr-chunks" aria-label="PBR GLB maximum triangles per chunk"><option value="0">Off</option><option value="256">256 tris</option><option value="1024">1024 tris</option><option value="4096">4096 tris</option><option value="8192">8192 tris</option></select></label>',
  '<label><input type="checkbox" class="spl-vg-pbr-optimize"> PBR GLB lossless optimize</label>',
  '<button type="button" class="spl-btn spl-vg-texture-bake">Bake Texture…</button>',
+ '<button type="button" class="spl-btn spl-vg-pbr-original">Restore Original Materials…</button>',
+ '<button type="button" class="spl-btn spl-vg-pbr-baked">Use Baked Materials…</button>',
+ '<button type="button" class="spl-btn spl-vg-pbr-forget">Forget Material Record…</button>',
  '</div><div class="spl-vg-texture-status" role="status"></div></details>',
  '<div class="spl-vg-toolbar spl-vg-shared-toolbar">',
  '<button type="button" class="spl-btn spl-vg-edit-shared">Edit Shared Asset…</button>',
@@ -160,7 +163,7 @@ const style=base.style+[
 ].join('\n');
 const $={...base.$,
   vgExport:'.spl-vg-export',vgImport:'.spl-vg-import',vgBake:'.spl-vg-bake',vgBakeChunks:'.spl-vg-bake-chunks',vgChunkBudget:'.spl-vg-chunk-budget',vgBakeFormat:'.spl-vg-bake-format',vgBakeOptimize:'.spl-vg-bake-optimize',
-  vgTextureOutput:'.spl-vg-texture-output',vgTextureMode:'.spl-vg-texture-mode',vgTextureSize:'.spl-vg-texture-size',vgTextureGutter:'.spl-vg-texture-gutter',vgTextureBake:'.spl-vg-texture-bake',vgTextureStatus:'.spl-vg-texture-status',vgPbrChunks:'.spl-vg-pbr-chunks',vgPbrOptimize:'.spl-vg-pbr-optimize',vgPbrLod:'.spl-vg-pbr-lod',
+  vgTextureOutput:'.spl-vg-texture-output',vgTextureMode:'.spl-vg-texture-mode',vgTextureSize:'.spl-vg-texture-size',vgTextureGutter:'.spl-vg-texture-gutter',vgTextureBake:'.spl-vg-texture-bake',vgTextureStatus:'.spl-vg-texture-status',vgPbrOriginal:'.spl-vg-pbr-original',vgPbrBaked:'.spl-vg-pbr-baked',vgPbrForget:'.spl-vg-pbr-forget',vgPbrChunks:'.spl-vg-pbr-chunks',vgPbrOptimize:'.spl-vg-pbr-optimize',vgPbrLod:'.spl-vg-pbr-lod',
   vgCopyLocal:'.spl-vg-copy-local',vgRefresh:'.spl-vg-refresh',
   vgEditShared:'.spl-vg-edit-shared',vgSaveShared:'.spl-vg-save-shared',
   vgDiscardShared:'.spl-vg-discard-shared',
@@ -382,7 +385,7 @@ function render(panel){
   if(panel.$?.vgConflict)panel.$.vgConflict.textContent=reviewText;
   if(panel.$?.vgRefresh)panel.$.vgRefresh.disabled=!!draft||busy;
   const textureBlocked=!!draft||busy||!!panel._vgBakeBusy||!!panel._vgAuthoredDraft||!!panel._vgAuthoredBusy||!!panel._vgTextureMulti;
-  for(const key of ['vgTextureOutput','vgTextureMode','vgTextureSize','vgTextureGutter','vgTextureBake'])if(panel.$?.[key])panel.$[key].disabled=true;
+  for(const key of ['vgTextureOutput','vgTextureMode','vgTextureSize','vgTextureGutter','vgTextureBake','vgPbrOriginal','vgPbrBaked','vgPbrForget'])if(panel.$?.[key])panel.$[key].disabled=true;
   for(const key of ['vgPbrChunks','vgPbrOptimize','vgPbrLod'])if(panel.$?.[key])panel.$[key].disabled=true;
   panel._vgTextureOutputs=[];
   const stage=panel.$?.vgStage,properties=panel.$?.vgProperties;
@@ -397,7 +400,7 @@ function render(panel){
         panel.$.vgTextureOutput.innerHTML=textureOutputs.map(id=>'<option value="'+id+'">'+id+'</option>').join('');
         panel.$.vgTextureOutput.value=textureOutputs.includes(previous)?previous:textureOutputs[0];
       }
-      for(const key of ['vgTextureOutput','vgTextureMode','vgTextureSize','vgTextureGutter','vgTextureBake'])if(panel.$?.[key])panel.$[key].disabled=textureBlocked;
+      for(const key of ['vgTextureOutput','vgTextureMode','vgTextureSize','vgTextureGutter','vgTextureBake','vgPbrOriginal','vgPbrBaked','vgPbrForget'])if(panel.$?.[key])panel.$[key].disabled=textureBlocked;
       const embedded=['pbrGlb','pbrGlbAll'].includes(panel.$?.vgTextureMode?.value);
       for(const key of ['vgPbrChunks','vgPbrOptimize','vgPbrLod'])if(panel.$?.[key])panel.$[key].disabled=textureBlocked||!embedded;
     }
@@ -1111,6 +1114,21 @@ const inspector={
       }catch(error){status(this,String(error?.message||error),true);}
       finally{this._vgBakeBusy=false;}
     })();
+    for(const [key,action] of [['vgPbrOriginal','original'],['vgPbrBaked','baked'],['vgPbrForget','forget']]){
+      this.$?.[key]?.addEventListener('click',()=>void(async()=>{
+        if(this.$[key].disabled||this._vgBakeBusy)return;
+        const ids=Editor.Selection.getSelected('node')||[],uuid=ids.length===1?ids[0]:null;
+        const outputId=this.$.vgTextureOutput.value;
+        if(!uuid||!this._vgTextureOutputs.includes(outputId))return;
+        const token=this._vgProfileRequestToken,current=()=>this._vgProfileRequestToken===token&&Editor.Selection.getSelected('node')?.length===1&&Editor.Selection.getSelected('node')[0]===uuid;
+        this._vgBakeBusy=true;render(this);
+        try{
+          const result=await Editor.Message.request('cocos-splines','switch-pbr-materials',outputId,action,uuid);
+          if(current()&&this.$.vgTextureStatus)this.$.vgTextureStatus.textContent=result?.canceled?'Canceled.':String(result?.message||result?.error||'Material switch failed.');
+        }catch(error){if(current()&&this.$.vgTextureStatus)this.$.vgTextureStatus.textContent=String(error?.message||error);}
+        finally{this._vgBakeBusy=false;if(this._vgGraphJson!==null){if(!current()&&this.$.vgTextureStatus)this.$.vgTextureStatus.textContent='';render(this);}}
+      })());
+    }
     this.$?.vgTextureMode?.addEventListener('change',()=>render(this));
     this.$?.vgTextureBake?.addEventListener('click',()=>void(async()=>{
       if(this._vgSharedDraft||this._vgSharedBusy||this._vgBakeBusy||this._vgAuthoredDraft||this._vgAuthoredBusy||this._vgTextureMulti||this.$.vgTextureBake.disabled)return;
