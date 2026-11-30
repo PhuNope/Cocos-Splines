@@ -66,6 +66,22 @@ export interface PopulationBatchPlanEntry {
     spawnOnStart:boolean;
     rebuildOnChange:boolean;
 }
+/** Placement estimates under the current static Scene/physics snapshot. */
+export interface PopulationBatchPlacementEntry extends PopulationBatchPlanEntry {
+    summary:PlacementSummary;
+    acceptedIndices:ReadonlyArray<number>;
+    internalOccupantCount:number;
+    publishesRoot:boolean;
+}
+export interface PopulationBatchPlacementPreview {
+    completed:ReadonlyArray<PopulationBatchPlacementEntry>;
+    failed:SplineObjectController|null;
+    error:string|null;
+    skipped:ReadonlyArray<SplineObjectController>;
+    total:number;
+    accepted:number;
+    rejected:number;
+}
 interface PopulationBatchEntry {
     controller:SplineObjectController;
     index:number;
@@ -73,7 +89,7 @@ interface PopulationBatchEntry {
     node:Node;
     graph:boolean;
     peers:SplineObjectController[];
-    externalOccupantCount:number;
+    externalOccupants:SharedOccupant[];
 }
 /** Internal shared Scene ancestry validation for population orchestration. */
 export function populationSceneRoot(node:Node):Node{
@@ -618,7 +634,7 @@ export class SplineObjectController extends Component {
         return JSON.stringify([this.signature(),this.showPlacementGizmos,
             this.placementGizmoLimit,this.placementGizmoSize,this.showPlacementFootprints]);
     }
-    private preparePlacement(trace:boolean){
+    private preparePlacement(trace:boolean,peerSnapshot?:readonly SharedOccupant[]){
         // Reject malformed noise configs BEFORE destroying previously spawned objects.
         if(this.noise)this.noise.sample(0);
         const spline=this.spline||this.node.parent?.getComponent(SplineContainer)||null;
@@ -724,7 +740,7 @@ export class SplineObjectController extends Component {
                 filterSharedOccupancy(viable.map((candidate):SharedOccupancyCandidate=>{
                     const automatic=candidateRadii.get(candidate.index);
                     return {...candidate,radius:Math.max(this.sharedOccupancyRadius,automatic??0)};
-                }),this.peerOccupants(),this.peerOccupancyClearance):viable;
+                }),peerSnapshot??this.peerOccupants(),this.peerOccupancyClearance):viable;
             // Peer-rejected candidates never reserve a Min World Spacing cell.
             const finalRejections:{index:number;reason:PopulationRejectReason}[]=[];
             const indices=planPopulation(shared,policy,trace?
@@ -771,7 +787,7 @@ export class SplineObjectController extends Component {
             if(owners.has(c)||nodes.has(c.node))throw Error('Duplicate population batch controller or Node.');
             owners.add(c);nodes.add(c.node);
             return {controller:c,index,priority:c.occupancyPriority,node:c.node,graph:c.usePopulationGraph,
-                peers:[],externalOccupantCount:0};
+                peers:[],externalOccupants:[]};
         }).sort((a,b)=>a.priority-b.priority||a.index-b.index);
         for(const item of ordered){
             const c=item.controller;
@@ -781,7 +797,7 @@ export class SplineObjectController extends Component {
                 // will publish fresh occupants after their own respawn.
                 const external=c.peerOccupants(owners);
                 filterSharedOccupancy([],external,c.peerOccupancyClearance);
-                item.externalOccupantCount=external.length;
+                item.externalOccupants=external;
             }
         }
         return {ordered,owners,scene};
@@ -790,14 +806,70 @@ export class SplineObjectController extends Component {
      * reserves occupancy, changes flags or updates the last execution report. */
     public static previewBatch(controllers:readonly SplineObjectController[]):PopulationBatchPlanEntry[]{
         const {ordered,owners}=this.prepareBatch(controllers);
-        return ordered.map(item=>({
+        return ordered.map(item=>this.batchPlanRow(item,owners));
+    }
+    private static batchPlanRow(item:PopulationBatchEntry,owners:ReadonlySet<SplineObjectController>):PopulationBatchPlanEntry{
+        return {
             controller:item.controller,inputIndex:item.index,priority:item.priority,
             mode:item.graph?'graph':'ordinary',
             internalPeers:item.peers.filter(peer=>owners.has(peer)),
             externalPeers:item.peers.filter(peer=>!owners.has(peer)),
-            externalOccupantCount:item.externalOccupantCount,
+            externalOccupantCount:item.externalOccupants.length,
             spawnOnStart:item.controller.spawnOnStart,rebuildOnChange:item.controller.rebuildOnChange,
-        }));
+        };
+    }
+    /** Simulate the runtime placement pipeline in priority order without
+     * instantiating or clearing anything. Internal peers publish virtual
+     * accepted positions with the same manual radius as runtime peers.
+     * Topology errors throw; placement errors return a partial preview.
+     * Assumes scene transforms, physics targets and prefab callbacks do not
+     * change between simulated stages. This is not an execution guarantee. */
+    public static previewBatchPlacement(controllers:readonly SplineObjectController[]):PopulationBatchPlacementPreview{
+        const {ordered,owners,scene}=this.prepareBatch(controllers);
+        const virtual=new Map<SplineObjectController,{occupants:SharedOccupant[];rootReady:boolean}>();
+        const completed:PopulationBatchPlacementEntry[]=[];
+        let total=0,accepted=0,rejected=0;
+        for(let i=0;i<ordered.length;i++){
+            const item=ordered[i],c=item.controller;
+            try{
+                const row=this.batchPlanRow(item,owners);
+                const occupied=item.externalOccupants.slice();
+                let internalOccupantCount=0;
+                for(const peer of row.internalPeers){
+                    const snapshot=virtual.get(peer);
+                    if(!snapshot?.rootReady)throw Error('Simulated peer population has no valid generated root; spawn lower priority first.');
+                    internalOccupantCount+=snapshot.occupants.length;
+                    for(const occupant of snapshot.occupants)occupied.push(occupant);
+                }
+                if(item.peers.length)filterSharedOccupancy([],occupied,c.peerOccupancyClearance);
+                if(c.useObjectPool&&(!Number.isInteger(c.poolCapacity)||c.poolCapacity<0||c.poolCapacity>2048))
+                    throw Error('Invalid spline pool capacity.');
+                let diagnostics:PlacementDiagnostic[],summary:PlacementSummary,createsRoot:boolean;
+                if(item.graph){
+                    const graph=c.prepareGraphPlacement(true);
+                    diagnostics=graph.diagnostics!;
+                    summary={...summarizePlacementDiagnostics(diagnostics),graphStages:graph.stages!};
+                    createsRoot=true;
+                }else{
+                    const prepared=c.preparePlacement(true,occupied);
+                    diagnostics=prepared?.diagnostics??[];
+                    summary=summarizePlacementDiagnostics(diagnostics);
+                    // Legacy non-pooled empty placement never creates a root.
+                    createsRoot=!!prepared&&(c.useObjectPool||summary.accepted>0);
+                }
+                const root=c.spawnedRoot?.isValid?c.spawnedRoot:null;
+                const parent=root??c.parentNode??c.node;
+                const rootReady=(!!root||createsRoot)&&parent.isValid!==false&&populationSceneRoot(parent)===scene;
+                const kept=diagnostics.filter(d=>d.reason==='accepted');
+                const occupants=kept.map(d=>({position:{...d.position},radius:c.sharedOccupancyRadius}));
+                virtual.set(c,{occupants,rootReady});
+                completed.push({...row,summary,acceptedIndices:kept.map(d=>d.index),internalOccupantCount,publishesRoot:rootReady});
+                total+=summary.total;accepted+=summary.accepted;rejected+=summary.rejected;
+            }catch(error){
+                return {completed,failed:c,error:String(error),skipped:ordered.slice(i+1).map(x=>x.controller),total,accepted,rejected};
+            }
+        }
+        return {completed,failed:null,error:null,skipped:[],total,accepted,rejected};
     }
     /**
      * Explicit runtime-only scheduling. Sort by priority, then input order.

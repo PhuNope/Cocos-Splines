@@ -1,6 +1,6 @@
 import {_decorator,Component} from 'cc';
 import {EDITOR_NOT_IN_PREVIEW} from 'cc/env';
-import {SplineObjectController,populationSceneRoot,type PopulationBatchResult,type PopulationBatchPlanEntry} from './SplineObjectController';
+import {SplineObjectController,populationSceneRoot,type PopulationBatchResult,type PopulationBatchPlanEntry,type PopulationBatchPlacementPreview} from './SplineObjectController';
 const {ccclass,property,menu}=_decorator;
 export type PopulationBatchState='idle'|'running'|'completed'|'failed';
 
@@ -36,6 +36,10 @@ export class SplinePopulationBatchController extends Component{
      * Throws on invalid input, without changing state or lastReport. */
     public previewBatch(startup=this.runOnStart):PopulationBatchPlanEntry[]{
         return SplineObjectController.previewBatch(this.readMembers(startup));
+    }
+    /** Read-only simulated placement; does not replace the last runtime report. */
+    public previewBatchPlacement(startup=this.runOnStart):PopulationBatchPlacementPreview{
+        return SplineObjectController.previewBatchPlacement(this.readMembers(startup));
     }
     private readMembers(startup:boolean):SplineObjectController[]{
         if(this.isValid===false||this.enabled===false||!this.node||

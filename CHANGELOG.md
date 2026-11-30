@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added read-only batch placement simulation using virtual accepted peer positions, rejection summaries, stable candidate indexes and partial failure diagnostics. No instantiation or pool changes; native acceptance pending.
+
 - Added read-only population batch dependency preview sharing execution preflight, external occupancy validation and startup diagnostics. Removed runtime warning from batch startup; errors remain available in state/report. Placement simulation and native validation remain pending.
 
 - Added SplinePopulationBatchController with native Inspector member references, opt-in once-at-start batch, manual runtime API and detached execution report. Member ownership unchanged; native acceptance pending.

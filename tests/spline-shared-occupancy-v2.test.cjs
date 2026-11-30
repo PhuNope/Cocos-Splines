@@ -126,12 +126,53 @@ try{
   assert.equal(a.spawnedRoot,null);assert.equal(b.spawnedRoot,null);assert.equal(c.spawnedRoot,null);
   plan[1].internalPeers.length=0;plan.pop();
   assert.equal(SplineObjectController.previewBatch([c,b,a])[1].internalPeers.length,1);
+  const preview=SplineObjectController.previewBatchPlacement([c,b,a]);
+  assert.equal(preview.failed,null);assert.equal(preview.error,null);
+  assert.deepEqual(preview.completed.map(x=>x.controller),[a,b,c]);
+  assert.deepEqual(preview.completed.map(x=>x.acceptedIndices),[[0,1],[2,3],[1,4]]);
+  assert.deepEqual(preview.completed.map(x=>x.internalOccupantCount),[0,2,4]);
+  assert.deepEqual(preview.completed.map(x=>x.summary.byReason.peer),[0,4,4]);
+  assert.equal(preview.total,14);assert.equal(preview.accepted,6);assert.equal(preview.rejected,8);
+  assert.equal(a.spawnedRoot,null);assert.equal(b.spawnedRoot,null);assert.equal(c.spawnedRoot,null);
+  preview.completed[1].acceptedIndices.length=0;preview.completed[1].summary.byReason.peer=0;
+  assert.equal(SplineObjectController.previewBatchPlacement([c,b,a]).completed[1].summary.byReason.peer,4);
   const firstBatch=SplineObjectController.respawnBatch([c,b,a]);
   assert.equal(firstBatch.failed,null);assert.equal(firstBatch.error,null);
   assert.deepEqual(firstBatch.completed.map(x=>x.controller),[a,b,c]);
   assert.deepEqual(firstBatch.completed.map(x=>x.count),[2,2,2]);
   assert.deepEqual(firstBatch.skipped,[]);
   const originalA=a.spawnedRoot.children.slice();
+  // Stale generated children from an internal peer must not influence simulation.
+  originalA[0].worldPosition.x=4;
+  const refreshed=SplineObjectController.previewBatchPlacement([c,b,a]);
+  assert.deepEqual(refreshed.completed.map(x=>x.acceptedIndices),[[0,1],[2,3],[1,4]]);
+  assert.equal(originalA[0].worldPosition.x,4);originalA[0].worldPosition.x=0;
+  assert.deepEqual([a,b,c].map(x=>x.spawnedRoot.children.map(n=>Number(n.name.slice(-3)))),
+   refreshed.completed.map(x=>x.acceptedIndices));
+  const fresh=new SplineObjectController();fresh.node=new Node('EmptyPublisher');fresh.node.components=[fresh];
+  fresh.node.setParent(scene);fresh.spline=spline;fresh.prefabs=[{}];fresh.alignToSpline=false;
+  fresh.enablePopulationRules=true;fresh.density=0;fresh.occupancyPriority=0;
+  const originalPeers=b.occupancyPeerNodes;b.occupancyPeerNodes=[fresh.node];
+  const empty=SplineObjectController.previewBatchPlacement([b,fresh,c]);
+  // C still depends on external A and internal B. B cannot consume an uncreated root.
+  assert.equal(empty.failed,b);assert.match(empty.error,/no valid generated root/);
+  assert.deepEqual(empty.skipped,[c]);assert.equal(empty.completed[0].publishesRoot,false);
+  assert.equal(fresh.spawnedRoot,null);
+  fresh.useObjectPool=true;
+  const pooledEmpty=SplineObjectController.previewBatchPlacement([b,fresh]);
+  assert.equal(pooledEmpty.failed,null);assert.equal(pooledEmpty.completed[0].publishesRoot,true);
+  assert.equal(pooledEmpty.completed[1].summary.accepted,6);assert.equal(fresh.spawnedRoot,null);
+  fresh.poolCapacity=-1;
+  const invalidPool=SplineObjectController.previewBatchPlacement([b,fresh]);
+  assert.equal(invalidPool.failed,fresh);assert.deepEqual(invalidPool.skipped,[b]);
+  b.occupancyPeerNodes=originalPeers;
+  // Graph publishers use their evaluated diagnostics and published manual radius.
+  const originalGraph=a.prepareGraphPlacement;a.usePopulationGraph=true;
+  a.prepareGraphPlacement=()=>({diagnostics:[{index:0,progress:0,position:pos(4),radius:0,reason:'accepted'}],stages:[]});
+  const mixed=SplineObjectController.previewBatchPlacement([b,a]);
+  assert.equal(mixed.failed,null);assert.equal(mixed.completed[0].mode,'graph');
+  assert.deepEqual(mixed.completed[1].acceptedIndices,[0,4,5]);
+  a.prepareGraphPlacement=originalGraph;a.usePopulationGraph=false;
   b.occupancyPeerNodes=[c.node];
   assert.throws(()=>SplineObjectController.respawnBatch([a,b,c]),/LOWER priority/);
   assert.throws(()=>SplineObjectController.previewBatch([a,b,c]),/LOWER priority/);
@@ -147,6 +188,9 @@ try{
   assert.deepEqual(externalPlan[0].externalPeers,[a]);
   assert.equal(externalPlan[0].externalOccupantCount,2);
   assert.equal(externalPlan[0].internalPeers.length,0);
+  const externalPlacement=SplineObjectController.previewBatchPlacement([b]);
+  assert.equal(externalPlacement.completed[0].externalOccupantCount,2);
+  assert.deepEqual(externalPlacement.completed[0].acceptedIndices,[2,3]);
   const savedX=originalA[0].worldPosition.x;originalA[0].worldPosition.x=NaN;
   assert.throws(()=>SplineObjectController.previewBatch([b]),/invalid World position/);
   assert.throws(()=>SplineObjectController.respawnBatch([b]),/invalid World position/);
@@ -179,6 +223,11 @@ try{
   const report=batch.runBatch();assert.equal(batch.state,'completed');assert.equal(batch.lastError,'');
   assert.deepEqual(report.completed.map(x=>x.controller),[a,b]);
   batch.previewBatch();assert.equal(batch.state,'completed');assert.equal(batch.lastReport.completed.length,2);
+  const batchPlacement=batch.previewBatchPlacement();
+  assert.equal(batchPlacement.accepted,4);assert.equal(batch.state,'completed');
+  assert.equal(batch.lastReport.completed.length,2);
+  assert.throws(()=>batch.previewBatchPlacement(true),/Disable Spawn On Start/);
+  assert.equal(batch.lastError,'');
   report.completed[0].count=999;report.completed.pop();
   assert.equal(batch.lastReport.completed[0].count,2);assert.equal(batch.lastReport.completed.length,2);
   const preserved=a.spawnedRoot.children.slice();

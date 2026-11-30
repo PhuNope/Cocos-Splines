@@ -10,3 +10,5 @@
 No authored scene is included. Native acceptance remains NOT RUN; record Creator version, build SHA, screenshots and console output. Not an Editor Undo action.
 
 Before Play, or from a runtime script, call `batch.previewBatch()` to inspect ordered controller rows, internal/external peers, external occupant count and startup flags. This read-only preflight does not predict accepted placement counts or spawn anything. Invalid configuration throws without replacing the last execution report. Automatic startup failures are available through lastError; no runtime warning is emitted.
+
+Call `batch.previewBatchPlacement()` for the simulated counts A=2, B=2, C=2 (14 candidates, 8 rejected). Compare accepted indexes and peer rejection totals with Play results. The preview uses planned internal centers, never the old generated children. It does not simulate prefab lifecycle effects or changing Physics targets and does not modify the Scene.
