@@ -111,3 +111,20 @@ Do not certify visual parity from mock tests; compare actual native render with 
 | TN05 | Save/reopen, prefab override, invalid geometry and live toggle | Setting persists; last mesh retained on failure | NOT RUN |
 
 Mock tests verify byte layout only, not actual GPU shading.
+
+## Normal Map atlas bake acceptance (Creator 3.8.8)
+
+Use installed GeometryGraph/NormalBakeSetup.md and exact preview SHA. Capture source/import settings, strengths, PNG, report and before/after renders. All cases NOT RUN.
+
+| ID | Action | Expected acceptance | Status |
+| --- | --- | --- | --- |
+| NB01 | Install/reinstall, assign graph and paired profiles, enable tangents | Matched geometry and material ordering; edited files preserved | NOT RUN |
+| NB02 | A .5, B 2, C unmapped, bake 1024/gutter 4 | Indexed-vertex report 2 textured / 1 constant, 8192 referenced pixels, source unchanged | NOT RUN |
+| NB03 | Assign baked map at strength 1, compare wall/caps under several light angles | Expected normal directions and neutral cap; no new atlas seams | NOT RUN |
+| NB04 | Strength 0/5 and .25/1, separate outputs | Expected attenuation/amplification, no double strength | NOT RUN |
+| NB05 | Offset, negative tiling, repeat/clamp, nearest/bilinear | Expected lookup/orientation, inspect rotated islands | NOT RUN |
+| NB06 | UV1, mipmap/compression, invalid strength, disabled tangents | Rejection without new asset or source mutation | NOT RUN |
+| NB07 | Cancel/overwrite guard, save/reopen, prefab and Undo | No unintended history or changes | NOT RUN |
+| NB08 | GLB/Creator import and runtime chunks | Compare signed tangents, UV reflection and shading; record nonuniform transform differences separately | NOT RUN |
+
+Offline tests do not certify native GPU, texture import or GLB parity.

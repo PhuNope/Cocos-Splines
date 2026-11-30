@@ -67,5 +67,38 @@ try{
  assert.throws(()=>partitionGraphGeometry({...prepared,tangents:complete.slice(4)},256),/tangent stream/);
  assert.throws(()=>validateGraphTangents({...prepared,tangents:complete.map((v,i)=>i===3?0:v)}),/signed XYZW/);
  assert(partitionGraphGeometry(strip,256).every(g=>g.tangents===undefined));
+ // Evaluate the real installable normal bake recipe.
+ {
+ const recipe=root+'/examples/installable/GeometryGraph/';
+ const readJson=name=>JSON.parse(fs.readFileSync(recipe+name,'utf8'));
+ const {compileGeometryGraph,GeometryGraphRunner}=require(temp+'/Core/SplineGeometryGraph.js');
+ const {parseGraphProfileAsset}=require(temp+'/Core/SplineProfileExtrudeMath.js');
+ const {buildBakedTexture}=require(root+'/dist/SplineGeometryTexturePng.js');
+ const {decodeSourcePng}=require(root+'/dist/SplineGeometryTexturePngDecode.js');
+ const rawProfile=parseGraphProfileAsset(readJson('Profiles/NormalBakeSourceProfile.json'));
+ const atlasProfile=parseGraphProfileAsset(readJson('Profiles/NormalBakeAtlasProfile.json'));
+ const plan=compileGeometryGraph(readJson('NormalBakeGraph.json'));
+ const v=(x,y,z)=>({x,y,z});
+ const frames=Array.from({length:9},(_,i)=>({position:v(0,0,3*i/8),forward:v(0,0,1),right:v(1,0,0),up:v(0,1,0),distance:3*i/8,widthFactor:1}));
+ const context=p=>({frames,closed:false,revision:'normal-fixture',profileSources:[p.points],profileUVs:[p.uv],profileRevisions:[JSON.stringify(p)]});
+ const runner=new GeometryGraphRunner(),rawMesh=runner.evaluate(plan,context(rawProfile)),packedMesh=runner.evaluate(plan,context(atlasProfile));
+ assert.deepEqual(rawMesh.positions,packedMesh.positions);assert.deepEqual(rawMesh.normals,packedMesh.normals);
+ assert.deepEqual(rawMesh.indices,packedMesh.indices);assert.deepEqual(rawMesh.triangleMaterialSlots,packedMesh.triangleMaterialSlots);
+ assert.deepEqual(packedMesh.sourceUvs,rawMesh.sourceUvs??rawMesh.uvs);
+ assert.notDeepEqual(rawMesh.uvs,packedMesh.uvs);
+ const pair=captureGraphNormalFrames(packedMesh);
+ const image=decodeSourcePng(fs.readFileSync(recipe+'Textures/NormalBakeAsymmetric.png'));
+ const map=slot=>({slot,width:image.width,height:image.height,pixels:image.pixels,wrapU:'clamp',wrapV:'clamp',filter:'nearest',colorSpace:'linear',uvTransform:[1,-1,0,1]});
+ const output={outputId:'output',geometry:packedMesh,sourceTangents:pair.sourceTangents,destinationTangents:pair.tangents,
+  normalSlots:[{slot:0,normalStrength:.5,normalMap:map(0)},{slot:1,normalStrength:2,normalMap:map(1)},{slot:2}]};
+ const beforeBake=JSON.stringify(packedMesh);
+ const baked=buildBakedTexture({outputs:[output]},{outputId:'output',resolution:1024,mode:'vertexNormal',gutterPixels:4});
+ assert.equal(baked.report.basis,'indexed-vertex');assert.equal(baked.report.sourcePixels,8192);
+ assert.equal(baked.report.texturedSlots,2);assert.equal(baked.report.constantSlots,1);
+ assert(baked.report.coveredPixels>0&&baked.report.paddedPixels>0);
+ assert.equal(JSON.stringify(packedMesh),beforeBake);
+ const decoded=decodeSourcePng(baked.content);assert.equal(decoded.width,1024);assert.equal(decoded.height,1024);
+ console.log('NORMAL BAKE EXAMPLE: actual profile graph, tangent frames and PNG bake.');
+ }
  console.log('VERTEX TANGENTS V2 PASS: indexed averaging, mirrored seam, source adjacency and degenerate guards.');
 }finally{fs.rmSync(temp,{recursive:true,force:true});}

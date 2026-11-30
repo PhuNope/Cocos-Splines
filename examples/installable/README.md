@@ -228,4 +228,6 @@ Object Controller supports opt-in pooling in 5.7c for ordinary and Population Gr
 
 **Shared Occupancy graph presets**: Population/SharedOccupancyPopulationGraph.json (one prefab slot, fixed World radius) and Population/AutoFootprintPopulationGraph.json (two prefab slots, deterministic weighted selection and automatic radius). Follow Population/SharedOccupancyGraphSetup.md for a complete scene recipe, expected candidate indexes and native acceptance cases. Install Examples adds missing presets without overwriting existing project files.
 
+**Normal Map Bake:** use GeometryGraph/NormalBakeGraph.json, matched Source/Atlas profiles and Textures/NormalBakeAsymmetric.png. Follow GeometryGraph/NormalBakeSetup.md for a persistent Edit Mode comparison of two mapped slots (strength .5 and 2) and a neutral cap, plus native NB01–NB08.
+
 **Mixed Albedo Texture Bake:** assign GeometryGraph/MixedAlbedoGraph.json and Profiles/UVAdvancedAtlasProfile.json; follow GeometryGraph/TextureBakeSetup.md for three material groups, asymmetric source PNG and native QA. Use Textured Albedo (Experimental) for mixed or all-constant opaque builtin materials.

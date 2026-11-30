@@ -52,6 +52,23 @@ try {
  assert(fs.readFileSync(path.join(first.folder,'Population/PopulationGraphSetup.ts'),'utf8').includes('populationGraphAsset'));
  const populationGraph=JSON.parse(fs.readFileSync(path.join(first.folder,'Population/BasicPopulationGraph.json'),'utf8'));
  assert.equal(populationGraph.version,1);assert.equal(populationGraph.nodes.find(n=>n.type==='prefab').weights.length,2);
+ {
+ const normalExample=path.join(first.folder,'GeometryGraph');
+ const normalGraph=JSON.parse(fs.readFileSync(path.join(normalExample,'NormalBakeGraph.json'),'utf8'));
+ assert.deepEqual(normalGraph.nodes.find(n=>n.type==='extrude').profileMaterials,{outer:0,startCap:1,endCap:2});
+ const raw=JSON.parse(fs.readFileSync(path.join(normalExample,'Profiles/NormalBakeSourceProfile.json'),'utf8'));
+ const atlas=JSON.parse(fs.readFileSync(path.join(normalExample,'Profiles/NormalBakeAtlasProfile.json'),'utf8'));
+ assert.deepEqual(raw.points,atlas.points);assert.equal(raw.uv.atlasPacking,undefined);assert.equal(atlas.uv.atlasRotate,true);
+ const pngBytes=fs.readFileSync(path.join(normalExample,'Textures/NormalBakeAsymmetric.png'));
+ assert(pngBytes.equals(fs.readFileSync(path.join(root,'examples/installable/GeometryGraph/Textures/NormalBakeAsymmetric.png'))));
+ const image=require('../dist/SplineGeometryTexturePngDecode').decodeSourcePng(pngBytes);
+ assert.equal(image.width,64);assert.equal(image.height,64);
+ assert.deepEqual([...image.pixels.slice(0,4)],[204,128,230,255]);
+ assert.deepEqual([...image.pixels.slice(63*4,64*4)],[128,179,244,255]);
+ assert.deepEqual([...image.pixels.slice(63*64*4,(63*64+1)*4)],[64,128,238,255]);
+ assert.deepEqual([...image.pixels.slice(-4)],[128,38,218,255]);
+ assert(fs.readFileSync(path.join(normalExample,'NormalBakeSetup.md'),'utf8').includes('NB01–NB08'));
+ }
  const mixed=JSON.parse(fs.readFileSync(path.join(first.folder,'GeometryGraph/MixedAlbedoGraph.json'),'utf8'));
  assert.deepEqual(mixed.nodes.find(n=>n.type==='extrude').profileMaterials,{outer:0,startCap:1,endCap:2});
  assert(fs.readFileSync(path.join(first.folder,'GeometryGraph/TextureBakeSetup.md'),'utf8').includes('T01–T08'));
