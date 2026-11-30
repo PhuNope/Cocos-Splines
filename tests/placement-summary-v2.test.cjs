@@ -136,6 +136,65 @@ async function main(){
    assert.throws(()=>formatPlacementSummary({...graphSummary,graphStages:graphSummary.graphStages.map(s=>s.id==='ground'?{...s,input:3}:s)}));
    const unsafe={...stats,examples:{...stats.examples,surface:['<script>']}};
    assert.throws(()=>formatPlacementSummary(unsafe));
+   // Batch diagnostics IPC transports bounded primitive snapshots, never native objects.
+   const member={node:{uuid:'member',name:'<A>'}};
+   const batch={kind:'Splines.SplinePopulationBatchController',enabled:true,
+    previewBatchPlacement:()=>({completed:[{controller:member,priority:0,inputIndex:0,mode:'ordinary',
+     internalPeers:[],externalPeers:[],internalOccupantCount:0,externalOccupantCount:0,
+     publishesRoot:true,acceptedIndices:[0],summary:stats}],failed:null,error:null,skipped:[],total:7,accepted:1,rejected:6})};
+   const batchNode={uuid:'batch',name:'Batch',isValid:true,components:[batch],children:[],parent:sceneRoot};
+   sceneRoot.children.push(batchNode);
+   const snapshot=scene.methods.queryPopulationBatchSummary('batch');
+   assert.equal(snapshot.ok,true);assert.equal(snapshot.summary.rows[0].name,'<A>');
+   assert(!JSON.stringify(snapshot).includes('controller'));
+   assert.equal(scene.methods.queryPopulationBatchSummary('missing').ok,false);
+   batchNode.components.push(batch);assert.equal(scene.methods.queryPopulationBatchSummary('batch').ok,false);batchNode.components.pop();
+   const savedPreview=batch.previewBatchPlacement;
+   batch.previewBatchPlacement=()=>({...savedPreview(),total:8});
+   assert.equal(scene.methods.queryPopulationBatchSummary('batch').ok,false);
+   batch.previewBatchPlacement=savedPreview;
+   const batchPanel=require(root+'/dist/contributions/inspector/PopulationBatchController.js');
+   assert.match(batchPanel.template,/Analyze Batch/);
+   assert.match(batchPanel.template,/spl-field-controllers/);
+   assert.match(batchPanel.formatBatchSummary(snapshot.summary),/<A>.*Priority 0/);
+   assert.match(batchPanel.formatBatchSummary(snapshot.summary),/Rejected: 6/);
+   assert.throws(()=>batchPanel.formatBatchSummary({...snapshot.summary,total:99}));
+   const partial={...savedPreview(),failed:{node:{uuid:'failed',name:'B'}},error:'Invalid peer',skipped:[{node:{uuid:'skip',name:'C'}}]};
+   batch.previewBatchPlacement=()=>partial;
+   const partialResult=scene.methods.queryPopulationBatchSummary('batch');
+   assert.match(batchPanel.formatBatchSummary(partialResult.summary),/Failed: B · Invalid peer/);
+   assert.match(batchPanel.formatBatchSummary(partialResult.summary),/Skipped: C/);
+   batch.previewBatchPlacement=savedPreview;
+   const originalRequest=Editor.Message.request;
+   let selectedIds=['batch'],pendingResolve;
+   Editor.Selection.getSelected=()=>selectedIds;
+   Editor.Message.request=async(...args)=>{
+    if(args[0]==='cocos-splines'&&args[1]==='query-population-batch-summary')
+     return extension.methods.queryPopulationBatchSummary(args[2]);
+    return originalRequest(...args);
+   };
+   const beforeBatchCalls=calls.length;
+   assert.equal((await extension.methods.queryPopulationBatchSummary('batch')).ok,true);
+   assert.equal(calls.length,beforeBatchCalls+1);
+   assert.equal(calls.at(-1)[2].method,'queryPopulationBatchSummary');
+   selectedIds=['batch','controller'];
+   assert.equal((await extension.methods.queryPopulationBatchSummary('batch')).ok,false);
+   selectedIds=['batch'];
+   const batchUI={$:Object.fromEntries(Object.keys(batchPanel.$).map(k=>[k,control(k)]))};
+   const dump={value:{controllers:{value:[]},runOnStart:{value:false}}};
+   batchPanel.ready.call(batchUI);batchPanel.update.call(batchUI,dump);
+   await batchUI.$.analyze.events.click();
+   assert.match(batchUI.$.results.textContent,/Total: 7/);
+   assert.equal(batchUI.$.analyze.disabled,false);
+   Editor.Message.request=()=>new Promise(resolve=>{pendingResolve=resolve;});
+   const pending=batchUI.$.analyze.events.click();
+   selectedIds=['controller'];batchPanel.update.call(batchUI,dump);
+   pendingResolve(snapshot);await pending;
+   assert(!batchUI.$.results.textContent.includes('Total: 7'),'Discard stale response');
+   selectedIds=['batch'];batchPanel.update.call(batchUI,{...dump,values:[{},{}]});
+   assert.equal(batchUI.$.analyze.disabled,true);
+   batchPanel.close.call(batchUI);
+   Editor.Message.request=originalRequest;
    const packageJSON=require(root+'/package.json');
    assert.deepEqual(packageJSON.contributions.messages['query-placement-summary'].methods,
       ['queryPlacementSummary']);

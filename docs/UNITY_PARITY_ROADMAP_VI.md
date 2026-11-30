@@ -190,7 +190,8 @@ Deterministic sampling/cache, nearest point, spline data, noise layers, connecto
 - [x] Phase 3.8c2b2b3b — runtime SplinePopulationBatchController, native serialized component-reference array and opt-in start, state/error/detached partial report, same-Scene and startup guards, installable setup recipe and headless regression cases. Native Inspector/Play acceptance pending.
 - [x] Phase 3.8c2b2b3c1 — read-only batch topology preview API, shared runtime preflight, internal/external dependencies and occupant count, startup flags, external snapshot validation and state isolation. Remove runtime warning to restore Editor-only logging contract. Offline regression cases added; native acceptance pending.
 - [x] Phase 3.8c2b2b3c2 — simulated placement preview with virtual internal peer snapshots, ordinary/graph publisher support, exact per-stage candidate summaries under static inputs, partial failure and empty publisher readiness, offline regressions. Native acceptance pending.
-- [ ] Phase 3.8c2b2b3c3 — native Inspector batch diagnostics (read-only query); later Editor transaction/Undo workflow, serializing exact per-instance footprint radii and Phase 4 graph nodes.
+- [x] Phase 3.8c2b2b3c3 — Batch Diagnostics Inspector with explicit Analyze Batch, bounded read-only Scene IPC, compact totals/reasons/dependencies/partial failure, native property widgets and stale-selection guards; headless integration regressions. Native acceptance pending.
+- [ ] Phase 3.8c2b2b3d — Editor transaction/Undo workflow; later serializing exact per-instance footprint radii and Phase 4 graph nodes.
 
 ### Phase 3.8d — Placement Debug Gizmos (v2 preview)
 

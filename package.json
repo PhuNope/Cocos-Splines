@@ -388,6 +388,9 @@
           "spawnPrefabs"
         ]
       },
+      "query-population-batch-summary": {
+        "methods": ["queryPopulationBatchSummary"]
+      },
       "query-placement-summary": {
         "methods": [
           "queryPlacementSummary"
@@ -522,6 +525,7 @@
           "Splines.SplineModifiers": "./dist/contributions/inspector/Modifiers.js",
           "Splines.SplineNoise": "./dist/contributions/inspector/Noise.js",
           "Splines.SplineObjectController": "./dist/contributions/inspector/ObjectController.js",
+          "Splines.SplinePopulationBatchController": "./dist/contributions/inspector/PopulationBatchController.js",
           "Splines.SplineObjectBender": "./dist/contributions/inspector/Bender.js",
           "Splines.SplineMorph": "./dist/contributions/inspector/Morph.js",
           "Splines.SplineJunctionMesh": "./dist/contributions/inspector/JunctionMesh.js",

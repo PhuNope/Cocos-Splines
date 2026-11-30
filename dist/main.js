@@ -1691,6 +1691,18 @@ const methods={
             return {ok:true};
         }catch(e){return alertError('set-knot-field',e);}
     },
+    async queryPopulationBatchSummary(expectedUuid){
+        try{
+            const ids=selected();
+            if(ids.length!==1||typeof expectedUuid!=='string'||ids[0]!==expectedUuid)
+                throw Error('Select one Population Batch Controller Node.');
+            const result=await invokeScene('queryPopulationBatchSummary',expectedUuid);
+            const current=selected();
+            if(current.length!==1||current[0]!==expectedUuid)
+                return {ok:false,error:'Selection changed; analyze again.'};
+            return result;
+        }catch(error){return {ok:false,error:String(error?.message||error)};}
+    },
     async queryPlacementSummary(){
         try{
             const uuid=selected()[0];

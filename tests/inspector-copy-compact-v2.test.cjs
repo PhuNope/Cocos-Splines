@@ -11,7 +11,7 @@ const types=[
  'noise','modifiers','geometryGraph','objectController','junctionMesh',
  'bender','morph','knot','extrude','road','trigger','trafficController',
  'junction','instantiate','path2d','deform','positioner','projector',
- 'length','animate',
+ 'length','animate','populationBatch',
 ];
 for(const type of types){
  const panel=common.makeInspector(type);

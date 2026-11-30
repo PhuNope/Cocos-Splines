@@ -682,6 +682,68 @@ function queryPlacementSummary(uuid){
         return {ok:false,error:String(error instanceof Error?error.message:error)};
     }
 }
+/** Plain, bounded IPC snapshot; never return native component references. */
+function queryPopulationBatchSummary(uuid){
+    const node=resolve(uuid);
+    if(!node||node.isValid===false||node.activeInHierarchy===false)
+        return {ok:false,error:'Select an active Population Batch Controller Node.'};
+    const matches=node.components.filter(c=>classOf(c)==='Splines.SplinePopulationBatchController');
+    if(matches.length!==1||matches[0].enabled===false||matches[0].isValid===false||
+       typeof matches[0].previewBatchPlacement!=='function')
+        return {ok:false,error:'Expected exactly one active Population Batch Controller.'};
+    try{
+        const report=matches[0].previewBatchPlacement();
+        const identity=c=>{
+            if(!c?.node||typeof c.node.uuid!=='string'||!c.node.uuid||c.node.uuid.length>128)
+                throw Error('Invalid batch member identity.');
+            return {uuid:c.node.uuid,name:String(c.node.name||c.node.uuid).slice(0,120)};
+        };
+        if(!report||!Array.isArray(report.completed)||!Array.isArray(report.skipped)||
+           report.completed.length+report.skipped.length+(report.failed?1:0)>64)
+            throw Error('Invalid batch preview size.');
+        const count=(n,max)=>Number.isInteger(n)&&n>=0&&n<=max;
+        const rows=report.completed.map(row=>{
+            if(!row||!count(row.priority,32767)||!count(row.inputIndex,63)||
+               !['ordinary','graph'].includes(row.mode)||!Array.isArray(row.internalPeers)||
+               !Array.isArray(row.externalPeers)||row.internalPeers.length+row.externalPeers.length>16||
+               !count(row.internalOccupantCount,32768)||!count(row.externalOccupantCount,32768)||
+               typeof row.publishesRoot!=='boolean'||!row.summary||
+               !count(row.summary.total,2048)||!count(row.summary.accepted,row.summary.total)||
+               row.summary.rejected!==row.summary.total-row.summary.accepted||
+               !Array.isArray(row.acceptedIndices)||row.acceptedIndices.length!==row.summary.accepted||
+               row.acceptedIndices.some((n,i)=>!count(n,2047)||(i>0&&n<=row.acceptedIndices[i-1])))
+                throw Error('Invalid batch placement row.');
+            // Explicitly copy the bounded reason histogram and examples only.
+            const byReason={},examples={};
+            for(const reason of ['accepted','surface','collider','peer','exclusion','density','spacing']){
+                const n=row.summary.byReason?.[reason];
+                if(!count(n,row.summary.total))throw Error('Invalid batch rejection count.');
+                byReason[reason]=n;
+                if(reason!=='accepted'){
+                    const sample=row.summary.examples?.[reason];
+                    if(!Array.isArray(sample)||sample.length>3||sample.some(n=>!count(n,2047)))
+                        throw Error('Invalid batch rejection examples.');
+                    examples[reason]=sample.slice();
+                }
+            }
+            if(Object.values(byReason).reduce((a,b)=>a+b,0)!==row.summary.total||byReason.accepted!==row.summary.accepted)
+                throw Error('Invalid batch reason totals.');
+            return {...identity(row.controller),priority:row.priority,inputIndex:row.inputIndex,mode:row.mode,
+                internalPeers:row.internalPeers.map(identity),externalPeers:row.externalPeers.map(identity),
+                internalOccupantCount:row.internalOccupantCount,externalOccupantCount:row.externalOccupantCount,
+                publishesRoot:row.publishesRoot,spawnOnStart:row.spawnOnStart===true,rebuildOnChange:row.rebuildOnChange===true,
+                acceptedExamples:row.acceptedIndices.slice(0,3),
+                summary:{total:row.summary.total,accepted:row.summary.accepted,rejected:row.summary.rejected,byReason,examples}};
+        });
+        const total=rows.reduce((n,r)=>n+r.summary.total,0),accepted=rows.reduce((n,r)=>n+r.summary.accepted,0);
+        if(report.total!==total||report.accepted!==accepted||report.rejected!==total-accepted||
+           (!report.failed&&(report.skipped.length||report.error))|| (report.failed&&!report.error))
+            throw Error('Invalid batch preview totals.');
+        return {ok:true,summary:{rows,total,accepted,rejected:total-accepted,
+            failed:report.failed?identity(report.failed):null,error:report.failed?String(report.error).slice(0,500):null,
+            skipped:report.skipped.map(identity)}};
+    }catch(error){return {ok:false,error:String(error?.message||error).slice(0,500)};}
+}
 function spawnPrefabs(uuid,kind,action){
     const node=resolve(uuid);
     if(!node)return {ok:false,error:'Node not found.'};
@@ -713,5 +775,5 @@ function queryTrafficConflicts(uuid){
     try{return {ok:true,...comp.diagnoseConflicts()};}
     catch(error){return {ok:false,error:String(error instanceof Error?error.message:error)};}
 }
-exports.methods={...junctionScene,snapshotGeometryGraphForBake,queryGeometryGraphAsset,queryGeometryProfileAsset,rebuildGeometryGraph,profileGeometryGraph,queryExampleGallery,queryTrafficConflicts,queryPlacementSummary,spawnPrefabs,executeTool,querySpline:query,querySvgGeometry,queryJsonGeometry,queryKnotEditFrame,listSurfaceTargets,snapToSurfaceTarget,queryKnotOrientations,queryKnotBatchState,queryArcDistribution,queryResamplePlan,queryResampleValid,refreshPreview,rebuildRoad,rebuildComponent,describeHandles,queryAnimate:animate,previewAnimate,restoreAnimate,describeSplit,moveKnot,placeAfter};
+exports.methods={...junctionScene,snapshotGeometryGraphForBake,queryGeometryGraphAsset,queryGeometryProfileAsset,rebuildGeometryGraph,profileGeometryGraph,queryExampleGallery,queryTrafficConflicts,queryPlacementSummary,queryPopulationBatchSummary,spawnPrefabs,executeTool,querySpline:query,querySvgGeometry,queryJsonGeometry,queryKnotEditFrame,listSurfaceTargets,snapToSurfaceTarget,queryKnotOrientations,queryKnotBatchState,queryArcDistribution,queryResamplePlan,queryResampleValid,refreshPreview,rebuildRoad,rebuildComponent,describeHandles,queryAnimate:animate,previewAnimate,restoreAnimate,describeSplit,moveKnot,placeAfter};
 exports.load=function(){};exports.unload=function(){};
