@@ -2,6 +2,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {readLodPackage,resolveLodPrefabs,createLodHierarchy,createLodGroupWorkflow,captureLodAlignment,RATIOS}=require('../dist/SplinePbrLodGroup');
 const {buildPbrLodPackage}=require('../dist/SplineGeometryMeshBake');
+const {unsealLodGlb,inspectLodProvenance}=require('../dist/SplinePbrLodProvenance');
 const geometry={positions:[0,0,0,1,0,0,0,1,0,1,1,0],normals:Array(4).fill([0,0,1]).flat(),uvs:[0,0,1,0,0,1,1,1],indices:[0,1,2,1,3,2],triangleMaterialSlots:[0,0]};
 const t=Array(4).fill([1,0,0,1]).flat(),base={outputId:'road',geometry,sourceTangents:t,destinationTangents:t};
 const o={...base,albedo:{albedoSlots:[{slot:0,rgba:[255,255,255,255]}],sourceTextureSlots:[]},
@@ -37,6 +38,22 @@ class LODGroup{get lodCount(){return this.LODs.length;}recalculateBounds(){this.
   for(const f of pack.files)fs.writeFileSync(path.join(dir,'road_LOD'+f.lodLevel+'.glb'),f.content);
   const file=path.join(dir,'road_LOD0.glb'),read=readLodPackage(file,dir);
   assert.deepEqual(read.files.map(f=>f.triangles),[2,2,2]);
+  assert.equal(read.provenance.status,'verified');assert.equal(read.provenance.packageId,pack.report.packageId);
+  const sibling=path.join(dir,'road_LOD2.glb'),original=pack.files[2].content;
+  // Same topology/material groups and triangle count, different source color.
+  const other={...o,albedo:{...o.albedo,albedoSlots:[{slot:0,rgba:[10,20,30,255]}]}};
+  const otherPack=buildPbrLodPackage({levels:[{lodLevel:0,outputs:[other]},{lodLevel:1,outputs:[base]},{lodLevel:2,outputs:[base]}]},
+   {mode:'pbrGlb',outputId:'road',resolution:64,gutterPixels:0,lodPack:true});
+  assert.notEqual(otherPack.report.packageId,pack.report.packageId);
+  fs.writeFileSync(sibling,otherPack.files[2].content);
+  assert.throws(()=>readLodPackage(file,dir),/provenance mismatch/);
+  const corrupt=Buffer.from(original);corrupt[corrupt.length-1]^=1;
+  fs.writeFileSync(sibling,corrupt);assert.throws(()=>readLodPackage(file,dir),/integrity mismatch/);
+  fs.writeFileSync(sibling,unsealLodGlb(original,2));assert.throws(()=>readLodPackage(file,dir),/Mixed legacy/);
+  for(const f of pack.files)fs.writeFileSync(path.join(dir,'road_LOD'+f.lodLevel+'.glb'),unsealLodGlb(f.content,f.lodLevel));
+  assert.equal(readLodPackage(file,dir).provenance.status,'legacy');
+  for(const f of pack.files)fs.writeFileSync(path.join(dir,'road_LOD'+f.lodLevel+'.glb'),f.content);
+  assert.equal(inspectLodProvenance(original,2).packageId,pack.report.packageId);
   assert.throws(()=>readLodPackage(path.join(dir,'road_LOD1.glb'),dir),/_LOD0/);
   fs.writeFileSync(path.join(dir,'road_LOD2.glb'),pack.files[0].content);
   assert.throws(()=>readLodPackage(file,dir),/LOD2/);

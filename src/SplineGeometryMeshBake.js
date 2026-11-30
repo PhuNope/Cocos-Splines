@@ -7,6 +7,7 @@ const MAX_VERTICES=65536,MAX_INDICES=393216,MAX_BYTES=8*1024*1024;
 const MAX_CHUNK_BYTES=16*1024*1024;
 const MAX_FILE_BYTES=24*1024*1024;
 const {buildPbrTextureSet,validateTextureOptions}=require('./SplineGeometryTexturePng');
+const {sealLodPackage,inspectLodProvenance,verifyLodProvenance}=require('./SplinePbrLodProvenance');
 function buildBakedModel(snapshot,options={}){
  return encodeModel(snapshot,options);
 }
@@ -263,7 +264,9 @@ function buildPbrLodPackage(snapshot,options){
   if(fileBytes>MAX_LOD_PACKAGE_BYTES)throw Error('PBR LOD package exceeds 48 MiB combined file budget.');
   files.push({lodLevel:s.lodLevel,...result});
  }
- return {files,report:{atlasPolicy:'per-lod',outputIds:ids,fileBytes,levels:files.map(f=>({...f.report,lodLevel:f.lodLevel}))}};
+ const sealed=sealLodPackage(files);
+ return {files:sealed.files,report:{atlasPolicy:'per-lod',outputIds:ids,fileBytes:sealed.fileBytes,packageId:sealed.packageId,payloadDigests:sealed.payloadDigests,
+  levels:sealed.files.map(f=>({...f.report,lodLevel:f.lodLevel}))}};
 }
 function encodeBakedGltf(snapshot,options={}){return buildBakedModel(snapshot,{...options,format:'gltf'}).content;}
 function validateMeshDestination(file,assetsRoot,filesystem){
@@ -318,6 +321,7 @@ function writeNewPbrLodPackage(lod0Path,assetsRoot,files,{filesystem=fs}={}){
  let total=0;
  for(const t of targets){validateMeshContent(t.target,t.content);total+=t.content.length;}
  if(total>MAX_LOD_PACKAGE_BYTES)throw Error('PBR LOD package exceeds 48 MiB combined file budget.');
+ verifyLodProvenance(targets.map(t=>inspectLodProvenance(t.content,t.lodLevel)));
  const opened=[];
  try{
   for(const t of targets){

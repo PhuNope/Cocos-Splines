@@ -172,8 +172,9 @@ try{
  const packageOpts={...opts,resolution:512,mode:'pbrGlb',lodPack:true,optimize:true};
  const pack=buildPbrLodPackage(packageSnapshot,packageOpts);
  assert.deepEqual(pack.files.map(f=>f.lodLevel),[0,1,2]);
- assert.deepEqual(pack.files.slice(1).map(f=>f.content),individual);
- assert.deepEqual(pack.files[0].content,buildPbrGlb(snap,{...opts,resolution:512,mode:'pbrGlb',optimize:true}).content);
+ const {unsealLodGlb}=require(root+'/dist/SplinePbrLodProvenance.js');
+ assert.deepEqual(pack.files.slice(1).map(f=>unsealLodGlb(f.content,f.lodLevel)),individual);
+ assert.deepEqual(unsealLodGlb(pack.files[0].content,0),buildPbrGlb(snap,{...opts,resolution:512,mode:'pbrGlb',optimize:true}).content);
  assert.equal(pack.report.fileBytes,pack.files.reduce((n,f)=>n+f.content.length,0));
  assert.deepEqual(pack.report.levels.map(l=>l.lodLevel),[0,1,2]);
  assert.equal(JSON.stringify(packageSnapshot),packageBefore);

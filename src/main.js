@@ -309,11 +309,18 @@ const methods={
             };
             await assertCurrent();
             const file=choice.filePaths[0],assets=path.join(root,'assets'),pack=readLodPackage(file,assets);
+            if(pack.provenance.status==='legacy'){
+                const legacy=await Editor.Dialog.info('Unverified legacy LOD package',{
+                    title:'LOD Package Provenance',detail:'These three GLBs have no shared content fingerprint. Matching counts and material layout do not establish that they belong together. Re-export All LODs for verification, or explicitly continue with this older package.',
+                    buttons:['Continue Unverified','Cancel'],default:1,cancel:1});
+                if(legacy?.response!==0)return {ok:false,canceled:true};
+                await assertCurrent();
+            }
             const source=sourceUuid?await invokeScene('queryPbrLodAlignment',sourceUuid):null;
             await assertCurrent();
             const canAlign=source?.ok===true;
             const answer=await Editor.Dialog.info('Create a NEW PBR LOD Group in Scene?',{
-                title:'Create PBR LOD Group',detail:pack.name+'\n'+pack.files.map(f=>'LOD'+f.lodLevel+': '+f.triangles+' triangles').join('\n')+
+                title:'Create PBR LOD Group',detail:pack.name+'\n'+(pack.provenance.status==='verified'?'Verified content package: '+pack.provenance.packageId:'UNVERIFIED legacy package')+'\n'+pack.files.map(f=>'LOD'+f.lodLevel+': '+f.triangles+' triangles').join('\n')+
                     '\nScreen ratios: 60%, 25%, 0% (no distance cull). Existing source nodes and assets remain unchanged.'+
                     (canAlign?'\nMatch Selected Renderer copies its current world position, rotation and scale to a new Scene root. Use the matching exported package.':'\nScene origin only. '+(source?.error||'Select one renderer before opening this menu to align.')),
                 buttons:canAlign?['Match Selected Renderer','Scene Origin','Cancel']:['Scene Origin','Cancel'],default:canAlign?2:1,cancel:canAlign?2:1});
@@ -338,7 +345,7 @@ const methods={
                 snapshot:async()=>{await assertPlacement();return snapshot();},
                 remove:uuid=>Editor.Message.request('scene','remove-node',{uuid,snapshot:false}),select:selectOnly
             });
-            console.log('[Cocos Splines] '+result.message);return result;
+            console.log('[Cocos Splines] '+result.message);return {...result,provenance:pack.provenance};
         }catch(error){return alertError('create-pbr-lod-group',error);}
         finally{lodGroupBusy=false;}
     },
@@ -1361,7 +1368,7 @@ const methods={
                     }
                     return {ok:true,created:true,files:saved,report,refreshPending:refreshPendingAssets.length>0,refreshPendingAssets,
                         message:'PBR LOD package: 3 GLBs saved; '+report.levels.map(l=>'LOD'+l.lodLevel+': '+l.triangles+' triangles').join(', ')+
-                        '; '+report.fileBytes+' bytes.'+(refreshPendingAssets.length?' Refresh Assets manually: '+refreshPendingAssets.join(', '):'')};
+                        '; '+report.fileBytes+' bytes. Package '+report.packageId+'.'+(refreshPendingAssets.length?' Refresh Assets manually: '+refreshPendingAssets.join(', '):'')};
                 }
                 if(allPbr){
                     const info=await invokeScene('snapshotGeometryGraphAllPbrForBake',nodeUuid,settings.lodLevel??0);

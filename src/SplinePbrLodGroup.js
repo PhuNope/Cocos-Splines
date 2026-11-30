@@ -2,6 +2,7 @@
 /** Bounded imported PBR LOD setup. No native serializer or guessed subasset IDs.
  * This module is shared by the main and scene processes. */
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const {inspectLodProvenance,verifyLodProvenance}=require('./SplinePbrLodProvenance');
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PREFAB=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}@[0-9a-f]{5,32}$/i;
 const RATIOS=Object.freeze([.6,.25,0]);
@@ -42,13 +43,14 @@ function readLodPackage(lod0Path,assetsRoot,{filesystem=fs}={}){
   const bytes=filesystem.readFileSync(file);
   if(bytes.length!==stat.size)throw Error('LOD file changed during read.');
   return {lodLevel,assetUrl:'db://assets/'+path.relative(root,file).split(path.sep).join('/'),
-   digest:crypto.createHash('sha256').update(bytes).digest('hex'),...inspectGlb(bytes,lodLevel)};
+   digest:crypto.createHash('sha256').update(bytes).digest('hex'),...inspectGlb(bytes,lodLevel),provenance:inspectLodProvenance(bytes,lodLevel)};
  });
  const a=files[0],layout=f=>JSON.stringify([f.outputIds,f.materialNames]);
  if(files.some((f,i)=>layout(f)!==layout(a)||(i&&f.triangles>files[i-1].triangles)))throw Error('LOD package layout or triangle counts disagree.');
+ const provenance=verifyLodProvenance(files.map(f=>f.provenance),{allowLegacy:true});
  const name=path.basename(stem)+' LOD Group';
  if(name.length>180)throw Error('LOD package name too long.');
- return {name,files};
+ return {name,files,provenance};
 }
 async function resolveLodPrefabs(pack,{request,assertCurrent}){
  const prefabs=[],roots=new Set();

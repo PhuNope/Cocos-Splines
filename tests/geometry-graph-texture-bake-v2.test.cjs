@@ -470,6 +470,7 @@ console.log('SOURCE TEXTURE V2 PASS: rotated source UV, wrap/filter, sRGB, mater
  // Package writer: independently encoded GLBs, exclusive sibling reservation,
  // no overwrite, rollback on injected second write and no writes on bad data.
  const {buildPbrLodPackage,writeNewPbrLodPackage,preflightPbrLodPackage}=require('../dist/SplineGeometryMeshBake');
+ const {unsealLodGlb,inspectLodProvenance}=require('../dist/SplinePbrLodProvenance');
  const geometryOnly=o=>({outputId:o.outputId,geometry:o.geometry,sourceTangents:o.sourceTangents,destinationTangents:o.destinationTangents});
  const levels=[{lodLevel:0,outputs:all.outputs},...[1,2].map(lodLevel=>({lodLevel,outputs:all.outputs.map(geometryOnly)}))];
  const pkgOpts={...allSettings,lodPack:true,chunkTriangles:256,optimize:true},pkg={levels};
@@ -477,7 +478,8 @@ console.log('SOURCE TEXTURE V2 PASS: rotated source UV, wrap/filter, sRGB, mater
  assert.equal(pack.files.length,3);assert.equal(pack.report.levels.length,3);
  for(const f of pack.files){
   const {lodPack,...opts}=pkgOpts;
-  assert.deepEqual(f.content,buildAllPbrGlb({outputs:all.outputs,lodLevel:f.lodLevel},{...opts,lodLevel:f.lodLevel}).content);
+  assert.deepEqual(unsealLodGlb(f.content,f.lodLevel),buildAllPbrGlb({outputs:all.outputs,lodLevel:f.lodLevel},{...opts,lodLevel:f.lodLevel}).content);
+  assert.equal(inspectLodProvenance(f.content,f.lodLevel).packageId,pack.report.packageId);
   assert.equal(f.report.textureCount,8);
  }
  assert.equal(JSON.stringify(pkg),beforePkg);
@@ -496,6 +498,9 @@ console.log('SOURCE TEXTURE V2 PASS: rotated source UV, wrap/filter, sRGB, mater
   assert.deepEqual(fs.readdirSync(folder),['road_LOD2.glb.meta']);fs.unlinkSync(other+'.meta');
   assert.throws(()=>writeNewPbrLodPackage(target,folder,[pack.files[0],{...pack.files[1],content:Buffer.alloc(20)},pack.files[2]]),/GLB header/);
   assert.deepEqual(fs.readdirSync(folder),[]);
+  const corrupted=Buffer.from(pack.files[1].content);corrupted[corrupted.length-1]^=1;
+  assert.throws(()=>writeNewPbrLodPackage(target,folder,[pack.files[0],{...pack.files[1],content:corrupted},pack.files[2]]),/integrity mismatch/);
+  assert.deepEqual(fs.readdirSync(folder),[]);
   let count=0;const failure={...fs,writeFileSync(fd,content){fs.writeFileSync(fd,content);if(++count===2)throw Error('injected LOD write failure');}};
   assert.throws(()=>writeNewPbrLodPackage(target,folder,pack.files,{filesystem:failure}),/injected/);
   assert.deepEqual(fs.readdirSync(folder),[]);
@@ -506,6 +511,7 @@ console.log('SOURCE TEXTURE V2 PASS: rotated source UV, wrap/filter, sRGB, mater
  const {validateLoadedPbrExport,validatePbrOptions}=require('../dist/SplinePbrExportValidation');
  const validation=validateLoadedPbrExport(pkg,pkgOpts);
  assert.equal(validation.fileBytes,pack.report.fileBytes);assert.equal(validation.fileCount,3);
+ assert.equal(validation.packageId,pack.report.packageId);assert.deepEqual(validation.payloadDigests,pack.report.payloadDigests);
  assert.equal(validation.writes,0);assert.equal(validation.validated,'cpu-encode');
  assert.deepEqual(validation.levels.map(l=>l.fileBytes),pack.files.map(f=>f.content.length));
  assert.deepEqual(validation.levels.map(l=>l.textureCount),[8,8,8]);

@@ -301,3 +301,14 @@ Record preview SHA, screenshots, material UUIDs and console. Offline status test
 | PV04 | Switch selection/settings or close Inspector during validation | No stale report for another selection; no Scene mutation | NOT RUN |
 
 Capture preview SHA, settings, report, actual exported bytes and Inspector screenshots. CPU pass does not certify destination or native import.
+
+## LOD package provenance acceptance
+
+| ID | Action | Expected acceptance | Status |
+| --- | --- | --- | --- |
+| PP01 | Export All LODs, validate unchanged snapshot | All siblings share package SHA-256; dry-run ID and byte count match | NOT RUN |
+| PP02 | Mix same-layout files from another package or alter BIN/JSON | Integrity/provenance error before scene creation | NOT RUN |
+| PP03 | Three legacy siblings, then one legacy + two new | Explicit default-cancel legacy warning; mixed set rejected | NOT RUN |
+| PP04 | Import verified package and create aligned LODGroup | Native importer accepts extras; source unchanged | NOT RUN |
+
+Record SHA, package IDs, GLBs and screenshots. Hashes are integrity checks, not signatures or proof of renderer identity.

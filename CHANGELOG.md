@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added deterministic SHA-256 LOD package provenance in GLB extras, per-payload integrity and shared ordered content identity, strict publication, mixed-set rejection, explicit legacy confirmation and dry-run parity. Native acceptance pending.
+
 - Added PBR Export Validation CPU dry-run for six PBR modes, with exact encoder/loader budgets, per-output/LOD/channel diagnostics and no file or Scene changes. Native acceptance pending.
 
 - Added read-only Material History Inspector with explicit refresh, per-slot original/baked/current asset info, geometry/layout/reference conflict and missing-asset diagnostics. No Scene writes or polling; native acceptance pending.

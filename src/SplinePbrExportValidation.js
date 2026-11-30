@@ -38,7 +38,8 @@ function validateLoadedPbrExport(snapshot,options){
  warnings.push('CPU validation only: overlap detection is sampled at selected resolution; native importer/GPU shading is not certified.');
  if(s.mode==='pbrAtlasMaterial'||s.mode==='pbrAtlasAssign')warnings.push('Material creation/import and native Scene assignment cannot be certified by dry-run; PNG bytes only.');
  return {mode:s.mode,resolution:s.resolution,gutterPixels:s.gutterPixels,textureTarget:embedded||s.mode==='pbrGltfAtlas'?'gltf':'creator',
-  fileBytes:raw.fileBytes,fileCount:s.lodPack?3:embedded?1:4,levels,warnings,validated:'cpu-encode',writes:0};
+  fileBytes:raw.fileBytes,fileCount:s.lodPack?3:embedded?1:4,levels,warnings,validated:'cpu-encode',writes:0,
+  ...(s.lodPack?{packageId:raw.packageId,payloadDigests:raw.payloadDigests}:{})};
 }
 /** Capture once, decode once, run the exact selected encoder. Return stage
  * on first failure. Adapter supplies read-only Scene/AssetDB operations. */
