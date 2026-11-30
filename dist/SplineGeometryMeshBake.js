@@ -10,7 +10,7 @@ const {buildPbrTextureSet,validateTextureOptions}=require('./SplineGeometryTextu
 function buildBakedModel(snapshot,options={}){
  return encodeModel(snapshot,options);
 }
-function encodeModel(snapshot,{chunkTriangles,optimize=false,format='gltf'}={},atlases){
+function encodeModel(snapshot,{chunkTriangles,optimize=false,format='gltf',lodLevel=0}={},atlases){
  if(typeof optimize!=='boolean'||!['gltf','glb'].includes(format))throw Error('Invalid Bake export options.');
  const chunked=chunkTriangles!==undefined;
  if(chunked&&!CHUNK_TRIANGLE_COUNTS.includes(chunkTriangles))throw Error('Invalid chunk triangle budget.');
@@ -173,6 +173,7 @@ function encodeModel(snapshot,{chunkTriangles,optimize=false,format='gltf'}={},a
  const report={format,optimize,chunked,input:inputStats,beforeVertices,vertices:afterVertices,
   removedVertices:beforeVertices-afterVertices,triangles:outputTriangles,meshCount:model.meshes.length,primitives,materialCount:model.materials.length,
   binaryBytes:offset,vertexBytesSaved,...(tangentVertices?{tangentVertices}:{}),outputs:outputStats,
+  ...(atlases&&lodLevel?{lodLevel,atlasPolicy:'per-lod'}:{}),
   ...(atlases?{embeddedPbr:true,geometryBytes,embeddedTextureBytes:atlases.reduce((n,a)=>n+a.report.fileBytes,0),textureCount:atlases.length*4,
    ...(atlases.length===1?{textureReport:atlases[0].report}:{textureReports:atlases.map(a=>a.report)})}:{})};
  model.buffers.push({byteLength:offset,...(format==='gltf'?{uri:'data:application/octet-stream;base64,'+binary.toString('base64')}:{})});
@@ -194,20 +195,22 @@ function encodeModel(snapshot,{chunkTriangles,optimize=false,format='gltf'}={},a
 function buildPbrGlb(snapshot,options){
  const settings=validateTextureOptions(options);
  if(settings.mode!=='pbrGlb')throw Error('Invalid embedded PBR GLB options.');
- const {chunkTriangles,optimize,...textureSettings}=settings;
+ const {chunkTriangles,optimize,lodLevel=0,...textureSettings}=settings;
+ if((snapshot?.lodLevel??0)!==lodLevel)throw Error('PBR snapshot LOD level does not match requested export.');
  const atlas=buildPbrTextureSet(snapshot,{...textureSettings,mode:'pbrGltfAtlas'});
  const o=snapshot.outputs[0];
  // Destination frames are the same Float32 stream used by normal baking.
  // No second graph evaluation, no tangent regeneration after UV reflection.
  const geometry={...o.geometry,tangents:o.destinationTangents};
- return encodeModel({outputs:[{outputId:o.outputId,geometry}]},{format:'glb',chunkTriangles,optimize},[atlas]);
+ return encodeModel({outputs:[{outputId:o.outputId,geometry}]},{format:'glb',chunkTriangles,optimize,lodLevel},[atlas]);
 }
 /** All-output export: independent UV domains, one binary and global budgets. */
 function buildAllPbrGlb(snapshot,options){
  const settings=validateTextureOptions(options),outputs=snapshot?.outputs;
  if(settings.mode!=='pbrGlbAll'||!Array.isArray(outputs)||outputs.length<1||outputs.length>4)
   throw Error('Invalid all-output PBR snapshot/options.');
- const {chunkTriangles,optimize,...textureSettings}=settings;
+ const {chunkTriangles,optimize,lodLevel=0,...textureSettings}=settings;
+ if((snapshot?.lodLevel??0)!==lodLevel)throw Error('PBR snapshot LOD level does not match requested export.');
  const ids=new Set();let vertices=0,indices=0,groups=0;
  for(const o of Array.from(outputs)){
   if(!o||typeof o.outputId!=='string'||!/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(o.outputId)||ids.has(o.outputId))
@@ -226,7 +229,7 @@ function buildAllPbrGlb(snapshot,options){
   if(bytes>MAX_FILE_BYTES)throw Error('Embedded PBR GLB exceeds 24 MiB file budget.');
   atlases.push(atlas);
  }
- return encodeModel({outputs:outputs.map(o=>({outputId:o.outputId,geometry:{...o.geometry,tangents:o.destinationTangents}}))},{format:'glb',chunkTriangles,optimize},atlases);
+ return encodeModel({outputs:outputs.map(o=>({outputId:o.outputId,geometry:{...o.geometry,tangents:o.destinationTangents}}))},{format:'glb',chunkTriangles,optimize,lodLevel},atlases);
 }
 function encodeBakedGltf(snapshot,options={}){return buildBakedModel(snapshot,{...options,format:'gltf'}).content;}
 function writeNewBakedMesh(file,assetsRoot,content,{filesystem=fs}={}){

@@ -32,17 +32,18 @@ function encodeBakedTexturePng(raster){
 }
 function validateTextureOptions(options){
  if(!options||typeof options!=='object'||Array.isArray(options)||
-    !Object.keys(options).every(k=>['outputId','resolution','mode','gutterPixels','chunkTriangles','optimize'].includes(k))||
-    ((!['pbrGlb','pbrGlbAll'].includes(options.mode))&&('chunkTriangles' in options||'optimize' in options))||
+    !Object.keys(options).every(k=>['outputId','resolution','mode','gutterPixels','chunkTriangles','optimize','lodLevel'].includes(k))||
+    ((!['pbrGlb','pbrGlbAll'].includes(options.mode))&&('chunkTriangles' in options||'optimize' in options||'lodLevel' in options))||
     ('chunkTriangles' in options&&!CHUNK_TRIANGLE_COUNTS.includes(options.chunkTriangles))||
     ('optimize' in options&&typeof options.optimize!=='boolean')||
+    ('lodLevel' in options&&![0,1,2].includes(options.lodLevel))||
     typeof options.outputId!=='string'||!/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(options.outputId)||
     !RESOLUTIONS.includes(options.resolution)||!['materialId','localNormal','constantAlbedo','texturedAlbedo','constantOrm','sampledOrm','emissive','vertexNormal','gltfNormal','pbrAtlas','pbrGltfAtlas','pbrAtlasMaterial','pbrAtlasAssign','pbrGlb','pbrGlbAll'].includes(options.mode)||
     (['pbrAtlas','pbrGltfAtlas','pbrAtlasMaterial','pbrAtlasAssign','pbrGlb','pbrGlbAll'].includes(options.mode)&&options.resolution>1024)||
     !Number.isInteger(options.gutterPixels)||options.gutterPixels<0||options.gutterPixels>MAX_GUTTER)
   throw Error('Invalid texture export options.');
  return {outputId:options.outputId,resolution:options.resolution,mode:options.mode,gutterPixels:options.gutterPixels,
-  ...('chunkTriangles' in options?{chunkTriangles:options.chunkTriangles}:{}),...('optimize' in options?{optimize:options.optimize}:{})};
+  ...('chunkTriangles' in options?{chunkTriangles:options.chunkTriangles}:{}),...('optimize' in options?{optimize:options.optimize}:{}),...('lodLevel' in options?{lodLevel:options.lodLevel}:{})};
 }
 // Strict detached scalar contract. Keep data channels linear, not sRGB.
 function constantOrmColors(slots){

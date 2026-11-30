@@ -136,6 +136,39 @@ try{
  }
  assert.equal(embedded.report.tangentVertices,packedMesh.positions.length/3);
  assert.equal(JSON.stringify(snap),beforePbr);
+ // Real profile graph LODs: each geometry has independently packed UVs,
+ // and captures fresh normal frames before baking its own four PNGs.
+ const {reduceGraphLodSource,supportsGraphLod}=require(temp+'/Core/SplineGraphLodMath.js');
+ const {buildAllPbrGlb}=require(root+'/dist/SplineGeometryMeshBake.js');
+ assert(supportsGraphLod(plan.nodes));assert(!supportsGraphLod([{type:'conform'}]));
+ const source={frames,closed:false,revision:'normal-fixture'};
+ let previous=packedMesh.indices.length;
+ const hashes=new Set();
+ for(const level of [1,2]){
+  const reduced=reduceGraphLodSource(source,level);
+  assert.equal(reduced.frames.length,level===1?5:3);
+  assert.equal(reduced.frames[0],frames[0]);assert.equal(reduced.frames.at(-1),frames.at(-1));
+  const mesh=new GeometryGraphRunner().evaluate(plan,{...context(atlasProfile),...reduced});
+  assert(mesh.indices.length<previous);previous=mesh.indices.length;
+  assert.deepEqual([...new Set(mesh.triangleMaterialSlots)].sort(),[0,1,2]);
+  const tangentPair=captureGraphNormalFrames(mesh);
+  const o={...pbr,geometry:mesh,sourceTangents:tangentPair.sourceTangents,destinationTangents:tangentPair.tangents};
+  const lodSnap={outputs:[o],lodLevel:level},lodBefore=JSON.stringify(lodSnap);
+  const lodOpts={...opts,resolution:512,mode:'pbrGlb',lodLevel:level,optimize:true};
+  const result=buildPbrGlb(lodSnap,lodOpts);
+  const separate=buildPbrTextureSet(lodSnap,{...opts,resolution:512,mode:'pbrGltfAtlas'});
+  const data=result.content,end=20+data.readUInt32LE(12),m=JSON.parse(data.subarray(20,end).toString('utf8')),b=data.subarray(end+8);
+  assert.equal(result.report.lodLevel,level);assert.equal(result.report.atlasPolicy,'per-lod');
+  assert.equal(m.extras.cocosSplinesBake.lodLevel,level);
+  assert.equal(result.report.triangles,mesh.indices.length/3);
+  for(let i=0;i<4;i++){const v=m.bufferViews[m.images[i].bufferView];assert.deepEqual(b.subarray(v.byteOffset,v.byteOffset+v.byteLength),separate.files[i].content);}
+  hashes.add(separate.files[1].content.toString('base64'));
+  assert.deepEqual(buildAllPbrGlb(lodSnap,{...lodOpts,mode:'pbrGlbAll'}).content,result.content);
+  assert.equal(JSON.stringify(lodSnap),lodBefore);
+ }
+ assert.equal(hashes.size,2,'Different packed LODs must have independent normal maps.');
+ assert.equal(JSON.stringify(snap),beforePbr);
+ console.log('PBR LOD: real profile geometry, reduced samples, independent tangent/PNG and embedded GLB parity.');
  console.log('PBR BAKE EXAMPLE: real packed graph, four source maps, Creator/material/glTF atlas parity and embedded GLB.');
  console.log('NORMAL BAKE EXAMPLE: actual profile graph, tangent frames and PNG bake.');
  }

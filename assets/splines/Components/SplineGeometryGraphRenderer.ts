@@ -287,22 +287,45 @@ export class SplineGeometryGraphRenderer extends Component {
     }
     /** Explicit bake evaluates current inputs using an isolated runner.
      * No live cache, generated Mesh, scene property or source asset is changed. */
-    public snapshotGeometryForBake(includeRenderTangents=false):{outputs:Array<{outputId:string;geometry:import('../Core/SplineRoadMath').RoadGeometry}>}{
+    public snapshotGeometryForBake(includeRenderTangents=false):{outputs:Array<{outputId:string;geometry:RoadGeometry}>}{
+        return this.snapshotGeometryAtLod(0,includeRenderTangents);
+    }
+    /** Detached explicit LOD evaluation; never changes runtime LOD state or
+     * the graph-owned mesh. Reduced samples use the same policy as runtime. */
+    private snapshotGeometryAtLod(level:GraphLodLevel,includeRenderTangents=false):{outputs:Array<{outputId:string;geometry:RoadGeometry}>}{
+        if(level!==0&&level!==1&&level!==2)throw Error('Invalid export LOD level.');
         const plan=this.planFor(this.activeGraphJson());
+        if(level!==0&&!supportsGraphLod(plan.nodes))throw Error('Graph contains nodes unsupported by LOD export.');
         const nextFrames=this.prepareSplineFrames(plan);
         const context={...this.splineFrameContext(plan,nextFrames),worldUvLinear:this.worldUvLinear(),
             ...this.graphMeshContext(plan),...this.graphProfileContext(plan),...this.graphConformContext(plan)};
-        const runner=new GeometryGraphRunner();
-        const prepare=(g:RoadGeometry):RoadGeometry=>includeRenderTangents&&this.generateTangents?
-            {...g,tangents:generateGraphTangents(g,'destination')}:g;
-        if(this.renderAllOutputs){
-            if(plan.version!==2||!plan.outputs)throw Error('Bake All Outputs requires a V2 graph.');
-            const order=resolveGraphOutputOrder(plan.outputs,this.outputOrder);
-            const meshes=runner.evaluateOutputs(plan,context);
-            return {outputs:order.map(outputId=>({outputId,geometry:prepare(meshes[outputId])}))};
+        const evaluate=(ctx:GeometryGraphContext)=>{
+            const runner=new GeometryGraphRunner();
+            if(this.renderAllOutputs){
+                if(plan.version!==2||!plan.outputs)throw Error('Bake All Outputs requires a V2 graph.');
+                const order=resolveGraphOutputOrder(plan.outputs,this.outputOrder),meshes=runner.evaluateOutputs(plan,ctx);
+                return order.map(outputId=>({outputId,geometry:meshes[outputId]}));
+            }
+            const outputId=this.outputId.trim()||plan.output;
+            return [{outputId,geometry:runner.evaluate(plan,ctx,outputId)}];
+        };
+        const full=evaluate(context);
+        let outputs=full;
+        if(level!==0){
+            const reduced=new Map<number,GeometryGraphSplineSource>(),bySource=new Map<GeometryGraphSplineSource,GeometryGraphSplineSource>();
+            for(const [slot,source] of nextFrames){
+                let field=bySource.get(source);
+                if(!field){field=reduceGraphLodSource(source,level);bySource.set(source,field);}
+                reduced.set(slot,field);
+            }
+            outputs=evaluate({...context,...this.splineFrameContext(plan,reduced)});
+            for(let i=0;i<outputs.length;i++){
+                if(outputs[i].outputId!==full[i].outputId)throw Error('LOD output order changed.');
+                this.checkLodMaterialGroups(full[i].geometry,outputs[i].geometry);
+            }
         }
-        const outputId=this.outputId.trim()||plan.output;
-        return {outputs:[{outputId,geometry:prepare(runner.evaluate(plan,context,outputId))}]};
+        return {outputs:outputs.map(o=>({...o,geometry:includeRenderTangents&&this.generateTangents?
+            {...o.geometry,tangents:generateGraphTangents(o.geometry,'destination')}:o.geometry}))};
     }
     /** Constant opaque base color, evaluated from actual builtin pass uniforms.
      * No GPU readback or inference of unsupported shader/texture behavior. */
@@ -543,15 +566,16 @@ export class SplineGeometryGraphRenderer extends Component {
     }
     /** Resolve graph geometry and actual physical material mapping once.
      * All channels use the same detached target and synchronous material state. */
-    public snapshotGeometryPbrForBake(outputId:string){
+    public snapshotGeometryPbrForBake(outputId:string,level:GraphLodLevel=0){
         if(!this.generateTangents)throw Error('PBR Atlas requires Generate Tangents.');
-        return {outputs:[this.capturePbrOutput(this.resolveAlbedoMaterials(outputId))]};
+        const snapshot=this.snapshotGeometryAtLod(level);
+        return {outputs:[this.capturePbrOutput(this.resolveAlbedoMaterials(outputId,snapshot))],...(level?{lodLevel:level}:{})};
     }
     /** Evaluate all rendered geometries once; capture materials synchronously. */
-    public snapshotGeometryAllPbrForBake(){
+    public snapshotGeometryAllPbrForBake(level:GraphLodLevel=0){
         if(!this.renderAllOutputs||!this.generateTangents)throw Error('All-output PBR requires Render All Outputs and Generate Tangents.');
-        const snapshot=this.snapshotGeometryForBake();
-        return {outputs:snapshot.outputs.map(o=>this.capturePbrOutput(this.resolveAlbedoMaterials(o.outputId,snapshot)))};
+        const snapshot=this.snapshotGeometryAtLod(level);
+        return {outputs:snapshot.outputs.map(o=>this.capturePbrOutput(this.resolveAlbedoMaterials(o.outputId,snapshot))),...(level?{lodLevel:level}:{})};
     }
     private capturePbrOutput(resolved:ReturnType<SplineGeometryGraphRenderer['resolveAlbedoMaterials']>){
         const albedo=this.captureTexturedAlbedo(resolved).outputs[0];

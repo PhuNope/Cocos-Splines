@@ -1202,14 +1202,14 @@ const methods={
             if(typeof root!=='string'||!path.isAbsolute(root))throw Error('Project root unavailable.');
             const assets=path.join(root,'assets'),matches=()=>singleGraphSelection()===nodeUuid&&Editor.Project?.path===root;
             const choice=await Editor.Dialog.save({title:embedded?'Bake NEW PBR GLB':'Bake NEW Geometry Graph Texture',
-                path:path.join(assets,'BakedSpline_'+(allPbr?'all':settings.outputId)+'_'+(embedded?'pbr.glb':(pbrSet?(settings.mode==='pbrGltfAtlas'?'gltf_albedo':'albedo'):settings.mode)+'.png')),
+                path:path.join(assets,'BakedSpline_'+(allPbr?'all':settings.outputId)+(embedded&&settings.lodLevel?'_LOD'+settings.lodLevel:'')+'_'+(embedded?'pbr.glb':(pbrSet?(settings.mode==='pbrGltfAtlas'?'gltf_albedo':'albedo'):settings.mode)+'.png')),
                 filters:embedded?[{name:'Binary glTF',extensions:['glb']}]:[{name:'PNG RGBA8',extensions:['png']}]});
             if(choice?.canceled||!choice?.filePath)return {ok:false,canceled:true};
             if(!matches())throw Error('Selection or project changed during Texture Bake.');
             if(path.extname(choice.filePath).toLowerCase()!==(embedded?'.glb':'.png'))throw Error(embedded?'PBR GLB requires a .glb destination.':'Texture Bake requires a .png destination.');
             const answer=await Editor.Dialog.info(embedded?'Bake a NEW GLB with embedded PBR textures?':pbrSet?(createMaterial?(assignMaterial?'Bake PBR material for confirmed assignment?':'Bake four PNGs and create a NEW Creator material?'):'Bake four new PBR atlas PNGs?'):'Bake current Geometry Graph as a new PNG?',{
                 title:'Bake Texture',detail:choice.filePath+'\nOutput: '+(allPbr?'ALL rendered outputs':settings.outputId)+' · '+settings.resolution+' px · '+settings.mode+
-                    ' · gutter '+settings.gutterPixels+' px.\n'+(embedded?('Mesh: '+(settings.chunkTriangles?'max '+settings.chunkTriangles+' triangles per chunk':'unchunked')+'; lossless optimization '+(settings.optimize?'on':'off')+'.\n'):'')+(allPbr?'All rendered outputs (Render All Outputs required), independent four-map atlas per output, Generate Tangents, opaque builtin-standard, up to four material groups, shared source budget and 24 MiB GLB. No external files.':embedded?'Full-resolution selected output, four embedded PNGs, glTF UV/tangent convention; no external texture files. Generate Tangents, opaque builtin-standard, max 1024 and 24 MiB. Specular intensity and lighting not baked.':pbrSet?(settings.mode==='pbrGltfAtlas'?'glTF/GLB':'Creator')+' PBR set: _albedo, _normal, _orm, _emissive PNGs; Generate Tangents, opaque builtin-standard, max 1024. '+(createMaterial?'Configure new texture sampler settings and create sibling .mtl after import. Specular defaults to 0.5; PNGs remain if material creation fails.':'Match the exported mesh UV convention; no embedded material.'):settings.mode==='constantAlbedo'?'Opaque constant base color only; no source texture sampling.':settings.mode==='texturedAlbedo'?'Experimental opaque base colors and PNG textures with tint; no PBR lighting.':settings.mode==='constantOrm'?'Constant linear ORM: R=AO (1), G=roughness, B=metallic. No map sampling or specular bake.':settings.mode==='sampledOrm'?'Experimental linear ORM from PBR/AO maps; no specular bake.':settings.mode==='emissive'?'Experimental LDR emissive color/map and scale; no HDR or lighting bake.':settings.mode==='gltfNormal'?'Experimental GLB/glTF normal map for reflected export UV V and tangent W; use strength 1.':settings.mode==='vertexNormal'?'Experimental linear tangent normal map; Generate Tangents and Normal Strength 0–5 required; apply baked map at strength 1.':'Diagnostic texture only.')+(assignMaterial?' Assignment requires a SECOND confirmation and explicit source material overrides; only the Scene assignment is undoable.':' No material assignment, overwrite or Scene Undo entry.'),
+                    ' · gutter '+settings.gutterPixels+' px.\n'+(embedded?('LOD '+(settings.lodLevel??0)+' (independent atlas); Mesh: '+(settings.chunkTriangles?'max '+settings.chunkTriangles+' triangles per chunk':'unchunked')+'; lossless optimization '+(settings.optimize?'on':'off')+'.\n'):'')+(allPbr?'All rendered outputs (Render All Outputs required), independent four-map atlas per output, Generate Tangents, opaque builtin-standard, up to four material groups, shared source budget and 24 MiB GLB. No external files.':embedded?'Selected output at requested LOD, four embedded PNGs, glTF UV/tangent convention; no external texture files. Generate Tangents, opaque builtin-standard, max 1024 and 24 MiB. Specular intensity and lighting not baked.':pbrSet?(settings.mode==='pbrGltfAtlas'?'glTF/GLB':'Creator')+' PBR set: _albedo, _normal, _orm, _emissive PNGs; Generate Tangents, opaque builtin-standard, max 1024. '+(createMaterial?'Configure new texture sampler settings and create sibling .mtl after import. Specular defaults to 0.5; PNGs remain if material creation fails.':'Match the exported mesh UV convention; no embedded material.'):settings.mode==='constantAlbedo'?'Opaque constant base color only; no source texture sampling.':settings.mode==='texturedAlbedo'?'Experimental opaque base colors and PNG textures with tint; no PBR lighting.':settings.mode==='constantOrm'?'Constant linear ORM: R=AO (1), G=roughness, B=metallic. No map sampling or specular bake.':settings.mode==='sampledOrm'?'Experimental linear ORM from PBR/AO maps; no specular bake.':settings.mode==='emissive'?'Experimental LDR emissive color/map and scale; no HDR or lighting bake.':settings.mode==='gltfNormal'?'Experimental GLB/glTF normal map for reflected export UV V and tangent W; use strength 1.':settings.mode==='vertexNormal'?'Experimental linear tangent normal map; Generate Tangents and Normal Strength 0–5 required; apply baked map at strength 1.':'Diagnostic texture only.')+(assignMaterial?' Assignment requires a SECOND confirmation and explicit source material overrides; only the Scene assignment is undoable.':' No material assignment, overwrite or Scene Undo entry.'),
                 buttons:['Bake New Texture','Cancel'],default:1,cancel:1});
             if(answer?.response!==0)return {ok:false,canceled:true};
             if(!matches())throw Error('Selection or project changed before Texture Bake.');
@@ -1219,20 +1219,20 @@ const methods={
                 const assignmentBefore=assignMaterial?prepareAssignment(await invokeScene('queryPbrAssignment',nodeUuid,settings.outputId),settings.outputId):null;
                 if(!matches())throw Error('Selection or project changed during assignment preflight.');
                 if(allPbr){
-                    const info=await invokeScene('snapshotGeometryGraphAllPbrForBake',nodeUuid);
+                    const info=await invokeScene('snapshotGeometryGraphAllPbrForBake',nodeUuid,settings.lodLevel??0);
                     if(!info?.ok)throw Error(info?.error||'Unable to capture all PBR outputs.');
                     if(!matches())throw Error('Selection or project changed during all-output capture.');
                     const outputs=await loadPbrOutputSlots(info.snapshot?.outputs,{assetsRoot:assets,
                         request:(...args)=>Editor.Message.request(...args),assertCurrent:()=>{if(!matches())throw Error('Selection or project changed during PBR image loading.');}});
-                    const {content,report}=buildAllPbrGlb({outputs},settings);
+                    const {content,report}=buildAllPbrGlb({outputs,lodLevel:info.snapshot.lodLevel},settings);
                     if(!matches())throw Error('Selection or project changed before PBR GLB export.');
                     const saved=writeNewBakedMesh(choice.filePath,assets,content);
                     let refreshPending=false;
                     try{if(await Editor.Message.request('asset-db','refresh-asset',saved.assetUrl)===false)throw Error('AssetDB returned false.');}catch{refreshPending=true;}
                     return {ok:true,created:true,...saved,report,refreshPending,
-                        message:'All-output PBR GLB saved: '+outputs.length+' output(s), '+report.meshCount+' mesh(es), '+report.textureCount+' embedded PNGs, '+report.fileBytes+' bytes.'+(refreshPending?' Refresh Assets manually.':'')};
+                        message:'All-output PBR GLB (LOD '+(report.lodLevel??0)+') saved: '+outputs.length+' output(s), '+report.meshCount+' mesh(es), '+report.textureCount+' embedded PNGs, '+report.fileBytes+' bytes.'+(refreshPending?' Refresh Assets manually.':'')};
                 }
-                const info=await invokeScene('snapshotGeometryGraphPbrForBake',nodeUuid,settings.outputId);
+                const info=await invokeScene('snapshotGeometryGraphPbrForBake',nodeUuid,settings.outputId,settings.lodLevel??0);
                 if(!info?.ok)throw Error(info?.error||'Unable to capture PBR material snapshot.');
                 if(!matches())throw Error('Selection or project changed during PBR capture.');
                 const output=info.snapshot?.outputs?.[0];
@@ -1242,14 +1242,14 @@ const methods={
                 const loaded=await loadPbrTextureSlots(output,{assetsRoot:assets,
                     request:(...args)=>Editor.Message.request(...args),assertCurrent:()=>{if(!matches())throw Error('Selection or project changed during PBR image loading.');}});
                 if(embedded){
-                    const {content,report}=buildPbrGlb({outputs:[loaded]},settings);
+                    const {content,report}=buildPbrGlb({outputs:[loaded],lodLevel:info.snapshot.lodLevel},settings);
                     if(!matches())throw Error('Selection or project changed before PBR GLB export.');
                     const saved=writeNewBakedMesh(choice.filePath,assets,content);
                     let refreshPending=false;
                     try{if(await Editor.Message.request('asset-db','refresh-asset',saved.assetUrl)===false)throw Error('AssetDB returned false.');}
                     catch{refreshPending=true;}
                     return {ok:true,created:true,...saved,report,refreshPending,
-                        message:'PBR GLB saved: '+saved.assetUrl+'; '+report.meshCount+' mesh(es), 4 embedded PNGs, '+report.fileBytes+' bytes.'+
+                        message:'PBR GLB (LOD '+(report.lodLevel??0)+') saved: '+saved.assetUrl+'; '+report.meshCount+' mesh(es), 4 embedded PNGs, '+report.fileBytes+' bytes.'+
                         (refreshPending?' Refresh Assets manually.':'')};
                 }
                 const {files,report}=buildPbrTextureSet({outputs:[loaded]},settings);

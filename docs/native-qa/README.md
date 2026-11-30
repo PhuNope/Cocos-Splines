@@ -210,3 +210,13 @@ Record preview SHA, viewer/Creator version, GLB, source settings and screenshots
 | CP04 | Exceed chunk/file budget, invalid geometry, existing destination | Clear rejection and no partial new GLB | NOT RUN |
 
 Record exact preview SHA, both GLBs, reports, Creator/external viewer versions and seam screenshots. Offline triangle/PNG parity is not native GPU certification.
+
+## LOD PBR GLB acceptance
+
+| ID | Action | Expected acceptance | Status |
+| --- | --- | --- | --- |
+| LP01 | Export LOD0/1/2 of supported packed spline graph | Separate GLBs, matching group order, level-specific UV/tangents/atlas, reduced sampled segments subject to minimum | NOT RUN |
+| LP02 | Open each GLB in Creator/external viewer, compare at intended viewing distances | Correct texture binding, no cross-level atlas reuse, record visual differences | NOT RUN |
+| LP03 | Multi-output, chunk and optimize on, unsupported node rejection | Correct material refs and independent atlases; no Scene changes or partial files | NOT RUN |
+
+Record preview SHA, GLBs, reports, viewer version and screenshots. No automatic LOD switch or native shading certification.

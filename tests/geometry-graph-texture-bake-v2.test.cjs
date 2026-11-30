@@ -460,6 +460,13 @@ console.log('SOURCE TEXTURE V2 PASS: rotated source UV, wrap/filter, sRGB, mater
  }
  assert.throws(()=>buildPbrTextureSet(snap,{...settings,optimize:true}),/options/);
  assert.throws(()=>buildBakedTexture(snap,{...settings,mode:'gltfNormal',chunkTriangles:256}),/options/);
+ // LOD level is an explicit snapshot contract, not a post-bake flag.
+ assert.deepEqual(buildAllPbrGlb(strips,{...stripOpts,lodLevel:0}).content,full.content);
+ for(const invalid of [-1,3,'1',null,1.5])assert.throws(()=>buildAllPbrGlb(strips,{...stripOpts,lodLevel:invalid}),/options/);
+ assert.throws(()=>buildAllPbrGlb(strips,{...stripOpts,lodLevel:1}),/snapshot LOD/);
+ assert.throws(()=>buildPbrGlb(snap,{...embeddedSettings,lodLevel:2}),/snapshot LOD/);
+ assert.throws(()=>buildPbrGlb({...snap,lodLevel:1},embeddedSettings),/snapshot LOD/);
+ assert.throws(()=>buildPbrTextureSet(snap,{...settings,lodLevel:1}),/options/);
  console.log('CHUNKED PBR GLB: exact oriented triangle attributes, lossless compaction, unchanged PNGs and shared atlas bindings.');
  console.log('ALL OUTPUT PBR GLB: independent atlas domains, physical group order and exact image bindings.');
  console.log('EMBEDDED PBR GLB: exact atlas PNG bytes, mesh accessors, shared material images, aligned BIN and exclusive write.');

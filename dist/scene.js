@@ -560,23 +560,25 @@ function snapshotGeometryGraphNormalForBake(uuid,outputId){
     try{return {ok:true,snapshot:comps[0].snapshotGeometryNormalForBake(outputId)};}
     catch(error){return {ok:false,error:String(error instanceof Error?error.message:error)};}
 }
-function snapshotGeometryGraphPbrForBake(uuid,outputId){
+function snapshotGeometryGraphPbrForBake(uuid,outputId,level=0){
+    if(![0,1,2].includes(level))return {ok:false,error:'Invalid export LOD level.'};
     const node=resolve(uuid);
     if(!node||node.isValid===false||node.activeInHierarchy===false||typeof outputId!=='string'||!/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(outputId))
         return {ok:false,error:'Select an active renderer and output.'};
     const comps=node.components.filter(c=>classOf(c)==='Splines.SplineGeometryGraphRenderer');
     if(comps.length!==1||comps[0].enabled===false||typeof comps[0].snapshotGeometryPbrForBake!=='function')
         return {ok:false,error:'Select exactly one active Geometry Graph Renderer.'};
-    try{return {ok:true,snapshot:comps[0].snapshotGeometryPbrForBake(outputId)};}
+    try{return {ok:true,snapshot:comps[0].snapshotGeometryPbrForBake(outputId,level)};}
     catch(error){return {ok:false,error:String(error instanceof Error?error.message:error)};}
 }
-function snapshotGeometryGraphAllPbrForBake(uuid){
+function snapshotGeometryGraphAllPbrForBake(uuid,level=0){
+    if(![0,1,2].includes(level))return {ok:false,error:'Invalid export LOD level.'};
     const node=resolve(uuid);
     if(!node||node.isValid===false||node.activeInHierarchy===false)return {ok:false,error:'Select an active renderer.'};
     const comps=node.components.filter(c=>classOf(c)==='Splines.SplineGeometryGraphRenderer');
     if(comps.length!==1||comps[0].enabled===false||typeof comps[0].snapshotGeometryAllPbrForBake!=='function')
         return {ok:false,error:'Select exactly one active Geometry Graph Renderer.'};
-    try{return {ok:true,snapshot:comps[0].snapshotGeometryAllPbrForBake()};}
+    try{return {ok:true,snapshot:comps[0].snapshotGeometryAllPbrForBake(level)};}
     catch(error){return {ok:false,error:String(error?.message||error)};}
 }
 function queryPbrAssignment(uuid,outputId){
