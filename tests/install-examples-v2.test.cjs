@@ -82,6 +82,16 @@ try {
  }
  assert(fs.readFileSync(path.join(first.folder,'GeometryGraph/PbrBakeSetup.md'),'utf8').includes('PB01–PB06'));
  }
+ {
+ const folder=path.join(first.folder,'GeometryGraph'),graph=JSON.parse(fs.readFileSync(path.join(folder,'AdvancedPbrLodGraph.json'),'utf8'));
+ assert.equal(graph.version,2);
+ assert.deepEqual(graph.nodes.filter(n=>n.type==='spline').map(n=>n.slot),[0,1]);
+ assert.deepEqual(graph.nodes.filter(n=>n.type==='output').map(n=>n.id),['outputRoad','outputPipe']);
+ for(const n of graph.nodes.filter(n=>n.type==='extrude'))assert.deepEqual(n.profileMaterials,{outer:0,startCap:1,endCap:1});
+ assert(fs.readFileSync(path.join(folder,'AdvancedPbrLodSetup.md'),'utf8').includes('AP01–AP08'));
+ for(const file of ['AdvancedPbrLodGraph.json','AdvancedPbrLodSetup.md'])
+  assert.deepEqual(fs.readFileSync(path.join(folder,file)),fs.readFileSync(path.join(root,'examples/installable/GeometryGraph',file)));
+ }
  const mixed=JSON.parse(fs.readFileSync(path.join(first.folder,'GeometryGraph/MixedAlbedoGraph.json'),'utf8'));
  assert.deepEqual(mixed.nodes.find(n=>n.type==='extrude').profileMaterials,{outer:0,startCap:1,endCap:2});
  assert(fs.readFileSync(path.join(first.folder,'GeometryGraph/TextureBakeSetup.md'),'utf8').includes('T01–T08'));

@@ -1,0 +1,56 @@
+{
+  "version": 2,
+  "nodes": [
+    {
+      "id": "sourceRoad",
+      "type": "spline",
+      "slot": 0
+    },
+    {
+      "id": "sourcePipe",
+      "type": "spline",
+      "slot": 1
+    },
+    {
+      "id": "road",
+      "type": "extrude",
+      "input": "sourceRoad",
+      "width": 2,
+      "height": 1,
+      "profileSlot": 0,
+      "capEnds": true,
+      "uvMetersPerRepeat": 2,
+      "profileMaterials": {
+        "outer": 0,
+        "startCap": 1,
+        "endCap": 1
+      }
+    },
+    {
+      "id": "pipe",
+      "type": "extrude",
+      "input": "sourcePipe",
+      "width": 1,
+      "height": 1,
+      "profileSlot": 0,
+      "capEnds": true,
+      "uvMetersPerRepeat": 2,
+      "profileMaterials": {
+        "outer": 0,
+        "startCap": 1,
+        "endCap": 1
+      }
+    },
+    {
+      "id": "outputRoad",
+      "type": "output",
+      "input": "road"
+    },
+    {
+      "id": "outputPipe",
+      "type": "output",
+      "input": "pipe"
+    }
+  ],
+  "output": "outputRoad"
+}

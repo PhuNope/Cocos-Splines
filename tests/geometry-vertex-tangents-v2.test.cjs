@@ -179,6 +179,63 @@ try{
  assert.equal(JSON.stringify(packageSnapshot),packageBefore);
  assert.equal(hashes.size,2,'Different packed LODs must have independent normal maps.');
  assert.equal(JSON.stringify(snap),beforePbr);
+ // Advanced installed graph: two separate sampled spline slots, two
+ // material groups each, independent atlases and actual spatial chunks.
+ const advanced=compileGeometryGraph(readJson('AdvancedPbrLodGraph.json'));
+ assert(supportsGraphLod(advanced.nodes));
+ const longSource=x=>({frames:Array.from({length:33},(_,i)=>({position:v(x,0,12*i/32),forward:v(0,0,1),right:v(1,0,0),up:v(0,1,0),distance:12*i/32,widthFactor:1})),closed:false,revision:'advanced:'+x});
+ const sources=[longSource(0),longSource(4)],outputIds=['outputRoad','outputPipe'];
+ const advLevels=[0,1,2].map(lodLevel=>{
+  const reduced=sources.map(s=>reduceGraphLodSource(s,lodLevel));
+  const meshes=new GeometryGraphRunner().evaluateOutputs(advanced,{...context(atlasProfile),...reduced[0],splineSources:reduced});
+  const outputs=outputIds.map(outputId=>{
+   const geometry=meshes[outputId],t=captureGraphNormalFrames(geometry);
+   assert.deepEqual([...new Set(geometry.triangleMaterialSlots)].sort(),[0,1]);
+   assert.equal(geometry.indices.length/3,[260,132,68][lodLevel]);
+   return {outputId,geometry,sourceTangents:t.sourceTangents,destinationTangents:t.tangents};
+  });
+  return {lodLevel,outputs};
+ });
+ const road={...advLevels[0].outputs[0],
+  albedo:{albedoSlots:pbr.albedo.albedoSlots.filter(s=>s.slot===1),sourceTextureSlots:pbr.albedo.sourceTextureSlots},
+  emissive:{albedoSlots:pbr.emissive.albedoSlots.filter(s=>s.slot===1),sourceTextureSlots:pbr.emissive.sourceTextureSlots},
+  ormSlots:pbr.ormSlots.slice(0,2),normalSlots:pbr.normalSlots.slice(0,2)};
+ const pipe={...advLevels[0].outputs[1],
+  albedo:{albedoSlots:[colorSlot(0,[.15,.3,.6]),colorSlot(1,[.8,.2,.1])],sourceTextureSlots:[]},
+  emissive:{albedoSlots:[colorSlot(0,[0,0,0]),colorSlot(1,[0,0,0])],sourceTextureSlots:[]},
+  ormSlots:[{slot:0,occlusionStrength:1,roughness:.9,metallic:.1},{slot:1,occlusionStrength:1,roughness:.2,metallic:.9}],normalSlots:[{slot:0},{slot:1}]};
+ advLevels[0].outputs=[road,pipe];
+ const advSnap={levels:advLevels},advBefore=JSON.stringify(advSnap);
+ const advOpts={outputId:'outputRoad',resolution:1024,gutterPixels:4,mode:'pbrGlbAll',chunkTriangles:256,optimize:true,lodPack:true};
+ const advPack=buildPbrLodPackage(advSnap,advOpts);
+ const {writeNewPbrLodPackage}=require(root+'/dist/SplineGeometryMeshBake.js');
+ const {readLodPackage}=require(root+'/dist/SplinePbrLodGroup.js');
+ const {lodPack,chunkTriangles,...single}=advOpts;
+ const full=buildAllPbrGlb({outputs:[road,pipe]},{...single,optimize:false});
+ assert.deepEqual(advPack.report.levels.map(l=>l.triangles),[520,264,136]);
+ assert(advPack.report.levels[0].meshCount>=4);
+ assert.deepEqual(advPack.report.levels.slice(1).map(l=>l.meshCount),[2,2]);
+ const parse=b=>{const end=20+b.readUInt32LE(12);return {model:JSON.parse(b.subarray(20,end).toString('utf8')),bin:b.subarray(end+8)};};
+ const imageBytes=(p,i)=>{const v=p.model.bufferViews[p.model.images[i].bufferView];return p.bin.subarray(v.byteOffset,v.byteOffset+v.byteLength);};
+ const fullModel=parse(full.content);
+ for(const f of advPack.files){
+  const data=parse(f.content);
+  assert.equal(f.report.textureCount,8);assert.equal(data.model.materials.length,4);
+  assert.deepEqual(data.model.materials.map(m=>m.normalTexture.index),[1,1,5,5]);
+  assert.deepEqual(data.model.materials.map(m=>m.occlusionTexture.index),[2,2,6,6]);
+  assert.notDeepEqual(imageBytes(data,0),imageBytes(data,4));
+  if(f.lodLevel===0)for(let i=0;i<8;i++)assert.deepEqual(imageBytes(data,i),imageBytes(fullModel,i));
+ }
+ const folder=fs.mkdtempSync(path.join(os.tmpdir(),'advanced-pbr-'));
+ try{
+  const file=path.join(folder,'Advanced_LOD0.glb');
+  writeNewPbrLodPackage(file,folder,advPack.files);
+  const read=readLodPackage(file,folder);
+  assert.deepEqual(read.files.map(f=>f.triangles),[520,264,136]);
+  assert.deepEqual(read.files.map(f=>f.outputIds),Array(3).fill(outputIds));
+ }finally{fs.rmSync(folder,{recursive:true,force:true});}
+ assert.equal(JSON.stringify(advSnap),advBefore);
+ console.log('ADVANCED PBR LOD EXAMPLE: actual two-slot graph, four groups, 520/264/136 triangles, chunk/atlas parity and native package reader.');
  console.log('PBR LOD: real profile geometry, reduced samples, independent tangent/PNG and embedded GLB parity.');
  console.log('PBR BAKE EXAMPLE: real packed graph, four source maps, Creator/material/glTF atlas parity and embedded GLB.');
  console.log('NORMAL BAKE EXAMPLE: actual profile graph, tangent frames and PNG bake.');

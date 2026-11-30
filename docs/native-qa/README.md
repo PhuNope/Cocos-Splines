@@ -253,3 +253,18 @@ Record preview SHA, Creator version, imported asset UUIDs, hierarchy, Inspector,
 | MR04 | Forget record, then undo; re-bake from restored original | No file edits; record-only forget, new bake replaces only its record | NOT RUN |
 
 Capture exact preview SHA, saved Scene/Prefab, UUIDs, Inspector state and history. Offline mocks do not certify native serialization.
+
+## Advanced installed PBR/LOD end-to-end acceptance
+
+| ID | Action | Expected acceptance | Status |
+| --- | --- | --- | --- |
+| AP01 | Install AdvancedPbrLodGraph/Setup; create exact two-spline fixture | Four physical material groups; 520 LOD0 triangles; imported source maps | NOT RUN |
+| AP02 | Export full and chunked optimized LOD0 | Eight shared-per-output textures; identical geometry attributes and PNGs | NOT RUN |
+| AP03 | Export All LODs | 520/264/136 triangles, correct atlas and material bindings in three sibling GLBs | NOT RUN |
+| AP04 | Import and Create PBR LOD Group | Three levels, correct counts and bounds, native camera switching | NOT RUN |
+| AP05 | Bake + Assign road then pipe; save/reopen | Independent source material records and correct physical slots | NOT RUN |
+| AP06 | Restore/reapply both outputs; Undo/Redo | Correct original and baked refs, unrelated output preserved | NOT RUN |
+| AP07 | Geometry/layout change, manual ref edit, cancel, missing sibling | Stale atlas/conflict rejected, no overwrite or partial Scene mutation | NOT RUN |
+| AP08 | Forget one record and reinstall Examples after editing fixture | Only selected record removed; user edits and .meta preserved | NOT RUN |
+
+Record preview SHA, reports, GLBs, import settings, Scene, UUIDs and screenshots. Offline graph/package tests do not certify native behavior.
