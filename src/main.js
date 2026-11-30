@@ -15,6 +15,7 @@ const {buildBakedModel,buildPbrGlb,buildAllPbrGlb,buildPbrLodPackage,preflightPb
 const {readLodPackage,resolveLodPrefabs,createLodGroupWorkflow}=require('./SplinePbrLodGroup');
 let lodGroupBusy=false;
 const {validateTextureOptions,buildBakedTexture,writeNewBakedTexture,buildPbrTextureSet,writeNewPbrTextureSet}=require('./SplineGeometryTexturePng');
+const {validatePbrExport}=require('./SplinePbrExportValidation');
 const {loadSourceTextureSlots,loadOrmTextureSlots,loadNormalTextureSlots,loadPbrTextureSlots,loadPbrOutputSlots}=require('./SplineGeometryTextureAssetSource');
 const {preflightPbrMaterial,createPbrMaterial}=require('./SplinePbrMaterialAsset');
 const {prepareRecordedAssignment,commitRecordedAssignment,prepareMaterialSwitch,commitMaterialSwitch,inspectMaterialHistory,resolveMaterialHistoryAssets,digest}=require('./SplinePbrMaterialAssignment');
@@ -1286,6 +1287,29 @@ const methods={
                 writeHistory:value=>property(nodeUuid,change.plan.componentIndex,'pbrMaterialHistory',value,'String',false)});
             return {ok:true,...result,message:result.changed?label+' completed. Save Scene to persist.':'Already using requested materials.'};
         }catch(error){return alertError('switch-pbr-materials',error);}
+        finally{meshBakeBusy=false;}
+    },
+    async validateGeometryGraphPbr(options,expectedUuid){
+        if(meshBakeBusy||lodGroupBusy)return {ok:false,stage:'selection',error:'Another Bake or LOD setup is pending.'};
+        meshBakeBusy=true;
+        try{
+            const uuid=singleGraphSelection(),root=Editor.Project?.path;
+            if(uuid!==expectedUuid||typeof root!=='string'||!path.isAbsolute(root))throw Error('Renderer selection or project unavailable.');
+            const assertCurrent=()=>{if(singleGraphSelection()!==uuid||Editor.Project?.path!==root)throw Error('Selection or project changed during validation.');};
+            return await validatePbrExport(options,{
+                assertCurrent,geometryDigest:digest,
+                prepareAssignment:async outputId=>prepareRecordedAssignment(await invokeScene('queryPbrAssignment',uuid,outputId),outputId),
+                capture:async s=>{
+                    const all=s.mode==='pbrGlbAll';
+                    const r=s.lodPack?await invokeScene('snapshotGeometryGraphPbrLodPackage',uuid,s.outputId,all):
+                        all?await invokeScene('snapshotGeometryGraphAllPbrForBake',uuid,s.lodLevel??0):
+                        await invokeScene('snapshotGeometryGraphPbrForBake',uuid,s.outputId,s.lodLevel??0);
+                    if(!r?.ok)throw Error(r?.error||'PBR capture failed.');
+                    return r.snapshot;
+                },
+                loader:{assetsRoot:path.join(root,'assets'),request:(...args)=>Editor.Message.request(...args),assertCurrent}
+            });
+        }catch(error){return {ok:false,stage:'selection',error:String(error?.message||error)};}
         finally{meshBakeBusy=false;}
     },
     async bakeGeometryGraphTexture(options,expectedUuid){

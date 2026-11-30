@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added PBR Export Validation CPU dry-run for six PBR modes, with exact encoder/loader budgets, per-output/LOD/channel diagnostics and no file or Scene changes. Native acceptance pending.
+
 - Added read-only Material History Inspector with explicit refresh, per-slot original/baked/current asset info, geometry/layout/reference conflict and missing-asset diagnostics. No Scene writes or polling; native acceptance pending.
 
 - Added optional selected-renderer world TRS alignment for new PBR LODGroup, exact matrix guard, stale source checks and mock regressions. Scene-origin mode retained; native acceptance pending.

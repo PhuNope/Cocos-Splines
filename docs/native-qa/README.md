@@ -290,3 +290,14 @@ Record matrices, source/created UUIDs, import settings, camera/screenshots and p
 | MH04 | Save/reopen, native Undo/Redo, multi-selection and graph drafts | Refresh reflects current record; disabled where editing is unsafe | NOT RUN |
 
 Record preview SHA, screenshots, material UUIDs and console. Offline status tests do not certify Inspector rendering or AssetDB responses.
+
+## PBR export validation acceptance
+
+| ID | Action | Expected acceptance | Status |
+| --- | --- | --- | --- |
+| PV01 | Validate all six PBR modes, then Bake unchanged settings | Matching CPU bytes/counts/coverage; no file or Scene changes during validation | NOT RUN |
+| PV02 | Invalid UV overlap, tangents, missing PNG, unsupported material, invalid resolution | First failing stage and authoritative encoder error; no output | NOT RUN |
+| PV03 | All output / All LODs with chunks and optimize | Per-level and output diagnostics; same file budgets as Bake | NOT RUN |
+| PV04 | Switch selection/settings or close Inspector during validation | No stale report for another selection; no Scene mutation | NOT RUN |
+
+Capture preview SHA, settings, report, actual exported bytes and Inspector screenshots. CPU pass does not certify destination or native import.

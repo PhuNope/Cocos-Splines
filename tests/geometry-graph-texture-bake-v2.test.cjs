@@ -503,6 +503,24 @@ console.log('SOURCE TEXTURE V2 PASS: rotated source UV, wrap/filter, sRGB, mater
   assert.deepEqual(saved.map(f=>f.lodLevel),[0,1,2]);
   for(const f of pack.files)assert.deepEqual(fs.readFileSync(path.join(folder,'road_LOD'+f.lodLevel+'.glb')),f.content);
  }finally{fs.rmSync(folder,{recursive:true,force:true});}
+ const {validateLoadedPbrExport,validatePbrOptions}=require('../dist/SplinePbrExportValidation');
+ const validation=validateLoadedPbrExport(pkg,pkgOpts);
+ assert.equal(validation.fileBytes,pack.report.fileBytes);assert.equal(validation.fileCount,3);
+ assert.equal(validation.writes,0);assert.equal(validation.validated,'cpu-encode');
+ assert.deepEqual(validation.levels.map(l=>l.fileBytes),pack.files.map(f=>f.content.length));
+ assert.deepEqual(validation.levels.map(l=>l.textureCount),[8,8,8]);
+ assert.equal(validation.levels[0].atlases.length,2);
+ assert.equal(validation.levels[0].atlases[0].channels.length,4);
+ assert.equal(JSON.stringify(pkg),beforePkg);
+ const glbReport=validateLoadedPbrExport(all,allSettings);
+ assert.equal(glbReport.fileBytes,combined.content.length);assert.equal(glbReport.fileCount,1);
+ const pngReport=validateLoadedPbrExport(snap,{...settings,mode:'pbrGltfAtlas'});
+ assert.equal(pngReport.fileBytes,e.report.fileBytes);assert.equal(pngReport.fileCount,4);
+ assert.equal(pngReport.levels[0].atlases[0].coveredPixels,e.report.coveredPixels);
+ assert.throws(()=>validatePbrOptions({...settings,mode:'materialId'}),/PBR export mode/);
+ assert.throws(()=>validateLoadedPbrExport({outputs:[{...o,destinationTangents:undefined}]},embeddedSettings),/tangent/i);
+ assert.throws(()=>validateLoadedPbrExport({levels:[levels[0],levels[2],levels[1]]},pkgOpts),/snapshot/);
+ console.log('PBR EXPORT VALIDATION: exact encoder byte counts, coverage and per-level diagnostics without publishing.');
  console.log('PBR LOD PACKAGE: independent GLBs, stable output/material layout and exclusive rollback.');
  console.log('CHUNKED PBR GLB: exact oriented triangle attributes, lossless compaction, unchanged PNGs and shared atlas bindings.');
  console.log('ALL OUTPUT PBR GLB: independent atlas domains, physical group order and exact image bindings.');

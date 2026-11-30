@@ -31,12 +31,13 @@ const template=base.template+[
  '<label>PBR GLB LOD <select class="spl-vg-pbr-lod" aria-label="PBR GLB export LOD"><option value="0">LOD0 (full)</option><option value="1">LOD1 (half samples)</option><option value="2">LOD2 (quarter samples)</option><option value="all">All LODs (3 GLBs)</option></select></label>',
  '<label>PBR GLB chunks <select class="spl-vg-pbr-chunks" aria-label="PBR GLB maximum triangles per chunk"><option value="0">Off</option><option value="256">256 tris</option><option value="1024">1024 tris</option><option value="4096">4096 tris</option><option value="8192">8192 tris</option></select></label>',
  '<label><input type="checkbox" class="spl-vg-pbr-optimize"> PBR GLB lossless optimize</label>',
+ '<button type="button" class="spl-btn spl-vg-pbr-validate">Validate PBR Export (CPU dry-run)…</button>',
  '<button type="button" class="spl-btn spl-vg-texture-bake">Bake Texture…</button>',
  '<button type="button" class="spl-btn spl-vg-pbr-original">Restore Original Materials…</button>',
  '<button type="button" class="spl-btn spl-vg-pbr-baked">Use Baked Materials…</button>',
  '<button type="button" class="spl-btn spl-vg-pbr-forget">Forget Material Record…</button>',
  '<button type="button" class="spl-btn spl-vg-pbr-history-refresh">Refresh Material History</button>',
- '</div><pre class="spl-vg-pbr-history" style="white-space:pre-wrap;overflow-wrap:anywhere" role="status"></pre><div class="spl-vg-texture-status" role="status"></div></details>',
+ '</div><pre class="spl-vg-pbr-validation" style="white-space:pre-wrap;overflow-wrap:anywhere" role="status"></pre><pre class="spl-vg-pbr-history" style="white-space:pre-wrap;overflow-wrap:anywhere" role="status"></pre><div class="spl-vg-texture-status" role="status"></div></details>',
  '<div class="spl-vg-toolbar spl-vg-shared-toolbar">',
  '<button type="button" class="spl-btn spl-vg-edit-shared">Edit Shared Asset…</button>',
  '<button type="button" class="spl-btn spl-vg-save-shared">Save Shared JSON…</button>',
@@ -164,7 +165,7 @@ const style=base.style+[
 ].join('\n');
 const $={...base.$,
   vgExport:'.spl-vg-export',vgImport:'.spl-vg-import',vgBake:'.spl-vg-bake',vgBakeChunks:'.spl-vg-bake-chunks',vgChunkBudget:'.spl-vg-chunk-budget',vgBakeFormat:'.spl-vg-bake-format',vgBakeOptimize:'.spl-vg-bake-optimize',
-  vgTextureOutput:'.spl-vg-texture-output',vgTextureMode:'.spl-vg-texture-mode',vgTextureSize:'.spl-vg-texture-size',vgTextureGutter:'.spl-vg-texture-gutter',vgTextureBake:'.spl-vg-texture-bake',vgTextureStatus:'.spl-vg-texture-status',vgPbrOriginal:'.spl-vg-pbr-original',vgPbrBaked:'.spl-vg-pbr-baked',vgPbrForget:'.spl-vg-pbr-forget',vgPbrHistoryRefresh:'.spl-vg-pbr-history-refresh',vgPbrHistory:'.spl-vg-pbr-history',vgPbrChunks:'.spl-vg-pbr-chunks',vgPbrOptimize:'.spl-vg-pbr-optimize',vgPbrLod:'.spl-vg-pbr-lod',
+  vgTextureOutput:'.spl-vg-texture-output',vgTextureMode:'.spl-vg-texture-mode',vgTextureSize:'.spl-vg-texture-size',vgTextureGutter:'.spl-vg-texture-gutter',vgTextureBake:'.spl-vg-texture-bake',vgPbrValidate:'.spl-vg-pbr-validate',vgPbrValidation:'.spl-vg-pbr-validation',vgTextureStatus:'.spl-vg-texture-status',vgPbrOriginal:'.spl-vg-pbr-original',vgPbrBaked:'.spl-vg-pbr-baked',vgPbrForget:'.spl-vg-pbr-forget',vgPbrHistoryRefresh:'.spl-vg-pbr-history-refresh',vgPbrHistory:'.spl-vg-pbr-history',vgPbrChunks:'.spl-vg-pbr-chunks',vgPbrOptimize:'.spl-vg-pbr-optimize',vgPbrLod:'.spl-vg-pbr-lod',
   vgCopyLocal:'.spl-vg-copy-local',vgRefresh:'.spl-vg-refresh',
   vgEditShared:'.spl-vg-edit-shared',vgSaveShared:'.spl-vg-save-shared',
   vgDiscardShared:'.spl-vg-discard-shared',
@@ -387,6 +388,38 @@ async function refreshPbrHistory(panel){
     if(current()&&panel.$?.vgPbrHistory)panel.$.vgPbrHistory.textContent=result?.ok?formatPbrHistory(result.report):String(result?.error||'History unavailable.');
   }catch(error){if(current()&&panel.$?.vgPbrHistory)panel.$.vgPbrHistory.textContent=String(error?.message||error);}
 }
+function readTextureOptions(panel){
+  const options={outputId:panel.$.vgTextureOutput.value,mode:panel.$.vgTextureMode.value||'materialId',
+    resolution:Number(panel.$.vgTextureSize.value||256),gutterPixels:Number(panel.$.vgTextureGutter.value||4)};
+  if(['pbrGlb','pbrGlbAll'].includes(options.mode)){
+    const chunkTriangles=Number(panel.$?.vgPbrChunks?.value||0);
+    if(chunkTriangles)options.chunkTriangles=chunkTriangles;
+    options.optimize=panel.$?.vgPbrOptimize?.checked===true;
+    const lod=panel.$?.vgPbrLod?.value||'0';
+    if(lod==='all')options.lodPack=true;else options.lodLevel=Number(lod);
+  }
+  return options;
+}
+function formatPbrValidation(result){
+  if(!result?.ok)return 'VALIDATION FAILED ['+(result?.stage||'unknown')+']: '+String(result?.error||'No result.');
+  const r=result.report,lines=['CPU VALIDATION PASSED — snapshot only, no files created',
+    r.mode+' · '+r.resolution+'px · gutter '+r.gutterPixels+' · '+r.textureTarget,
+    r.fileCount+' output file(s) · '+r.fileBytes+' encoded bytes'];
+  for(const l of r.levels){
+    lines.push('LOD'+l.lodLevel+' · '+l.triangles+' triangles · '+l.textureCount+' PNGs · '+l.fileBytes+' bytes'+
+      (l.meshCount===undefined?'':' · '+l.meshCount+' meshes · '+l.vertices+' vertices · '+l.removedVertices+' removed'));
+    for(const a of l.atlases){
+      lines.push('  '+a.outputId+': covered '+a.coveredPixels+', padded '+a.paddedPixels+', transparent '+a.transparentPixels+
+        ', empty triangles '+a.emptyTriangles+', source pixels '+a.sourcePixels+', raster work '+a.rasterWork);
+      for(const c of a.channels)lines.push('    '+c.channel+': '+c.texturedSlots+' mapped / '+c.constantSlots+' constant · '+c.fileBytes+' bytes');
+    }
+  }
+  return lines.concat(r.warnings.map(w=>'WARNING: '+w),'Destination, native import and scene assignment not checked. Bake revalidates current data.').join('\n');
+}
+function invalidatePbrValidation(panel){
+  panel._vgPbrValidationToken=(panel._vgPbrValidationToken||0)+1;
+  if(panel.$?.vgPbrValidation)panel.$.vgPbrValidation.textContent='';
+}
 function render(panel){
   invalidatePbrHistory(panel);
   renderAuthoredProfile(panel);
@@ -426,6 +459,7 @@ function render(panel){
   const textureBlocked=!!draft||busy||!!panel._vgBakeBusy||!!panel._vgAuthoredDraft||!!panel._vgAuthoredBusy||!!panel._vgTextureMulti;
   for(const key of ['vgTextureOutput','vgTextureMode','vgTextureSize','vgTextureGutter','vgTextureBake','vgPbrOriginal','vgPbrBaked','vgPbrForget','vgPbrHistoryRefresh'])if(panel.$?.[key])panel.$[key].disabled=true;
   for(const key of ['vgPbrChunks','vgPbrOptimize','vgPbrLod'])if(panel.$?.[key])panel.$[key].disabled=true;
+  if(panel.$?.vgPbrValidate)panel.$.vgPbrValidate.disabled=true;
   panel._vgTextureOutputs=[];
   const stage=panel.$?.vgStage,properties=panel.$?.vgProperties;
   if(!stage||!properties)return;
@@ -441,6 +475,7 @@ function render(panel){
       }
       for(const key of ['vgTextureOutput','vgTextureMode','vgTextureSize','vgTextureGutter','vgTextureBake','vgPbrOriginal','vgPbrBaked','vgPbrForget','vgPbrHistoryRefresh'])if(panel.$?.[key])panel.$[key].disabled=textureBlocked;
       const embedded=['pbrGlb','pbrGlbAll'].includes(panel.$?.vgTextureMode?.value);
+      if(panel.$?.vgPbrValidate)panel.$.vgPbrValidate.disabled=textureBlocked||!['pbrAtlas','pbrGltfAtlas','pbrAtlasMaterial','pbrAtlasAssign','pbrGlb','pbrGlbAll'].includes(panel.$?.vgTextureMode?.value);
       for(const key of ['vgPbrChunks','vgPbrOptimize','vgPbrLod'])if(panel.$?.[key])panel.$[key].disabled=textureBlocked||!embedded;
     }
     if(panel.$?.vgOrderList){
@@ -663,7 +698,7 @@ function closest(target,selector){
 const inspector={
   template,style,$,
   update(dump){
-    invalidatePbrHistory(this);
+    invalidatePbrHistory(this);invalidatePbrValidation(this);
     base.update.call(this,dump);
     this._vgTextureMulti=[dump?.values,dump?.value?.graphJson?.values].some(v=>Array.isArray(v)&&v.length>1);
     const graphJson=dump?.value?.graphJson?.value,
@@ -1172,20 +1207,36 @@ const inspector={
       })());
     }
     this.$?.vgTextureMode?.addEventListener('change',()=>render(this));
+    for(const key of ['vgTextureOutput','vgTextureMode','vgTextureSize','vgTextureGutter','vgPbrChunks','vgPbrOptimize','vgPbrLod'])
+      this.$?.[key]?.addEventListener('change',()=>invalidatePbrValidation(this));
+    this.$?.vgPbrValidate?.addEventListener('click',()=>void(async()=>{
+      if(this.$.vgPbrValidate.disabled||this._vgBakeBusy)return;
+      const ids=Editor.Selection.getSelected('node')||[],uuid=ids.length===1?ids[0]:null,options=readTextureOptions(this);
+      if(!uuid||!this._vgTextureOutputs.includes(options.outputId))return;
+      const token=this._vgPbrValidationToken=(this._vgPbrValidationToken||0)+1;
+      const current=()=>this._vgGraphJson!==null&&this._vgPbrValidationToken===token&&
+        Editor.Selection.getSelected('node')?.length===1&&Editor.Selection.getSelected('node')[0]===uuid&&
+        JSON.stringify(readTextureOptions(this))===JSON.stringify(options);
+      this._vgBakeBusy=true;render(this);
+      if(this.$.vgPbrValidation)this.$.vgPbrValidation.textContent='Validating PBR export in memory (full CPU encode)…';
+      let result;
+      try{result=await Editor.Message.request('cocos-splines','validate-geometry-graph-pbr',options,uuid);}
+      catch(error){result={ok:false,stage:'request',error:String(error?.message||error)};}
+      finally{
+        this._vgBakeBusy=false;
+        if(this._vgGraphJson!==null){
+          const show=current();render(this);
+          if(show&&this.$.vgPbrValidation)this.$.vgPbrValidation.textContent=formatPbrValidation(result);
+        }
+      }
+    })());
     this.$?.vgTextureBake?.addEventListener('click',()=>void(async()=>{
+      invalidatePbrValidation(this);
       if(this._vgSharedDraft||this._vgSharedBusy||this._vgBakeBusy||this._vgAuthoredDraft||this._vgAuthoredBusy||this._vgTextureMulti||this.$.vgTextureBake.disabled)return;
       const ids=Editor.Selection.getSelected('node')||[],uuid=ids.length===1?ids[0]:null;
       const outputId=this.$.vgTextureOutput.value;
       if(!uuid||!this._vgTextureOutputs.includes(outputId))return;
-      const options={outputId,mode:this.$.vgTextureMode.value||'materialId',
-        resolution:Number(this.$.vgTextureSize.value||256),gutterPixels:Number(this.$.vgTextureGutter.value||4)};
-      if(['pbrGlb','pbrGlbAll'].includes(options.mode)){
-        const chunkTriangles=Number(this.$?.vgPbrChunks?.value||0);
-        if(chunkTriangles)options.chunkTriangles=chunkTriangles;
-        options.optimize=this.$?.vgPbrOptimize?.checked===true;
-        const lod=this.$?.vgPbrLod?.value||'0';
-        if(lod==='all')options.lodPack=true;else options.lodLevel=Number(lod);
-      }
+      const options=readTextureOptions(this);
       const token=this._vgProfileRequestToken;
       const current=()=>this._vgProfileRequestToken===token&&Editor.Selection.getSelected('node')?.length===1&&Editor.Selection.getSelected('node')[0]===uuid;
       this._vgBakeBusy=true;render(this);
@@ -1623,7 +1674,7 @@ const inspector={
     });
   },
   close(){
-    invalidatePbrHistory(this);
+    invalidatePbrHistory(this);invalidatePbrValidation(this);
     base.close.call(this);
     this._vgGraphJson=null;this._vgLayoutJson=null;
     this._vgPreviewLayout=null;this._vgSelected=null;
