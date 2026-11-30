@@ -36,6 +36,9 @@ try{
    'Triangle unwrap duplicates one unique vertex per face corner');
   assert.equal(triangle.uvs.length,normal.indices.length*2);
   assert.equal(normal.sourceUvs,undefined);
+  assert.equal(normal.sourceVertexIds,undefined);
+  const denseIds=new Map();
+  assert.deepEqual(triangle.sourceVertexIds,normal.indices.map(i=>{if(!denseIds.has(i))denseIds.set(i,denseIds.size);return denseIds.get(i);}));
   assert.deepEqual(triangle.sourceUvs,normal.indices.flatMap(i=>normal.uvs.slice(i*2,i*2+2)));
   assert.notEqual(triangle.sourceUvs,triangle.uvs);
   for(let t=0;t<normal.indices.length;t+=3){
@@ -61,6 +64,7 @@ try{
   assert.deepEqual(packed.normals,triangle.normals);
   assert.deepEqual(packed.indices,triangle.indices);
   assert.deepEqual(packed.sourceUvs,triangle.sourceUvs,'Packing never rebases source UVs');
+  assert.deepEqual(packed.sourceVertexIds,triangle.sourceVertexIds);
   assert(packed.uvs.every(n=>Number.isFinite(n)&&n>=0&&n<=1));
   const bounds=[];
   for(let t=0;t<packed.indices.length;t+=3){
@@ -178,6 +182,10 @@ try{
  output.outputB.sourceUvs[0]=999;
  assert.equal(runner.evaluateOutputs(plan,changed).outputB.sourceUvs[0],sourceFirst,'Source UV snapshot must not mutate graph cache');
  output.outputB.sourceUvs[0]=sourceFirst;
+ const idFirst=output.outputB.sourceVertexIds[0];
+ output.outputB.sourceVertexIds[0]=999;
+ assert.equal(runner.evaluateOutputs(plan,changed).outputB.sourceVertexIds[0],idFirst);
+ output.outputB.sourceVertexIds[0]=idFirst;
  const stable=JSON.stringify(output);
  assert.throws(()=>runner.evaluateOutputs(plan,{...changed,
   profileUVs:[undefined,{triangleUnwrap:'yes'}],

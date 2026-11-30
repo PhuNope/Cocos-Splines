@@ -19,7 +19,7 @@ const EPS=1e-10;
  * No geometry is modified until the complete output has been validated.
  */
 export function unwrapProfileUvTriangles(geometry:{
-    positions:number[];normals:number[];uvs:number[];indices:number[];sourceUvs?:number[];
+    positions:number[];normals:number[];uvs:number[];indices:number[];sourceUvs?:number[];sourceVertexIds?:number[];
 }):UvAtlasIsland[]{
     const {positions,normals,uvs,indices}=geometry;
     if(indices.length<3||indices.length%3!==0||
@@ -33,7 +33,12 @@ export function unwrapProfileUvTriangles(geometry:{
        Array.from(source).some(n=>typeof n!=='number'||!Number.isFinite(n)||Math.abs(n)>1e8))
         throw Error('Graph Profile source UV stream is invalid.');
     const nextPositions:number[]=[],nextNormals:number[]=[],nextUvs:number[]=[],nextIndices:number[]=[];
-    const nextSourceUvs:number[]=[];
+    const sourceIds=geometry.sourceVertexIds;
+    if(sourceIds!==undefined&&(!Array.isArray(sourceIds)||sourceIds.length!==vertexCount||
+       Array.from(sourceIds).some(n=>!Number.isInteger(n)||n<0||n>=vertexCount)))
+        throw Error('Graph Profile source vertex adjacency is invalid.');
+    const nextSourceUvs:number[]=[],nextSourceVertexIds:number[]=[];
+    const denseIds=new Map<number,number>();
     const groups:UvAtlasIsland[]=[];
     for(let t=0;t<indices.length;t+=3){
         const a=indices[t],b=indices[t+1],c=indices[t+2];
@@ -58,6 +63,9 @@ export function unwrapProfileUvTriangles(geometry:{
             }
             nextUvs.push(us[i]-minU,vs[i]-minV);
             nextSourceUvs.push(source[src*2],source[src*2+1]);
+            const sourceId=sourceIds?.[src]??src;
+            if(!denseIds.has(sourceId))denseIds.set(sourceId,denseIds.size);
+            nextSourceVertexIds.push(denseIds.get(sourceId)!);
             nextIndices.push(newIndex);
         }
     }
@@ -71,6 +79,7 @@ export function unwrapProfileUvTriangles(geometry:{
     }
     // Replace, never mutate the caller's old source stream (which may alias UV0).
     geometry.sourceUvs=nextSourceUvs;
+    geometry.sourceVertexIds=nextSourceVertexIds;
     return groups;
 }
 

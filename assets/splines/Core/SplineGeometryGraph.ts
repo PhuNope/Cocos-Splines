@@ -557,6 +557,7 @@ const meshCopy=(data:RoadGeometry):RoadGeometry=>({
     uvs:data.uvs.slice(),indices:data.indices.slice(),bands:data.bands,
     ringCount:data.ringCount,
     ...(data.sourceUvs===undefined?{}:{sourceUvs:data.sourceUvs.slice()}),
+    ...(data.sourceVertexIds===undefined?{}:{sourceVertexIds:data.sourceVertexIds.slice()}),
     ...(data.triangleMaterialSlots===undefined?{}:{triangleMaterialSlots:data.triangleMaterialSlots.slice()}),
 });
 const nodePort=(type:GeometryNodeType):GeometryPortType=>
@@ -849,6 +850,9 @@ function validateFrames(context:GeometryGraphSplineSource):void{
 }
 function validateMesh(m:RoadGeometry):void{
     const vertices=m.positions.length/3;
+    if(m.sourceVertexIds!==undefined&&(!Array.isArray(m.sourceVertexIds)||m.sourceVertexIds.length!==vertices||
+       Array.from(m.sourceVertexIds).some(i=>!Number.isInteger(i)||i<0||i>=vertices)))
+        throw Error('Geometry Graph generated invalid source vertex adjacency.');
     if(m.sourceUvs!==undefined&&(!Array.isArray(m.sourceUvs)||m.sourceUvs.length!==vertices*2||
        Array.from(m.sourceUvs).some(x=>!finite(x)||Math.abs(x)>1e8)))
         throw Error('Geometry Graph generated invalid source UV stream.');
@@ -878,6 +882,9 @@ function mergeMeshGeometry(a:RoadGeometry,b:RoadGeometry):RoadGeometry{
         uvs:a.uvs.concat(b.uvs),
         ...(a.sourceUvs!==undefined||b.sourceUvs!==undefined?
             {sourceUvs:(a.sourceUvs??a.uvs).concat(b.sourceUvs??b.uvs)}:{}),
+        ...(a.sourceVertexIds!==undefined||b.sourceVertexIds!==undefined?
+            {sourceVertexIds:(a.sourceVertexIds??Array.from({length:base},(_,i)=>i)).concat(
+                (b.sourceVertexIds??Array.from({length:b.positions.length/3},(_,i)=>i)).map(i=>i+base))}:{}),
         indices:a.indices.concat(b.indices.map(i=>i+base)),
         // A merged mesh has no single ring/band topology.
         bands:0,ringCount:0,
