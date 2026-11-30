@@ -16,7 +16,7 @@ const edge=(a,b,x,y)=>a[0]<b[0]||(a[0]===b[0]&&a[1]<=b[1])?edgeRaw(a,b,x,y):-edg
 const topLeft=(a,b)=>b[1]<a[1]||(b[1]===a[1]&&b[0]>a[0]);
 const inside=(e,inclusive)=>e>0||(e===0&&inclusive);
 function bakeGeometryTexture(geometry,{resolution=256,mode='materialId',palette=DEFAULT_PALETTE,albedoSlots,sourceTextureSlots}={}){
- if(!RESOLUTIONS.includes(resolution)||!['materialId','localNormal','constantAlbedo','sourceTexture'].includes(mode))
+ if(!RESOLUTIONS.includes(resolution)||!['materialId','localNormal','constantAlbedo','sourceTexture','mixedAlbedo'].includes(mode))
   throw Error('Invalid texture bake resolution or mode.');
  if(!Array.isArray(palette)||palette.length!==4||Array.from(palette).some(c=>!Array.isArray(c)||c.length!==4||Array.from(c).some(v=>!Number.isInteger(v)||v<0||v>255)||c[3]!==255))
   throw Error('Texture bake palette requires four opaque RGBA8 colors.');
@@ -34,23 +34,28 @@ function bakeGeometryTexture(geometry,{resolution=256,mode='materialId',palette=
  const slots=g.triangleMaterialSlots;
  if(slots!==undefined&&(!Array.isArray(slots)||slots.length!==m/3||Array.from(slots).some(s=>!Number.isInteger(s)||s<0||s>3)))
   throw Error('Invalid texture bake material slots.');
- let texture=null,samplingUvs=null;
- if(mode==='sourceTexture'){
-  samplingUvs=g.sourceUvs===undefined?g.uvs:g.sourceUvs;
-  if(!Array.isArray(samplingUvs)||samplingUvs.length!==n*2||Array.from(samplingUvs).some(v=>!finite(v)||Math.abs(v)>1e8))
-   throw Error('Invalid Source UV stream for texture bake.');
-  texture=sourceTextureSamplers(sourceTextureSlots,new Set(slots??[0]));
- }
+ const mixed=mode==='mixedAlbedo',used=new Set(slots??[0]);
  const albedo=new Map();
- if(mode==='constantAlbedo'){
-  const used=new Set(slots??[0]);
-  if(!Array.isArray(albedoSlots)||albedoSlots.length!==used.size)throw Error('Constant Albedo requires exact material slot colors.');
+ if(mode==='constantAlbedo'||mixed){
+  if(!Array.isArray(albedoSlots)||albedoSlots.length>used.size||(!mixed&&albedoSlots.length!==used.size))
+   throw Error('Constant Albedo requires exact material slot colors.');
   for(const item of albedoSlots){
    if(!item||!used.has(item.slot)||albedo.has(item.slot)||!Array.isArray(item.rgba)||item.rgba.length!==4||
       Array.from(item.rgba).some(v=>!Number.isInteger(v)||v<0||v>255)||item.rgba[3]!==255)
     throw Error('Invalid constant albedo slot color.');
    albedo.set(item.slot,item.rgba.slice());
   }
+ }
+ const texturedSlots=new Set([...used].filter(slot=>!albedo.has(slot)));
+ let texture=null,samplingUvs=null;
+ if(mixed&&(!Array.isArray(sourceTextureSlots)||sourceTextureSlots.length!==texturedSlots.size||
+    Array.from(sourceTextureSlots).some(s=>!s||s.colorSpace!=='srgb'||!texturedSlots.has(s.slot))))
+  throw Error('Mixed Albedo requires exact disjoint sRGB material slot sources.');
+ if(mode==='sourceTexture'||(mixed&&texturedSlots.size)){
+  samplingUvs=g.sourceUvs===undefined?g.uvs:g.sourceUvs;
+  if(!Array.isArray(samplingUvs)||samplingUvs.length!==n*2||Array.from(samplingUvs).some(v=>!finite(v)||Math.abs(v)>1e8))
+   throw Error('Invalid Source UV stream for texture bake.');
+  texture=sourceTextureSamplers(sourceTextureSlots,texturedSlots);
  }
  if(mode==='localNormal')for(let i=0;i<n;i++)
   if(Math.hypot(...g.normals.slice(i*3,i*3+3))<1e-10)throw Error('Degenerate texture bake vertex normal.');
@@ -82,7 +87,7 @@ function bakeGeometryTexture(geometry,{resolution=256,mode='materialId',palette=
    coverage[index]=1;covered++;written++;materialPixels[slot]++;
    const dst=index*4;
    if(mode==='materialId')pixels.set(palette[slot],dst);
-   else if(mode==='constantAlbedo')pixels.set(albedo.get(slot),dst);
+   else if(albedo.has(slot))pixels.set(albedo.get(slot),dst);
    else if(texture){
     const w0=e0/area,w1=e1/area,w2=e2/area;
     const u=samplingUvs[ids[0]*2]*w0+samplingUvs[ids[1]*2]*w1+samplingUvs[ids[2]*2]*w2;
@@ -102,7 +107,8 @@ function bakeGeometryTexture(geometry,{resolution=256,mode='materialId',palette=
  if(!covered)throw Error('Texture bake has no covered texels at this resolution.');
  return {width:size,height:size,pixels,coverage,report:{mode,resolution,triangles:triangles.length,
   coveredPixels:covered,uncoveredPixels:size*size-covered,emptyTriangles,materialPixels,rasterWork:work,
-  ...(texture?{sourcePixels:texture.sourcePixels,colorSpace:texture.colorSpace,sourceUvStream:g.sourceUvs===undefined?'uv0':'sourceUvs'}:{})}};
+  ...(texture?{sourcePixels:texture.sourcePixels,colorSpace:texture.colorSpace,sourceUvStream:g.sourceUvs===undefined?'uv0':'sourceUvs'}:{}),
+  ...(mixed?{constantSlots:albedo.size,texturedSlots:texturedSlots.size,colorSpace:'srgb',sourcePixels:texture?.sourcePixels??0}:{})}};
 }
 
 /** Bounded multi-source breadth-first dilation. Four-connected Manhattan

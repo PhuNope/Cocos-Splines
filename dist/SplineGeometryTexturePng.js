@@ -52,8 +52,8 @@ function buildBakedTexture(snapshot,options){
  const textured=mode==='texturedAlbedo';
  const geometry=textured?{...output.geometry,sourceUvs:output.geometry.sourceUvs??output.geometry.uvs,
   uvs:output.geometry.uvs.map((v,i)=>i%2?1-v:v)}:output.geometry;
- const raster=dilateTextureGutter(bakeGeometryTexture(geometry,{resolution,mode:textured?'sourceTexture':mode,
-  albedoSlots:output.albedoSlots,sourceTextureSlots:output.sourceTextureSlots}),gutterPixels);
+ const raster=dilateTextureGutter(bakeGeometryTexture(geometry,{resolution,mode:textured?'mixedAlbedo':mode,
+  albedoSlots:textured?(output.albedoSlots??[]):output.albedoSlots,sourceTextureSlots:output.sourceTextureSlots}),gutterPixels);
  const content=encodeBakedTexturePng(raster);
  return {content,report:{outputId,...raster.report,mode,fileBytes:content.length}};
 }

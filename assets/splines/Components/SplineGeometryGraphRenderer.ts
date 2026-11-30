@@ -390,7 +390,15 @@ export class SplineGeometryGraphRenderer extends Component {
     }
     public snapshotGeometryTexturedAlbedoForBake(outputId:string){
         const {target,materials}=this.resolveAlbedoMaterials(outputId);
-        return {outputs:[{...target,sourceDescriptors:materials.map(({slot,material})=>this.texturedAlbedo(material,slot))}]};
+        const sourceDescriptors:Array<ReturnType<SplineGeometryGraphRenderer['texturedAlbedo']>>=[];
+        const albedoSlots:Array<{slot:number;rgba:number[]}>=[];
+        for(const {slot,material} of materials){
+            const key=material.effectName==='builtin-standard'?'USE_ALBEDO_MAP':'USE_TEXTURE';
+            const value=material.passes[0]?.defines?.[key];
+            if(value!==undefined&&value!==false&&value!==0)sourceDescriptors.push(this.texturedAlbedo(material,slot));
+            else albedoSlots.push({slot,rgba:this.constantAlbedo(material)});
+        }
+        return {outputs:[{...target,sourceDescriptors,albedoSlots}]};
     }
     private source():SplineContainer|null{
         return this.spline||this.getComponent(SplineContainer);

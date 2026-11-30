@@ -82,3 +82,20 @@ Use the installed Population/SharedOccupancyGraphSetup.md recipe and exact previ
 | G09 | Graph publisher B and graph consumer C with virtual batch; compare Analyze, Edit Respawn and Play | Same dependency order and candidate indexes under static inputs; no stale internal peer read | NOT RUN |
 
 Offline fixtures and successful Scene snapshots do not certify native behavior.
+
+## Textured / mixed albedo texture export (Creator 3.8.8)
+
+Use installed GeometryGraph/TextureBakeSetup.md and record exact preview SHA, original/packed profile, shader uniforms, ImageAsset importer settings, PNG and screenshots. All cases remain NOT RUN.
+
+| ID | Action | Expected acceptance | Status |
+| --- | --- | --- | --- |
+| T01 | Install Examples and assign MixedAlbedoGraph + advanced atlas profile | Three groups in expected physical order, original graph and profile untouched | NOT RUN |
+| T02 | Asymmetric four-color texture, no tint or transform, compare raw mesh vs packed+baked | Same orientation and sampled colors on corresponding triangles, including rotated islands | NOT RUN |
+| T03 | Nearest and matching bilinear filters, negative scale, repeat/clamp and nonzero offsets | Source mapping and seam behavior match native material at base level | NOT RUN |
+| T04 | Non-white tint and base color scale | Compare sampled RGB to native unlit render; no double gamma or tint | NOT RUN |
+| T05 | Mixed texture wall and constant caps; then all-constant | Correct group colors, 1/2 then 0/3 texture/constant counts; all-constant reads no source file | NOT RUN |
+| T06 | Unsupported mipmap, alpha, UV1, compressed PNG, missing ImageAsset | Clear error, no new file or Scene change | NOT RUN |
+| T07 | Cancel, change selection during dialog, existing PNG/meta, AssetDB refresh error | No overwrite; correct created/refresh-pending state | NOT RUN |
+| T08 | Save/reopen, import atlas as Texture2D, manually assign white/no-transform material to duplicate | No stale references or Scene undo entries from export; verify texture import orientation | NOT RUN |
+
+Do not certify visual parity from mock tests; compare actual native render with source geometry/material.

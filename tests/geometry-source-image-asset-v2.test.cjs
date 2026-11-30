@@ -46,6 +46,23 @@ async function run(){
   const decodedNative=decodeSourcePng(native.content);
   assert.deepEqual([...decodedNative.pixels.slice(0,4)],[188,0,0,255]);
   assert.deepEqual([...decodedNative.pixels.slice(-4)],[0,0,255,255]);
+  const mixedOptions={outputId:'out',mode:'texturedAlbedo',resolution:64,gutterPixels:0};
+  const mixedOutput={outputId:'out',geometry,sourceTextureSlots:nativeSlots,albedoSlots:[{slot:2,rgba:[10,240,70,255]}]};
+  const mixed=buildBakedTexture({outputs:[mixedOutput]},mixedOptions);
+  const mixedPixels=decodeSourcePng(mixed.content).pixels;
+  assert.equal(mixed.report.constantSlots,1);assert.equal(mixed.report.texturedSlots,1);
+  assert.deepEqual([...mixedPixels.slice(0,4)],[188,0,0,255]);
+  assert.deepEqual([...mixedPixels.slice(-4)],[10,240,70,255]);
+  const allConstant=buildBakedTexture({outputs:[{...mixedOutput,sourceTextureSlots:[],albedoSlots:[{slot:0,rgba:[20,30,40,255]},...mixedOutput.albedoSlots]}]},mixedOptions);
+  assert.equal(allConstant.report.sourcePixels,0);assert.equal(allConstant.report.constantSlots,2);
+  assert.deepEqual([...decodeSourcePng(allConstant.content).pixels.slice(0,4)],[20,30,40,255]);
+  for(const invalid of [
+   {...mixedOutput,albedoSlots:[]},
+   {...mixedOutput,albedoSlots:[{slot:0,rgba:[10,240,70,255]}]},
+   {...mixedOutput,albedoSlots:[{slot:2,rgba:[10,240,70,0]}]},
+   {...mixedOutput,sourceTextureSlots:[{...nativeSlots[0],colorSpace:'linear'}]},
+   {...mixedOutput,sourceTextureSlots:[...nativeSlots,...nativeSlots]},
+  ])assert.throws(()=>buildBakedTexture({outputs:[invalid]},mixedOptions),/Albedo|albedo/);
   assert.throws(()=>validateSourceDescriptors([descriptor,descriptor]),/descriptor/);
   assert.throws(()=>validateSourceDescriptors([descriptor,{...descriptor,slot:1,width:32}]),/dimensions/);
   assert.throws(()=>validateSourceDescriptors([{...descriptor,width:4096,height:4096}]),/pixel budget/);

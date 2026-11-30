@@ -181,6 +181,14 @@ async function run(){
   const textured=await ext.methods.bakeGeometryGraphTexture({...opts,mode:'texturedAlbedo'},'graph-node');
   assert.equal(textured.ok,true);assert.equal(textured.report.mode,'texturedAlbedo');
   assert(fs.existsSync(pendingSave.filePath));
+  graph.snapshotGeometryTexturedAlbedoForBake=id=>{const s=graph.snapshotGeometryForBake();assert.equal(id,'output');
+   s.outputs[0].sourceDescriptors=[];s.outputs[0].albedoSlots=[{slot:0,rgba:[20,30,40,255]}];return s;};
+  const requestBeforeConstant=Editor.Message.request;
+  Editor.Message.request=async(...args)=>{if(args[0]==='asset-db'&&['query-url','query-path'].includes(args[1]))throw Error('Constant-only must not resolve images');return requestBeforeConstant(...args);};
+  pendingSave={filePath:path.join(assets,'all-constant.png')};
+  const allConstant=await ext.methods.bakeGeometryGraphTexture({...opts,mode:'texturedAlbedo'},'graph-node');
+  assert.equal(allConstant.ok,true);assert.equal(allConstant.report.constantSlots,1);assert.equal(allConstant.report.sourcePixels,0);
+  assert(fs.existsSync(pendingSave.filePath));
   const pkg=require(root+'/package.json');
   for(const key of ['import','export']){
    assert.deepEqual(pkg.contributions.messages[key+'-geometry-graph-asset'].methods,

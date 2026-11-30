@@ -685,6 +685,14 @@ async function run(){
    renderer.materialD=textured;
    const textureSnapshot=renderer.snapshotGeometryTexturedAlbedoForBake('outputB');
    assert.deepEqual(textureSnapshot.outputs[0].sourceDescriptors,[{slot:0,imageUuid:'source-image-001',width:64,height:64,wrapU:'repeat',wrapV:'clamp',filter:'bilinear',colorSpace:'srgb',uvTransform:[2,-3,.25,.5],linearTint:[1,.5,1],filterEncoded:true}]);
+   renderer.material=textured;
+   const mixedSnapshot=renderer.snapshotGeometryTexturedAlbedoForBake('outputA').outputs[0];
+   assert.deepEqual(mixedSnapshot.sourceDescriptors,textureSnapshot.outputs[0].sourceDescriptors);
+   assert.deepEqual(mixedSnapshot.albedoSlots,[{slot:1,rgba:[0,188,0,255]},{slot:2,rgba:[0,0,255,255]}]);
+   renderer.material=constant([1,0,0]);
+   const constantSnapshot=renderer.snapshotGeometryTexturedAlbedoForBake('outputA').outputs[0];
+   assert.deepEqual(constantSnapshot.sourceDescriptors,[]);
+   assert.deepEqual(constantSnapshot.albedoSlots,albedoA.outputs[0].albedoSlots);
    texture.info.mipFilter=2;assert.throws(()=>renderer.snapshotGeometryTexturedAlbedoForBake('outputB'),/mip filter/);texture.info.mipFilter=0;
    textured.passes[0].defines.ALBEDO_UV='v_uv1';assert.throws(()=>renderer.snapshotGeometryTexturedAlbedoForBake('outputB'),/UV0/);delete textured.passes[0].defines.ALBEDO_UV;
    texture.isCompressed=true;assert.throws(()=>renderer.snapshotGeometryTexturedAlbedoForBake('outputB'),/uncompressed/);texture.isCompressed=false;

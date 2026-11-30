@@ -52,6 +52,9 @@ try {
  assert(fs.readFileSync(path.join(first.folder,'Population/PopulationGraphSetup.ts'),'utf8').includes('populationGraphAsset'));
  const populationGraph=JSON.parse(fs.readFileSync(path.join(first.folder,'Population/BasicPopulationGraph.json'),'utf8'));
  assert.equal(populationGraph.version,1);assert.equal(populationGraph.nodes.find(n=>n.type==='prefab').weights.length,2);
+ const mixed=JSON.parse(fs.readFileSync(path.join(first.folder,'GeometryGraph/MixedAlbedoGraph.json'),'utf8'));
+ assert.deepEqual(mixed.nodes.find(n=>n.type==='extrude').profileMaterials,{outer:0,startCap:1,endCap:2});
+ assert(fs.readFileSync(path.join(first.folder,'GeometryGraph/TextureBakeSetup.md'),'utf8').includes('T01–T08'));
  const tube=JSON.parse(fs.readFileSync(path.join(first.folder,'GeometryGraph/BasicTubeGraph.json'),'utf8'));
  assert.equal(tube.version,1);
  assert.deepEqual(tube.nodes.map(n=>n.type),['spline','offset','width','tube','output']);

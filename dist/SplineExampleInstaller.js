@@ -101,6 +101,8 @@ const FILES=Object.freeze([
  ['GeometryGraph/ContourMorphGraph.json','examples/installable/GeometryGraph/ContourMorphGraph.json'],
  ['GeometryGraph/ProfileUVMorphGraph.json','examples/installable/GeometryGraph/ProfileUVMorphGraph.json'],
  ['GeometryGraph/ProfileMaterialsGraph.json','examples/installable/GeometryGraph/ProfileMaterialsGraph.json'],
+ ['GeometryGraph/MixedAlbedoGraph.json','examples/installable/GeometryGraph/MixedAlbedoGraph.json'],
+ ['GeometryGraph/TextureBakeSetup.md','examples/installable/GeometryGraph/TextureBakeSetup.md'],
  ['GeometryGraph/Profiles/UVMorphA.json','examples/installable/GeometryGraph/Profiles/UVMorphA.json'],
  ['GeometryGraph/Profiles/UVMorphB.json','examples/installable/GeometryGraph/Profiles/UVMorphB.json'],
  ['GeometryGraph/Profiles/ContourMorphA.json','examples/installable/GeometryGraph/Profiles/ContourMorphA.json'],

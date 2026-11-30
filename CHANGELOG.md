@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Textured Albedo now accepts mixed constant/textured and all-constant opaque builtin material groups, with exact slot validation, counts and zero-image constant path. Added installable graph recipe and native QA T01–T08 (not executed).
+
 - Added experimental Textured Albedo Inspector mode for opaque builtin UV0 PNG Texture2D sources with sampler/tiling and linear tint. Native UV/import acceptance pending.
 
 - Added guarded AssetDB PNG source resolver for explicit ImageAsset descriptors, with bounded file decoding and sampler integration. Corrected repeat seam fixture. Native material extraction and Textured Albedo Inspector pending.
