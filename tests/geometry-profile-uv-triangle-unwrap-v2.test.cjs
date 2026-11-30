@@ -35,6 +35,9 @@ try{
   assert.equal(triangle.positions.length/3,normal.indices.length,
    'Triangle unwrap duplicates one unique vertex per face corner');
   assert.equal(triangle.uvs.length,normal.indices.length*2);
+  assert.equal(normal.sourceUvs,undefined);
+  assert.deepEqual(triangle.sourceUvs,normal.indices.flatMap(i=>normal.uvs.slice(i*2,i*2+2)));
+  assert.notEqual(triangle.sourceUvs,triangle.uvs);
   for(let t=0;t<normal.indices.length;t+=3){
    const ids=normal.indices.slice(t,t+3);
    assert.deepEqual(triangle.indices.slice(t,t+3),[t,t+1,t+2]);
@@ -57,6 +60,7 @@ try{
   assert.deepEqual(packed.positions,triangle.positions);
   assert.deepEqual(packed.normals,triangle.normals);
   assert.deepEqual(packed.indices,triangle.indices);
+  assert.deepEqual(packed.sourceUvs,triangle.sourceUvs,'Packing never rebases source UVs');
   assert(packed.uvs.every(n=>Number.isFinite(n)&&n>=0&&n<=1));
   const bounds=[];
   for(let t=0;t<packed.indices.length;t+=3){
@@ -137,6 +141,18 @@ try{
  assert.throws(()=>unwrapProfileUvTriangles({...input,indices:[0,1,42]}),
   /index is invalid/);
  assert.equal(JSON.stringify(input),snapshot);
+ const badSource={...input,sourceUvs:[0,0]};
+ const badBefore=JSON.stringify(badSource);
+ assert.throws(()=>unwrapProfileUvTriangles(badSource),/source UV stream/);
+ assert.equal(JSON.stringify(badSource),badBefore);
+ const sparse={...input,sourceUvs:Array(6)};
+ assert.throws(()=>unwrapProfileUvTriangles(sparse),/source UV stream/);
+ const existing={...input,positions:input.positions.slice(),normals:input.normals.slice(),uvs:input.uvs.slice(),indices:input.indices.slice(),sourceUvs:[2,3,4,3,2,5]};
+ const oldSource=existing.sourceUvs;
+ unwrapProfileUvTriangles(existing);
+ assert.deepEqual(existing.sourceUvs,[2,3,4,3,2,5]);
+ assert.notEqual(existing.sourceUvs,oldSource);
+ assert.deepEqual(oldSource,[2,3,4,3,2,5]);
  // Cache isolation: a new Profile triangle mode invalidates only its branch.
  const plan=compileGeometryGraph({version:2,nodes:[
   {id:'source',type:'spline'},
@@ -157,6 +173,11 @@ try{
  assert.deepEqual(runner.metrics,{computed:2,reused:3,nodes:5});
  assert.deepEqual(output.outputA,before.outputA);
  assert.notDeepEqual(output.outputB.uvs,before.outputB.uvs);
+ assert.deepEqual(output.outputB.sourceUvs,before.outputB.indices.flatMap(i=>before.outputB.uvs.slice(i*2,i*2+2)));
+ const sourceFirst=output.outputB.sourceUvs[0];
+ output.outputB.sourceUvs[0]=999;
+ assert.equal(runner.evaluateOutputs(plan,changed).outputB.sourceUvs[0],sourceFirst,'Source UV snapshot must not mutate graph cache');
+ output.outputB.sourceUvs[0]=sourceFirst;
  const stable=JSON.stringify(output);
  assert.throws(()=>runner.evaluateOutputs(plan,{...changed,
   profileUVs:[undefined,{triangleUnwrap:'yes'}],

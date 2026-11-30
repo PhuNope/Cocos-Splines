@@ -19,7 +19,7 @@ const EPS=1e-10;
  * No geometry is modified until the complete output has been validated.
  */
 export function unwrapProfileUvTriangles(geometry:{
-    positions:number[];normals:number[];uvs:number[];indices:number[];
+    positions:number[];normals:number[];uvs:number[];indices:number[];sourceUvs?:number[];
 }):UvAtlasIsland[]{
     const {positions,normals,uvs,indices}=geometry;
     if(indices.length<3||indices.length%3!==0||
@@ -28,7 +28,12 @@ export function unwrapProfileUvTriangles(geometry:{
        indices.length>65536||indices.length/3>MAX_ISLANDS)
         throw Error('Graph Profile UV Triangle Unwrap exceeds the 65536-vertex / 16384-island limit.');
     const vertexCount=positions.length/3;
+    const source=geometry.sourceUvs??uvs;
+    if(!Array.isArray(source)||source.length!==uvs.length||
+       Array.from(source).some(n=>typeof n!=='number'||!Number.isFinite(n)||Math.abs(n)>1e8))
+        throw Error('Graph Profile source UV stream is invalid.');
     const nextPositions:number[]=[],nextNormals:number[]=[],nextUvs:number[]=[],nextIndices:number[]=[];
+    const nextSourceUvs:number[]=[];
     const groups:UvAtlasIsland[]=[];
     for(let t=0;t<indices.length;t+=3){
         const a=indices[t],b=indices[t+1],c=indices[t+2];
@@ -52,6 +57,7 @@ export function unwrapProfileUvTriangles(geometry:{
                 nextPositions.push(p);nextNormals.push(n);
             }
             nextUvs.push(us[i]-minU,vs[i]-minV);
+            nextSourceUvs.push(source[src*2],source[src*2+1]);
             nextIndices.push(newIndex);
         }
     }
@@ -63,6 +69,8 @@ export function unwrapProfileUvTriangles(geometry:{
         dst.length=src.length;
         for(let i=0;i<src.length;i++)dst[i]=src[i];
     }
+    // Replace, never mutate the caller's old source stream (which may alias UV0).
+    geometry.sourceUvs=nextSourceUvs;
     return groups;
 }
 

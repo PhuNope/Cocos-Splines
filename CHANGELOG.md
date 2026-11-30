@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Preserve authored source UV coordinates through Profile triangle unwrap and atlas packing, including rotation/priority/padding. CPU graph snapshots and mixed Merge Mesh retain vertex-aligned sampling UVs; live UV0 and legacy schema unchanged. Source texture sampling pending.
+
 - Added Constant Albedo texture export for opaque builtin standard/unlit materials using linear base-pass uniforms and physical group mapping. Source texture sampling and native acceptance pending.
 
 - Added Geometry Graph Bake Texture Inspector workflow for one rendered output, diagnostic mode, resolution and gutter. Exclusive PNG asset creation and refresh with selection guards; no automatic material assignment. Native acceptance pending.

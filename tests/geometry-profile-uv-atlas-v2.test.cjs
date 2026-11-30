@@ -53,6 +53,9 @@ try{
    'Atlas output must be deterministic for an unchanged profile');
   assert.equal(JSON.stringify(packedUv),before,'Authored UV settings stay immutable');
   assert.notDeepEqual(packed.uvs,base.uvs,'Atlas changes only UV0');
+  assert.equal(base.sourceUvs,undefined);
+  assert.deepEqual(packed.sourceUvs,base.uvs,'Atlas keeps authored sampling UVs');
+  assert.notEqual(packed.sourceUvs,packed.uvs);
   const groups=islandsFor(mode);
   const packedBounds=groups.map(g=>bounds(packed.uvs,g));
   const baseBounds=groups.map(g=>bounds(base.uvs,g));
@@ -93,6 +96,7 @@ try{
  assert.deepEqual(worldPacked.positions,worldLegacy.positions);
  assert.deepEqual(worldPacked.normals,worldLegacy.normals);
  assert.deepEqual(worldPacked.indices,worldLegacy.indices);
+ assert.deepEqual(worldPacked.sourceUvs,worldLegacy.uvs,'World-space U and taper survive atlas');
  // Closed curves have only side islands, never append two cap groups.
  const closed=buildProfileExtrudeGeometry(frames,opts({
   sideIslandMode:2,atlasPacking:true}),true);
@@ -158,6 +162,22 @@ try{
  assert.notDeepEqual(result.outB.uvs,first.outB.uvs);
  assert.deepEqual(runner.evaluateOutputs(plan,changed),result);
  assert.deepEqual(runner.metrics,{computed:0,reused:5,nodes:5});
+ // Merge two branches without inventing new atlas coordinates. An untouched
+ // branch uses its UV0 as the sampling stream when paired with a packed branch.
+ const mergePlan=compileGeometryGraph({version:1,output:'mergedOutput',nodes:[
+  ...graph.nodes.filter(n=>n.type!=='output'),
+  {id:'merged',type:'mergeMesh',input:'a',meshInputB:'b'},
+  {id:'mergedOutput',type:'output',input:'merged'}]});
+ const mergeRunner=new GeometryGraphRunner();
+ const combined=mergeRunner.evaluate(mergePlan,changed);
+ assert.deepEqual(combined.sourceUvs,result.outA.uvs.concat(result.outB.sourceUvs));
+ assert.deepEqual(combined.uvs,result.outA.uvs.concat(result.outB.uvs));
+ assert.equal(mergeRunner.evaluate(mergePlan,ctx).sourceUvs,undefined);
+ const reversed=compileGeometryGraph({version:1,output:'mergedOutput',nodes:[
+  ...graph.nodes.filter(n=>n.type!=='output'),
+  {id:'merged',type:'mergeMesh',input:'b',meshInputB:'a'},
+  {id:'mergedOutput',type:'output',input:'merged'}]});
+ assert.deepEqual(mergeRunner.evaluate(reversed,changed).sourceUvs,result.outB.sourceUvs.concat(result.outA.uvs));
  const profileRevisions=changed.profileRevisions.slice();
  const badCtx={...changed,profileUVs:[noAtlas,
   {atlasPacking:true,atlasPadding:.5}],profileRevisions:

@@ -77,6 +77,7 @@ try{
  assert.deepEqual(advanced.positions,old.positions);
  assert.deepEqual(advanced.normals,old.normals);
  assert.deepEqual(advanced.indices,old.indices);
+ assert.deepEqual(advanced.sourceUvs,old.sourceUvs,'Rotation and pixel gutters leave source UVs unchanged');
  assert(advanced.uvs.every(n=>Number.isFinite(n)&&n>=gutter-eps&&n<=1-gutter+eps));
  // Relative density preserves island aspect and uses a common base scale.
  const weightedGroups=groups.map((g,i)=>({...g,density:i===0?2:.5}));
@@ -121,6 +122,7 @@ try{
   assert.deepEqual(buildProfileExtrudeGeometry(frames,{...hollow,profileUV:{...baseUV,atlasPacking:true,atlasPriority:{outer:1,inner:1,cap:1}}},false),uniform);
   const mesh=buildProfileExtrudeGeometry(frames,{...hollow,profileUV:{...baseUV,atlasPacking:true,atlasRotate:true,atlasPixelPadding:pixel,atlasPriority:priority}},false);
   assert.deepEqual(mesh.positions,raw.positions);assert.deepEqual(mesh.normals,raw.normals);assert.deepEqual(mesh.indices,raw.indices);
+  assert.deepEqual(mesh.sourceUvs,raw.sourceUvs??raw.uvs,'Holes, caps and priority packing preserve source sampling UVs');
   const edgeVertices=triangleUnwrap?12:sideIslandMode===2?8:6;
   const ratios=[0,4*edgeVertices,8*edgeVertices].map(i=>{
    let j=i+1;

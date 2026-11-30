@@ -900,6 +900,9 @@ export function buildProfileExtrudeGeometry(
                 }
             }
         }
+        // The unwrap path already remaps the authored source UVs to its new
+        // vertex order. Capture the unmodified coordinates for all other atlas modes.
+        if(!result.sourceUvs)result.sourceUvs=uvs.slice();
         packProfileUvAtlas(uvs,groups,activeUV.atlasPadding??.04,{
             rotate:activeUV.atlasRotate,pixelPadding:activeUV.atlasPixelPadding,
         });

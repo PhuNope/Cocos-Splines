@@ -31,7 +31,10 @@ export interface RoadSettings {
     /** Fraction of local bend radius left clear of the trimmed inside edge. */
     cornerTrimSafety?:number;
 }
-export interface RoadGeometry {positions:number[];normals:number[];uvs:number[];indices:number[];bands:number;ringCount:number;triangleMaterialSlots?:number[]}
+export interface RoadGeometry {positions:number[];normals:number[];uvs:number[];indices:number[];bands:number;ringCount:number;triangleMaterialSlots?:number[];
+    /** Optional authored sampling UVs before triangle rebasing/atlas packing.
+     * Same vertex order as UV0; absent means UV0 is the source stream. */
+    sourceUvs?:number[]}
 interface CrossPoint {x:number;y:number}
 const add=(a:V3,b:V3):V3=>({x:a.x+b.x,y:a.y+b.y,z:a.z+b.z});
 const sub=(a:V3,b:V3):V3=>({x:a.x-b.x,y:a.y-b.y,z:a.z-b.z});
