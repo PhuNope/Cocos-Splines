@@ -17,8 +17,8 @@ const edge=(a,b,x,y)=>a[0]<b[0]||(a[0]===b[0]&&a[1]<=b[1])?edgeRaw(a,b,x,y):-edg
 // Opposite directions on a shared edge have complementary ownership.
 const topLeft=(a,b)=>b[1]<a[1]||(b[1]===a[1]&&b[0]>a[0]);
 const inside=(e,inclusive)=>e>0||(e===0&&inclusive);
-function bakeGeometryTexture(geometry,{resolution=256,mode='materialId',palette=DEFAULT_PALETTE,albedoSlots,sourceTextureSlots,ormSlots,normalSlots}={}){
- if(!RESOLUTIONS.includes(resolution)||!['materialId','localNormal','constantAlbedo','sourceTexture','mixedAlbedo','sampledOrm','triangleNormal'].includes(mode))
+function bakeGeometryTexture(geometry,{resolution=256,mode='materialId',palette=DEFAULT_PALETTE,albedoSlots,sourceTextureSlots,ormSlots,normalSlots,sourceTangents,destinationTangents}={}){
+ if(!RESOLUTIONS.includes(resolution)||!['materialId','localNormal','constantAlbedo','sourceTexture','mixedAlbedo','sampledOrm','triangleNormal','vertexNormal'].includes(mode))
   throw Error('Invalid texture bake resolution or mode.');
  if(!Array.isArray(palette)||palette.length!==4||Array.from(palette).some(c=>!Array.isArray(c)||c.length!==4||Array.from(c).some(v=>!Number.isInteger(v)||v<0||v>255)||c[3]!==255))
   throw Error('Texture bake palette requires four opaque RGBA8 colors.');
@@ -59,7 +59,8 @@ function bakeGeometryTexture(geometry,{resolution=256,mode='materialId',palette=
    throw Error('Invalid Source UV stream for texture bake.');
   texture=mode==='sampledOrm'?ormTextureSamplers(ormSlots,used):sourceTextureSamplers(sourceTextureSlots,texturedSlots);
  }
- const normalBake=mode==='triangleNormal'?normalBakeSamplers(g,normalSlots,used):null;
+ const normalBake=mode==='triangleNormal'||mode==='vertexNormal'?normalBakeSamplers(g,normalSlots,used,
+  {perVertex:mode==='vertexNormal',sourceTangents,destinationTangents}):null;
  if(mode==='localNormal')for(let i=0;i<n;i++)
   if(Math.hypot(...g.normals.slice(i*3,i*3+3))<1e-10)throw Error('Degenerate texture bake vertex normal.');
  const size=resolution,clamp=v=>Math.max(0,Math.min(1,v)),uvs=[];
@@ -115,7 +116,7 @@ function bakeGeometryTexture(geometry,{resolution=256,mode='materialId',palette=
   ...(texture?{sourcePixels:texture.sourcePixels,colorSpace:texture.colorSpace,sourceUvStream:g.sourceUvs===undefined?'uv0':'sourceUvs'}:{}),
   ...(mixed?{constantSlots:albedo.size,texturedSlots:texturedSlots.size,colorSpace:'srgb',sourcePixels:texture?.sourcePixels??0}:{}),
   ...(mode==='sampledOrm'?{channels:'ORM',constantSlots:texture.constantSlots,texturedSlots:texture.texturedSlots,pbrMaps:texture.pbrMaps,occlusionMaps:texture.occlusionMaps}:{}),
-  ...(normalBake?{channels:'normal',colorSpace:'linear',basis:'triangle-local',sourcePixels:normalBake.sourcePixels,
+  ...(normalBake?{channels:'normal',colorSpace:'linear',basis:mode==='vertexNormal'?'indexed-vertex':'triangle-local',sourcePixels:normalBake.sourcePixels,
     constantSlots:normalBake.constantSlots,texturedSlots:normalBake.texturedSlots,sourceUvStream:g.sourceUvs===undefined?'uv0':'sourceUvs'}:{})}};
 }
 

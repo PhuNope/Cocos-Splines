@@ -91,3 +91,14 @@ export function validateGraphTangents(g:Readonly<RoadGeometry>):number[]{
  }
  return t;
 }
+
+/** Detached pair for normal-map atlas baking. Both streams are in the original
+ * geometry UV convention (before any raster-only V reflection).
+ * Quantize as the renderer's Float32 vertex buffer does.
+ */
+export function captureGraphNormalFrames(g:Readonly<RoadGeometry>):{sourceTangents:number[];tangents:number[]}{
+ const tangents=generateGraphTangents(g,'destination').map(Math.fround);
+ const sourceTangents=g.sourceUvs===undefined&&g.sourceVertexIds===undefined?tangents.slice():
+     generateGraphTangents(g,'source').map(Math.fround);
+ return {sourceTangents,tangents};
+}

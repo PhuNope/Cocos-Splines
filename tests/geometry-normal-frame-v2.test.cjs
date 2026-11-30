@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict');
-const {triangleUvDerivatives,orthonormalFrame,reprojectNormal}=require('../dist/SplineGeometryNormalFrame');
+const {triangleUvDerivatives,orthonormalFrame,reprojectNormal,interpolatedVertexFrame}=require('../dist/SplineGeometryNormalFrame');
 const {bakeGeometryTexture,dilateTextureGutter}=require('../dist/SplineGeometryTextureBake');
 const {encodeBakedTexturePng}=require('../dist/SplineGeometryTexturePng');
 const {decodeSourcePng}=require('../dist/SplineGeometryTexturePngDecode');
@@ -46,4 +46,28 @@ assert.throws(()=>bake({...g,sourceUvs:Array(8)}),/Source UV stream/);
 assert.throws(()=>bakeGeometryTexture(g,{...opts,normalSlots:[]}),/exact material/);
 assert.throws(()=>bakeGeometryTexture(g,{...opts,normalSlots:[{slot:0,normalMap:{...map([128,128,255,255]),colorSpace:'srgb'}}]}),/linear/);
 assert.throws(()=>bakeGeometryTexture(g,{...opts,normalSlots:[{slot:0,normalMap:map([128,128,255,0])}]}),/opaque/);
+// Shared vertex frames, not reconstructed from raster UVs.
+const repeat=(v)=>Array(4).fill(v).flat();
+const dst=repeat([1,0,0,1]),src=repeat([0,1,0,1]);
+const vopts={...opts,mode:'vertexNormal',sourceTangents:src,destinationTangents:dst};
+const vb=bakeGeometryTexture({...g,sourceUvs:rot},vopts);
+assert.deepEqual(first(vb),[127,255,128,255]);assert.equal(vb.report.basis,'indexed-vertex');
+assert.deepEqual(first(bakeGeometryTexture({...g,sourceUvs:mirror},{...vopts,sourceTangents:repeat([-1,0,0,-1])})),[0,128,128,255]);
+const varying=[1,0,0,1,0,1,0,1,1,0,0,1,0,1,0,1];
+const f=interpolatedVertexFrame(Array(3).fill([0,0,1]),[[1,0,0,1],[0,1,0,1],[1,0,0,1]],[.25,.5,.25]);
+near(f.tangent,[Math.SQRT1_2,Math.SQRT1_2,0]);near(f.bitangent,[-Math.SQRT1_2,Math.SQRT1_2,0]);
+const smoothed=bakeGeometryTexture(g,{...vopts,sourceTangents:varying});
+assert.notDeepEqual(smoothed.pixels,identity.pixels);
+assert(smoothed.pixels[4*(32*64+32)+1]>200);
+const same=bakeGeometryTexture(g,{...vopts,sourceTangents:varying,destinationTangents:varying});
+assert.deepEqual(same.pixels,identity.pixels);
+const neutral=bakeGeometryTexture(g,{...vopts,normalSlots:[{slot:0}]});
+assert.deepEqual(first(neutral),[128,128,255,255]);
+// Native raster V reflection must not negate supplied tangent W or change basis.
+const reflected=bakeGeometryTexture({...g,uvs:g.uvs.map((v,i)=>i%2?1-v:v),sourceUvs:g.uvs},vopts);
+assert.deepEqual(first(reflected),first(vb));
+for(const bad of [undefined,[],Array(16),repeat([0,0,1,1]),repeat([2,0,0,1]),repeat([1,0,0,0])])
+ assert.throws(()=>bakeGeometryTexture(g,{...vopts,sourceTangents:bad}),/tangent/i);
+assert.throws(()=>bakeGeometryTexture(g,{...vopts,destinationTangents:[1,0,0,-1,...dst.slice(4)]}),/handedness/);
+assert.deepEqual(decodeSourcePng(encodeBakedTexturePng(dilateTextureGutter(vb,4))).pixels,vb.pixels);
 console.log('NORMAL FRAME V2 PASS: triangle derivatives, rotated/mirrored bases, smooth normals, slot maps and degenerate guards.');

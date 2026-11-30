@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added shared indexed-vertex normal atlas reprojection using detached Float32 source/destination tangent frames from the runtime generator. Native material adapter and Inspector pending.
+
 - Enabled Generate Tangents with Runtime Chunking: compute full-output tangents before partition, copy XYZW to each leaf, preserve chunk cache/rollback and stride budget. Native acceptance pending.
 
 - Mesh Bake now preserves opt-in destination tangents in glTF/GLB, exact vertex compaction and exported chunks, with W reflection for exported UV V. Fixed Generate Tangents tooltip length. Native import acceptance pending.

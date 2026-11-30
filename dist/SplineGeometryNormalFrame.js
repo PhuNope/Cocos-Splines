@@ -40,7 +40,30 @@ function reprojectNormal(source,destination,sample){
  const local=source.tangent.map((v,i)=>v*s[0]+source.bitangent[i]*s[1]+source.normal[i]*s[2]);
  return unit([dot(local,destination.tangent),dot(local,destination.bitangent),dot(local,destination.normal)],'destination normal');
 }
-function normalBakeSamplers(g,slots,used){
+/** Validate detached XYZW and interpolate orthonormal per-vertex frames.
+ * No tangent regeneration in raster space: UV reflection changes lookup only.
+ */
+function validateVertexTangents(g,stream,label){
+ const count=g.positions.length/3;
+ if(!Array.isArray(stream)||stream.length!==count*4||Array.from(stream).some(v=>!finite(v)))
+  throw Error('Invalid '+label+' tangent stream for normal bake.');
+ for(let i=0;i<count;i++){
+  const n=unit(g.normals.slice(i*3,i*3+3),'vertex normal'),t=stream.slice(i*4,i*4+3),w=stream[i*4+3];
+  if(Math.abs(length(t)-1)>1e-5||Math.abs(dot(n,t))>1e-5||(w!==1&&w!==-1))
+   throw Error(label+' tangents must be unit, orthogonal and signed XYZW.');
+ }
+ return stream;
+}
+function interpolatedVertexFrame(normals,tangents,weights){
+ const n=unit(normals[0].map((v,k)=>v*weights[0]+normals[1][k]*weights[1]+normals[2][k]*weights[2]),'interpolated normal');
+ const raw=tangents[0].slice(0,3).map((v,k)=>v*weights[0]+tangents[1][k]*weights[1]+tangents[2][k]*weights[2]);
+ const d=dot(n,raw),t=unit(raw.map((v,i)=>v-d*n[i]),'interpolated tangent');
+ const h=tangents[0][3];
+ return {tangent:t,bitangent:cross(n,t).map(v=>v*h),normal:n,handedness:h};
+}
+function normalBakeSamplers(g,slots,used,{perVertex=false,sourceTangents,destinationTangents}={}){
+ const sourceStream=perVertex?validateVertexTangents(g,sourceTangents,'Source'):null;
+ const destinationStream=perVertex?validateVertexTangents(g,destinationTangents,'Destination'):null;
  if(!Array.isArray(slots)||slots.length!==used.size||slots.length<1||slots.length>4)
   throw Error('Normal bake requires exact material slot descriptors.');
  const seen=new Set(),maps=[];
@@ -61,18 +84,25 @@ function normalBakeSamplers(g,slots,used){
  const rgba=new Float64Array(4);
  // Preflight geometry and basis per triangle before raster allocation.
  function triangle(ids,slot){
-  const dest=triangleUvDerivatives(g.positions,g.uvs,ids);
+  const dest=perVertex?null:triangleUvDerivatives(g.positions,g.uvs,ids);
   const srcSample=texture?.samplers.get(slot);
-  const src=srcSample?triangleUvDerivatives(g.positions,sourceUvs,ids):null;
+  const src=srcSample&&!perVertex?triangleUvDerivatives(g.positions,sourceUvs,ids):null;
   const normals=ids.map(i=>unit(g.normals.slice(i*3,i*3+3),'vertex normal'));
   // Reject invalid corner bases even if a tiny triangle gets no texel.
-  for(const n of normals){orthonormalFrame(dest,n);if(src)orthonormalFrame(src,n);}
+  let srcT,dstT;
+  if(perVertex){
+   // Source/destination basis must have a single handedness per triangle.
+   srcT=ids.map(i=>sourceStream.slice(i*4,i*4+4));dstT=ids.map(i=>destinationStream.slice(i*4,i*4+4));
+   if([srcT,dstT].some(a=>a.some(v=>v[3]!==a[0][3])))throw Error('Mixed tangent handedness within normal bake triangle.');
+   for(const weights of [[1,0,0],[0,1,0],[0,0,1]]){interpolatedVertexFrame(normals,srcT,weights);interpolatedVertexFrame(normals,dstT,weights);}
+  }else for(const n of normals){orthonormalFrame(dest,n);if(src)orthonormalFrame(src,n);}
   const uv=ids.map(i=>sourceUvs.slice(i*2,i*2+2));
   return (w0,w1,w2,dst,offset)=>{
    const normal=normals[0].map((v,k)=>v*w0+normals[1][k]*w1+normals[2][k]*w2);
-   const destination=orthonormalFrame(dest,normal);
+   const weights=[w0,w1,w2];
+   const destination=perVertex?interpolatedVertexFrame(normals,dstT,weights):orthonormalFrame(dest,normal);
    if(!srcSample){dst.set([128,128,255,255],offset);return;}
-   const source=orthonormalFrame(src,normal);
+   const source=perVertex?interpolatedVertexFrame(normals,srcT,weights):orthonormalFrame(src,normal);
    const u=uv[0][0]*w0+uv[1][0]*w1+uv[2][0]*w2,v=uv[0][1]*w0+uv[1][1]*w1+uv[2][1]*w2;
    srcSample(u,v,rgba,0);
    // Standard signed RGB encoding (no green inversion or normal strength).
@@ -85,4 +115,4 @@ function normalBakeSamplers(g,slots,used){
  }
  return {triangle,sourcePixels:texture?.sourcePixels??0,texturedSlots:maps.length,constantSlots:slots.length-maps.length};
 }
-module.exports={triangleUvDerivatives,orthonormalFrame,reprojectNormal,normalBakeSamplers};
+module.exports={triangleUvDerivatives,orthonormalFrame,reprojectNormal,normalBakeSamplers,interpolatedVertexFrame};

@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('nod
 const root=path.resolve(__dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'vertex-tangents-'));
 try{
  cp.execFileSync('tsc',['-p',root+'/tsconfig.runtime.json','--noEmit','false','--outDir',temp],{stdio:'pipe'});
- const {generateGraphTangents,validateGraphTangents}=require(temp+'/Core/SplineGeometryTangents.js');
+ const {generateGraphTangents,validateGraphTangents,captureGraphNormalFrames}=require(temp+'/Core/SplineGeometryTangents.js');
  const {partitionGraphGeometry}=require(temp+'/Core/SplineGraphChunkMath.js');
  const {unwrapProfileUvTriangles}=require(temp+'/Core/SplineUvAtlas.js');
  const g={positions:[0,0,0,1,0,0,0,1,0,1,1,0],normals:Array(4).fill([0,0,1]).flat(),
@@ -21,6 +21,12 @@ try{
  near(source,skew.indices.flatMap(i=>original.slice(i*4,i*4+4)));
  assert.notDeepEqual(source,dest,'Per-face destination tangents must not replace shared source tangents.');
  assert.deepEqual(copy.sourceVertexIds,[0,1,2,1,3,2]);
+ const frames=captureGraphNormalFrames(copy);
+ assert.deepEqual(frames.sourceTangents,source.map(Math.fround));
+ assert.deepEqual(frames.tangents,dest.map(Math.fround));
+ const identityFrames=captureGraphNormalFrames(g);
+ assert.deepEqual(identityFrames.sourceTangents,identityFrames.tangents);
+ assert.notEqual(identityFrames.sourceTangents,identityFrames.tangents);
  const repeatedUnwrap=JSON.parse(JSON.stringify(copy));
  unwrapProfileUvTriangles(repeatedUnwrap);near(generateGraphTangents(repeatedUnwrap,'source'),source);
  const before=JSON.stringify(copy);generateGraphTangents(copy,'source');assert.equal(JSON.stringify(copy),before);
