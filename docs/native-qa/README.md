@@ -141,3 +141,14 @@ For NB08, export the full-resolution mesh with Generate Tangents and use **Norma
 | PA04 | Existing sibling PNG/meta, canceled export, source incompatibility | No overwrite or partial successful set; ordinary write failures roll back | NOT RUN |
 
 Record exact preview SHA, both texture sets, GLB, source settings, target reports and screenshots. Different lighting models may yield different appearance even with matching authored channels. No native acceptance inferred from offline accessors/pixels.
+
+## Creator PBR material generation acceptance
+
+| ID | Action | Expected acceptance | Status |
+| --- | --- | --- | --- |
+| PM01 | Bake PBR Atlas + Creator Material | Four imported PNGs and sibling .mtl; actual Texture2D references resolve | NOT RUN |
+| PM02 | Inspect importer and material, save/reopen | Clamp/linear/no mip filter; opaque builtin-standard, unit factors persist | NOT RUN |
+| PM03 | Manually assign to packed mesh, compare reference | Correct normal/ORM, no double tint/strength; specular default .5 | NOT RUN |
+| PM04 | Existing .mtl/meta, stale selection, incomplete PNG import or failed metadata update | No overwrite/Scene changes; preserve PNGs; distinguish material refresh pending | NOT RUN |
+
+Record exact Creator version, preview SHA, importer settings including compression, UUIDs and screenshots. Mock tests do not certify native import.
