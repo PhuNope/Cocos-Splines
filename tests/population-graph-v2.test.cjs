@@ -313,6 +313,50 @@ try{
   assert(demo.instances.length>0&&demo.diagnostics.some(d=>d.reason==='density'));
   console.log('TEXTURE DENSITY PASS: UV planes, endpoint sampling, interpolation, boundary/invert semantics, 64x64 grid x 2048 candidates and schema parity.');
  }
+ // Terrain CPU source: per-block channel IDs, normalization, no seam bleed.
+ {
+  const {createTerrainDensitySampler,planTerrainDensity}=require(dir+'/Core/SplineTerrainDensityMath.js');
+  const policy={layers:[{layerId:7,density:1},{layerId:19,density:0}],defaultDensity:.25,outsideDensity:0,seed:67};
+  let reads=0;
+  const source={width:10,depth:4,blocksX:2,blocksZ:1,weightMapSize:2,
+   layersAtBlock:x=>x===0?[7,19,-1,-1]:[19,7,-1,-1],
+   weightAt:(x,z)=>{reads++;return {x:x%2===0?1:0,y:x%2===0?0:1,z:0,w:0};},
+   worldToLocal:p=>p};
+  const sampler=createTerrainDensitySampler(source);
+  assert.equal(sampler(v(0,0,0),policy),1);
+  assert.equal(sampler(v(2.5,0,0),policy),.5);
+  assert(sampler(v(4.999,0,0),policy)<.001);
+  assert.equal(sampler(v(5,0,0),policy),0);
+  assert.equal(sampler(v(7.5,0,4),policy),.5);
+  assert.equal(sampler(v(10,0,4),policy),1);
+  assert.equal(sampler(v(-.01),policy),0);
+  assert.equal(sampler(v(10.01),{...policy,outsideDensity:.8}),.8);
+  const before=reads;
+  const single=createTerrainDensitySampler({...source,layersAtBlock:()=>[19,-1,-1,-1]});
+  assert.equal(single(v(3),policy),0);assert.equal(reads,before);
+  assert.equal(createTerrainDensitySampler({...source,layersAtBlock:()=>[-1,-1,-1,-1]})(v(3),policy),.25);
+  const translated=createTerrainDensitySampler({...source,worldToLocal:p=>v(p.x-100,p.y,p.z-20)});
+  assert.equal(translated(v(102.5,0,20),policy),.5);
+  const weighted=createTerrainDensitySampler({...source,weightAt:()=>({x:.2,y:.3,z:.5,w:0})});
+  assert(Math.abs(weighted(v(2),policy)-.4)<1e-12);
+  assert.throws(()=>createTerrainDensitySampler({...source,weightAt:()=>({x:0,y:0,z:0,w:0})})(v(2),policy),/zero/);
+  const node={type:'terrainDensity',slot:0,...policy},tc={...ctx,terrains:[{revision:'terrain1',sample:sampler}]};
+  const expected=base.filter(p=>populationGate(67,p.index)<sampler(p.position,policy));
+  const result=runner.evaluate(chain([node]),tc,true);assert.deepEqual(result.instances,expected);
+  assert(result.diagnostics.every(d=>d.reason===(expected.some(p=>p.index===d.index)?'accepted':'density')));
+  assert.equal(runner.evaluate(chain([node]),tc,true).metrics.computed,0);
+  const changed=runner.evaluate(chain([node]),{...tc,terrains:[{revision:'terrain2',sample:()=>1}]});
+  assert.deepEqual(changed.instances,base);assert.equal(changed.metrics.computed,3);
+  const prior=runner.metrics;assert.throws(()=>run([node],ctx),/terrain density snapshot/);assert.deepEqual(runner.metrics,prior);
+  assert.deepEqual(run([{type:'offset',space:'world',offset:v(100)},node],tc),[]);
+  let rejects=0;assert.throws(()=>planTerrainDensity(base,p=>p.x===10?NaN:0,policy,()=>rejects++));assert.equal(rejects,0);
+  const frozen=chain([node]);assert(Object.isFrozen(frozen.nodes[2].layers)&&Object.isFrozen(frozen.nodes[2].layers[0]));
+  for(const edit of [{slot:8},{layers:[{layerId:256,density:1}]},{layers:[{layerId:7,density:1},{layerId:7,density:0}]},{outsideDensity:-1},{defaultDensity:null},{seed:1.2}])
+   assert.throws(()=>chain([{...node,...edit}]));
+  const example=JSON.parse(fs.readFileSync(root+'/examples/installable/Population/TerrainDensityPopulationGraph.json','utf8'));
+  assert(runner.evaluate(compilePopulationGraph(example),tc,true).instances.length>0);
+  console.log('TERRAIN DENSITY PASS: local block channels, seam handling, normalized blend, outside policy and graph cache/rollback.');
+ }
  // Exact trace from cached values, with no extra raycasts or RNG pass.
  const tracePlan=chain([{type:'range',startProgress:0,endProgress:.8},ground,align,{type:'obstacle',clearance:0}, {type:'density',density:0}]);
  const traceBefore=rayCount;const traced=runner.evaluate(tracePlan,surfaceCtx,true);

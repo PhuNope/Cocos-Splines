@@ -79,6 +79,7 @@ try{
     destroy(){this.isValid=false;}
   }
   class Component{constructor(){this.node=new Node();this.enabled=true;}}
+  class Terrain extends Component{constructor(){super();this.valid=true;this.size={width:10,height:4};this.blockCount=[2,1];this.tileSize=1;this.weightMapSize=2;}getBlockLayers(x){return x===0?[7,-1,-1,-1]:[19,-1,-1,-1];}getWeight(){throw Error('Single layer should not read weights');}}
   class Collider extends Component{constructor(name){super();this.node=new Node(name);}}
   class Ray{constructor(ox,oy,oz,dx,dy,dz){Object.assign(this,{ox,oy,oz,dx,dy,dz});}}
   const ground=new Collider('ground'),wrong=new Collider('not-target');
@@ -96,7 +97,7 @@ try{
     }
   };
   const made=[],cc={_decorator:{ccclass:()=>cl=>cl,property:()=>{},menu:()=>cl=>cl},
-    Component,Node,Collider,Vec3,Quat,Prefab:class{},Enum:x=>x,PhysicsSystem:{instance:physics},
+    Component,Terrain,Node,Collider,Vec3,Quat,Prefab:class{},Enum:x=>x,PhysicsSystem:{instance:physics},
     geometry:{Ray},instantiate:()=>{
       const n=new Node('clone');made.push(n);return n;
     }};
@@ -182,6 +183,18 @@ try{
     assert.throws(()=>ctrl.respawn(),/surface/i);assert.deepEqual(ctrl.spawnedRoot.children,committed);
     ctrl.surfaceColliders=[ground];ctrl.obstacleColliders=[];assert.equal(ctrl.respawn(),2);
     assert.deepEqual(ctrl.spawnedRoot.children.map(n=>n.name),['Spline Object 000','Spline Object 001']);
+    const terrain=new Terrain(),tn=terrain.node;tn.getComponent=c=>c===Terrain?terrain:null;
+    tn.worldMatrix={m00:1,m04:0,m08:0,m01:0,m05:1,m09:0,m02:0,m06:0,m10:1,m12:0,m13:0,m14:0};
+    tn.inverseTransformPoint=(out,p)=>out.set(p.x,p.y,p.z);
+    ctrl.graphTerrainNodes=[tn];ctrl.populationGraphJson=JSON.stringify({version:1,output:'out',nodes:[
+      {id:'source',type:'spline'},{id:'dist',type:'count',input:'source',count:3},
+      {id:'mask',type:'terrainDensity',input:'dist',layers:[{layerId:7,density:1},{layerId:19,density:0}]},
+      {id:'prefab',type:'prefab',input:'mask',weights:[1]},{id:'out',type:'output',input:'prefab'}]});
+    assert.deepEqual(ctrl.previewPopulationGraph().map(p=>p.index),[0]);
+    assert.equal(ctrl.respawn(),1);const oldRoot=ctrl.spawnedRoot.children.slice();
+    const terrainSig=ctrl.signature();ctrl.graphTerrainRevision++;assert.notEqual(ctrl.signature(),terrainSig);
+    terrain.valid=false;assert.throws(()=>ctrl.respawn(),/Terrain/);assert.deepEqual(ctrl.spawnedRoot.children,oldRoot);
+    terrain.valid=true;terrain.getBlockLayers=()=>[19,-1,-1,-1];assert.equal(ctrl.respawn(),0);
   }finally{Module._load=previous;}
   const pkg=require(root+'/package.json');
   assert(pkg.scripts.test.includes('spline-population-surface-v2.test.cjs'));

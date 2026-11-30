@@ -60,6 +60,10 @@ declare module 'cc' {
         node:Node;enabled:boolean;
         getComponent<T>(c:new (...args:any[])=>T):T|null;
     }
+    export class Terrain extends Component {
+        valid:boolean;size:{width:number;height:number};blockCount:number[];tileSize:number;weightMapSize:number;
+        getBlockLayers(i:number,j:number):number[];getWeight(i:number,j:number):{x:number;y:number;z:number;w:number};
+    }
     export class Collider extends Component {
         worldBounds:Readonly<{center:Vec3;halfExtents:Vec3}>;
     }

@@ -29,6 +29,7 @@ const densityTexture=t=>rec(t)&&keys(t,['width','height','values','plane','minU'
  (t.filter===undefined||['nearest','bilinear'].includes(t.filter))&&
  (t.outside===undefined||['reject','clamp','repeat'].includes(t.outside))&&
  (t.flipV===undefined||typeof t.flipV==='boolean')&&(t.invert===undefined||typeof t.invert==='boolean');
+const terrainLayers=x=>array(x,256,l=>rec(l)&&keys(l,['layerId','density'])&&num(l.layerId,0,255)&&Number.isInteger(l.layerId)&&num(l.density,0,1))&&new Set(x.map(l=>l.layerId)).size===x.length;
 const weights=x=>array(x,128,w=>num(w,0,10000))&&x.length>=1&&x.some(w=>w>0);
 const node=(label,input,output,fields,required=[])=>({label,input,output,fields,required});
 const TYPES={
@@ -41,6 +42,7 @@ const TYPES={
  density:node('Density / Spacing','candidates','candidates',{density:n(1,0,1),seed:seed(),densityKeys:j([],densityKeys),exclusions:j([],exclusions),minWorldSpacing:n(0,0,10000)}),
  spatialDensity:node('Spatial Density Field','candidates','candidates',{regions:j([],regions),baseDensity:n(1,0,1),seed:seed()}),
  textureDensity:node('Texture Density Mask','candidates','candidates',{texture:j({width:1,height:1,values:[1],minU:0,maxU:10,minV:0,maxV:10},densityTexture),seed:seed()},['texture']),
+ terrainDensity:node('Terrain Layer Density','candidates','candidates',{slot:n(0,0,7,true),layers:j([],terrainLayers),defaultDensity:n(1,0,1),outsideDensity:n(0,0,1),seed:seed()}),
  offset:node('Position Offset','candidates','candidates',{offset:j(xyz(),v=>vector(v,10000)),space:e('frame',['frame','world'])},['offset']),
  rotation:node('Random Rotation','candidates','candidates',{minDegrees:j(xyz(),v=>vector(v,360)),maxDegrees:j(xyz(),v=>vector(v,360)),seed:seed()},['minDegrees','maxDegrees']),
  scale:node('Random Scale','candidates','candidates',{minScale:n(1,.001,100),maxScale:n(1,.001,100),seed:seed()},['minScale','maxScale']),

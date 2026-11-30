@@ -1,4 +1,4 @@
-import { _decorator, CCFloat, Component, Prefab, JsonAsset, Node, instantiate, Vec3, Quat, Enum, Collider, BoxCollider, SphereCollider, CapsuleCollider, MeshCollider, Mesh, MeshRenderer, gfx, PhysicsSystem, geometry } from 'cc';
+import { _decorator, CCFloat, Component, Prefab, JsonAsset, Node, instantiate, Vec3, Quat, Enum, Collider, BoxCollider, SphereCollider, CapsuleCollider, MeshCollider, Mesh, MeshRenderer, Terrain, gfx, PhysicsSystem, geometry } from 'cc';
 import { EDITOR_NOT_IN_PREVIEW } from 'cc/env';
 import { SplineContainer } from '../Core/SplineContainer';
 import { SplineModifiers } from './SplineModifiers';
@@ -19,6 +19,7 @@ import {prefabHierarchyRadius,prefabMeshAabbRadius,prefabBoxRadius,
     type FootprintNode} from '../Core/SplinePrefabFootprintMath';
 import {PopulationSurfacePlacement,PopulationSurfaceSettings,projectSurfaceCandidates,surfaceBasis} from '../Core/SplinePopulationSurfaceMath';
 import {filterSharedOccupancy,type SharedOccupancyCandidate,type SharedOccupant} from '../Core/SplineSharedOccupancyMath';
+import {terrainDensitySource} from '../Core/SplineTerrainDensityAdapter';
 import {DEFAULT_POPULATION_GRAPH,parsePopulationGraph,PopulationGraphRunner} from '../Core/SplinePopulationGraph';
 import type {PopulationGraphPlan,PopulationGraphContext,PopulationGraphInstance,PopulationGraphMetrics,PopulationGraphResult} from '../Core/SplinePopulationGraph';
 import type {PopulationSurfaceRaycast} from '../Core/SplinePopulationSurfaceMath';
@@ -66,6 +67,8 @@ export class SplineObjectController extends Component {
     @property({multiline:true,tooltip:'Local typed Population Graph v1 JSON, used when no graph asset is assigned.'}) populationGraphJson=DEFAULT_POPULATION_GRAPH;
     @property({type:SplineContainer}) graphSplineB:SplineContainer|null=null;
     @property({type:SplineContainer}) graphSplineC:SplineContainer|null=null;
+    @property({type:[Node],tooltip:'Explicit Terrain Nodes for terrainDensity slots 0–7.'}) graphTerrainNodes:Node[]=[];
+    @property({tooltip:'Increment after Terrain paint/layer edits to trigger rebuildOnChange; explicit Respawn always samples live data.'}) graphTerrainRevision=0;
     @property({min:2,max:64,step:1,tooltip:'World path sampling per curve for graph distribution.'}) graphSamplesPerCurve=16;
     @property({type:SplineModifiers}) modifiers:SplineModifiers|null=null;
     @property({type:SplineNoise,tooltip:'Optional seeded layered offset in spline-frame Right/Up/Forward coordinates. No Knot changes.'})
@@ -414,7 +417,12 @@ export class SplineObjectController extends Component {
             plan.nodes.filter(n=>n.type==='spline').map(n=>{
                 const s=this.graphSource(n.slot??0);return [s?.node?.uuid,s?.getRevision(),s?.closed,s?.enabled,s?.node?.isValid,s?.node?.activeInHierarchy,matrix(s?.node)];
             }),plan.nodes.some(n=>n.type==='surface')?this.surfaceColliders.map(colliderKey):null,
-            plan.nodes.some(n=>n.type==='obstacle')?[this.useMeshColliderBVH,this.obstacleColliders.map(colliderKey)]:null]);
+            plan.nodes.some(n=>n.type==='obstacle')?[this.useMeshColliderBVH,this.obstacleColliders.map(colliderKey)]:null,
+            plan.nodes.some(n=>n.type==='terrainDensity')?[this.graphTerrainRevision,
+                plan.nodes.filter(n=>n.type==='terrainDensity').map(n=>{
+                    const node=this.graphTerrainNodes[n.slot??0],t=typeof Terrain==='function'?node?.getComponent(Terrain):null;
+                    return [node?.uuid,node?.isValid,node?.activeInHierarchy,matrix(node),t?.enabled,t?.valid,t?.blockCount,t?.tileSize,t?.weightMapSize];
+                })]:null]);
     }
     /** Read-only evaluation of current graph inputs. Explicit respawn always
      * uses a fresh runner so moving physics results never reuse stale queries. */
@@ -442,6 +450,14 @@ export class SplineObjectController extends Component {
                 context.surface={revision:'fresh-surface',targetCount:authored.length,raycast:(origin,length)=>
                     raycast(origin,length).map(hit=>({...hit,targetIndex:slots[hit.targetIndex]??-1}))};
             }else context.surface={revision:'fresh-surface',targetCount:targets.length,raycast};
+        }
+        if(plan.nodes.some(n=>n.type==='terrainDensity')){
+            if(!Array.isArray(this.graphTerrainNodes)||this.graphTerrainNodes.length>8)throw Error('Population Graph supports up to 8 Terrain Nodes.');
+            const terrains:NonNullable<PopulationGraphContext['terrains']>[number][]=[];
+            for(const n of plan.nodes)if(n.type==='terrainDensity'){
+                const slot=n.slot??0;if(!terrains[slot])terrains[slot]={revision:'fresh-terrain',sample:terrainDensitySource(this.graphTerrainNodes[slot])};
+            }
+            context.terrains=terrains;
         }
         if(plan.nodes.some(n=>n.type==='obstacle'))context.obstacles={revision:'fresh-obstacles',shapes:this.obstacleShapes()};
         const result=new PopulationGraphRunner().evaluate(plan,context,trace);

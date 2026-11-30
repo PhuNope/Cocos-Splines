@@ -2,6 +2,7 @@
  * Input paths are immutable snapshots in WORLD space with cumulative distance.
  * Each stage owns its data; a failed evaluation never publishes partial output.
  */
+import {validateTerrainDensityLayers,planTerrainDensity,type TerrainDensityLayer,type TerrainDensitySampler} from './SplineTerrainDensityMath';
 import {validateDensityTexture,planTextureDensity,type PopulationDensityTexture} from './SplineTextureDensityMath';
 import {validateDensityRegions,planSpatialDensity,type PopulationDensityRegion} from './SplineSpatialDensityMath';
 import type {PlacementDiagnostic,PlacementReason,PopulationGraphStageSummary} from './SplinePlacementDiagnostics';
@@ -15,7 +16,7 @@ import {filterPopulationShapeCandidates} from './SplinePopulationPreciseMath';
 import type {PopulationObstacleShape} from './SplinePopulationPreciseMath';
 import {offsetPopulationPoint,rotatePopulationPoint,scalePopulationPoint,alignPopulationPoint} from './SplinePopulationTransformMath';
 export type PopulationGraphPort='path'|'candidates'|'instances';
-export type PopulationGraphNodeType='spline'|'count'|'spacing'|'random'|'jitter'|'range'|'density'|'spatialDensity'|'textureDensity'|'offset'|'rotation'|'scale'|'align'|'surface'|'obstacle'|'prefab'|'output';
+export type PopulationGraphNodeType='spline'|'count'|'spacing'|'random'|'jitter'|'range'|'density'|'spatialDensity'|'textureDensity'|'terrainDensity'|'offset'|'rotation'|'scale'|'align'|'surface'|'obstacle'|'prefab'|'output';
 export interface PopulationGraphFrame {
     position:PopulationVector;forward:PopulationVector;up:PopulationVector;distance:number;
 }
@@ -29,6 +30,7 @@ export interface PopulationGraphNode {
     densityKeys?:PopulationDensityKey[];exclusions?:PopulationExclusion[];minWorldSpacing?:number;
     regions?:PopulationDensityRegion[];baseDensity?:number;
     texture?:PopulationDensityTexture;
+    layers?:TerrainDensityLayer[];defaultDensity?:number;outsideDensity?:number;
     weights?:number[];
     offset?:PopulationVector;space?:'frame'|'world';
     minDegrees?:PopulationVector;maxDegrees?:PopulationVector;
@@ -47,6 +49,7 @@ export interface PopulationGraphContext {
     /** Host snapshots: revision must change when targets, transforms or query results change. */
     surface?:{revision:string;targetCount:number;raycast:PopulationSurfaceRaycast};
     obstacles?:{revision:string;shapes:ReadonlyArray<PopulationObstacleShape>};
+    terrains?:ReadonlyArray<{revision:string;sample:TerrainDensitySampler}|undefined>;
 }
 export interface PopulationGraphPoint extends PopulationCandidate {
     distance:number;forward:PopulationVector;up:PopulationVector;
@@ -82,6 +85,7 @@ const TYPES:Readonly<Record<PopulationGraphNodeType,{input:PopulationGraphPort|n
     density:{input:'candidates',output:'candidates',params:['density','seed','densityKeys','exclusions','minWorldSpacing']},
     spatialDensity:{input:'candidates',output:'candidates',params:['regions','baseDensity','seed']},
     textureDensity:{input:'candidates',output:'candidates',params:['texture','seed']},
+    terrainDensity:{input:'candidates',output:'candidates',params:['slot','layers','defaultDensity','outsideDensity','seed']},
     offset:{input:'candidates',output:'candidates',params:['offset','space']},
     rotation:{input:'candidates',output:'candidates',params:['minDegrees','maxDegrees','seed']},
     scale:{input:'candidates',output:'candidates',params:['minScale','maxScale','seed']},
@@ -105,7 +109,7 @@ function surfaceSettings(n:Readonly<PopulationGraphNode>,targetCount:number){
 const vectorParam=(v:unknown,limit:number):v is PopulationVector=>record(v)&&keys(v,['x','y','z'])&&['x','y','z'].every(k=>bound(v[k],-limit,limit));
 function freezeNode(n:PopulationGraphNode):Readonly<PopulationGraphNode>{
     const value=JSON.parse(JSON.stringify(n)) as PopulationGraphNode;
-    for(const k of ['densityKeys','exclusions','weights','targetDensities'] as const){
+    for(const k of ['densityKeys','exclusions','weights','targetDensities','layers'] as const){
         const array=value[k];
         if(array){for(const entry of array)if(typeof entry==='object')Object.freeze(entry);Object.freeze(array);}
     }
@@ -162,6 +166,12 @@ export function compilePopulationGraph(raw:unknown):PopulationGraphPlan{
         if(type==='textureDensity'){
             validateDensityTexture(item.texture);
             if(item.seed!==undefined&&!integer(item.seed,-2147483647,2147483647))throw Error('Invalid texture density seed.');
+        }
+        if(type==='terrainDensity'){
+            if(item.layers!==undefined)validateTerrainDensityLayers(item.layers);
+            if(item.slot!==undefined&&!integer(item.slot,0,7)||item.defaultDensity!==undefined&&!bound(item.defaultDensity,0,1)||
+                item.outsideDensity!==undefined&&!bound(item.outsideDensity,0,1)||item.seed!==undefined&&!integer(item.seed,-2147483647,2147483647))
+                throw Error('Invalid terrain density slot, probabilities or seed.');
         }
         if(type==='offset'&&(!vectorParam(item.offset,10000)||(item.space!==undefined&&item.space!=='frame'&&item.space!=='world')))
             throw Error('Population Graph offset requires bounded xyz and frame/world space.');
@@ -291,6 +301,7 @@ export class PopulationGraphRunner {
             if(n.type==='spline')validateSource(source);
             if(n.type==='prefab')validatePrefabWeights(n.weights!,context.prefabSlotCount);
             const surface=n.type==='surface'?context.surface:undefined,obstacles=n.type==='obstacle'?context.obstacles:undefined;
+            const terrain=n.type==='terrainDensity'?context.terrains?.[n.slot??0]:undefined;
             const validRevision=(r:unknown)=>typeof r==='string'&&r.length>0&&r.length<=8192;
             if(n.type==='surface'){
                 if(!surface||!validRevision(surface.revision)||typeof surface.raycast!=='function')throw Error('Population Graph requires a surface snapshot and revision.');
@@ -300,8 +311,10 @@ export class PopulationGraphRunner {
             }
             if(n.type==='obstacle'&&(!obstacles||!validRevision(obstacles.revision)||!Array.isArray(obstacles.shapes)||obstacles.shapes.length>64))
                 throw Error('Population Graph requires an obstacle snapshot and revision.');
+            if(n.type==='terrainDensity'&&(!terrain||!validRevision(terrain.revision)||typeof terrain.sample!=='function'))
+                throw Error('Population Graph requires a terrain density snapshot in slot '+(n.slot??0)+'.');
             const key=JSON.stringify([n,parent?.version??null,source?.revision??null,source?.closed??null,n.type==='prefab'?context.prefabSlotCount:null,
-                surface?.revision??null,surface?.targetCount??null,obstacles?.revision??null]);
+                surface?.revision??null,surface?.targetCount??null,obstacles?.revision??null,terrain?.revision??null]);
             const prior=this.cache.get(n.id);
             if(prior?.key===key){next.set(n.id,prior);reused++;continue;}
             const input=parent?.value;let value:Value,reasons:Map<number,PlacementReason>|undefined;
@@ -326,6 +339,11 @@ export class PopulationGraphRunner {
             }else if(n.type==='textureDensity'&&input?.kind==='candidates'){
                 const rejected=new Map<number,PlacementReason>();
                 const kept=new Set(planTextureDensity(input.points,n.texture!,n.seed??0,index=>rejected.set(index,'density')));
+                reasons=rejected;value={...input,points:input.points.filter(p=>kept.has(p.index))};
+            }else if(n.type==='terrainDensity'&&input?.kind==='candidates'){
+                const rejected=new Map<number,PlacementReason>();
+                const kept=new Set(planTerrainDensity(input.points,terrain!.sample,{layers:n.layers??[],defaultDensity:n.defaultDensity??1,
+                    outsideDensity:n.outsideDensity??0,seed:n.seed??0},index=>rejected.set(index,'density')));
                 reasons=rejected;value={...input,points:input.points.filter(p=>kept.has(p.index))};
             }else if(n.type==='offset'&&input?.kind==='candidates'){
                 value={...input,points:input.points.map(p=>offsetPopulationPoint(p,n.offset!,n.space??'frame'))};
