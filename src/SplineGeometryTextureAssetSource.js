@@ -84,11 +84,12 @@ function validateSourceColor(metadata,colorSpace){
     (colorSpace==='srgb'&&metadata.gamma!==null&&Math.abs(metadata.gamma-.45455)>1e-5))
   throw Error('Source PNG color metadata conflicts with requested color space.');
 }
-async function loadSourceTextureSlots(descriptors,{assetsRoot,request,assertCurrent=()=>{}}={}){
- const settings=validateSourceDescriptors(descriptors);
+async function loadValidatedGroups(groups,{assetsRoot,request,assertCurrent=()=>{}}={}){
  if(typeof assetsRoot!=='string'||!path.isAbsolute(assetsRoot)||typeof request!=='function'||typeof assertCurrent!=='function')
   throw Error('Source ImageAsset resolver unavailable.');
- const decoded=new Map(),slots=[];let bytesUsed=0;
+ const decoded=new Map(),results=[];let bytesUsed=0;
+ for(const settings of groups){
+ const slots=[];
  for(const d of settings){
   assertCurrent();
   let image=decoded.get(d.imageUuid);
@@ -103,13 +104,50 @@ async function loadSourceTextureSlots(descriptors,{assetsRoot,request,assertCurr
    validateSourceColor(image.metadata,d.colorSpace);
    decoded.set(d.imageUuid,image);
   }
+  if(image.width!==d.width||image.height!==d.height)throw Error('Inconsistent Source ImageAsset dimensions.');
+  validateSourceColor(image.metadata,d.colorSpace);
   slots.push({slot:d.slot,width:d.width,height:d.height,pixels:image.pixels,
    wrapU:d.wrapU,wrapV:d.wrapV,filter:d.filter,colorSpace:d.colorSpace,uvTransform:d.uvTransform.slice(),
    ...(d.linearTint===undefined?{}:{linearTint:d.linearTint.slice()}),...(d.filterEncoded===undefined?{}:{filterEncoded:d.filterEncoded})});
  }
  // Validate exactly the same contract as the rasterizer (opaque alpha, etc).
- sourceTextureSamplers(slots,new Set(settings.map(d=>d.slot)));
+ if(slots.length)sourceTextureSamplers(slots,new Set(settings.map(d=>d.slot)));
+ results.push(slots);
+ }
  assertCurrent();
- return slots;
+ return results;
 }
-module.exports={validateSourceDescriptors,loadSourceTextureSlots,MAX_TOTAL_BYTES};
+async function loadSourceTextureSlots(descriptors,adapter){
+ return (await loadValidatedGroups([validateSourceDescriptors(descriptors)],adapter))[0];
+}
+async function loadOrmTextureSlots(descriptors,adapter){
+ if(!Array.isArray(descriptors)||descriptors.length<1||descriptors.length>4)
+  throw Error('Sampled ORM requires 1–4 material descriptors.');
+ const seen=new Set(),pbr=[],ao=[],byUuid=new Map();let total=0;
+ const slots=Array.from(descriptors,d=>{
+  if(!d||typeof d!=='object'||Array.isArray(d)||Object.keys(d).some(k=>!['slot','occlusionStrength','roughness','metallic','pbrMap','occlusionMap'].includes(k))||
+     !Number.isInteger(d.slot)||d.slot<0||d.slot>3||seen.has(d.slot)||
+     ![d.occlusionStrength,d.roughness,d.metallic].every(n=>typeof n==='number'&&Number.isFinite(n)&&n>=0&&n<=1))
+   throw Error('Invalid Sampled ORM material descriptor.');
+  seen.add(d.slot);
+  for(const [key,group] of [['pbrMap',pbr],['occlusionMap',ao]]){
+   if(d[key]===undefined)continue;
+   const map=d[key];
+   if(!map||map.slot!==d.slot||map.colorSpace!=='linear')throw Error('Invalid Sampled ORM source map.');
+   group.push(map);
+  }
+  return {slot:d.slot,occlusionStrength:d.occlusionStrength,roughness:d.roughness,metallic:d.metallic};
+ });
+ const groups=[pbr,ao].map(g=>g.length?validateSourceDescriptors(g):[]);
+ for(const d of groups.flat()){
+  total+=d.width*d.height;
+  if(total>MAX_SOURCE_PIXELS)throw Error('ORM aggregate source pixel budget exceeded.');
+  const previous=byUuid.get(d.imageUuid);
+  if(previous&&(previous.width!==d.width||previous.height!==d.height))throw Error('Inconsistent Source ImageAsset dimensions.');
+  byUuid.set(d.imageUuid,d);
+ }
+ const [pbrSlots,aoSlots]=await loadValidatedGroups(groups,adapter);
+ return slots.map(s=>({...s,...(pbrSlots.some(m=>m.slot===s.slot)?{pbrMap:pbrSlots.find(m=>m.slot===s.slot)}:{}),
+  ...(aoSlots.some(m=>m.slot===s.slot)?{occlusionMap:aoSlots.find(m=>m.slot===s.slot)}:{})}));
+}
+module.exports={validateSourceDescriptors,loadSourceTextureSlots,loadOrmTextureSlots,MAX_TOTAL_BYTES};

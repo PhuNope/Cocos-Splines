@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Connected experimental Sampled ORM Inspector export to builtin PBR/AO Texture2D descriptors, common AssetDB budget and decoded source reuse. Native acceptance pending.
+
 - Added sampled ORM CPU atlas composition: linear floating-point filtering, PBR scalar factors, separate AO override and combined source limits. Native material extraction and Inspector pending.
 
 - Added experimental Constant ORM export for opaque builtin-standard material groups, linear R=1/G=roughness/B=metallic, with map-free AO semantics. Source PBR/AO maps and native acceptance pending.

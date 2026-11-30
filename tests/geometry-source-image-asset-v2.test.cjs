@@ -75,6 +75,26 @@ async function run(){
    [ormOutput.ormSlots[0]],[ormOutput.ormSlots[0],{...ormOutput.ormSlots[1],slot:1}]]){
    assert.throws(()=>buildBakedTexture({outputs:[{...ormOutput,ormSlots}]},ormOptions),/ORM|Albedo|albedo/);
   }
+  const {loadOrmTextureSlots}=require('../dist/SplineGeometryTextureAssetSource');
+  const dataMap={...descriptor,colorSpace:'linear',uvTransform:[1,-1,0,1]};
+  const ormDescriptors=[{slot:0,occlusionStrength:.5,roughness:.5,metallic:.25,pbrMap:dataMap,occlusionMap:dataMap},
+   {slot:2,occlusionStrength:0,roughness:1,metallic:0}];
+  calls=[];
+  const ormResolved=await loadOrmTextureSlots(ormDescriptors,adapter);
+  assert.deepEqual(calls,['query-url','query-path']);
+  assert.equal(ormResolved[0].pbrMap.pixels,ormResolved[0].occlusionMap.pixels);
+  const sampledOrm=buildBakedTexture({outputs:[{outputId:'out',geometry,ormSlots:ormResolved}]},{...ormOptions,mode:'sampledOrm'});
+  const sampledPixels=decodeSourcePng(sampledOrm.content).pixels;
+  assert.deepEqual([...sampledPixels.slice(0,4)],[255,0,0,255]);
+  assert.deepEqual([...sampledPixels.slice(-4)],[255,255,0,255]);
+  assert.equal(sampledOrm.report.sourcePixels,8192);
+  calls=[];
+  await assert.rejects(loadOrmTextureSlots([{...ormDescriptors[0],pbrMap:{...dataMap,width:2048,height:2048}}],adapter),/aggregate/);
+  assert.equal(calls.length,0);
+  await assert.rejects(loadOrmTextureSlots([{...ormDescriptors[0],occlusionMap:{...dataMap,width:63}}],adapter),/dimensions/);
+  assert.equal(calls.length,0);
+  assert.deepEqual(await loadOrmTextureSlots([ormDescriptors[1]],adapter),[ormDescriptors[1]]);
+  assert.equal(calls.length,0);
   assert.throws(()=>validateSourceDescriptors([descriptor,descriptor]),/descriptor/);
   assert.throws(()=>validateSourceDescriptors([descriptor,{...descriptor,slot:1,width:32}]),/dimensions/);
   assert.throws(()=>validateSourceDescriptors([{...descriptor,width:4096,height:4096}]),/pixel budget/);

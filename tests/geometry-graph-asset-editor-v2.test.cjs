@@ -196,6 +196,20 @@ async function run(){
   assert.equal(orm.ok,true);assert.equal(orm.report.mode,'constantOrm');assert.equal(orm.report.colorSpace,'linear');
   assert(fs.existsSync(pendingSave.filePath));
   assert(requests.some(r=>r[2]?.method==='snapshotGeometryGraphConstantOrmForBake'));
+  Editor.Message.request=prevRequest;
+  const ormRequest=Editor.Message.request;
+  Editor.Message.request=async(...args)=>{
+   if(args[0]==='asset-db'&&args[1]==='query-url')return 'db://assets/source.png';
+   if(args[0]==='asset-db'&&args[1]==='query-path')return imageFile;
+   return ormRequest(...args);
+  };
+  graph.snapshotGeometrySampledOrmForBake=id=>{const s=graph.snapshotGeometryForBake();assert.equal(id,'output');
+   const map={slot:0,imageUuid:'source-image-001',width:64,height:64,wrapU:'clamp',wrapV:'clamp',filter:'nearest',colorSpace:'linear',uvTransform:[1,-1,0,1]};
+   s.outputs[0].ormSlots=[{slot:0,occlusionStrength:.5,roughness:.5,metallic:.25,pbrMap:map,occlusionMap:map}];return s;};
+  pendingSave={filePath:path.join(assets,'sampled-orm.png')};
+  const sampledOrm=await ext.methods.bakeGeometryGraphTexture({...opts,mode:'sampledOrm'},'graph-node');
+  assert.equal(sampledOrm.ok,true);assert.equal(sampledOrm.report.pbrMaps,1);assert.equal(sampledOrm.report.occlusionMaps,1);
+  assert.equal(sampledOrm.report.colorSpace,'linear');assert(fs.existsSync(pendingSave.filePath));
   const pkg=require(root+'/package.json');
   for(const key of ['import','export']){
    assert.deepEqual(pkg.contributions.messages[key+'-geometry-graph-asset'].methods,

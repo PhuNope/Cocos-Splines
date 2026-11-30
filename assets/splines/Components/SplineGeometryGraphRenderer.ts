@@ -337,7 +337,10 @@ export class SplineGeometryGraphRenderer extends Component {
     }
     private texturedAlbedo(material:Material,slot:number){
         const {read,tint}=this.albedoPass(material,true);
-        const texture=material.getProperty('mainTexture',0);
+        return {...this.textureBakeDescriptor(material,slot,'mainTexture',read('tilingOffset'),'srgb'),linearTint:tint,filterEncoded:true};
+    }
+    private textureBakeDescriptor(material:Material,slot:number,property:string,uv:Vec4,colorSpace:'srgb'|'linear'){
+        const texture=material.getProperty(property,0);
         if(!(texture instanceof Texture2D)||!texture.image||texture.isCompressed||texture.isAlphaAtlas||
            texture.width!==texture.image.width||texture.height!==texture.image.height||!texture.image.uuid)
             throw Error('Textured Albedo requires an explicit uncompressed PNG ImageAsset on Texture2D.');
@@ -346,12 +349,11 @@ export class SplineGeometryGraphRenderer extends Component {
         if(!info||info.minFilter!==info.magFilter||![gfx.Filter.POINT,gfx.Filter.LINEAR].includes(info.minFilter)||
            info.mipFilter!==gfx.Filter.NONE||info.maxAnisotropy>1)
             throw Error('Textured Albedo requires matching nearest or linear filters, no mip filter or anisotropy.');
-        const uv=read('tilingOffset');
         // Cocos texture coordinates are treated as top-origin. Convert the
         // native transform to the CPU sampler's bottom-origin convention.
         return {slot,imageUuid:texture.image.uuid,width:texture.width,height:texture.height,
             wrapU:wrap(info.addressU),wrapV:wrap(info.addressV),filter:info.minFilter===gfx.Filter.POINT?'nearest':'bilinear',
-            colorSpace:'srgb',uvTransform:[uv.x,-uv.y,uv.z,1-uv.w],linearTint:tint,filterEncoded:true};
+            colorSpace,uvTransform:[uv.x,-uv.y,uv.z,1-uv.w]};
     }
     private resolveAlbedoMaterials(outputId:string){
         const snapshot=this.snapshotGeometryForBake(),target=snapshot.outputs.find(o=>o.outputId===outputId);
@@ -403,9 +405,7 @@ export class SplineGeometryGraphRenderer extends Component {
     /** Capture authored scalar channels only, not lighting or geometric AO.
      * builtin-standard v3.8.8 uses AO=1 when neither PBR nor AO map is active.
      */
-    public snapshotGeometryConstantOrmForBake(outputId:string){
-        const {target,materials}=this.resolveAlbedoMaterials(outputId);
-        const ormSlots=materials.map(({slot,material})=>{
+    private captureOrmMaterial(material:Material,slot:number,sampled:boolean){
             if(material.effectName!=='builtin-standard'||material.technique!==0)
                 throw Error('Constant ORM requires opaque builtin-standard material.');
             const pass=material.passes[0];
@@ -413,16 +413,41 @@ export class SplineGeometryGraphRenderer extends Component {
                pass.blendState.targets.some(t=>t.blend)||pass.blendState.isA2C)
                 throw Error('Constant ORM requires an initialized opaque base pass.');
             const enabled=(k:string)=>{const v=pass.defines[k];return v!==undefined&&v!==false&&v!==0;};
-            if(['USE_PBR_MAP','USE_OCCLUSION_MAP','USE_ALPHA_TEST','USE_VERTEX_COLOR','IS_ANISOTROPY'].some(enabled))
+            if(['USE_ALPHA_TEST','USE_VERTEX_COLOR','IS_ANISOTROPY'].some(enabled)||
+               (!sampled&&['USE_PBR_MAP','USE_OCCLUSION_MAP'].some(enabled)))
                 throw Error('Constant ORM does not support PBR/AO maps, alpha test, vertex color or anisotropy.');
             const handle=pass.getHandle('pbrParams');
             if(!handle)throw Error('Constant ORM uniform pbrParams missing.');
             const p=pass.getUniform(handle,new Vec4());
             if(!p||![p.x,p.y,p.z,p.w].every(n=>typeof n==='number'&&Number.isFinite(n)&&n>=0&&n<=1))
                 throw Error('Constant ORM requires finite PBR parameters in [0,1].');
-            return {slot,occlusion:1,roughness:p.y,metallic:p.z};
+            const base={slot,occlusionStrength:p.x,roughness:p.y,metallic:p.z};
+            const hasPbr=enabled('USE_PBR_MAP'),hasAo=enabled('USE_OCCLUSION_MAP');
+            if(!sampled||(!hasPbr&&!hasAo))return base;
+            if(pass.defines.DEFAULT_UV!==undefined&&pass.defines.DEFAULT_UV!=='v_uv')
+                throw Error('Sampled ORM requires UV0 source maps.');
+            for(const [key,value] of [['OCCLUSION_CHANNEL','r'],['ROUGHNESS_CHANNEL','g'],['METALLIC_CHANNEL','b']]){
+                if(pass.defines[key]!==undefined&&pass.defines[key]!==value)
+                    throw Error('Sampled ORM requires default RGB channel mapping.');
+            }
+            const uvHandle=pass.getHandle('tilingOffset');
+            if(!uvHandle)throw Error('Sampled ORM tilingOffset missing.');
+            const uv=pass.getUniform(uvHandle,new Vec4());
+            if(!uv||![uv.x,uv.y,uv.z,uv.w].every(Number.isFinite))throw Error('Invalid Sampled ORM UV transform.');
+            return {...base,...(hasPbr?{pbrMap:this.textureBakeDescriptor(material,slot,'pbrMap',uv,'linear')}:{}),
+                ...(hasAo?{occlusionMap:this.textureBakeDescriptor(material,slot,'occlusionMap',uv,'linear')}:{})};
+    }
+    public snapshotGeometryConstantOrmForBake(outputId:string){
+        const {target,materials}=this.resolveAlbedoMaterials(outputId);
+        const ormSlots=materials.map(({slot,material})=>{
+            const p=this.captureOrmMaterial(material,slot,false);
+            return {slot,occlusion:1,roughness:p.roughness,metallic:p.metallic};
         });
         return {outputs:[{...target,ormSlots}]};
+    }
+    public snapshotGeometrySampledOrmForBake(outputId:string){
+        const {target,materials}=this.resolveAlbedoMaterials(outputId);
+        return {outputs:[{...target,ormSlots:materials.map(({slot,material})=>this.captureOrmMaterial(material,slot,true))}]};
     }
     private source():SplineContainer|null{
         return this.spline||this.getComponent(SplineContainer);
