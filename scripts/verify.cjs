@@ -8,6 +8,7 @@ checkRel(pkg.main);checkRel(pkg.contributions.scene.script);
 checkRel('dist/SplineExampleInstaller.js');
 checkRel('dist/SplineGeometryGraphVisualModel.js');
 checkRel('dist/SplinePopulationGraphVisualModel.js');
+checkRel('dist/SplineDensityMapImporter.js');
 checkRel('dist/SplineGeometryProfileLibrary.js');
 checkRel('dist/SplineGeometryProfileExport.js');
 checkRel('dist/SplineGeometryMeshBake.js');

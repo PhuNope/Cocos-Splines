@@ -172,3 +172,7 @@ merge bản mới để giữ UUID của component tham chiếu từ Scene/Prefa
 Trong Inspector của `SplineJunction` chọn **Join seam treatment**: Preserve (mặc định không sửa đường gốc), G1 (chỉnh hướng tangent của đoạn ra), C1 (chỉnh cả hướng và độ dài). Áp dụng riêng cho spline kết quả của Join hai link, Fan-out hoặc Join qua nhiều Junction. Source splines luôn giữ nguyên. Tangent degenerate sẽ bị từ chối nếu bật G1/C1; xem `docs/Junction_Position_VI.md`.
 
 **Geometry Graph Visual Layout (Phase 4.5e):** Auto Layout phân tầng dependency trái sang phải, tách các nhánh, canvas tự mở rộng trong giới hạn 32 nodes, Find node cuộn đến node được chọn. Vị trí thủ công vẫn được giữ; chỉ thay đổi `graphLayoutJson`, không làm dirty geometry. Toolbar nhận diện output của nhánh đang chọn; node dùng chung ưu tiên default output. Native Creator 3.8.8 acceptance còn chờ.
+
+### Import PNG Density Mask (V2 preview)
+
+Trong Visual Population Graph chọn Texture Density Mask, chọn PNG và kênh Luminance/R/G/B/Alpha, Max grid edge 32 mặc định, nhấn Import PNG to draft. Bản nháp giữ nguyên tọa độ World UV, flipV và invert; nhấn Apply parameters rồi Respawn. Ảnh tối đa 16 MiB, 4096 mỗi cạnh và 4 Mi pixel; lưới tối đa 64 × 64. Giảm độ phân giải nếu graph vượt 16 KiB. Chưa nghiệm thu bộ giải mã Canvas trong Creator 3.8.8 và chưa đọc trực tiếp Terrain splat.

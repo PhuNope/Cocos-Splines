@@ -348,7 +348,8 @@ Editor 3.8.8 smoke checks, example scenes, docs, performance, breaking-change mi
 - [x] Phase 4.8f1 — opt-in surface-region density masks on Population Graph surface nodes; nearest valid hit then deterministic target-slot retention, stable authored slots across disabled targets, editor schema and exact density rejection diagnostics, installed graph and regression tests.
 - [x] Phase 4.8f2 — World-space spatialDensity candidate node, ordered sphere/AABB probability regions with smooth exterior falloff, immutable bounded schema, deterministic original-index filtering, post-transform/projection placement, exact diagnostics and installed example; 2048 × 64 parity gate.
 - [x] Phase 4.8f3a — CPU textureDensity candidate node with bounded normalized scalar grid, World plane projection, nearest/bilinear filtering, reject/clamp/repeat, V flip/invert, deterministic filtering, immutable plan/schema parity, diagnostics and installed example.
-- [ ] Phase 4.8f3b — offline density-map import/conversion and native terrain texture/splat or mesh material sampling adapter (requires native data access validation), native acceptance.
+- [x] Phase 4.8f3b — Editor PNG-to-density draft importer, bounded PNG/RGBA dimensions, channel selection, area-weighted aspect-preserving downsample, JSON budget preflight, async selection/draft guards, no scene commit until Apply; offline decoder adapter and Inspector tests.
+- [ ] Phase 4.8f3c — native terrain texture/splat or mesh material sampling adapter (requires native data access validation), native acceptance.
 
 ## Chính sách legacy
 
