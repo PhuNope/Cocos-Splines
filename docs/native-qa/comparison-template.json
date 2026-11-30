@@ -1,0 +1,47 @@
+{
+  "schema": "cocos-splines-native-comparison-v1",
+  "baseline": {
+    "build": "REPLACE_WITH_BASELINE_40_HEX_SHA",
+    "environment": {
+      "creator": "3.8.8",
+      "gizmos": "REPLACE",
+      "target": "REPLACE",
+      "os": "REPLACE",
+      "cpu": "REPLACE",
+      "gpu": "REPLACE",
+      "resolution": "REPLACE",
+      "fpsCap": "REPLACE",
+      "vsync": "REPLACE",
+      "powerMode": "REPLACE",
+      "scene": "empty identity-transform fixture",
+      "workload": "100 followers, same scene/settings"
+    },
+    "reports": [
+      "baseline/run1.json",
+      "baseline/run2.json",
+      "baseline/run3.json"
+    ]
+  },
+  "candidate": {
+    "build": "REPLACE_WITH_CANDIDATE_40_HEX_SHA",
+    "environment": {
+      "creator": "3.8.8",
+      "gizmos": "REPLACE",
+      "target": "REPLACE",
+      "os": "REPLACE",
+      "cpu": "REPLACE",
+      "gpu": "REPLACE",
+      "resolution": "REPLACE",
+      "fpsCap": "REPLACE",
+      "vsync": "REPLACE",
+      "powerMode": "REPLACE",
+      "scene": "empty identity-transform fixture",
+      "workload": "100 followers, same scene/settings"
+    },
+    "reports": [
+      "candidate/run1.json",
+      "candidate/run2.json",
+      "candidate/run3.json"
+    ]
+  }
+}

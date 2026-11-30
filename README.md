@@ -232,6 +232,10 @@ Each renderer retains one successfully compiled graph plan keyed by exact active
 
 Install Examples adds `Performance/NativeProfilingSetup.ts`, `NativeFrameWindow.ts` and `NATIVE_QA.md`. Add CocosSplinesNativeProfilingV2 to an empty scene, Play with 100 or 1000 transform-only followers, warmup 120 frames and sample 600; or disable fixture to observe a representative scene. Emits one JSON report with wall/engine delta percentiles, operation counter deltas, fixture progress/registration and owned cleanup diagnostics. No global registry reset, scene asset mutation, automatic native execution or release. Follow N01–N10 checklist and record actual device/build/target evidence. Native acceptance remains NOT RUN until evidence is supplied.
 
+### Native profile comparison — Quality / Performance C2a (v2 preview)
+
+The packaged `docs/native-qa/compare-native-profiles.cjs` compares C1 reports with a separate exact-environment manifest and at least three runs per build. See [comparison instructions](docs/native-qa/README.md). Reports with mismatched settings/clocks, failed isolated fixture checks or counter resets are not comparable. Median/min/max run summaries and signed deltas are observational, not release approval. The native acceptance matrix remains NOT RUN until actual Creator evidence is available.
+
 ## Documentation
 
 Start at [`docs/index.html`](docs/index.html) for the multi-page guide, Inspector usage, API references and TypeScript examples.

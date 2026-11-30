@@ -33,3 +33,7 @@ Status: **procedure and fixture supplied; native results not certified**.
 | N10 | Build target smoke test, stop/reload scene | No warnings/errors or unexpected remaining runtime nodes/materials/meshes |
 
 Report acceptance per environment; a browser preview pass is not a native-device pass. No tag/release is created by this procedure.
+
+## Compare builds offline
+
+Use `docs/native-qa/compare-native-profiles.cjs` in the extension folder with `comparison-template.json` and instructions in `docs/native-qa/README.md`. Save separate report files for each independent Play run. No native acceptance is inferred from a comparable result.

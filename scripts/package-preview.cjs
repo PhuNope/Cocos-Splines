@@ -24,6 +24,7 @@ const required=[
     'dist/SplineExampleInstaller.js','examples/installable/ExampleGallery.ts',
     'examples/installable/Performance/NativeProfilingSetup.ts','examples/installable/Performance/NativeFrameWindow.ts',
     'examples/installable/Performance/NATIVE_QA.md',
+    'docs/native-qa/compare-native-profiles.cjs','docs/native-qa/comparison-template.json','docs/native-qa/README.md',
 ];
 function checkPackageTree(base){
     const pending=[base];

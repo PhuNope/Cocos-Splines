@@ -95,6 +95,9 @@ checkRel('examples/installable/CREATE_GALLERY_IN_SCENE.md');
 checkRel('examples/installable/Performance/NativeFrameWindow.ts');
 checkRel('examples/installable/Performance/NativeProfilingSetup.ts');
 checkRel('examples/installable/Performance/NATIVE_QA.md');
+checkRel('docs/native-qa/compare-native-profiles.cjs');
+checkRel('docs/native-qa/comparison-template.json');
+checkRel('docs/native-qa/README.md');
 checkRel('dist/SplineExampleScene.js');
 checkRel('dist/SplineExampleSceneWorkflow.js');
 assert.deepEqual(pkg.contributions.messages['create-example-gallery']?.methods,
