@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added SplinePopulationBatchController with native Inspector member references, opt-in once-at-start batch, manual runtime API and detached execution report. Member ownership unchanged; native acceptance pending.
+
 - Added explicit runtime SplineObjectController.respawnBatch scheduling with deterministic priority order, topology preflight, external peer readiness and partial failure reports. Existing individual spawn behavior unchanged; native Creator acceptance pending.
 
 - Hardened Population Graph material-density batch validation and sparse source rejection; collapsed Terrain weight samples reuse reads within one sample only. Added native density acceptance protocol and offline regression cases; Creator validation remains pending.

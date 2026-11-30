@@ -149,6 +149,38 @@ try{
   c.avoidPeerPopulation=false;c.occupancyPriority=0;
   assert.deepEqual(SplineObjectController.respawnBatch([c,a]).completed.map(x=>x.controller),[c,a]);
   assert.equal(SplineObjectController.respawnBatch([b,a]).failed,null,'Lease released after failure');
+  const {SplinePopulationBatchController}=require(tmp+'/Components/SplinePopulationBatchController.js');
+  const batch=new SplinePopulationBatchController();
+  batch.node=new Node('BatchOwner');batch.node.setParent(scene);
+  batch.controllers=[b,a];assert.equal(batch.runOnStart,false);assert.equal(batch.state,'idle');
+  batch.start();assert.equal(batch.state,'idle','Default startup is opt-in');
+  const report=batch.runBatch();assert.equal(batch.state,'completed');assert.equal(batch.lastError,'');
+  assert.deepEqual(report.completed.map(x=>x.controller),[a,b]);
+  report.completed[0].count=999;report.completed.pop();
+  assert.equal(batch.lastReport.completed[0].count,2);assert.equal(batch.lastReport.completed.length,2);
+  const preserved=a.spawnedRoot.children.slice();
+  batch.controllers=[a,a];assert.equal(batch.runBatch(),null);assert.equal(batch.state,'failed');
+  assert.match(batch.lastError,/Duplicate/);assert.equal(batch.lastReport,null);
+  assert.deepEqual(a.spawnedRoot.children,preserved);
+  batch.controllers=[a,b];batch.node.setParent(other);
+  assert.equal(batch.runBatch(),null);assert.match(batch.lastError,/same Scene/);batch.node.setParent(scene);
+  batch.enabled=false;assert.equal(batch.runBatch(),null);assert.match(batch.lastError,/active/);batch.enabled=true;
+  b.respawn=()=>{throw Error('component partial failure');};
+  const partialReport=batch.runBatch();
+  assert.equal(batch.state,'failed');assert.equal(partialReport.failed,b);assert.match(batch.lastError,/partial failure/);
+  assert.deepEqual(batch.lastReport.completed.map(x=>x.controller),[a]);b.respawn=oldB;
+  a.respawn=function(){assert.throws(()=>batch.runBatch(),/already running/);return oldA.call(a);};
+  assert.equal(batch.runBatch().failed,null);a.respawn=oldA;
+  const startup=new SplinePopulationBatchController();startup.node=batch.node;startup.controllers=[b,a];startup.runOnStart=true;
+  a.spawnOnStart=false;b.spawnOnStart=false;
+  startup.start();assert.equal(startup.state,'completed');const startupNodes=a.spawnedRoot.children.slice();
+  startup.start();assert.deepEqual(a.spawnedRoot.children,startupNodes,'Start only runs once');
+  const invalidStartup=new SplinePopulationBatchController();invalidStartup.node=batch.node;
+  invalidStartup.controllers=[a,b];invalidStartup.runOnStart=true;b.spawnOnStart=true;
+  const originalWarn=console.warn;try{console.warn=()=>{};invalidStartup.start();}finally{console.warn=originalWarn;}
+  assert.equal(invalidStartup.state,'failed');assert.match(invalidStartup.lastError,/Disable Spawn On Start/);
+  assert.deepEqual(a.spawnedRoot.children,startupNodes);b.spawnOnStart=false;
+  assert.equal(invalidStartup.runBatch().failed,null,'Explicit request can recover startup failure');
  }finally{Module._load=previousLoad;}
  const pkg=require(root+'/package.json');
  assert(pkg.scripts.test.includes('spline-shared-occupancy-v2.test.cjs'));

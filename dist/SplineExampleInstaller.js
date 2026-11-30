@@ -62,6 +62,7 @@ const FILES=Object.freeze([
  ['Traffic/LaneChangerSetup.ts','examples/installable/Traffic/LaneChangerSetup.ts'],
  ['Events/EventTrackSetup.ts','examples/installable/Events/EventTrackSetup.ts'],
  ['Population/PoolLifecycleSetup.ts','examples/installable/Population/PoolLifecycleSetup.ts'],
+ ['Population/BatchControllerSetup.md','examples/installable/Population/BatchControllerSetup.md'],
  ['Performance/NativeFrameWindow.ts','examples/installable/Performance/NativeFrameWindow.ts'],
  ['Performance/NativeProfilingSetup.ts','examples/installable/Performance/NativeProfilingSetup.ts'],
  ['Performance/NATIVE_QA.md','examples/installable/Performance/NATIVE_QA.md'],

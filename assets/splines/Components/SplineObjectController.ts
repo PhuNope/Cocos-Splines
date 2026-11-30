@@ -54,7 +54,8 @@ export interface PopulationBatchResult {
     error:string|null;
     skipped:ReadonlyArray<SplineObjectController>;
 }
-function populationSceneRoot(node:Node):Node{
+/** Internal shared Scene ancestry validation for population orchestration. */
+export function populationSceneRoot(node:Node):Node{
     let cursor=node,depth=0;
     const seen=new Set<Node>();
     while(cursor?.parent){

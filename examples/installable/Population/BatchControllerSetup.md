@@ -1,0 +1,10 @@
+# Runtime Population Batch setup (Creator 3.8.8)
+
+1. Create a straight open spline of length 10 and three separate Object Controller nodes A, B, C in the same scene. Assign the spline and a visible prefab to each. Set Count A=2, B=6, C=6; include endpoints, no jitter. Disable Spawn On Start and Rebuild On Change on all three before Play.
+2. Set occupancy priorities A=0, B=1, C=2 and Shared Occupancy Radius A=1, B=.5, C=.5. Enable Avoid Peer Population on B and C. B peers=[A], clearance=.5; C peers=[A,B], clearance=0. A has no peer avoidance.
+3. Add SplinePopulationBatchController to a separate active node. Drag C, B, A component references into Controllers (in that order). Enable Run On Start. Play. Expected: A places at 0/10, B at 4/6, C at 2/8 along the spline, using original candidate indexes. The batch runs once at start(), after all onEnable callbacks.
+4. From a runtime script with a reference to the batch, call batch.runBatch(); inspect batch.state, batch.lastError, batch.lastReport. A complete run has completed entries A,B,C and counts 2,2,2. Reports are detached containers, not ownership handles.
+5. Test invalid duplicate references, wrong priority, missing external peer root, and disabled member. Preflight fails without starting any controller. For an execution failure in B, A remains committed, C is skipped; B's own rollback behavior depends on its placement path. Do not assume global rollback.
+6. Disable or remove the batch component during Play: member populations remain owned by their Object Controllers. Re-enable does not schedule a second start. Manual runBatch is explicit. Save/reopen to check serialized references and Run On Start.
+
+No authored scene is included. Native acceptance remains NOT RUN; record Creator version, build SHA, screenshots and console output. Not an Editor Undo action.
