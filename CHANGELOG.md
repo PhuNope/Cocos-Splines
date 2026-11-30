@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added explicit Edit-mode Respawn Batch Inspector action with native confirmation, serialized batch ownership transaction, one post-commit snapshot request and explicit snapshot-failure reporting. Native Undo/Redo acceptance pending.
+
 - Added internal Edit-mode population batch ownership staging with full placement planning, inactive staged instances, cross-root guards and pre-retirement rollback. Native Inspector mutation and Undo snapshot bridge remain pending.
 
 - Added read-only Batch Diagnostics Inspector with explicit Analyze Batch, compact per-controller summaries, dependency and partial failure reporting, bounded Scene IPC and stale selection protection. Native acceptance pending.

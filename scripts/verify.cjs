@@ -60,6 +60,7 @@ checkRel('assets/splines/Core/SplineSharedOccupancyMath.ts.meta');
 checkRel('assets/splines/Components/SplinePopulationBatchController.ts');
 checkRel('assets/splines/Components/SplinePopulationBatchController.ts.meta');
 assert.deepEqual(pkg.contributions.messages['query-population-batch-summary']?.methods,['queryPopulationBatchSummary']);
+assert.deepEqual(pkg.contributions.messages['respawn-population-batch']?.methods,['respawnPopulationBatch']);
 assert.equal(pkg.contributions.inspector.section.node['Splines.SplinePopulationBatchController'],'./dist/contributions/inspector/PopulationBatchController.js');
 checkRel('assets/splines/Core/SplinePlacementDiagnostics.ts');
 checkRel('assets/splines/Core/SplinePlacementDiagnostics.ts.meta');

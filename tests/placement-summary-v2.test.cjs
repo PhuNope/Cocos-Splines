@@ -195,6 +195,50 @@ async function main(){
    assert.equal(batchUI.$.analyze.disabled,true);
    batchPanel.close.call(batchUI);
    Editor.Message.request=originalRequest;
+   // Mutation uses explicit confirmation and exactly one post-commit snapshot.
+   selectedIds=['batch'];let decision=0,mutationCalls=0,snapshotCalls=0,snapshotFailure=false,changeSelection=false;
+   batch.respawnEditorBatch=()=>{mutationCalls++;return {completed:[{controller:member,count:1}],cleanupErrors:[]};};
+   Editor.Dialog={info:async()=>{if(changeSelection)selectedIds=['controller'];return {response:decision};}};
+   Editor.Message.request=async(...args)=>{
+    if(args[0]==='cocos-splines'&&args[1]==='respawn-population-batch')return extension.methods.respawnPopulationBatch(args[2]);
+    if(args[0]==='scene'&&args[1]==='snapshot'){snapshotCalls++;return !snapshotFailure;}
+    return originalRequest(...args);
+   };
+   assert.match(batchPanel.template,/Respawn Batch/);
+   decision=1;assert.equal((await extension.methods.respawnPopulationBatch('batch')).canceled,true);
+   assert.equal(mutationCalls,0);assert.equal(snapshotCalls,0);
+   decision=0;changeSelection=true;
+   assert.equal((await extension.methods.respawnPopulationBatch('batch')).committed,false);
+   assert.equal(mutationCalls,0);changeSelection=false;selectedIds=['batch'];
+   const edited=await extension.methods.respawnPopulationBatch('batch');
+   assert.equal(edited.ok,true);assert.equal(edited.snapshotRecorded,true);assert.equal(edited.total,1);
+   assert.equal(mutationCalls,1);assert.equal(snapshotCalls,1);
+   snapshotFailure=true;
+   const historyFailure=await extension.methods.respawnPopulationBatch('batch');
+   assert.equal(historyFailure.ok,false);assert.equal(historyFailure.committed,true);
+   assert.match(historyFailure.error,/snapshot failed/);assert.equal(snapshotCalls,2);
+   snapshotFailure=false;
+   batch.respawnEditorBatch=()=>{throw Error('invalid placement');};
+   assert.equal((await extension.methods.respawnPopulationBatch('batch')).committed,false);assert.equal(snapshotCalls,2);
+   batch.respawnEditorBatch=()=>{throw Error('staging failure; rollback failed: native callback');};
+   assert.equal((await extension.methods.respawnPopulationBatch('batch')).committed,null);assert.equal(snapshotCalls,2);
+   batch.respawnEditorBatch=()=>{mutationCalls++;return {completed:[{controller:member,count:1}],cleanupErrors:['cleanup warning']};};
+   const editUI={$:Object.fromEntries(Object.keys(batchPanel.$).map(k=>[k,control(k)]))};
+   batchPanel.ready.call(editUI);batchPanel.update.call(editUI,dump);
+   await editUI.$.respawn.events.click();
+   assert.match(editUI.$.actionResult.textContent,/Scene snapshot accepted/);
+   assert.match(editUI.$.actionResult.textContent,/cleanup warning/);
+   assert.equal(editUI.$.respawn.disabled,false);
+   assert.equal(snapshotCalls,3);
+   let confirmResolve;
+   Editor.Dialog.info=()=>new Promise(resolve=>{confirmResolve=resolve;});
+   const editing=editUI.$.respawn.events.click();
+   assert.equal(editUI.$.analyze.disabled,true);assert.equal(editUI.$.respawn.disabled,true);
+   assert.match((await extension.methods.respawnPopulationBatch('batch')).error,/already running/);
+   confirmResolve({response:1});await editing;assert.equal(snapshotCalls,3);
+   assert.equal(editUI.$.respawn.disabled,false);
+   batchPanel.close.call(editUI);
+   Editor.Message.request=originalRequest;
    const packageJSON=require(root+'/package.json');
    assert.deepEqual(packageJSON.contributions.messages['query-placement-summary'].methods,
       ['queryPlacementSummary']);

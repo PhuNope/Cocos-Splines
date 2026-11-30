@@ -132,6 +132,7 @@ async function selectedSpline(){
 function alertError(action,e){console.error(`[Cocos Splines] ${action}:`,e);return {ok:false,error:String(e?.message||e)};}
 
 let knotEditBusy=false;
+let populationBatchEditBusy=false;
 /** Selection is ordered by sibling index, not by click order, for deterministic align. */
 function selectedKnotIds(info,explicit){
     const ids=explicit===undefined
@@ -1690,6 +1691,38 @@ const methods={
             await invokeScene('refreshPreview',s.rootUuid);
             return {ok:true};
         }catch(e){return alertError('set-knot-field',e);}
+    },
+    async respawnPopulationBatch(expectedUuid){
+        if(populationBatchEditBusy)return {ok:false,error:'A population batch edit is already running.',committed:false};
+        populationBatchEditBusy=true;
+        let dispatched=false,committed=false,result;
+        try{
+            const matches=()=>{const ids=selected();return typeof expectedUuid==='string'&&ids.length===1&&ids[0]===expectedUuid;};
+            if(!matches())throw Error('Select one Population Batch Controller Node.');
+            if(typeof Editor.Dialog?.info!=='function')throw Error('Native confirmation unavailable.');
+            const answer=await Editor.Dialog.info('Replace the generated populations of this batch?',{
+                title:'Respawn Batch',
+                detail:'Edit mode only. Existing generated children are replaced; current controller settings are used. Native Undo/Redo is not yet certified.',
+                buttons:['Respawn Batch','Cancel'],default:1,cancel:1});
+            if(answer?.response!==0)return {ok:false,canceled:true,committed:false};
+            if(!matches())throw Error('Selection changed during confirmation.');
+            dispatched=true;
+            result=await invokeScene('respawnPopulationBatch',expectedUuid);
+            if(result?.committed!==true){
+                if(result?.ok===false&&result.committed===false)return result;
+                return {ok:false,committed:null,error:result?.error||'Batch outcome unknown. Inspect the Scene before retrying.'};
+            }
+            committed=true;
+            // Do not skip history just because selection changed while the
+            // synchronous Scene mutation was in flight.
+            await snapshot();
+            return {...result,snapshotRecorded:true};
+        }catch(error){
+            return {ok:false,committed:committed?true:dispatched?null:false,snapshotRecorded:false,
+                ...(committed&&result?{completed:result.completed,total:result.total}:{}),
+                error:(committed?'Batch committed, but Scene snapshot failed. Inspect Scene history before retrying: ':
+                    dispatched?'Batch outcome unknown. Inspect the Scene before retrying: ':'')+String(error?.message||error)};
+        }finally{populationBatchEditBusy=false;}
     },
     async queryPopulationBatchSummary(expectedUuid){
         try{

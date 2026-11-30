@@ -47,3 +47,20 @@ Use Creator 3.8.8 and a fresh project with the preview extension and its matchin
 | D08 | Save/reopen scene, then test prefab instance overrides and Undo/Redo for graph and source assignments | Authored graph, ordered source slots, revision fields and original prefab state serialize correctly | NOT RUN |
 
 For every case attach before/after screenshots or scene reproduction, placement diagnostics and console output. Separate Editor and Play results; do not infer native success from offline tests. D01–D08 supplement N01–N10 and do not replace them.
+
+## Population batch Editor history acceptance (Phase 3.8c2b2b3d3)
+
+Use Creator 3.8.8 with the exact preview SHA and the installed Population/BatchControllerSetup.md recipe. Record scene/prefab UUIDs, old/new generated root and child UUIDs, transforms and console. All cases NOT RUN until native verification.
+
+| ID | Action | Expected acceptance | Status |
+| --- | --- | --- | --- |
+| B01 | Existing A/B/C populations, Analyze Batch, Cancel Respawn confirmation | No generated hierarchy change or Undo history entry | NOT RUN |
+| B02 | Respawn Batch with input C/B/A and valid priorities | A/B/C published in priority order; existing roots preserved; one history operation | NOT RUN |
+| B03 | Undo then Redo B02, compare children, transforms, serialized spawnedRoot and peer refs | One Undo restores original populations; Redo restores new populations, no orphan nodes | NOT RUN |
+| B04 | Fresh empty publisher and Graph publisher; Respawn, Save/Reopen, Undo/Redo where available | Valid root references; expected empty root and graph instances; no duplicate nodes | NOT RUN |
+| B05 | Invalid dependency, mismatched parent or induced staging failure | Original population retained; no successful snapshot; errors visible | NOT RUN |
+| B06 | Batch on a prefab instance, test overrides, Undo/Redo and Save/Reopen | No lost unrelated overrides or ownership corruption | NOT RUN |
+| B07 | Change selection during confirmation; attempt double action; Play mode | No stale-target mutation, duplicate batch or Edit action in Play | NOT RUN |
+| B08 | Snapshot failure using controlled Editor adapter if available | UI distinguishes committed Scene from failed history; no false rollback claim | NOT RUN |
+
+Do not certify Undo/Redo solely from successful scene:snapshot IPC or mocked regression results.

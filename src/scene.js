@@ -744,6 +744,40 @@ function queryPopulationBatchSummary(uuid){
             skipped:report.skipped.map(identity)}};
     }catch(error){return {ok:false,error:String(error?.message||error).slice(0,500)};}
 }
+/** Explicit Edit-mode mutation; the component validates environment and
+ * owns synchronous staging/rollback. Main records history after publication. */
+function respawnPopulationBatch(uuid){
+    const node=resolve(uuid);
+    if(!node||node.isValid===false||node.activeInHierarchy===false)
+        return {ok:false,committed:false,error:'Select an active Population Batch Controller Node.'};
+    const matches=node.components.filter(c=>classOf(c)==='Splines.SplinePopulationBatchController');
+    if(matches.length!==1||matches[0].enabled===false||matches[0].isValid===false||
+       typeof matches[0].respawnEditorBatch!=='function')
+        return {ok:false,committed:false,error:'Expected exactly one active Population Batch Controller.'};
+    let committed=false;
+    try{
+        const result=matches[0].respawnEditorBatch();
+        committed=true;
+        if(!result||!Array.isArray(result.completed)||result.completed.length<1||result.completed.length>64||
+           !Array.isArray(result.cleanupErrors))throw Error('Invalid committed batch report.');
+        const ids=new Set();
+        const completed=result.completed.map(row=>{
+            const n=row?.controller?.node;
+            if(!n||typeof n.uuid!=='string'||!n.uuid||n.uuid.length>128||ids.has(n.uuid)||
+               !Number.isInteger(row.count)||row.count<0||row.count>2048)throw Error('Invalid committed batch member.');
+            ids.add(n.uuid);
+            return {uuid:n.uuid,name:String(n.name||n.uuid).slice(0,120),count:row.count};
+        });
+        const total=completed.reduce((n,r)=>n+r.count,0);
+        const cleanupErrors=result.cleanupErrors.slice(0,8).map(x=>String(x).slice(0,500));
+        return {ok:true,committed:true,completed,total,cleanupErrors,
+            message:'Respawned '+total+' instances across '+completed.length+' controllers.'};
+    }catch(error){
+        const message=String(error?.message||error).slice(0,1000);
+        // A rollback failure must not masquerade as a clean preflight failure.
+        return {ok:false,committed:committed?true:/rollback failed/i.test(message)?null:false,error:message};
+    }
+}
 function spawnPrefabs(uuid,kind,action){
     const node=resolve(uuid);
     if(!node)return {ok:false,error:'Node not found.'};
@@ -775,5 +809,5 @@ function queryTrafficConflicts(uuid){
     try{return {ok:true,...comp.diagnoseConflicts()};}
     catch(error){return {ok:false,error:String(error instanceof Error?error.message:error)};}
 }
-exports.methods={...junctionScene,snapshotGeometryGraphForBake,queryGeometryGraphAsset,queryGeometryProfileAsset,rebuildGeometryGraph,profileGeometryGraph,queryExampleGallery,queryTrafficConflicts,queryPlacementSummary,queryPopulationBatchSummary,spawnPrefabs,executeTool,querySpline:query,querySvgGeometry,queryJsonGeometry,queryKnotEditFrame,listSurfaceTargets,snapToSurfaceTarget,queryKnotOrientations,queryKnotBatchState,queryArcDistribution,queryResamplePlan,queryResampleValid,refreshPreview,rebuildRoad,rebuildComponent,describeHandles,queryAnimate:animate,previewAnimate,restoreAnimate,describeSplit,moveKnot,placeAfter};
+exports.methods={...junctionScene,snapshotGeometryGraphForBake,queryGeometryGraphAsset,queryGeometryProfileAsset,rebuildGeometryGraph,profileGeometryGraph,queryExampleGallery,queryTrafficConflicts,queryPlacementSummary,queryPopulationBatchSummary,respawnPopulationBatch,spawnPrefabs,executeTool,querySpline:query,querySvgGeometry,queryJsonGeometry,queryKnotEditFrame,listSurfaceTargets,snapToSurfaceTarget,queryKnotOrientations,queryKnotBatchState,queryArcDistribution,queryResamplePlan,queryResampleValid,refreshPreview,rebuildRoad,rebuildComponent,describeHandles,queryAnimate:animate,previewAnimate,restoreAnimate,describeSplit,moveKnot,placeAfter};
 exports.load=function(){};exports.unload=function(){};

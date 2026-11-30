@@ -7,8 +7,13 @@ const template=base.template+`
  <summary>Batch diagnostics · read-only</summary>
  <div class="spl-btns"><button type="button" class="spl-btn spl-batch-analyze">Analyze Batch</button></div>
  <div class="spl-placement-results spl-batch-results" role="status">${initial}</div>
+</details>
+<details class="spl-section" open>
+ <summary>Batch actions · Edit mode</summary>
+ <div class="spl-btns"><button type="button" class="spl-btn spl-batch-respawn">Respawn Batch…</button></div>
+ <div class="spl-placement-results spl-batch-action-result" role="status"></div>
 </details>`;
-const $={...base.$,analyze:'.spl-batch-analyze',results:'.spl-batch-results'};
+const $={...base.$,analyze:'.spl-batch-analyze',results:'.spl-batch-results',respawn:'.spl-batch-respawn',actionResult:'.spl-batch-action-result'};
 function selection(){
  const ids=Editor.Selection.getSelected('node')||[];
  return ids.length===1?ids[0]:null;
@@ -55,9 +60,9 @@ function refresh(panel,dump){
  const next=key(dump);
  if(panel._batchKey!==next){
   panel._batchKey=next;panel._batchEpoch=(panel._batchEpoch||0)+1;
-  panel.$.results.textContent=initial;panel._batchBusy=false;
+  panel.$.results.textContent=initial;panel.$.actionResult.textContent='';panel._batchBusy=false;
  }
- panel.$.analyze.disabled=!selection()||multi(dump)||!!panel._batchBusy;
+ panel.$.analyze.disabled=panel.$.respawn.disabled=!selection()||multi(dump)||!!panel._batchBusy||!!panel._batchEditBusy;
 }
 module.exports={...base,template,$,formatBatchSummary,
  update(dump){base.update.call(this,dump);refresh(this,dump);},
@@ -65,9 +70,9 @@ module.exports={...base,template,$,formatBatchSummary,
   base.ready.call(this);
   this.$.analyze.addEventListener('click',async()=>{
    const uuid=selection(),dump=this._splineDump;
-   if(!uuid||multi(dump)||this.$.analyze.disabled||this._batchBusy)return;
+   if(!uuid||multi(dump)||this.$.analyze.disabled||this._batchBusy||this._batchEditBusy)return;
    const epoch=this._batchEpoch=(this._batchEpoch||0)+1,currentKey=key(dump);
-   this._batchBusy=true;this.$.analyze.disabled=true;this.$.results.textContent='Analyzing batch…';
+   this._batchBusy=true;this.$.analyze.disabled=this.$.respawn.disabled=true;this.$.results.textContent='Analyzing batch…';
    const current=()=>this._batchEpoch===epoch&&selection()===uuid&&key(this._splineDump)===currentKey;
    try{
     const result=await Editor.Message.request('cocos-splines','query-population-batch-summary',uuid);
@@ -77,8 +82,34 @@ module.exports={...base,template,$,formatBatchSummary,
     if(this._batchEpoch===epoch){
      this._batchBusy=false;
      if(!current())this.$.results.textContent=initial;
-     this.$.analyze.disabled=!selection()||multi(this._splineDump);
+     this.$.analyze.disabled=this.$.respawn.disabled=!selection()||multi(this._splineDump)||!!this._batchEditBusy;
     }
+   }
+  });
+  this.$.respawn.addEventListener('click',async()=>{
+   const uuid=selection(),dump=this._splineDump;
+   if(!uuid||multi(dump)||this.$.respawn.disabled||this._batchBusy||this._batchEditBusy)return;
+   const currentKey=key(dump),epoch=this._batchEpoch;
+   const current=()=>this._batchEpoch===epoch&&selection()===uuid&&key(this._splineDump)===currentKey;
+   this._batchEditBusy=true;this.$.analyze.disabled=this.$.respawn.disabled=true;
+   this.$.actionResult.textContent='Confirm Respawn Batch…';
+   try{
+    const result=await Editor.Message.request('cocos-splines','respawn-population-batch',uuid);
+    if(current()){
+     if(result?.canceled){this.$.actionResult.textContent='Canceled.';return;}
+     if(result?.committed===true||result?.committed===null)this.$.results.textContent=initial;
+     if(result?.ok===true&&result.snapshotRecorded===true){
+      const warnings=Array.isArray(result.cleanupErrors)?result.cleanupErrors:[];
+      this.$.actionResult.textContent=String(result.message||'Batch committed.')+
+       '\nScene snapshot accepted. Native Undo/Redo not yet certified.'+
+       (warnings.length?'\nCleanup warnings: '+warnings.join('; '):'');
+     }else this.$.actionResult.textContent=String(result?.error||'Batch outcome unknown. Inspect Scene before retrying.');
+    }
+   }catch(error){
+    if(current()){this.$.results.textContent=initial;this.$.actionResult.textContent='Batch outcome unknown: '+String(error?.message||error);}
+   }finally{
+    this._batchEditBusy=false;
+    if(this._splineDump)this.$.analyze.disabled=this.$.respawn.disabled=!selection()||multi(this._splineDump)||!!this._batchBusy;
    }
   });
  },

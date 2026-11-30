@@ -388,6 +388,9 @@
           "spawnPrefabs"
         ]
       },
+      "respawn-population-batch": {
+        "methods": ["respawnPopulationBatch"]
+      },
       "query-population-batch-summary": {
         "methods": ["queryPopulationBatchSummary"]
       },
