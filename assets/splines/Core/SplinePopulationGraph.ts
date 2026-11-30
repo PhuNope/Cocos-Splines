@@ -2,6 +2,7 @@
  * Input paths are immutable snapshots in WORLD space with cumulative distance.
  * Each stage owns its data; a failed evaluation never publishes partial output.
  */
+import {validateDensityTexture,planTextureDensity,type PopulationDensityTexture} from './SplineTextureDensityMath';
 import {validateDensityRegions,planSpatialDensity,type PopulationDensityRegion} from './SplineSpatialDensityMath';
 import type {PlacementDiagnostic,PlacementReason,PopulationGraphStageSummary} from './SplinePlacementDiagnostics';
 import {planPopulation,populationGate,validatePopulationPolicy} from './SplinePopulationMath';
@@ -14,7 +15,7 @@ import {filterPopulationShapeCandidates} from './SplinePopulationPreciseMath';
 import type {PopulationObstacleShape} from './SplinePopulationPreciseMath';
 import {offsetPopulationPoint,rotatePopulationPoint,scalePopulationPoint,alignPopulationPoint} from './SplinePopulationTransformMath';
 export type PopulationGraphPort='path'|'candidates'|'instances';
-export type PopulationGraphNodeType='spline'|'count'|'spacing'|'random'|'jitter'|'range'|'density'|'spatialDensity'|'offset'|'rotation'|'scale'|'align'|'surface'|'obstacle'|'prefab'|'output';
+export type PopulationGraphNodeType='spline'|'count'|'spacing'|'random'|'jitter'|'range'|'density'|'spatialDensity'|'textureDensity'|'offset'|'rotation'|'scale'|'align'|'surface'|'obstacle'|'prefab'|'output';
 export interface PopulationGraphFrame {
     position:PopulationVector;forward:PopulationVector;up:PopulationVector;distance:number;
 }
@@ -27,6 +28,7 @@ export interface PopulationGraphNode {
     spacing?:number;jitter?:number;startProgress?:number;endProgress?:number;
     densityKeys?:PopulationDensityKey[];exclusions?:PopulationExclusion[];minWorldSpacing?:number;
     regions?:PopulationDensityRegion[];baseDensity?:number;
+    texture?:PopulationDensityTexture;
     weights?:number[];
     offset?:PopulationVector;space?:'frame'|'world';
     minDegrees?:PopulationVector;maxDegrees?:PopulationVector;
@@ -79,6 +81,7 @@ const TYPES:Readonly<Record<PopulationGraphNodeType,{input:PopulationGraphPort|n
     range:{input:'candidates',output:'candidates',params:['startProgress','endProgress']},
     density:{input:'candidates',output:'candidates',params:['density','seed','densityKeys','exclusions','minWorldSpacing']},
     spatialDensity:{input:'candidates',output:'candidates',params:['regions','baseDensity','seed']},
+    textureDensity:{input:'candidates',output:'candidates',params:['texture','seed']},
     offset:{input:'candidates',output:'candidates',params:['offset','space']},
     rotation:{input:'candidates',output:'candidates',params:['minDegrees','maxDegrees','seed']},
     scale:{input:'candidates',output:'candidates',params:['minScale','maxScale','seed']},
@@ -106,6 +109,7 @@ function freezeNode(n:PopulationGraphNode):Readonly<PopulationGraphNode>{
         const array=value[k];
         if(array){for(const entry of array)if(typeof entry==='object')Object.freeze(entry);Object.freeze(array);}
     }
+    if(value.texture){Object.freeze(value.texture.values);Object.freeze(value.texture);}
     if(value.regions){for(const region of value.regions){Object.freeze(region.center);if(region.shape==='box')Object.freeze(region.halfExtents);Object.freeze(region);}Object.freeze(value.regions);}
     for(const k of ['offset','minDegrees','maxDegrees'] as const)if(value[k])Object.freeze(value[k]);
     return Object.freeze(value);
@@ -154,6 +158,10 @@ export function compilePopulationGraph(raw:unknown):PopulationGraphPlan{
             if(item.regions!==undefined)validateDensityRegions(item.regions);
             if(item.baseDensity!==undefined&&!bound(item.baseDensity,0,1)||item.seed!==undefined&&!integer(item.seed,-2147483647,2147483647))
                 throw Error('Invalid spatial density base probability or seed.');
+        }
+        if(type==='textureDensity'){
+            validateDensityTexture(item.texture);
+            if(item.seed!==undefined&&!integer(item.seed,-2147483647,2147483647))throw Error('Invalid texture density seed.');
         }
         if(type==='offset'&&(!vectorParam(item.offset,10000)||(item.space!==undefined&&item.space!=='frame'&&item.space!=='world')))
             throw Error('Population Graph offset requires bounded xyz and frame/world space.');
@@ -314,6 +322,10 @@ export class PopulationGraphRunner {
             }else if(n.type==='spatialDensity'&&input?.kind==='candidates'){
                 const rejected=new Map<number,PlacementReason>();
                 const kept=new Set(planSpatialDensity(input.points,n.regions??[],n.baseDensity??1,n.seed??0,index=>rejected.set(index,'density')));
+                reasons=rejected;value={...input,points:input.points.filter(p=>kept.has(p.index))};
+            }else if(n.type==='textureDensity'&&input?.kind==='candidates'){
+                const rejected=new Map<number,PlacementReason>();
+                const kept=new Set(planTextureDensity(input.points,n.texture!,n.seed??0,index=>rejected.set(index,'density')));
                 reasons=rejected;value={...input,points:input.points.filter(p=>kept.has(p.index))};
             }else if(n.type==='offset'&&input?.kind==='candidates'){
                 value={...input,points:input.points.map(p=>offsetPopulationPoint(p,n.offset!,n.space??'frame'))};

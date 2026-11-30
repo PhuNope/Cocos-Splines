@@ -80,6 +80,7 @@ const FILES=Object.freeze([
  ['Population/SurfacePopulationGraph.json','examples/installable/Population/SurfacePopulationGraph.json'],
  ['Population/SurfaceDensityPopulationGraph.json','examples/installable/Population/SurfaceDensityPopulationGraph.json'],
  ['Population/SpatialDensityPopulationGraph.json','examples/installable/Population/SpatialDensityPopulationGraph.json'],
+ ['Population/TextureDensityPopulationGraph.json','examples/installable/Population/TextureDensityPopulationGraph.json'],
  ['GeometryGraph/BasicRibbonGraph.json','examples/installable/GeometryGraph/BasicRibbonGraph.json'],
  ['GeometryGraph/BasicTubeGraph.json','examples/installable/GeometryGraph/BasicTubeGraph.json'],
  ['GeometryGraph/TransformPathGraph.json','examples/installable/GeometryGraph/TransformPathGraph.json'],

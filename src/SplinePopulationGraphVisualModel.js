@@ -20,6 +20,15 @@ const regions=x=>array(x,64,r=>rec(r)&&spatialVector(r.center,-1e7,1e7)&&num(r.d
  (r.falloff===undefined||num(r.falloff,0,10000))&&(
  r.shape==='sphere'?keys(r,['shape','center','density','falloff','radius'])&&num(r.radius,.001,10000):
  r.shape==='box'&&keys(r,['shape','center','density','falloff','halfExtents'])&&spatialVector(r.halfExtents,.001,10000)));
+const densityTexture=t=>rec(t)&&keys(t,['width','height','values','plane','minU','maxU','minV','maxV','filter','outside','flipV','invert'])&&
+ num(t.width,1,64)&&Number.isInteger(t.width)&&num(t.height,1,64)&&Number.isInteger(t.height)&&
+ array(t.values,4096,v=>num(v,0,1))&&t.values.length===t.width*t.height&&
+ num(t.minU,-1e7,1e7)&&num(t.maxU,-1e7,1e7)&&t.maxU-t.minU>=.001&&
+ num(t.minV,-1e7,1e7)&&num(t.maxV,-1e7,1e7)&&t.maxV-t.minV>=.001&&
+ (t.plane===undefined||['xz','xy','yz'].includes(t.plane))&&
+ (t.filter===undefined||['nearest','bilinear'].includes(t.filter))&&
+ (t.outside===undefined||['reject','clamp','repeat'].includes(t.outside))&&
+ (t.flipV===undefined||typeof t.flipV==='boolean')&&(t.invert===undefined||typeof t.invert==='boolean');
 const weights=x=>array(x,128,w=>num(w,0,10000))&&x.length>=1&&x.some(w=>w>0);
 const node=(label,input,output,fields,required=[])=>({label,input,output,fields,required});
 const TYPES={
@@ -31,6 +40,7 @@ const TYPES={
  range:node('Progress Range','candidates','candidates',{startProgress:n(0,0,1),endProgress:n(1,0,1)},['startProgress','endProgress']),
  density:node('Density / Spacing','candidates','candidates',{density:n(1,0,1),seed:seed(),densityKeys:j([],densityKeys),exclusions:j([],exclusions),minWorldSpacing:n(0,0,10000)}),
  spatialDensity:node('Spatial Density Field','candidates','candidates',{regions:j([],regions),baseDensity:n(1,0,1),seed:seed()}),
+ textureDensity:node('Texture Density Mask','candidates','candidates',{texture:j({width:1,height:1,values:[1],minU:0,maxU:10,minV:0,maxV:10},densityTexture),seed:seed()},['texture']),
  offset:node('Position Offset','candidates','candidates',{offset:j(xyz(),v=>vector(v,10000)),space:e('frame',['frame','world'])},['offset']),
  rotation:node('Random Rotation','candidates','candidates',{minDegrees:j(xyz(),v=>vector(v,360)),maxDegrees:j(xyz(),v=>vector(v,360)),seed:seed()},['minDegrees','maxDegrees']),
  scale:node('Random Scale','candidates','candidates',{minScale:n(1,.001,100),maxScale:n(1,.001,100),seed:seed()},['minScale','maxScale']),

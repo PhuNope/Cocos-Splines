@@ -36,6 +36,8 @@ checkRel('assets/splines/Core/SplinePopulationMath.ts');
 checkRel('assets/splines/Core/SplinePopulationMath.ts.meta');
 checkRel('assets/splines/Core/SplineSpatialDensityMath.ts');
 checkRel('assets/splines/Core/SplineSpatialDensityMath.ts.meta');
+checkRel('assets/splines/Core/SplineTextureDensityMath.ts');
+checkRel('assets/splines/Core/SplineTextureDensityMath.ts.meta');
 checkRel('assets/splines/Core/SplinePopulationPlacementMath.ts');
 checkRel('assets/splines/Core/SplinePopulationPlacementMath.ts.meta');
 checkRel('assets/splines/Core/SplinePopulationSurfaceMath.ts');

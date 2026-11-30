@@ -256,6 +256,63 @@ try{
   assert(demo.instances.length>0&&demo.diagnostics.some(d=>d.reason==='density'));
   console.log('SPATIAL DENSITY PASS: sphere/box shells, ordered overrides, 2048 candidates x 64 regions, stable IDs and schema parity.');
  }
+ // CPU scalar density map: explicit UV grid endpoints and row orientation.
+ {
+  const {textureDensityAt,planTextureDensity}=require(dir+'/Core/SplineTextureDensityMath.js');
+  const tex={width:2,height:2,values:[0,1,.5,0],minU:0,maxU:10,minV:0,maxV:10};
+  assert.equal(textureDensityAt(v(0,0,0),tex),0);
+  assert.equal(textureDensityAt(v(10,0,0),tex),1);
+  assert.equal(textureDensityAt(v(0,0,10),tex),.5);
+  assert.equal(textureDensityAt(v(10,0,10),tex),0);
+  assert.equal(textureDensityAt(v(5,0,5),tex),.375);
+  assert.equal(textureDensityAt(v(5,0,0),tex),.5);
+  assert.equal(textureDensityAt(v(5,0,5),{...tex,filter:'nearest'}),0);
+  assert.equal(textureDensityAt(v(0,0,0),{...tex,flipV:true}),.5);
+  assert.equal(textureDensityAt(v(5,0,5),{...tex,invert:true}),.625);
+  assert.equal(textureDensityAt(v(-1,0,0),{...tex,invert:true}),0,'Reject outside even if inverted');
+  assert.equal(textureDensityAt(v(11,0,0),{...tex,outside:'clamp'}),1);
+  assert(Math.abs(textureDensityAt(v(-5,0,0),{...tex,outside:'repeat'})-.5)<1e-12);
+  assert.equal(textureDensityAt(v(10,0,0),{...tex,outside:'repeat'}),0);
+  assert.equal(textureDensityAt(v(5,5,999),{...tex,plane:'xy'}),.375);
+  assert.equal(textureDensityAt(v(999,5,5),{...tex,plane:'yz'}),.375);
+  assert.equal(textureDensityAt(v(5,0,5),{...tex,width:1,height:1,values:[.25]}),.25);
+  const node={type:'textureDensity',texture:tex,seed:67};
+  const expected=base.filter(p=>populationGate(67,p.index)<textureDensityAt(p.position,tex));
+  const result=runner.evaluate(chain([node]),ctx,true);
+  assert.deepEqual(result.instances,expected);
+  assert(result.diagnostics.every(d=>d.reason===(expected.some(p=>p.index===d.index)?'accepted':'density')));
+  assert.equal(runner.evaluate(chain([node]),ctx,true).metrics.computed,0);
+  assert.deepEqual(run([{type:'range',startProgress:.25,endProgress:1},node]),expected.filter(p=>p.progress>=.25));
+  const offset={type:'offset',space:'world',offset:v(0,0,20)};
+  assert.equal(run([offset,node]).length,0);
+  assert.deepEqual(run([node,offset]).map(p=>p.index),expected.map(p=>p.index));
+  const projectedTex={...tex,plane:'xy',minV:1,maxV:4,values:[1,1,1,1]};
+  assert.equal(run([{type:'textureDensity',texture:projectedTex}]).length,0);
+  assert.deepEqual(run([ground,{type:'textureDensity',texture:projectedTex}],surfaceCtx),run([ground],surfaceCtx));
+  const mutable={...tex,values:[...tex.values]},plan=chain([{...node,texture:mutable}]);
+  mutable.values[0]=1;
+  assert.equal(plan.nodes[2].texture.values[0],0);
+  assert(Object.isFrozen(plan.nodes[2].texture)&&Object.isFrozen(plan.nodes[2].texture.values));
+  const edited=runner.evaluate(chain([{...node,texture:{...tex,values:[1,1,1,1]}}]),ctx);
+  assert.deepEqual(edited.instances,base);
+  const grid={...tex,width:64,height:64,values:Array.from({length:4096},(_,i)=>(i%17)/16)};
+  const big=Array.from({length:2048},(_,index)=>({index,progress:index/2047,position:v(index/204.7,0,(index%64)/6.3)}));
+  const oracle=big.filter(p=>populationGate(19,p.index)<textureDensityAt(p.position,grid)).map(p=>p.index);
+  assert.deepEqual(planTextureDensity(big,grid,19),oracle);
+  let rejects=0;assert.throws(()=>planTextureDensity([...big.slice(0,2),{...big[2],position:v(NaN)}],tex,19,()=>rejects++));assert.equal(rejects,0);
+  const editor=require(root+'/dist/SplinePopulationGraphVisualModel.js');
+  for(const texture of [null,{...tex,width:0},{...tex,width:65},{...tex,values:[0]},{...tex,values:[0,1,2,0]},
+    {...tex,minU:10},{...tex,filter:'cubic'},{...tex,outside:'mirror'},{...tex,plane:'zx'},{...tex,flipV:1},{...tex,unknown:true}]){
+   const raw={version:1,output:'out',nodes:[{id:'s',type:'spline'},{id:'c',input:'s',type:'count',count:5},
+    {id:'f',input:'c',type:'textureDensity',texture},{id:'p',input:'f',type:'prefab',weights:[1]},{id:'out',input:'p',type:'output'}]};
+   assert.throws(()=>compilePopulationGraph(raw));assert.throws(()=>editor.parse(JSON.stringify(raw)));
+  }
+  assert.throws(()=>chain([{...node,seed:1.5}]));
+  const example=JSON.parse(fs.readFileSync(root+'/examples/installable/Population/TextureDensityPopulationGraph.json','utf8'));
+  const demo=runner.evaluate(compilePopulationGraph(example),ctx,true);
+  assert(demo.instances.length>0&&demo.diagnostics.some(d=>d.reason==='density'));
+  console.log('TEXTURE DENSITY PASS: UV planes, endpoint sampling, interpolation, boundary/invert semantics, 64x64 grid x 2048 candidates and schema parity.');
+ }
  // Exact trace from cached values, with no extra raycasts or RNG pass.
  const tracePlan=chain([{type:'range',startProgress:0,endProgress:.8},ground,align,{type:'obstacle',clearance:0}, {type:'density',density:0}]);
  const traceBefore=rayCount;const traced=runner.evaluate(tracePlan,surfaceCtx,true);
