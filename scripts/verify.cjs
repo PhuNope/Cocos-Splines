@@ -16,6 +16,7 @@ checkRel('dist/SplineGeometryMeshChunk.js');
 checkRel('dist/SplineGeometryMeshOptimize.js');
 checkRel('dist/SplineGeometryTextureBake.js');
 checkRel('dist/SplineGeometryTextureSampler.js');
+checkRel('dist/SplineGeometryOrmSampler.js');
 checkRel('dist/SplineGeometryTexturePng.js');
 checkRel('dist/SplineGeometryTexturePngDecode.js');
 checkRel('dist/SplineGeometryTextureAssetSource.js');

@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added sampled ORM CPU atlas composition: linear floating-point filtering, PBR scalar factors, separate AO override and combined source limits. Native material extraction and Inspector pending.
+
 - Added experimental Constant ORM export for opaque builtin-standard material groups, linear R=1/G=roughness/B=metallic, with map-free AO semantics. Source PBR/AO maps and native acceptance pending.
 
 - Textured Albedo now accepts mixed constant/textured and all-constant opaque builtin material groups, with exact slot validation, counts and zero-image constant path. Added installable graph recipe and native QA T01–T08 (not executed).

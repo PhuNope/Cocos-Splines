@@ -9,7 +9,8 @@ const srgbToLinear=Float64Array.from({length:256},(_,i)=>{
  const n=i/255;return n<=.04045?n/12.92:Math.pow((n+.055)/1.055,2.4);
 });
 const linearToSrgb=n=>Math.round(255*(n<=.0031308?12.92*n:1.055*Math.pow(n,1/2.4)-.055));
-function sourceTextureSamplers(slots,used){
+function sourceTextureSamplers(slots,used,{linearFloat=false}={}){
+ if(typeof linearFloat!=='boolean')throw Error('Invalid Source Texture sampling precision.');
  if(!Array.isArray(slots)||slots.length!==used.size||slots.length<1||slots.length>4)
   throw Error('Source Texture requires exact material slot images.');
  const samplers=new Map();let sourcePixels=0,colorSpace;
@@ -22,6 +23,7 @@ function sourceTextureSamplers(slots,used){
      !['clamp','repeat'].includes(item.wrapU)||!['clamp','repeat'].includes(item.wrapV)||
      !['nearest','bilinear'].includes(item.filter)||!['srgb','linear'].includes(item.colorSpace))
    throw Error('Invalid Source Texture slot image or sampler settings.');
+  if(linearFloat&&item.colorSpace!=='linear')throw Error('Float Source Texture sampling requires linear data.');
   if(colorSpace!==undefined&&colorSpace!==item.colorSpace)throw Error('Source Texture slots must share one color space.');
   colorSpace=item.colorSpace;
   sourcePixels+=item.width*item.height;
@@ -62,7 +64,7 @@ function sourceTextureSamplers(slots,used){
      const A=linear?srgbToLinear[pixels[a+k]]:pixels[a+k],B=linear?srgbToLinear[pixels[b+k]]:pixels[b+k];
      const C=linear?srgbToLinear[pixels[c+k]]:pixels[c+k],D=linear?srgbToLinear[pixels[d+k]]:pixels[d+k];
      const value=(A+(B-A)*tx)*(1-ty)+(C+(D-C)*tx)*ty;
-     dst[offset+k]=srgb?linearToSrgb(clamp((encoded?decode(value):value)*tint[k])):Math.round(Math.max(0,Math.min(255,value)));
+     dst[offset+k]=srgb?linearToSrgb(clamp((encoded?decode(value):value)*tint[k])):linearFloat?Math.max(0,Math.min(255,value)):Math.round(Math.max(0,Math.min(255,value)));
     }
    }
    dst[offset+3]=255;
