@@ -250,3 +250,61 @@ console.log('SOURCE TEXTURE V2 PASS: rotated source UV, wrap/filter, sRGB, mater
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
  console.log('PBR ATLAS SET: individual PNG parity, exact coverage, exclusive publication and injected rollback.');
 }
+
+ // glTF target: all channels must follow exported UV V, while only normal
+ // changes the tangent-space Y component. Use asymmetric sampled data, not
+ // constant colors, to catch source/destination UV confusion.
+{
+ const {buildPbrTextureSet}=require('../dist/SplineGeometryTexturePng');
+ const {decodeSourcePng}=require('../dist/SplineGeometryTexturePngDecode');
+ const {buildBakedModel}=require('../dist/SplineGeometryMeshBake');
+ const normalImage={...image,pixels:new Uint8Array([204,153,230,255,128,179,244,255,64,128,238,255,128,38,218,255])};
+ const geometry={...g,triangleMaterialSlots:[0,0],sourceUvs:[1,0,0,0,1,1,0,1]};
+ const tangents=Array(4).fill([1,0,0,1]).flat(),sourceTangents=Array(4).fill([-1,0,0,-1]).flat();
+ const color={...image,colorSpace:'srgb',linearTint:[.7,.8,.9]};
+ const emission={...color,pixels:new Uint8Array([20,50,90,255,100,70,30,255,150,30,60,255,10,200,40,255])};
+ const o={outputId:'road',geometry,albedo:{albedoSlots:[],sourceTextureSlots:[color]},
+  emissive:{albedoSlots:[],sourceTextureSlots:[emission]},
+  ormSlots:[{slot:0,occlusionStrength:.6,roughness:.7,metallic:.8,pbrMap:image,occlusionMap:normalImage}],
+  normalSlots:[{slot:0,normalStrength:2,normalMap:normalImage}],sourceTangents,destinationTangents:tangents};
+ const snap={outputs:[o]},before=JSON.stringify(snap);
+ const settings={...options,mode:'pbrAtlas',gutterPixels:0};
+ const c=buildPbrTextureSet(snap,settings),e=buildPbrTextureSet(snap,{...settings,mode:'pbrGltfAtlas'});
+ assert.equal(c.report.textureTarget,'creator');assert.equal(e.report.textureTarget,'gltf');
+ assert.equal(e.report.mode,'pbrGltfAtlas');assert.equal(e.report.coveredPixels,4096);
+ for(let k=0;k<4;k++){
+  const cf=c.files[k],ef=e.files[k];
+  assert.equal(cf.channel,ef.channel);assert.equal(ef.report.textureTarget,'gltf');
+  const a=decodeSourcePng(cf.content).pixels,b=decodeSourcePng(ef.content).pixels;
+  assert.notDeepEqual(a,b,'Asymmetric '+ef.channel+' must change for export target.');
+  for(let y=0;y<64;y++)for(let x=0;x<64;x++){
+   const i=4*(y*64+x),j=4*((63-y)*64+x);
+   for(let z=0;z<4;z++){
+    if(ef.channel==='normal'&&z===1)assert(Math.abs(a[i+z]+b[j+z]-255)<=1);
+    else assert.equal(a[i+z],b[j+z],ef.channel+' pixel '+x+','+y+' component '+z);
+   }
+  }
+ }
+ const onlyNormal=buildBakedTexture({outputs:[o]},{...settings,mode:'gltfNormal'});
+ assert.deepEqual(e.files[1].content,onlyNormal.content);
+ // Actual GLB binary accessors confirm V'=1-V and W'=-W.
+ const glb=buildBakedModel({outputs:[{outputId:'road',geometry:{...geometry,tangents}}]},{format:'glb'}).content;
+ const at=20+glb.readUInt32LE(12),model=JSON.parse(glb.subarray(20,at).toString('utf8')),bin=glb.subarray(at+8);
+ const attrs=model.meshes[0].primitives[0].attributes;
+ const read=(id,k)=>bin.readFloatLE(model.bufferViews[model.accessors[id].bufferView].byteOffset+k*4);
+ for(let i=0;i<4;i++){
+  assert.equal(read(attrs.TEXCOORD_0,i*2),geometry.uvs[i*2]);
+  assert.equal(read(attrs.TEXCOORD_0,i*2+1),1-geometry.uvs[i*2+1]);
+  assert.equal(read(attrs.TANGENT,i*4+3),-1);
+ }
+ // Off-center island and gutter: all four masks must remain aligned.
+ const smallOutput={...o,geometry:{...geometry,uvs:geometry.uvs.map((v,i)=>v*.5+(i%2?.125:.25))}};
+ const padded=buildPbrTextureSet({outputs:[smallOutput]},{...settings,mode:'pbrGltfAtlas',gutterPixels:4});
+ const rasters=padded.files.map(f=>decodeSourcePng(f.content).pixels);
+ assert(padded.report.paddedPixels>0);
+ for(let i=3;i<rasters[0].length;i+=4)for(const raster of rasters)assert.equal(raster[i],rasters[0][i]);
+ assert.equal(JSON.stringify(snap),before);
+ assert.throws(()=>buildPbrTextureSet(snap,{...settings,mode:'pbrGltfAtlas',resolution:2048}),/options/);
+ assert.throws(()=>buildBakedTexture(snap,{...settings,mode:'pbrGltfAtlas'}),/buildPbrTextureSet/);
+ console.log('GLTF PBR ATLAS SET: all-channel UV target, reflected normal Y, binary mesh parity and aligned gutters.');
+}

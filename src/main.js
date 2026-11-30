@@ -1191,6 +1191,7 @@ const methods={
         meshBakeBusy=true;
         try{
             const nodeUuid=singleGraphSelection(),settings=validateTextureOptions(options);
+            const pbrSet=['pbrAtlas','pbrGltfAtlas'].includes(settings.mode);
             if(typeof expectedUuid!=='string'||expectedUuid!==nodeUuid)throw Error('Selected renderer changed before Texture Bake.');
             if(typeof Editor.Dialog?.save!=='function'||typeof Editor.Dialog?.info!=='function')
                 throw Error('Native save/confirmation unavailable; no texture baked.');
@@ -1198,18 +1199,18 @@ const methods={
             if(typeof root!=='string'||!path.isAbsolute(root))throw Error('Project root unavailable.');
             const assets=path.join(root,'assets'),matches=()=>singleGraphSelection()===nodeUuid&&Editor.Project?.path===root;
             const choice=await Editor.Dialog.save({title:'Bake NEW Geometry Graph Texture',
-                path:path.join(assets,'BakedSpline_'+settings.outputId+'_'+(settings.mode==='pbrAtlas'?'albedo':settings.mode)+'.png'),
+                path:path.join(assets,'BakedSpline_'+settings.outputId+'_'+(pbrSet?(settings.mode==='pbrGltfAtlas'?'gltf_albedo':'albedo'):settings.mode)+'.png'),
                 filters:[{name:'PNG RGBA8',extensions:['png']}]});
             if(choice?.canceled||!choice?.filePath)return {ok:false,canceled:true};
             if(!matches())throw Error('Selection or project changed during Texture Bake.');
             if(path.extname(choice.filePath).toLowerCase()!=='.png')throw Error('Texture Bake requires a .png destination.');
-            const answer=await Editor.Dialog.info(settings.mode==='pbrAtlas'?'Bake four new PBR atlas PNGs?':'Bake current Geometry Graph as a new PNG?',{
+            const answer=await Editor.Dialog.info(pbrSet?'Bake four new PBR atlas PNGs?':'Bake current Geometry Graph as a new PNG?',{
                 title:'Bake Texture',detail:choice.filePath+'\nOutput: '+settings.outputId+' · '+settings.resolution+' px · '+settings.mode+
-                    ' · gutter '+settings.gutterPixels+' px.\n'+(settings.mode==='pbrAtlas'?'Creator PBR set: _albedo, _normal, _orm, _emissive PNGs; Generate Tangents, opaque builtin-standard, max 1024.':settings.mode==='constantAlbedo'?'Opaque constant base color only; no source texture sampling.':settings.mode==='texturedAlbedo'?'Experimental opaque base colors and PNG textures with tint; no PBR lighting.':settings.mode==='constantOrm'?'Constant linear ORM: R=AO (1), G=roughness, B=metallic. No map sampling or specular bake.':settings.mode==='sampledOrm'?'Experimental linear ORM from PBR/AO maps; no specular bake.':settings.mode==='emissive'?'Experimental LDR emissive color/map and scale; no HDR or lighting bake.':settings.mode==='gltfNormal'?'Experimental GLB/glTF normal map for reflected export UV V and tangent W; use strength 1.':settings.mode==='vertexNormal'?'Experimental linear tangent normal map; Generate Tangents and Normal Strength 0–5 required; apply baked map at strength 1.':'Diagnostic texture only.')+' No material assignment, overwrite or Scene Undo entry.',
+                    ' · gutter '+settings.gutterPixels+' px.\n'+(pbrSet?(settings.mode==='pbrGltfAtlas'?'glTF/GLB':'Creator')+' PBR set: _albedo, _normal, _orm, _emissive PNGs; Generate Tangents, opaque builtin-standard, max 1024. Match the exported mesh UV convention; no embedded material.':settings.mode==='constantAlbedo'?'Opaque constant base color only; no source texture sampling.':settings.mode==='texturedAlbedo'?'Experimental opaque base colors and PNG textures with tint; no PBR lighting.':settings.mode==='constantOrm'?'Constant linear ORM: R=AO (1), G=roughness, B=metallic. No map sampling or specular bake.':settings.mode==='sampledOrm'?'Experimental linear ORM from PBR/AO maps; no specular bake.':settings.mode==='emissive'?'Experimental LDR emissive color/map and scale; no HDR or lighting bake.':settings.mode==='gltfNormal'?'Experimental GLB/glTF normal map for reflected export UV V and tangent W; use strength 1.':settings.mode==='vertexNormal'?'Experimental linear tangent normal map; Generate Tangents and Normal Strength 0–5 required; apply baked map at strength 1.':'Diagnostic texture only.')+' No material assignment, overwrite or Scene Undo entry.',
                 buttons:['Bake New Texture','Cancel'],default:1,cancel:1});
             if(answer?.response!==0)return {ok:false,canceled:true};
             if(!matches())throw Error('Selection or project changed before Texture Bake.');
-            if(settings.mode==='pbrAtlas'){
+            if(pbrSet){
                 if(!choice.filePath.endsWith('_albedo.png'))throw Error('PBR Atlas filename must end in _albedo.png.');
                 const info=await invokeScene('snapshotGeometryGraphPbrForBake',nodeUuid,settings.outputId);
                 if(!info?.ok)throw Error(info?.error||'Unable to capture PBR material snapshot.');
@@ -1226,7 +1227,7 @@ const methods={
                     catch{refreshPending.push(file.assetUrl);}
                 }
                 return {ok:true,created:true,files:saved,report,refreshPending:refreshPending.length>0,
-                    refreshPendingAssets:refreshPending,message:'PBR Atlas: 4 PNGs saved; '+report.fileBytes+' bytes.'+
+                    refreshPendingAssets:refreshPending,message:'PBR Atlas ('+report.textureTarget+'): 4 PNGs saved; '+report.fileBytes+' bytes.'+
                     (refreshPending.length?' Refresh Assets manually: '+refreshPending.join(', '):'')};
             }
             const info=(settings.mode==='vertexNormal'||settings.mode==='gltfNormal')?

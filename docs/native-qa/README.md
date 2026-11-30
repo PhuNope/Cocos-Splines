@@ -130,3 +130,14 @@ Use installed GeometryGraph/NormalBakeSetup.md and exact preview SHA. Capture so
 Offline tests do not certify native GPU, texture import or GLB parity.
 
 For NB08, export the full-resolution mesh with Generate Tangents and use **Normal Map for glTF/GLB (Experimental)** for the corresponding PNG. Compare the Creator-target PNG separately; the glTF export reflects V and W. Capture both PNGs, GLB, reports and importer settings. No automatic texture assignment; native status NOT RUN.
+
+## PBR Atlas Set target acceptance (Creator 3.8.8 / external glTF viewer)
+
+| ID | Action | Expected acceptance | Status |
+| --- | --- | --- | --- |
+| PA01 | Bake Creator and glTF sets from identical asymmetric mapped materials, same output/resolution/gutter | Four new PNGs per target; target report correct; source materials unchanged | NOT RUN |
+| PA02 | Assign Creator set to packed renderer; export matching GLB and manually bind glTF set in external viewer | Corresponding surface texels align for Albedo, Normal, ORM and Emissive; normal scale and ORM factors set to 1 | NOT RUN |
+| PA03 | Compare nonuniform UV offsets, rotated islands, mixed slots and asymmetric normal direction | All channel lookups align; only normal tangent handedness changes | NOT RUN |
+| PA04 | Existing sibling PNG/meta, canceled export, source incompatibility | No overwrite or partial successful set; ordinary write failures roll back | NOT RUN |
+
+Record exact preview SHA, both texture sets, GLB, source settings, target reports and screenshots. Different lighting models may yield different appearance even with matching authored channels. No native acceptance inferred from offline accessors/pixels.

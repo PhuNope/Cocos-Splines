@@ -33,8 +33,8 @@ function validateTextureOptions(options){
  if(!options||typeof options!=='object'||Array.isArray(options)||
     !Object.keys(options).every(k=>['outputId','resolution','mode','gutterPixels'].includes(k))||
     typeof options.outputId!=='string'||!/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(options.outputId)||
-    !RESOLUTIONS.includes(options.resolution)||!['materialId','localNormal','constantAlbedo','texturedAlbedo','constantOrm','sampledOrm','emissive','vertexNormal','gltfNormal','pbrAtlas'].includes(options.mode)||
-    (options.mode==='pbrAtlas'&&options.resolution>1024)||
+    !RESOLUTIONS.includes(options.resolution)||!['materialId','localNormal','constantAlbedo','texturedAlbedo','constantOrm','sampledOrm','emissive','vertexNormal','gltfNormal','pbrAtlas','pbrGltfAtlas'].includes(options.mode)||
+    (['pbrAtlas','pbrGltfAtlas'].includes(options.mode)&&options.resolution>1024)||
     !Number.isInteger(options.gutterPixels)||options.gutterPixels<0||options.gutterPixels>MAX_GUTTER)
   throw Error('Invalid texture export options.');
  return {outputId:options.outputId,resolution:options.resolution,mode:options.mode,gutterPixels:options.gutterPixels};
@@ -54,8 +54,13 @@ function constantOrmColors(slots){
  });
 }
 function buildBakedTexture(snapshot,options){
+ return buildTextureForTarget(snapshot,options,'creator');
+}
+// The export target is an internal raster policy, not a source UV transform.
+// Keep single-channel public API and existing Creator mode behavior intact.
+function buildTextureForTarget(snapshot,options,target){
  const {outputId,resolution,mode,gutterPixels}=validateTextureOptions(options);
- if(mode==='pbrAtlas')throw Error('Use buildPbrTextureSet for PBR Atlas.');
+ if(mode==='pbrAtlas'||mode==='pbrGltfAtlas')throw Error('Use buildPbrTextureSet for PBR Atlas.');
  const outputs=snapshot?.outputs;
  if(!Array.isArray(outputs)||outputs.length<1||outputs.length>4||
     Array.from(outputs).some(o=>!o||typeof o.outputId!=='string'||!/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(o.outputId))||
@@ -66,19 +71,20 @@ function buildBakedTexture(snapshot,options){
  // Native textured mode uses top-origin destination UV0; retain original
  // sampling coordinates even when there is no alternate source stream.
  const textured=mode==='texturedAlbedo'||mode==='emissive',orm=mode==='constantOrm',sampled=mode==='sampledOrm';
- const gltfNormal=mode==='gltfNormal',normal=mode==='vertexNormal'||gltfNormal;
+ const normal=mode==='vertexNormal'||mode==='gltfNormal';
+ const gltfTarget=target==='gltf'||mode==='gltfNormal';
  const geometry=(textured||orm||sampled||normal)?{...output.geometry,sourceUvs:output.geometry.sourceUvs??output.geometry.uvs,
-  uvs:gltfNormal?output.geometry.uvs:output.geometry.uvs.map((v,i)=>i%2?1-v:v)}:output.geometry;
+  uvs:gltfTarget?output.geometry.uvs:output.geometry.uvs.map((v,i)=>i%2?1-v:v)}:output.geometry;
  // Mesh Bake exports V'=1-V and W'=-W. Raster rows are top-origin,
  // so use original V as the raster's bottom-origin coordinate and flip
  // only destination tangent handedness before reprojection/quantization.
- const destinationTangents=gltfNormal&&Array.isArray(output.destinationTangents)?
+ const destinationTangents=normal&&gltfTarget&&Array.isArray(output.destinationTangents)?
   output.destinationTangents.map((v,i)=>i%4===3?-v:v):output.destinationTangents;
  const raster=dilateTextureGutter(bakeGeometryTexture(geometry,{resolution,mode:textured?'mixedAlbedo':orm?'constantAlbedo':normal?'vertexNormal':mode,
   albedoSlots:orm?constantOrmColors(output.ormSlots):textured?(output.albedoSlots??[]):output.albedoSlots,sourceTextureSlots:output.sourceTextureSlots,ormSlots:output.ormSlots,
   normalSlots:output.normalSlots,sourceTangents:output.sourceTangents,destinationTangents}),gutterPixels);
  const content=encodeBakedTexturePng(raster);
- return {content,report:{outputId,...raster.report,mode,...(normal?{normalTarget:gltfNormal?'gltf':'creator'}:{}),...(mode==='emissive'?{channels:'emissive',colorSpace:'srgb'}:{}),...(orm?{colorSpace:'linear',channels:'ORM',constantSlots:output.ormSlots.length,sourcePixels:0}:{}),fileBytes:content.length}};
+ return {content,report:{outputId,...raster.report,mode,...(gltfTarget?{textureTarget:'gltf'}:{}),...(normal?{normalTarget:gltfTarget?'gltf':'creator'}:{}),...(mode==='emissive'?{channels:'emissive',colorSpace:'srgb'}:{}),...(orm?{colorSpace:'linear',channels:'ORM',constantSlots:output.ormSlots.length,sourcePixels:0}:{}),fileBytes:content.length}};
 }
 function validateTextureDestination(file,assetsRoot,content,filesystem){
  if(typeof file!=='string'||!path.isAbsolute(file)||path.extname(file).toLowerCase()!=='.png'||
@@ -114,8 +120,9 @@ function writeNewBakedTexture(file,assetsRoot,content,{filesystem=fs}={}){
 const PBR_CHANNELS=Object.freeze(['albedo','normal','orm','emissive']);
 function buildPbrTextureSet(snapshot,options){
  const settings=validateTextureOptions(options);
- if(settings.mode!=='pbrAtlas'||snapshot?.outputs?.length!==1||
+ if(!['pbrAtlas','pbrGltfAtlas'].includes(settings.mode)||!Array.isArray(snapshot?.outputs)||snapshot.outputs.length!==1||
     snapshot.outputs[0]?.outputId!==settings.outputId)throw Error('Invalid PBR Atlas snapshot/options.');
+ const target=settings.mode==='pbrGltfAtlas'?'gltf':'creator';
  const o=snapshot.outputs[0];
  if(!o.albedo||!o.emissive)throw Error('Missing PBR color channel.');
  const base={outputId:o.outputId,geometry:o.geometry};
@@ -125,12 +132,12 @@ function buildPbrTextureSet(snapshot,options){
   ['orm','sampledOrm',{...base,ormSlots:o.ormSlots}],
   ['emissive','emissive',{...base,albedoSlots:o.emissive.albedoSlots,sourceTextureSlots:o.emissive.sourceTextureSlots}]
  ];
- const files=inputs.map(([channel,mode,output])=>({channel,...buildBakedTexture({outputs:[output]},{...settings,mode})}));
+ const files=inputs.map(([channel,mode,output])=>({channel,...buildTextureForTarget({outputs:[output]},{...settings,mode},target)}));
  const baseline=files[0].report,keys=['coveredPixels','paddedPixels','transparentPixels','emptyTriangles'];
  for(const f of files)if(keys.some(k=>f.report[k]!==baseline[k])||
     JSON.stringify(f.report.materialPixels)!==JSON.stringify(baseline.materialPixels))
   throw Error('PBR Atlas coverage mismatch.');
- return {files,report:{mode:'pbrAtlas',outputId:settings.outputId,resolution:settings.resolution,
+ return {files,report:{mode:settings.mode,textureTarget:target,outputId:settings.outputId,resolution:settings.resolution,
   gutterPixels:settings.gutterPixels,coveredPixels:baseline.coveredPixels,paddedPixels:baseline.paddedPixels,
   channels:files.map(f=>({channel:f.channel,...f.report})),fileBytes:files.reduce((n,f)=>n+f.content.length,0)}};
 }
