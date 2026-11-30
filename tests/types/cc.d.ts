@@ -57,7 +57,7 @@ declare module 'cc' {
         destroy():void;
     }
     export class Component {
-        node:Node;enabled:boolean;
+        node:Node;enabled:boolean;isValid?:boolean;
         getComponent<T>(c:new (...args:any[])=>T):T|null;
     }
     export class Terrain extends Component {

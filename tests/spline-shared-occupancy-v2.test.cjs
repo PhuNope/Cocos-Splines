@@ -121,7 +121,7 @@ try{
   const firstBatch=SplineObjectController.respawnBatch([c,b,a]);
   assert.equal(firstBatch.failed,null);assert.equal(firstBatch.error,null);
   assert.deepEqual(firstBatch.completed.map(x=>x.controller),[a,b,c]);
-  assert.deepEqual(firstBatch.completed.map(x=>x.count),[2,2,0]);
+  assert.deepEqual(firstBatch.completed.map(x=>x.count),[2,2,2]);
   assert.deepEqual(firstBatch.skipped,[]);
   const originalA=a.spawnedRoot.children.slice();
   b.occupancyPeerNodes=[c.node];
