@@ -161,6 +161,10 @@ export class SplineObjectController extends Component {
     occupancyPriority=0;
     @property({min:0,max:100,tooltip:'Published conservative World-space sphere radius of EVERY spawned instance.'})
     sharedOccupancyRadius=0;
+    @property({tooltip:'Publish planned per-instance prefab footprint radii. Respawn after geometry or scale edits.'})
+    publishPrefabFootprints=false;
+    @property({type:[Node],visible:false}) private occupancySnapshotNodes:Node[]=[];
+    @property({type:[CCFloat],visible:false}) private occupancySnapshotRadii:number[]=[];
     @property({min:0,max:10000,tooltip:'Extra World-unit clearance from selected peer prefab footprints.'})
     peerOccupancyClearance=0;
     @property({tooltip:'Opt-in explicit Collider avoidance using conservative World AABB bounds.'})
@@ -432,6 +436,46 @@ export class SplineObjectController extends Component {
         }
         return peers;
     }
+    /** Serialized snapshots are keyed by Node identity, never child order.
+     * Unknown/legacy children use the current manual radius. */
+    private publishedRadiusMap():Map<Node,number>{
+        const result=new Map<Node,number>();
+        if(!this.publishPrefabFootprints)return result;
+        const nodes=this.occupancySnapshotNodes,radii=this.occupancySnapshotRadii;
+        if(!Array.isArray(nodes)||!Array.isArray(radii)||nodes.length!==radii.length||nodes.length>2048)
+            throw Error('Invalid published footprint snapshot; respawn publisher.');
+        const root=this.spawnedRoot;
+        for(let i=0;i<nodes.length;i++){
+            const n=nodes[i],r=radii[i];
+            if(!n||n.isValid===false||n.parent!==root)continue;
+            if(result.has(n)||!Number.isFinite(r)||r<0||r>100)
+                throw Error('Invalid published footprint radius; respawn publisher.');
+            result.set(n,r);
+        }
+        return result;
+    }
+    private storePublishedRadii(nodes:readonly Node[],radii:readonly number[]):void{
+        this.occupancySnapshotNodes=this.publishPrefabFootprints?Array.from(nodes):[];
+        this.occupancySnapshotRadii=this.publishPrefabFootprints?Array.from(radii):[];
+    }
+    private graphPublishedRadii(instances:readonly PopulationGraphInstance[]):Map<number,number>{
+        const result=new Map<number,number>();
+        if(!this.publishPrefabFootprints)return result;
+        const parent=this.spawnedRoot?.isValid?this.spawnedRoot:(this.parentNode||this.node);
+        const stretch=parentLinearStretch(parent.worldMatrix),bases=new Map<number,number>();
+        for(const p of instances){
+            let base=bases.get(p.prefabSlot);
+            if(base===undefined){base=this.inferPrefabRadius(this.prefabs[p.prefabSlot]);bases.set(p.prefabSlot,base);}
+            result.set(p.index,scaledPrefabFootprint(base,{x:stretch,y:stretch,z:stretch},p.scale??1,{x:1,y:1,z:1}));
+        }
+        return result;
+    }
+    private virtualOccupants(diagnostics:readonly PlacementDiagnostic[],radii:ReadonlyMap<number,number>):SharedOccupant[]{
+        return diagnostics.filter(d=>d.reason==='accepted').map(d=>({
+            position:{...d.position},radius:Math.max(this.sharedOccupancyRadius,
+                this.publishPrefabFootprints?radii.get(d.index)??0:0),
+        }));
+    }
     private peerOccupants(skip?:ReadonlySet<SplineObjectController>):SharedOccupant[]{
         const sceneRoot=populationSceneRoot(this.node),entries:SharedOccupant[]=[];
         for(const peer of this.peerControllers()){
@@ -440,12 +484,13 @@ export class SplineObjectController extends Component {
             if(!generated?.isValid||populationSceneRoot(generated)!==sceneRoot||
                !Array.isArray(generated.children)||generated.children.length>2048)
                 throw Error('Peer population must already exist in the same Scene; spawn lower priority first.');
+            const published=peer.publishedRadiusMap();
             for(const instance of generated.children){
                 if(!instance||instance.isValid===false)
                     throw Error('Peer population contains an invalid generated Node.');
                 const p=instance.worldPosition;
                 entries.push({position:{x:p?.x,y:p?.y,z:p?.z},
-                    radius:peer.sharedOccupancyRadius});
+                    radius:Math.max(peer.sharedOccupancyRadius,published.get(instance)??0)});
             }
         }
         return entries;
@@ -469,7 +514,7 @@ export class SplineObjectController extends Component {
                 typeof CapsuleCollider==='function'&&c instanceof CapsuleCollider?[c.center,c.radius,c.cylinderHeight,c.direction]:null,
                 typeof MeshCollider==='function'&&c instanceof MeshCollider?[c.mesh?.uuid,c.mesh?.hash,c.mesh?.allowDataAccess,c.convex,c.center]:null];
         };
-        return JSON.stringify(['populationGraph',text,this.graphSamplesPerCurve,this.prefabs.map(p=>p?.uuid),this.useObjectPool,this.poolCapacity,
+        return JSON.stringify(['populationGraph',text,this.graphSamplesPerCurve,this.prefabs.map(p=>p?.uuid),this.useObjectPool,this.poolCapacity,this.publishPrefabFootprints,
             this.parentNode?.uuid,matrix(this.parentNode||this.node),this.spawnedRoot?.isValid?matrix(this.spawnedRoot):matrix(this.parentNode||this.node),
             plan.nodes.filter(n=>n.type==='spline').map(n=>{
                 const s=this.graphSource(n.slot??0);return [s?.node?.uuid,s?.getRevision(),s?.closed,s?.enabled,s?.node?.isValid,s?.node?.activeInHierarchy,matrix(s?.node)];
@@ -540,10 +585,12 @@ export class SplineObjectController extends Component {
         const parent=this.parentNode||this.node;
         // Same generated-root ownership contract as ordinary Object Controller.
         // A new root is staged inactive; existing root transforms are preserved.
+        const radii=this.graphPublishedRadii(prepared.instances);
         const pool=this.preparePool();
         const staged=stagePopulationGraphInstances(previous,parent,this.prefabs,prepared.instances,pool,this.pool??undefined);
         this.settlePool(pool);
         this.spawnedRoot=staged.root;this._generated=staged.nodes;
+        this.storePublishedRadii(staged.nodes,prepared.instances.map(p=>radii.get(p.index)??0));
         this._signature=prepared.signature;this._runtimeSpawned=!EDITOR_NOT_IN_PREVIEW;
         this._graphMetrics=prepared.metrics;this._graphWarning='';
         return staged.nodes.length;
@@ -553,6 +600,7 @@ export class SplineObjectController extends Component {
         const spline=this.spline||this.node.parent?.getComponent(SplineContainer)||null;
         return JSON.stringify([spline?.getRevision(),spline?.node.worldMatrix,this.prefabs.map(p=>p?.uuid),this.useObjectPool,this.poolCapacity,
             this.usePrefabWeights,this.usePrefabWeights?this.prefabWeights:null,this.parentNode?.uuid,
+            this.publishPrefabFootprints,this.publishPrefabFootprints?(this.spawnedRoot?.worldMatrix??(this.parentNode||this.node).worldMatrix):null,
             this.modifiers?.getRevision(),this.noise?.node.uuid,this.noise?.getRevision(),this.method,this.count,this.spacing,this.startProgress,this.endProgress,this.offset,
             this.randomPosition,this.randomRotation,this.randomScale,this.scaleMultiplier,this.seed,
             this.enablePopulationRules,this.enablePopulationRules?[
@@ -589,10 +637,11 @@ export class SplineObjectController extends Component {
                 this.peerOccupancyClearance,
                 this.occupancyPeerNodes.map(node=>{
                     const peer=node?.getComponent(SplineObjectController);
+                    const published=peer?.publishedRadiusMap();
                     return [node?.uuid,peer?.occupancyPriority,
-                        peer?.sharedOccupancyRadius,peer?.spawnedRoot?.uuid,
+                        peer?.sharedOccupancyRadius,peer?.publishPrefabFootprints,peer?.spawnedRoot?.uuid,
                         peer?.spawnedRoot?.children.map(child=>[
-                            child.uuid,child.worldPosition])];
+                            child.uuid,child.worldPosition,published?.get(child)??0])];
                 }),
             ]:null,this.conformToSurface,this.conformToSurface?[
                 this.surfaceRayHeight,this.surfaceRayDepth,this.surfaceOffset,
@@ -662,8 +711,8 @@ export class SplineObjectController extends Component {
             : Math.min(2048,Math.max(1,Math.floor(this.count)));
         // Auto footprint is opt-in: calculate all selectable prefab asset radii
         // without instantiating, before any generated Node can be cleared.
-        const autoFootprints=this.avoidObstacleColliders&&this.usePreciseObstacleShapes&&
-            this.autoPrefabFootprint?
+        const obstacleAuto=this.avoidObstacleColliders&&this.usePreciseObstacleShapes&&this.autoPrefabFootprint;
+        const autoFootprints=(obstacleAuto||this.publishPrefabFootprints)?
             variants.map((prefab,index)=>{
                 if(weights&&weights[index]===0)return 0; // slot cannot be selected
                 return this.inferPrefabRadius(prefab);
@@ -678,7 +727,8 @@ export class SplineObjectController extends Component {
         let accepted:Set<number>|null=null;
         let diagnostics:PlacementDiagnostic[]=[];
         const surfacePlan=new Map<number,PopulationSurfacePlacement>();
-        if(this.enablePopulationRules||this.avoidObstacleColliders||this.conformToSurface||this.avoidPeerPopulation||trace){
+        const candidateRadii=new Map<number,number>();
+        if(this.enablePopulationRules||this.avoidObstacleColliders||this.conformToSurface||this.avoidPeerPopulation||this.publishPrefabFootprints||trace){
             const policy:PopulationPolicy=this.enablePopulationRules?{
                 seed:this.seed,closed:spline.closed===true,density:this.density,
                 densityKeys:this.densityKeys,exclusions:this.exclusions,
@@ -688,7 +738,6 @@ export class SplineObjectController extends Component {
                 densityKeys:[],exclusions:[],minWorldSpacing:0,
             };
             const candidates:PopulationCandidate[]=[];
-            const candidateRadii=new Map<number,number>();
             for(let i=0;i<total;i++){
                 const d=this.method===InstantiateMethod.Distance?Math.min(span,i*steps):
                     (total>1?span*i/((closedLoop||!this.includeEndPoint)?total:total-1):0);
@@ -725,7 +774,7 @@ export class SplineObjectController extends Component {
             // Exclude occupied obstacle centers BEFORE pairwise spacing.
             const viable=this.avoidObstacleColliders?
                 (this.usePreciseObstacleShapes?
-                    (autoFootprints?
+                    (obstacleAuto?
                         filterPopulationShapeCandidatesForRadii(projected,this.obstacleShapes(),
                             this.obstacleClearance,projected.map(c=>{
                                 const radius=candidateRadii.get(c.index);
@@ -747,7 +796,7 @@ export class SplineObjectController extends Component {
                 (index,reason)=>finalRejections.push({index,reason}):undefined);
             accepted=new Set(indices);
             if(trace){
-                const previewRadii=this.avoidPeerPopulation?
+                const previewRadii=(this.avoidPeerPopulation||this.publishPrefabFootprints)?
                     new Map([...candidateRadii].map(([index,radius])=>
                         [index,Math.max(radius,this.sharedOccupancyRadius)])):candidateRadii;
                 const manual=this.avoidObstacleColliders&&this.usePreciseObstacleShapes&&
@@ -756,12 +805,12 @@ export class SplineObjectController extends Component {
                     planned:candidates,projected,obstacle:viable,peers:shared,
                     accepted:indices,finalRejections,radii:previewRadii,
                     defaultRadius:Math.max(manual,
-                        this.avoidPeerPopulation?this.sharedOccupancyRadius:0),
+                        (this.avoidPeerPopulation||this.publishPrefabFootprints)?this.sharedOccupancyRadius:0),
                 });
             }
         }
         return {spline,variants,weights,start,closedLoop,span,steps,total,accepted,
-            surfacePlan,diagnostics};
+            surfacePlan,diagnostics,candidateRadii};
     }
     private static batchRunning=false;
     private static validateBatchMember(c:SplineObjectController):void{
@@ -845,14 +894,17 @@ export class SplineObjectController extends Component {
                 if(c.useObjectPool&&(!Number.isInteger(c.poolCapacity)||c.poolCapacity<0||c.poolCapacity>2048))
                     throw Error('Invalid spline pool capacity.');
                 let diagnostics:PlacementDiagnostic[],summary:PlacementSummary,createsRoot:boolean;
+                let radii:ReadonlyMap<number,number>=new Map();
                 if(item.graph){
                     const graph=c.prepareGraphPlacement(true);
                     diagnostics=graph.diagnostics!;
+                    if(c.publishPrefabFootprints)radii=c.graphPublishedRadii(graph.instances);
                     summary={...summarizePlacementDiagnostics(diagnostics),graphStages:graph.stages!};
                     createsRoot=true;
                 }else{
                     const prepared=c.preparePlacement(true,occupied);
                     diagnostics=prepared?.diagnostics??[];
+                    radii=prepared?.candidateRadii??new Map();
                     summary=summarizePlacementDiagnostics(diagnostics);
                     // Legacy non-pooled empty placement never creates a root.
                     createsRoot=!!prepared&&(c.useObjectPool||summary.accepted>0);
@@ -861,7 +913,7 @@ export class SplineObjectController extends Component {
                 const parent=root??c.parentNode??c.node;
                 const rootReady=(!!root||createsRoot)&&parent.isValid!==false&&populationSceneRoot(parent)===scene;
                 const kept=diagnostics.filter(d=>d.reason==='accepted');
-                const occupants=kept.map(d=>({position:{...d.position},radius:c.sharedOccupancyRadius}));
+                const occupants=c.virtualOccupants(diagnostics,radii);
                 virtual.set(c,{occupants,rootReady});
                 completed.push({...row,summary,acceptedIndices:kept.map(d=>d.index),internalOccupantCount,publishesRoot:rootReady});
                 total+=summary.total;accepted+=summary.accepted;rejected+=summary.rejected;
@@ -944,6 +996,7 @@ export class SplineObjectController extends Component {
             }
             const virtual=new Map<SplineObjectController,SharedOccupant[]>();
             const plans:PopulationBatchStagePlan[]=[];
+            const publishedRadii:number[][]=[];
             for(const item of ordered){
                 const c=item.controller,occupied=item.externalOccupants.slice();
                 for(const peer of item.peers)if(owners.has(peer)){
@@ -953,19 +1006,25 @@ export class SplineObjectController extends Component {
                 }
                 if(item.peers.length)filterSharedOccupancy([],occupied,c.peerOccupancyClearance);
                 let diagnostics:PlacementDiagnostic[],placements:PopulationPlacement[];
+                let radii:ReadonlyMap<number,number>=new Map();
+                let placementIndices:number[];
                 if(item.graph){
                     const graph=c.prepareGraphPlacement(true);
                     diagnostics=graph.diagnostics!;
                     placements=graphPopulationPlacements(c.prefabs,graph.instances);
+                    radii=c.graphPublishedRadii(graph.instances);
+                    placementIndices=graph.instances.map(p=>p.index);
                 }else{
                     const ordinary=c.preparePlacement(true,occupied);
                     diagnostics=ordinary?.diagnostics??[];
-                    placements=ordinary?Array.from(c.ordinaryPlacements(ordinary)):[];
+                    const planned=ordinary?Array.from(c.ordinaryPlacements(ordinary)):[];
+                    placements=planned;placementIndices=planned.map(p=>p.index);
+                    radii=ordinary?.candidateRadii??new Map();
                 }
                 const summary=summarizePlacementDiagnostics(diagnostics);
                 if(summary.accepted!==placements.length)throw Error('Population batch placement count mismatch.');
-                const kept=diagnostics.filter(d=>d.reason==='accepted');
-                virtual.set(c,kept.map(d=>({position:{...d.position},radius:c.sharedOccupancyRadius})));
+                virtual.set(c,c.virtualOccupants(diagnostics,radii));
+                publishedRadii.push(placementIndices.map(index=>radii.get(index)??0));
                 plans.push({previous:c.spawnedRoot,parent:c.parentNode||c.node,placements});
             }
             // Edit-mode batches intentionally publish empty roots too, unlike
@@ -974,6 +1033,7 @@ export class SplineObjectController extends Component {
             const completed=ordered.map(({controller:c},i)=>{
                 const result=staged.results[i];
                 c.spawnedRoot=result.root;c._generated=result.nodes;
+                c.storePublishedRadii(result.nodes,publishedRadii[i]);
                 c._runtimeSpawned=false;c._signature='';c._graphWarning='';
                 c._graphMetrics={computed:0,reused:0,nodes:0};
                 return {controller:c,count:result.nodes.length};
@@ -994,18 +1054,21 @@ export class SplineObjectController extends Component {
             node.name=placement.name;
             node.setParent(this.ensureSpawnRoot('Spline Objects'));
             placement.configure(node);this._generated.push(node);
+            if(this.publishPrefabFootprints){this.occupancySnapshotNodes.push(node);this.occupancySnapshotRadii.push(prepared.candidateRadii.get(placement.index)??0);}
         }
         if(pool){
+            const planned=Array.from(placements);
             const staged=stagePopulationPlacements(this.spawnedRoot?.isValid?this.spawnedRoot:null,
-                this.parentNode||this.node,Array.from(placements),pool);
-            this.spawnedRoot=staged.root;this._generated=staged.nodes;this.settlePool(pool);
+                this.parentNode||this.node,planned,pool);
+            this.spawnedRoot=staged.root;this._generated=staged.nodes;
+            this.storePublishedRadii(staged.nodes,planned.map(p=>prepared.candidateRadii.get(p.index)??0));this.settlePool(pool);
         }
         this._graphMetrics={computed:0,reused:0,nodes:0};this._graphWarning='';
         this._signature=this.signature();
         this._runtimeSpawned=!EDITOR_NOT_IN_PREVIEW;
         return this._generated.length;
     }
-    private *ordinaryPlacements(prepared:NonNullable<ReturnType<SplineObjectController['preparePlacement']>>):IterableIterator<PopulationPlacement&{name:string}>{
+    private *ordinaryPlacements(prepared:NonNullable<ReturnType<SplineObjectController['preparePlacement']>>):IterableIterator<PopulationPlacement&{name:string;index:number}>{
         const {spline,variants,weights,start,closedLoop,span,steps,total,accepted,surfacePlan}=prepared;
         for(let i=0;i<total;i++){
             const d=this.method===InstantiateMethod.Distance?Math.min(span,i*steps):
@@ -1050,7 +1113,7 @@ export class SplineObjectController extends Component {
             s.x*=f*(modifier?.scale.x||1);s.y*=f*(modifier?.scale.y||1);s.z*=f*(modifier?.scale.z||1);
             node.setScale(s);
             };
-            yield {prefab:template,configure,name};
+            yield {prefab:template,configure,name,index:i};
         }
     }
     private ensureSpawnRoot(name:string):Node{
@@ -1064,6 +1127,7 @@ export class SplineObjectController extends Component {
         }
         this.pool?.releaseAll();
         if(EDITOR_NOT_IN_PREVIEW||!this.useObjectPool){this.pool?.dispose();this.pool=null;}
+        this.storePublishedRadii([],[]);
         this._generated=[];this._runtimeSpawned=false;this._graphMetrics={computed:0,reused:0,nodes:0};this._graphWarning='';
     }
     onDisable():void{if(!EDITOR_NOT_IN_PREVIEW&&this._runtimeSpawned)this.clear();this.pool?.dispose();this.pool=null;}

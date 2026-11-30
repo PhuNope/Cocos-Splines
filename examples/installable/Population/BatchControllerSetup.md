@@ -18,3 +18,5 @@ Select the Batch Controller Node in the Editor and click **Analyze Batch** for a
 Editor ownership staging is now an internal API; Analyze Batch is still read-only. The native Respawn Batch action and Undo/Redo bridge are not yet exposed. Editor transaction creates an empty generated root for a fresh empty publisher, unlike legacy ordinary non-pooled runtime spawning.
 
 Use Respawn Batch… in Edit mode to replace the generated populations after confirming. A successful action requests one Scene snapshot. If the snapshot fails, the population may already be committed; inspect the Scene/history before retrying. Test Undo, Redo and Save/Reopen using the native QA protocol. Analyze Batch remains read-only.
+
+Optional: enable Publish Prefab Footprints on A and use supported mesh/collider prefab variants with different size or scale. Respawn and compare Analyze Batch with actual peer avoidance. Reorder generated children and verify radii follow Node identity. Save/reopen and test Undo/Redo; native acceptance pending. Respawn after modifying geometry or scale; published radii are planned conservative spheres, not live collider bounds.

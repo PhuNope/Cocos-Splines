@@ -255,6 +255,38 @@ try{
   assert.equal(invalidStartup.state,'failed');assert.match(invalidStartup.lastError,/Disable Spawn On Start/);
   assert.deepEqual(a.spawnedRoot.children,startupNodes);b.spawnOnStart=false;
   assert.equal(invalidStartup.runBatch().failed,null,'Explicit request can recover startup failure');
+  // Opt-in footprint publication: planned scale varies by candidate; no
+  // dependency on child order, name, or nonserialized runtime maps.
+  const publisher=new SplineObjectController(),consumer=new SplineObjectController();
+  for(const [i,x] of [publisher,consumer].entries()){
+   x.node=new Node('Footprint'+i);x.node.components=[x];x.node.setParent(scene);
+   x.spline=spline;x.prefabs=[{}];x.count=i===0?2:6;x.alignToSpline=false;x.occupancyPriority=i;
+  }
+  publisher.publishPrefabFootprints=true;publisher.sharedOccupancyRadius=.25;
+  publisher.inferPrefabRadius=()=>1;
+  publisher.modifiers={sample:p=>({offset:pos(),scale:{x:1+2*p,y:1,z:1},roll:0}),getRevision:()=>1};
+  consumer.avoidPeerPopulation=true;consumer.occupancyPeerNodes=[publisher.node];
+  const footprintPreview=SplineObjectController.previewBatchPlacement([consumer,publisher]);
+  assert.equal(footprintPreview.failed,null);
+  assert.deepEqual(footprintPreview.completed[1].acceptedIndices,[1,2,3]);
+  assert.equal(SplineObjectController.respawnBatch([consumer,publisher]).failed,null);
+  assert.deepEqual(publisher.occupancySnapshotRadii,[1,3]);
+  assert.deepEqual(consumer.spawnedRoot.children.map(n=>Number(n.name.slice(-3))),[1,2,3]);
+  const footprintNodes=publisher.spawnedRoot.children.slice();
+  publisher.spawnedRoot.children.reverse();
+  assert.deepEqual(consumer.peerOccupants().map(x=>x.radius),[3,1]);
+  const manual=new Node('Manual');manual.setParent(publisher.spawnedRoot);
+  assert.deepEqual(consumer.peerOccupants().map(x=>x.radius),[3,1,.25]);
+  const sig=consumer.signature();publisher.occupancySnapshotRadii[0]=2;
+  assert.notEqual(consumer.signature(),sig);
+  publisher.occupancySnapshotRadii[0]=NaN;
+  assert.throws(()=>consumer.respawn(),/Invalid published footprint radius/);
+  publisher.occupancySnapshotRadii[0]=1;
+  publisher.publishPrefabFootprints=false;
+  assert.deepEqual(consumer.peerOccupants().map(x=>x.radius),[.25,.25,.25]);
+  publisher.publishPrefabFootprints=true;
+  publisher.clear();assert.deepEqual(publisher.occupancySnapshotNodes,[]);assert.deepEqual(publisher.occupancySnapshotRadii,[]);
+  assert(footprintNodes.every(n=>!n.isValid));
   assert.throws(()=>batch.respawnEditorBatch(),/Edit mode/);
   env.EDITOR_NOT_IN_PREVIEW=true;
   try{
@@ -275,6 +307,12 @@ try{
    const result=batch.respawnEditorBatch();
    assert.deepEqual(result.completed.map(x=>x.controller),[a,b]);
    assert.deepEqual(result.completed.map(x=>x.count),[2,2]);assert.deepEqual(result.cleanupErrors,[]);
+   batch.controllers=[consumer,publisher];
+   const footprintEditor=batch.respawnEditorBatch();
+   assert.deepEqual(footprintEditor.completed.map(x=>x.count),[2,3]);
+   assert.deepEqual(publisher.occupancySnapshotRadii,[1,3]);
+   assert.deepEqual(publisher.occupancySnapshotNodes,publisher.spawnedRoot.children);
+   batch.controllers=[b,a];
    assert.deepEqual([a.spawnedRoot,b.spawnedRoot],originalRoots);
    assert(oldChildren.flat().every(n=>!n.isValid));
    const kept=a.spawnedRoot.children.slice();
@@ -309,7 +347,7 @@ try{
  const pkg=require(root+'/package.json');
  assert(pkg.scripts.test.includes('spline-shared-occupancy-v2.test.cjs'));
  const ui=require(root+'/dist/contributions/inspector/ObjectController.js');
- for(const field of ['avoidPeerPopulation','occupancyPeerNodes','occupancyPriority','sharedOccupancyRadius','peerOccupancyClearance'])
+ for(const field of ['avoidPeerPopulation','occupancyPeerNodes','occupancyPriority','sharedOccupancyRadius','publishPrefabFootprints','peerOccupancyClearance'])
   assert(ui.template.includes('spl-field-'+field),'Missing Shared Occupancy Inspector '+field);
  console.log('SHARED OCCUPANCY V2 PASS: spatial hash, ordered owners, Scene safety, read-only snapshots, deterministic filtering and legacy opt-out.');
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}
