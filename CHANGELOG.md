@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added Population Graph Shared Occupancy node with explicit world-space candidate radius/clearance, host peer snapshots, peer rejection diagnostics and batch dependencies. Visual editor schema and offline regressions updated; native acceptance pending.
+
 - Added opt-in per-instance published prefab footprint radii, serialized by Node identity with manual floor/fallback, and integrated virtual occupancy, runtime placement and Editor batch staging. Native serialization acceptance pending.
 
 - Added explicit Edit-mode Respawn Batch Inspector action with native confirmation, serialized batch ownership transaction, one post-commit snapshot request and explicit snapshot-failure reporting. Native Undo/Redo acceptance pending.

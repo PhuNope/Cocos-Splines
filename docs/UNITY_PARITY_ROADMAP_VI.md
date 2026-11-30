@@ -195,7 +195,9 @@ Deterministic sampling/cache, nearest point, spline data, noise layers, connecto
 - [x] Phase 3.8c2b2b3d2 — explicit Editor Respawn Batch Inspector action, native confirmation, single-selection and duplicate-operation guards, bounded commit result, one post-commit Scene snapshot and explicit committed/history-failure status. Offline integration regressions added.
 - [ ] Phase 3.8c2b2b3d3 — native Creator 3.8.8 Undo/Redo acceptance and any fixes required by native history/serialization behavior.
 - [x] Phase 3.8c2b2b3e1 — opt-in per-instance planned sphere publication, Node-reference/CCFloat snapshots, manual fallback and floor, ordinary/graph publisher parity, virtual batch and Editor transaction integration; regression cases. Native serialization acceptance pending.
-- [ ] Phase 3.8c2b2b3e2 — native footprint save/reopen, pooling and prefab override acceptance; later Population Graph shared occupancy consumption.
+- [ ] Phase 3.8c2b2b3e2 — native footprint save/reopen, pooling and prefab override acceptance.
+- [x] Phase 4.8f3d1 — Population Graph sharedOccupancy candidate filter with explicit World radius/clearance, host peer snapshots, graph dependency scheduling and virtual Editor/runtime batch parity, visual schema and peer rejection diagnostics. Offline regressions added; native acceptance pending.
+- [ ] Phase 4.8f3d2 — optional candidate footprint from downstream deterministic prefab selection and graph scale; native graph/peer acceptance.
 
 ### Phase 3.8d — Placement Debug Gizmos (v2 preview)
 

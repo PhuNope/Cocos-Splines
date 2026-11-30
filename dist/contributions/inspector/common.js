@@ -340,7 +340,7 @@ function makeInspector(type){
             if(['populationGraphAsset','graphSplineB','graphSplineC','graphSamplesPerCurve','graphTerrainNodes','graphTerrainRevision','graphMaterialNodes','graphMaterialRevision'].includes(field))return graph;
             if(field==='populationGraphJson')return graph&&!v('populationGraphAsset');
             if(graph){
-                if(['surfaceColliders','obstacleColliders','useMeshColliderBVH'].includes(field))return true;
+                if(['surfaceColliders','obstacleColliders','useMeshColliderBVH','occupancyPeerNodes'].includes(field))return true;
                 if(['modifiers','noise','method','count','spacing','startProgress','endProgress','includeEndPoint','alignToSpline','offset','randomPosition','randomRotation','randomScale','scaleMultiplier','seed','usePrefabWeights','prefabWeights','avoidObstacleColliders','obstacleClearance','usePreciseObstacleShapes','placementFootprintRadius','autoPrefabFootprint','conformToSurface','surfaceRayHeight','surfaceRayDepth','surfaceOffset','minSurfaceNormalY','skipMissingSurface','alignToSurfaceNormal','avoidPeerPopulation','occupancyPeerNodes','peerOccupancyClearance','enablePopulationRules','density','densityKeys','exclusions','minWorldSpacing','showPlacementFootprints'].includes(field))return false;
             }
             if(field==='count')return Number(v('method'))===0;
@@ -532,7 +532,7 @@ function formatPlacementSummary(stats){
         if(!Array.isArray(stages)||stages.length<3||stages.length>31)throw Error('Invalid Population Graph stage count.');
         const ids=new Set();let previous=0,rejections=0;
         const distributions=['count','spacing','random','jitter'];
-        const filters=['range','density','offset','rotation','scale','align','surface','obstacle'];
+        const filters=['range','density','spatialDensity','textureDensity','terrainDensity','materialDensity','offset','rotation','scale','align','surface','obstacle','sharedOccupancy'];
         const stageRows=stages.map((s,i)=>{
             if(!s||typeof s.id!=='string'||!/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(s.id)||ids.has(s.id)||
                !(i===0?distributions:i===stages.length-2?['prefab']:i===stages.length-1?['output']:filters).includes(s.type)||

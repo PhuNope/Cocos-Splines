@@ -50,6 +50,7 @@ const TYPES={
  align:node('Alignment','candidates','candidates',{alignment:e('upright',['upright','surface','world'])},['alignment']),
  surface:node('Surface Projection','candidates','candidates',{rayHeight:n(5,0,10000),rayDepth:n(10,0,10000),surfaceOffset:n(0,-1000,1000),minNormalY:n(0,0,1),skipMissing:b(true),targetDensities:j([],v=>array(v,64,x=>num(x,0,1))),densitySeed:seed()}),
  obstacle:node('Obstacle Filter','candidates','candidates',{clearance:n(0,0,10000),footprintRadius:n(0,0,100)}),
+ sharedOccupancy:node('Shared Occupancy','candidates','candidates',{clearance:n(0,0,10000),footprintRadius:n(0,0,100)}),
  prefab:node('Weighted Prefab','candidates','instances',{weights:j([1],weights),seed:seed()},['weights']),
  output:node('Instance Output','instances','instances',{}),
 };

@@ -502,7 +502,7 @@ export class SplineObjectController extends Component {
     private graphSource(slot:number):SplineContainer|null{
         return slot===0?(this.spline||this.node.parent?.getComponent(SplineContainer)||null):slot===1?this.graphSplineB:this.graphSplineC;
     }
-    private graphSignature(plan:PopulationGraphPlan,text:string):string{
+    private graphSignature(plan:PopulationGraphPlan,text:string,peerSnapshot?:readonly SharedOccupant[]):string{
         const matrix=(node:Node|undefined|null)=>{
             const m=node?.worldMatrix;return m?[m.m00,m.m01,m.m02,m.m04,m.m05,m.m06,m.m08,m.m09,m.m10,m.m12,m.m13,m.m14]:null;
         };
@@ -520,6 +520,7 @@ export class SplineObjectController extends Component {
                 const s=this.graphSource(n.slot??0);return [s?.node?.uuid,s?.getRevision(),s?.closed,s?.enabled,s?.node?.isValid,s?.node?.activeInHierarchy,matrix(s?.node)];
             }),plan.nodes.some(n=>n.type==='surface')?this.surfaceColliders.map(colliderKey):null,
             plan.nodes.some(n=>n.type==='obstacle')?[this.useMeshColliderBVH,this.obstacleColliders.map(colliderKey)]:null,
+            plan.nodes.some(n=>n.type==='sharedOccupancy')?[this.occupancyPriority,this.occupancyPeerNodes.map(n=>n?.uuid),peerSnapshot??this.peerOccupants()]:null,
             plan.nodes.some(n=>n.type==='terrainDensity')?[this.graphTerrainRevision,
                 plan.nodes.filter(n=>n.type==='terrainDensity').map(n=>{
                     const node=this.graphTerrainNodes[n.slot??0],t=typeof Terrain==='function'?node?.getComponent(Terrain):null;
@@ -533,7 +534,7 @@ export class SplineObjectController extends Component {
     }
     /** Read-only evaluation of current graph inputs. Explicit respawn always
      * uses a fresh runner so moving physics results never reuse stale queries. */
-    private prepareGraphPlacement(trace=false):PopulationGraphResult&{signature:string}{
+    private prepareGraphPlacement(trace=false,peerSnapshot?:readonly SharedOccupant[]):PopulationGraphResult&{signature:string}{
         const text=this.graphText(),plan=parsePopulationGraph(text);
         if(!Array.isArray(this.prefabs)||this.prefabs.length<1||this.prefabs.length>128||this.prefabs.some(p=>!p))
             throw Error('Population Graph requires 1–128 nonempty Prefab slots; slot order is preserved.');
@@ -575,8 +576,9 @@ export class SplineObjectController extends Component {
             context.materials=materials;
         }
         if(plan.nodes.some(n=>n.type==='obstacle'))context.obstacles={revision:'fresh-obstacles',shapes:this.obstacleShapes()};
+        if(plan.nodes.some(n=>n.type==='sharedOccupancy'))context.occupancy={revision:'fresh-occupancy',occupants:peerSnapshot??this.peerOccupants()};
         const result=new PopulationGraphRunner().evaluate(plan,context,trace);
-        return {...result,signature:this.graphSignature(plan,text)};
+        return {...result,signature:this.graphSignature(plan,text,context.occupancy?.occupants)};
     }
     public previewPopulationGraph():PopulationGraphInstance[]{return this.prepareGraphPlacement().instances;}
     private respawnPopulationGraph():number{
@@ -820,7 +822,8 @@ export class SplineObjectController extends Component {
             throw Error('Population batch requires active controllers and valid priorities.');
     }
     private static batchDependencies(c:SplineObjectController):SplineObjectController[]{
-        return !c.usePopulationGraph&&c.avoidPeerPopulation?c.peerControllers():[];
+        const consumes=c.usePopulationGraph?parsePopulationGraph(c.graphText()).nodes.some(n=>n.type==='sharedOccupancy'):c.avoidPeerPopulation;
+        return consumes?c.peerControllers():[];
     }
     /** Single preflight for read-only inspection and actual execution. */
     private static prepareBatch(controllers:readonly SplineObjectController[]){
@@ -896,7 +899,7 @@ export class SplineObjectController extends Component {
                 let diagnostics:PlacementDiagnostic[],summary:PlacementSummary,createsRoot:boolean;
                 let radii:ReadonlyMap<number,number>=new Map();
                 if(item.graph){
-                    const graph=c.prepareGraphPlacement(true);
+                    const graph=c.prepareGraphPlacement(true,occupied);
                     diagnostics=graph.diagnostics!;
                     if(c.publishPrefabFootprints)radii=c.graphPublishedRadii(graph.instances);
                     summary={...summarizePlacementDiagnostics(diagnostics),graphStages:graph.stages!};
@@ -1009,7 +1012,7 @@ export class SplineObjectController extends Component {
                 let radii:ReadonlyMap<number,number>=new Map();
                 let placementIndices:number[];
                 if(item.graph){
-                    const graph=c.prepareGraphPlacement(true);
+                    const graph=c.prepareGraphPlacement(true,occupied);
                     diagnostics=graph.diagnostics!;
                     placements=graphPopulationPlacements(c.prefabs,graph.instances);
                     radii=c.graphPublishedRadii(graph.instances);

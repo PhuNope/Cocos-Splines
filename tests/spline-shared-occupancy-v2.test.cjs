@@ -287,6 +287,34 @@ try{
   publisher.publishPrefabFootprints=true;
   publisher.clear();assert.deepEqual(publisher.occupancySnapshotNodes,[]);assert.deepEqual(publisher.occupancySnapshotRadii,[]);
   assert(footprintNodes.every(n=>!n.isValid));
+  // A graph consumer participates in batch dependency preflight even with
+  // the legacy ordinary-mode toggle disabled.
+  const graphConsumer=new SplineObjectController();
+  graphConsumer.node=new Node('GraphConsumer');graphConsumer.node.components=[graphConsumer];graphConsumer.node.setParent(scene);
+  graphConsumer.spline=spline;graphConsumer.prefabs=[{}];graphConsumer.occupancyPriority=2;
+  graphConsumer.occupancyPeerNodes=[a.node];graphConsumer.usePopulationGraph=true;
+  graphConsumer.populationGraphJson=JSON.stringify({version:1,output:'out',nodes:[
+   {id:'path',type:'spline'},{id:'dist',type:'count',input:'path',count:6},
+   {id:'peer',type:'sharedOccupancy',input:'dist',clearance:.5,footprintRadius:.5},
+   {id:'prefab',type:'prefab',input:'peer',weights:[1]},{id:'out',type:'output',input:'prefab'}]});
+  assert.equal(graphConsumer.avoidPeerPopulation,false);
+  assert.deepEqual(SplineObjectController.previewBatch([graphConsumer,a])[1].internalPeers,[a]);
+  const {PopulationGraphRunner,parsePopulationGraph}=require(tmp+'/Core/SplinePopulationGraph.js');
+  const frame=x=>({position:pos(x),distance:x,forward:{x:1,y:0,z:0},up:{x:0,y:1,z:0}});
+  // Stub only the Cocos world-frame adapter (the real graph evaluator runs).
+  graphConsumer.prepareGraphPlacement=function(trace=false,occupied){
+   return {...new PopulationGraphRunner().evaluate(parsePopulationGraph(this.populationGraphJson),{
+    sources:[{frames:[frame(0),frame(10)],closed:false,revision:'s'}],prefabSlotCount:1,
+    occupancy:{revision:'peer',occupants:occupied??this.peerOccupants()}},trace),signature:'fixture'};
+  };
+  const graphBatch=SplineObjectController.previewBatchPlacement([graphConsumer,a]);
+  assert.equal(graphBatch.failed,null);
+  assert.deepEqual(graphBatch.completed[1].acceptedIndices,[2,3]);
+  assert.equal(graphBatch.completed[1].summary.byReason.peer,4);
+  assert.equal(graphConsumer.spawnedRoot,null);
+  graphConsumer.occupancyPriority=0;
+  assert.throws(()=>SplineObjectController.previewBatch([graphConsumer,a]),/LOWER priority/);
+  graphConsumer.occupancyPriority=2;
   assert.throws(()=>batch.respawnEditorBatch(),/Edit mode/);
   env.EDITOR_NOT_IN_PREVIEW=true;
   try{

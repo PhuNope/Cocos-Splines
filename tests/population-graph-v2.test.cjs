@@ -21,6 +21,30 @@ try{
  for(const p of first.instances){assert.equal(p.position.x,p.index);assert.equal(p.distance,p.index);assert.equal(p.prefabSlot,selectWeightedPrefab([1,3],populationGate(55,p.index)));}
  assert.deepEqual(first.metrics,{computed:5,reused:0,nodes:5});
  assert.deepEqual(runner.evaluate(plan,ctx).metrics,{computed:0,reused:5,nodes:5});
+ // Shared occupancy consumes a bounded host snapshot, preserving original indexes.
+ const occupancyGraph={version:1,output:'out',nodes:[
+  {id:'path',type:'spline'},{id:'dist',type:'count',input:'path',count:6},
+  {id:'peer',type:'sharedOccupancy',input:'dist',clearance:.5,footprintRadius:.5},
+  {id:'variant',type:'prefab',input:'peer',weights:[1,3],seed:55},{id:'out',type:'output',input:'variant'}]};
+ const occupancyPlan=compilePopulationGraph(occupancyGraph),occupancyRunner=new PopulationGraphRunner();
+ const occupancy={revision:'peer1',occupants:[{position:v(0),radius:1},{position:v(10),radius:1}]};
+ const oc={...ctx,occupancy};
+ assert.throws(()=>occupancyRunner.evaluate(occupancyPlan,ctx),/shared occupancy snapshot/);
+ const occ=occupancyRunner.evaluate(occupancyPlan,oc,true);
+ assert.deepEqual(occ.instances.map(p=>p.index),[2,3]);
+ assert.deepEqual(occ.diagnostics.filter(d=>d.reason==='peer').map(d=>d.index),[0,1,4,5]);
+ assert(occ.diagnostics.filter(d=>d.reason==='peer').every(d=>d.radius===.5));
+ assert.deepEqual(occ.stages.find(s=>s.id==='peer'),{id:'peer',type:'sharedOccupancy',input:6,output:2,rejected:4,examples:[0,1,4]});
+ assert.deepEqual(occupancyRunner.evaluate(occupancyPlan,oc).metrics,{computed:0,reused:5,nodes:5});
+ assert.throws(()=>occupancyRunner.evaluate(occupancyPlan,{...oc,occupancy:{...occupancy,occupants:[{position:v(NaN),radius:1}]}}),/invalid World position/);
+ assert.deepEqual(occupancyRunner.metrics,{computed:0,reused:5,nodes:5});
+ const moved=occupancyRunner.evaluate(occupancyPlan,{...oc,occupancy:{revision:'peer2',occupants:[{position:v(4),radius:1}]}});
+ assert.deepEqual(moved.instances.map(p=>p.index),[0,4,5]);
+ assert.deepEqual(moved.metrics,{computed:3,reused:2,nodes:5});
+ assert.throws(()=>compilePopulationGraph({...occupancyGraph,nodes:occupancyGraph.nodes.map(n=>n.id==='peer'?{...n,footprintRadius:101}:n)}));
+ const occupancyVisual=require(root+'/dist/SplinePopulationGraphVisualModel.js');
+ assert(occupancyVisual.FILTERS.includes('sharedOccupancy'));
+ assert.deepEqual(occupancyVisual.parse(JSON.stringify(occupancyGraph)).nodes,occupancyPlan.nodes);
  const before=JSON.stringify(first.instances);
  first.instances[0].position.x=999;
  assert.equal(JSON.stringify(runner.evaluate(plan,ctx).instances),before);
