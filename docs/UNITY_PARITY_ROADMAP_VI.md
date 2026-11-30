@@ -345,6 +345,8 @@ Editor 3.8.8 smoke checks, example scenes, docs, performance, breaking-change mi
 - [x] Quality/performance C2a — offline native profile comparison, 3–30 independent runs per build, exact workload/environment/clock matching, fixture cleanup and counter checks, median/range summaries, explicit NOT_COMPARABLE and native acceptance record. Synthetic CLI regression only.
 - [ ] Quality/performance C2b — execute Native Creator 3.8.8 N01–N10 acceptance matrix and capture real device/target baselines; resolve native issues before final release approval.
 - [x] Quality/performance D1 — shared preview/local distribution contract, all installer catalog sources and script UUID audit, actual example install/reinstall on extracted artifact, dry-run and release-readiness guide. No tag/release; native gates remain open.
+- [x] Phase 4.8f1 — opt-in surface-region density masks on Population Graph surface nodes; nearest valid hit then deterministic target-slot retention, stable authored slots across disabled targets, editor schema and exact density rejection diagnostics, installed graph and regression tests.
+- [ ] Phase 4.8f2 — terrain texture/splat or mesh material sampling adapter (requires native data access validation), spatial density fields and native acceptance.
 
 ## Chính sách legacy
 

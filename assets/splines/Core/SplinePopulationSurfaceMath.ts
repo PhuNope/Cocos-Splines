@@ -74,7 +74,8 @@ export function surfaceBasis(normal:PopulationVector,
  * The nearest VALID hit wins, not the first hit returned by the engine.
  */
 export function projectSurfaceCandidates(candidates:ReadonlyArray<PopulationCandidate>,
-    settings:PopulationSurfaceSettings,raycast:PopulationSurfaceRaycast):PopulationSurfacePlacement[]{
+    settings:PopulationSurfaceSettings,raycast:PopulationSurfaceRaycast,
+    onProjected?:(candidateIndex:number,targetIndex:number)=>void):PopulationSurfacePlacement[]{
     validateSurfaceSettings(settings);
     if(!Array.isArray(candidates)||candidates.length>2048||typeof raycast!=='function')
         throw Error('Invalid surface candidate list or raycast adapter.');
@@ -115,6 +116,7 @@ export function projectSurfaceCandidates(candidates:ReadonlyArray<PopulationCand
         };
         if(!vec(position))throw Error('Conformed prefab World position is out of range.');
         results.push({index:c.index,progress:c.progress,position,surfaceNormal:normal});
+        onProjected?.(c.index,choice.targetIndex);
     }
     return results;
 }

@@ -236,6 +236,10 @@ Install Examples adds `Performance/NativeProfilingSetup.ts`, `NativeFrameWindow.
 
 The packaged `docs/native-qa/compare-native-profiles.cjs` compares C1 reports with a separate exact-environment manifest and at least three runs per build. See [comparison instructions](docs/native-qa/README.md). Reports with mismatched settings/clocks, failed isolated fixture checks or counter resets are not comparable. Median/min/max run summaries and signed deltas are observational, not release approval. The native acceptance matrix remains NOT RUN until actual Creator evidence is available.
 
+### Surface-region density masks — Population Graph 4.8f1 (v2 preview)
+
+Surface Projection accepts optional targetDensities (one 0–1 probability per explicitly assigned Surface Colliders array slot, maximum 64) and densitySeed. [] or omitted preserves existing behavior. After nearest valid hit selection, deterministic index-based retention filters candidates before later spacing/obstacle stages; a rejected surface never falls through to a deeper hit. skipMissing:false still retains misses unmasked. Disabled targets cannot shift authored weights; masked graphs require distinct Collider references. Analyze Placement reports density versus missing-surface rejections using the same projection, no extra raycast. The Visual Population Graph exposes both parameters. Install Examples adds SurfaceDensityPopulationGraph.json (three target slots: 1, .35, 0). This models explicitly separated terrain/collider regions or material proxy colliders, not automatic Terrain splat or mesh material sampling. Native Creator acceptance remains pending.
+
 ## Documentation
 
 Start at [`docs/index.html`](docs/index.html) for the multi-page guide, Inspector usage, API references and TypeScript examples.

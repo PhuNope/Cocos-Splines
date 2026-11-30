@@ -431,8 +431,17 @@ export class SplineObjectController extends Component {
         }
         const context:PopulationGraphContext={sources,prefabSlotCount:this.prefabs.length};
         if(plan.nodes.some(n=>n.type==='surface')){
-            const targets=this.surfaceTargets();
-            context.surface={revision:'fresh-surface',targetCount:targets.length,raycast:this.surfaceRaycast(targets)};
+            const targets=this.surfaceTargets(),raycast=this.surfaceRaycast(targets);
+            const masked=plan.nodes.some(n=>n.type==='surface'&&!!n.targetDensities?.length);
+            if(masked){
+                // Slots refer to the authored array, not the compacted active
+                // list. Disabling an earlier collider must not shift weights.
+                const authored=this.surfaceColliders.slice();
+                if(new Set(authored).size!==authored.length)throw Error('Surface density masks require distinct Collider references.');
+                const slots=targets.map(target=>authored.indexOf(target));
+                context.surface={revision:'fresh-surface',targetCount:authored.length,raycast:(origin,length)=>
+                    raycast(origin,length).map(hit=>({...hit,targetIndex:slots[hit.targetIndex]??-1}))};
+            }else context.surface={revision:'fresh-surface',targetCount:targets.length,raycast};
         }
         if(plan.nodes.some(n=>n.type==='obstacle'))context.obstacles={revision:'fresh-obstacles',shapes:this.obstacleShapes()};
         const result=new PopulationGraphRunner().evaluate(plan,context,trace);

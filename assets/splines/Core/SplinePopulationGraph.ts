@@ -30,6 +30,8 @@ export interface PopulationGraphNode {
     minDegrees?:PopulationVector;maxDegrees?:PopulationVector;
     minScale?:number;maxScale?:number;alignment?:'upright'|'surface'|'world';
     rayHeight?:number;rayDepth?:number;surfaceOffset?:number;minNormalY?:number;skipMissing?:boolean;
+    /** Optional per-assigned surface slot retention probabilities; [] disables. */
+    targetDensities?:number[];densitySeed?:number;
     clearance?:number;footprintRadius?:number;
 }
 export interface PopulationGraph {version:1;nodes:PopulationGraphNode[];output:string}
@@ -78,7 +80,7 @@ const TYPES:Readonly<Record<PopulationGraphNodeType,{input:PopulationGraphPort|n
     rotation:{input:'candidates',output:'candidates',params:['minDegrees','maxDegrees','seed']},
     scale:{input:'candidates',output:'candidates',params:['minScale','maxScale','seed']},
     align:{input:'candidates',output:'candidates',params:['alignment']},
-    surface:{input:'candidates',output:'candidates',params:['rayHeight','rayDepth','surfaceOffset','minNormalY','skipMissing']},
+    surface:{input:'candidates',output:'candidates',params:['rayHeight','rayDepth','surfaceOffset','minNormalY','skipMissing','targetDensities','densitySeed']},
     obstacle:{input:'candidates',output:'candidates',params:['clearance','footprintRadius']},
     prefab:{input:'candidates',output:'instances',params:['weights','seed']},
     output:{input:'instances',output:'instances',params:[]},
@@ -97,7 +99,7 @@ function surfaceSettings(n:Readonly<PopulationGraphNode>,targetCount:number){
 const vectorParam=(v:unknown,limit:number):v is PopulationVector=>record(v)&&keys(v,['x','y','z'])&&['x','y','z'].every(k=>bound(v[k],-limit,limit));
 function freezeNode(n:PopulationGraphNode):Readonly<PopulationGraphNode>{
     const value=JSON.parse(JSON.stringify(n)) as PopulationGraphNode;
-    for(const k of ['densityKeys','exclusions','weights'] as const){
+    for(const k of ['densityKeys','exclusions','weights','targetDensities'] as const){
         const array=value[k];
         if(array){for(const entry of array)if(typeof entry==='object')Object.freeze(entry);Object.freeze(array);}
     }
@@ -160,6 +162,11 @@ export function compilePopulationGraph(raw:unknown):PopulationGraphPlan{
             for(const k of ['rayHeight','rayDepth','surfaceOffset','minNormalY','skipMissing'] as const)
                 if(item[k]===null)throw Error('Population Graph surface parameter cannot be null.');
             validateSurfaceSettings(surfaceSettings(item as unknown as PopulationGraphNode,1));
+            if(item.targetDensities!==undefined&&(!Array.isArray(item.targetDensities)||item.targetDensities.length>64||
+                Array.from(item.targetDensities).some(x=>!bound(x,0,1))))
+                throw Error('Population Graph surface target densities must be 0–1 (max 64).');
+            if(item.densitySeed!==undefined&&!integer(item.densitySeed,-2147483647,2147483647))
+                throw Error('Population Graph surface density seed invalid.');
         }
         if(type==='obstacle'&&((item.clearance!==undefined&&!bound(item.clearance,0,10000))||
            (item.footprintRadius!==undefined&&!bound(item.footprintRadius,0,100))))throw Error('Population Graph obstacle clearance/radius invalid.');
@@ -271,6 +278,8 @@ export class PopulationGraphRunner {
             if(n.type==='surface'){
                 if(!surface||!validRevision(surface.revision)||typeof surface.raycast!=='function')throw Error('Population Graph requires a surface snapshot and revision.');
                 validateSurfaceSettings(surfaceSettings(n,surface.targetCount));
+                if(n.targetDensities?.length&&n.targetDensities.length!==surface.targetCount)
+                    throw Error('Population Graph surface target densities must match assigned target count.');
             }
             if(n.type==='obstacle'&&(!obstacles||!validRevision(obstacles.revision)||!Array.isArray(obstacles.shapes)||obstacles.shapes.length>64))
                 throw Error('Population Graph requires an obstacle snapshot and revision.');
@@ -302,9 +311,17 @@ export class PopulationGraphRunner {
             }else if(n.type==='align'&&input?.kind==='candidates'){
                 value={...input,points:input.points.map(p=>alignPopulationPoint(p,n.alignment!))};
             }else if(n.type==='surface'&&input?.kind==='candidates'){
-                const projected=projectSurfaceCandidates(input.points.map(copyPoint),surfaceSettings(n,surface!.targetCount),surface!.raycast);
+                const densities=n.targetDensities,masked=!!densities?.length;
+                const rejected=new Map<number,PlacementReason>();
+                // Select the nearest valid surface first, then thin by its
+                // density. Never fall through to a deeper, denser surface.
+                const projected=projectSurfaceCandidates(input.points.map(copyPoint),surfaceSettings(n,surface!.targetCount),surface!.raycast,
+                    masked?(index,slot)=>{
+                        if(populationGate(n.densitySeed??0,index)>=densities![slot])rejected.set(index,'density');
+                    }:undefined);
+                reasons=rejected;
                 const originals=new Map(input.points.map(p=>[p.index,p]));
-                value={...input,points:projected.map(p=>({...originals.get(p.index)!,position:copyVec(p.position),surfaceNormal:p.surfaceNormal?copyVec(p.surfaceNormal):null}))};
+                value={...input,points:projected.filter(p=>!rejected.has(p.index)).map(p=>({...originals.get(p.index)!,position:copyVec(p.position),surfaceNormal:p.surfaceNormal?copyVec(p.surfaceNormal):null}))};
             }else if(n.type==='obstacle'&&input?.kind==='candidates'){
                 const kept=new Set(filterPopulationShapeCandidates(input.points,obstacles!.shapes,n.clearance??0,n.footprintRadius??0).map(p=>p.index));
                 value={...input,points:input.points.filter(p=>kept.has(p.index))};
@@ -331,7 +348,7 @@ export class PopulationGraphRunner {
             const kept=new Set(outgoing.map(p=>p.index));
             const rejected=incoming.filter(p=>!kept.has(p.index));
             for(const p of rejected){
-                const reason:PlacementReason|undefined=n.type==='range'?'exclusion':n.type==='surface'?'surface':n.type==='obstacle'?'collider':entry.reasons?.get(p.index);
+                const reason:PlacementReason|undefined=n.type==='range'?'exclusion':n.type==='surface'?(entry.reasons?.get(p.index)??'surface'):n.type==='obstacle'?'collider':entry.reasons?.get(p.index);
                 if(!reason||diagnostics.has(p.index))throw Error('Population Graph incomplete rejection attribution.');
                 diagnostics.set(p.index,{index:p.index,progress:p.progress,position:copyVec(p.position),radius:0,reason});
             }

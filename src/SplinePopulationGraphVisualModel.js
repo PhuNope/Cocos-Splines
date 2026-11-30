@@ -29,7 +29,7 @@ const TYPES={
  rotation:node('Random Rotation','candidates','candidates',{minDegrees:j(xyz(),v=>vector(v,360)),maxDegrees:j(xyz(),v=>vector(v,360)),seed:seed()},['minDegrees','maxDegrees']),
  scale:node('Random Scale','candidates','candidates',{minScale:n(1,.001,100),maxScale:n(1,.001,100),seed:seed()},['minScale','maxScale']),
  align:node('Alignment','candidates','candidates',{alignment:e('upright',['upright','surface','world'])},['alignment']),
- surface:node('Surface Projection','candidates','candidates',{rayHeight:n(5,0,10000),rayDepth:n(10,0,10000),surfaceOffset:n(0,-1000,1000),minNormalY:n(0,0,1),skipMissing:b(true)}),
+ surface:node('Surface Projection','candidates','candidates',{rayHeight:n(5,0,10000),rayDepth:n(10,0,10000),surfaceOffset:n(0,-1000,1000),minNormalY:n(0,0,1),skipMissing:b(true),targetDensities:j([],v=>array(v,64,x=>num(x,0,1))),densitySeed:seed()}),
  obstacle:node('Obstacle Filter','candidates','candidates',{clearance:n(0,0,10000),footprintRadius:n(0,0,100)}),
  prefab:node('Weighted Prefab','candidates','instances',{weights:j([1],weights),seed:seed()},['weights']),
  output:node('Instance Output','instances','instances',{}),

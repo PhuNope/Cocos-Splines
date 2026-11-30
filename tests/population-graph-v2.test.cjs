@@ -167,6 +167,38 @@ try{
  assert(runner.evaluate(compilePopulationGraph(transformExample),ctx).instances.length>0);
  const surfaceExample=JSON.parse(fs.readFileSync(root+'/examples/installable/Population/SurfacePopulationGraph.json','utf8'));
  assert(runner.evaluate(compilePopulationGraph(surfaceExample),surfaceCtx).instances.length>0);
+ // Surface-region masks use the chosen hit, not ray order or deeper
+ // alternatives; rejection stays deterministic by original index.
+ {
+  const maskSurface={revision:'mask-v1',targetCount:3,raycast:(origin)=>{
+   if(origin.x===5)return [];
+   const slot=origin.x<5?0:2;
+   return [{targetIndex:1,distance:4,point:v(origin.x,1),normal:v(0,1)},
+    {targetIndex:slot,distance:2,point:v(origin.x,3),normal:v(0,1)}];
+  }};
+  const mc={...ctx,surface:maskSurface};
+  const mask={type:'surface',targetDensities:[0,1,1],densitySeed:91};
+  const p=chain([mask]),masked=runner.evaluate(p,mc,true);
+  assert.deepEqual(masked.instances.map(x=>x.index),[3,4]);
+  assert.deepEqual(masked.diagnostics.map(x=>x.reason),['density','density','surface','accepted','accepted']);
+  assert.equal(masked.instances[0].position.y,3,'Do not fall through to a deeper hit');
+  assert(Object.isFrozen(p.nodes[2].targetDensities));
+  assert.deepEqual(run([{...mask,skipMissing:false}],mc).map(x=>x.index),[2,3,4]);
+  assert.deepEqual(run([{...mask,targetDensities:[]}],mc),run([{type:'surface'}],mc));
+  const half={...mask,targetDensities:[.5,1,.5]};
+  const expected=[0,1,3,4].filter(i=>populationGate(91,i)<.5);
+  assert.deepEqual(run([half],mc).map(x=>x.index),expected);
+  assert.deepEqual(run([{type:'range',startProgress:.25,endProgress:1},half],mc).map(x=>x.index),expected.filter(i=>i>=1));
+  const warm=runner.evaluate(chain([half]),mc,true);const repeated=runner.evaluate(chain([half]),mc,true);
+  assert.deepEqual(repeated.instances,warm.instances);assert.equal(repeated.metrics.computed,0);
+  const metricsBefore=runner.metrics;
+  assert.throws(()=>run([{...mask,targetDensities:[1]}],mc),/assigned target count/);
+  assert.deepEqual(runner.metrics,metricsBefore);
+  for(const bad of [null,[-.1],[1.01],[null],Array(65).fill(1)])assert.throws(()=>chain([{...mask,targetDensities:bad}]),/densities/);
+  assert.throws(()=>chain([{...mask,densitySeed:1.2}]),/seed/);
+  const example=JSON.parse(fs.readFileSync(root+'/examples/installable/Population/SurfaceDensityPopulationGraph.json','utf8'));
+  assert(runner.evaluate(compilePopulationGraph(example),mc).instances.every(x=>x.position.y===3));
+ }
  // Exact trace from cached values, with no extra raycasts or RNG pass.
  const tracePlan=chain([{type:'range',startProgress:0,endProgress:.8},ground,align,{type:'obstacle',clearance:0}, {type:'density',density:0}]);
  const traceBefore=rayCount;const traced=runner.evaluate(tracePlan,surfaceCtx,true);
