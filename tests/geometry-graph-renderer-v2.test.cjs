@@ -79,10 +79,10 @@ async function run(){
    _decorator:{
     ccclass:()=>x=>x,property:()=>{},menu:()=>x=>x,
     executeInEditMode:()=>x=>x,requireComponent:()=>x=>x,
-   },Node,Component,MeshRenderer,Mesh,Material,Vec3,Vec4:class Vec4{constructor(x=0,y=0,z=0,w=0){Object.assign(this,{x,y,z,w});}},Mat4,
+   },CCBoolean:'CCBoolean',Node,Component,MeshRenderer,Mesh,Material,Vec3,Vec4:class Vec4{constructor(x=0,y=0,z=0,w=0){Object.assign(this,{x,y,z,w});}},Mat4,
    Texture2D,gfx:{Address:{WRAP:0,CLAMP:2},Filter:{NONE:0,POINT:1,LINEAR:2},Attribute:class Attribute{constructor(name,format){Object.assign(this,{name,format});}},
-    AttributeName:{ATTR_POSITION:'a_position',ATTR_TEX_COORD:'a_texCoord',ATTR_NORMAL:'a_normal'},
-    Format:{RGB32F:1,RG32F:2},PrimitiveMode:{TRIANGLE_LIST:4}},
+    AttributeName:{ATTR_POSITION:'a_position',ATTR_TEX_COORD:'a_texCoord',ATTR_NORMAL:'a_normal',ATTR_TANGENT:'a_tangent'},
+    Format:{RGB32F:1,RG32F:2,RGBA32F:3},PrimitiveMode:{TRIANGLE_LIST:4}},
    Color:class Color{constructor(r,g,b,a){Object.assign(this,{r,g,b,a});}},
    utils:{createMesh:options=>{
     if(failCreate)throw Error('Injected mesh allocation failure');
@@ -180,6 +180,49 @@ async function run(){
    assert(beforeLive.destroyed);
    renderer.showMeshGizmos=true;
    assert(renderer.getMeshGizmoGeometry()?.edgePairs.length>0);
+   {
+    const noTangents=out.mesh,snapshot=renderer.snapshotGeometryForBake().outputs[0];
+    const {generateGraphTangents}=require(temp+'/Core/SplineGeometryTangents.js');
+    const {createGraphMultiOutputMesh}=require(temp+'/Core/SplineGeometryGraphMultiMesh.js');
+    const expectTangents=(mesh,chunks)=>{
+     const data=new DataView(mesh.data.buffer,mesh.data.byteOffset,mesh.data.byteLength);
+     assert.equal(mesh.struct.vertexBundles.length,chunks.length);
+     chunks.forEach((chunk,j)=>{
+      const {view,attributes}=mesh.struct.vertexBundles[j],g=chunk.geometry,t=generateGraphTangents(g);
+      assert.equal(view.stride,48);assert.equal(view.length,view.count*48);
+      assert.deepEqual(attributes.map(a=>a.name),['a_position','a_normal','a_texCoord','a_tangent']);
+      assert.equal(attributes[3].format,3);
+      for(let i=0;i<view.count;i++){
+       const expected=[...g.positions.slice(i*3,i*3+3),...g.normals.slice(i*3,i*3+3),...g.uvs.slice(i*2,i*2+2),...t.slice(i*4,i*4+4)];
+       expected.forEach((v,k)=>assert.equal(data.getFloat32(view.offset+i*48+k*4,true),Math.fround(v)));
+      }
+     });
+    };
+    renderer.generateTangents=true;renderer.update();
+    assert(noTangents.destroyed);expectTangents(out.mesh,[snapshot]);
+    assert.deepEqual(renderer.getRenderedMaterialGroups(),[{outputId:'output',slot:0}]);
+    const packedTangents=out.mesh;
+    renderer.runtimeChunking=true;
+    assert.throws(()=>renderer.rebuild(),/Runtime Chunking/);
+    assert.equal(out.mesh,packedTangents);assert.equal(packedTangents.destroyed,false);
+    renderer.runtimeChunking=false;
+    failCreate=true;assert.throws(()=>renderer.rebuild(),/reset failure/);failCreate=false;
+    assert.equal(out.mesh,packedTangents);assert.equal(packedTangents.destroyed,false);
+    const quad={positions:[0,0,0,1,0,0,0,1,0,1,1,0],normals:Array(4).fill([0,0,1]).flat(),
+     uvs:[0,0,1,0,0,1,1,1],indices:[0,1,2,1,3,2],bands:0,ringCount:0,triangleMaterialSlots:[2,0]};
+    const chunks=[{outputId:'first',geometry:quad},{outputId:'second',geometry:{...quad,triangleMaterialSlots:undefined,uvs:[1,0,0,0,1,1,0,1]}}];
+    const combined=createGraphMultiOutputMesh(chunks,Mesh,true);
+    expectTangents(combined.mesh,chunks);
+    assert.deepEqual(combined.materialGroups,[{outputId:'first',slot:0},{outputId:'first',slot:2},{outputId:'second',slot:0}]);
+    const view=new DataView(combined.mesh.data.buffer);
+    assert.deepEqual(combined.mesh.struct.primitives.map(p=>Array.from({length:p.indexView.count},(_,i)=>view.getUint16(p.indexView.offset+i*2,true))),[[1,3,2],[0,1,2],[0,1,2,1,3,2]]);
+    const beforeInvalid=index;
+    assert.throws(()=>createGraphMultiOutputMesh([{outputId:'bad',geometry:{...quad,uvs:Array(8).fill(0)}}],Mesh,true),/UV triangle/);
+    assert.equal(index,beforeInvalid,'Invalid tangent geometry must fail before mesh allocation');
+    combined.mesh.destroy();
+    renderer.generateTangents=false;renderer.update();
+    assert(packedTangents.destroyed);assert(out.mesh.data.positions);
+   }
    // Shared native Cocos JsonAsset may be referenced by many renderers;
    // content changes must invalidate graph revision without resampling spline.
    const shared={name:'RibbonPreset',json:{

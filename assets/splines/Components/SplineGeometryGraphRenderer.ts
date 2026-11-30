@@ -1,5 +1,5 @@
 import {EDITOR_NOT_IN_PREVIEW} from 'cc/env';
-import {_decorator,Component,MeshRenderer,Mesh,Material,JsonAsset,Vec3,Vec4,Mat4,Node,Texture2D,gfx,utils,Collider,MeshCollider,RigidBody,PhysicsSystem,geometry} from 'cc';
+import {_decorator,CCBoolean,Component,MeshRenderer,Mesh,Material,JsonAsset,Vec3,Vec4,Mat4,Node,Texture2D,gfx,utils,Collider,MeshCollider,RigidBody,PhysicsSystem,geometry} from 'cc';
 import {SplineContainer} from '../Core/SplineContainer';
 import {RoadFrame} from '../Core/SplineRoadMath';
 import {SplineGraphColliderBinding} from '../Core/SplineGraphColliderBinding';
@@ -140,6 +140,8 @@ export class SplineGeometryGraphRenderer extends Component {
     @property({type:MeshCollider,tooltip:'Empty non-convex MeshCollider on this Node, with zero center and no RigidBody.'})
     colliderTarget:MeshCollider|null=null;
 
+    @property({type:CCBoolean,tooltip:'Experimental: emit destination tangent XYZW for normal maps. Requires valid indexed UVs; incompatible with runtime chunking.'})
+    generateTangents=false;
     @property({tooltip:'Preview/runtime only: split visual geometry into independently rendered child meshes.'})
     runtimeChunking=false;
     @property({min:256,max:8192,step:256,tooltip:'Maximum triangles per chunk (256–8192, step 256).'})
@@ -716,7 +718,7 @@ export class SplineGeometryGraphRenderer extends Component {
             this.renderAllOutputs?this.outputOrder:null,
             this.renderAllOutputs?this.autoBindImportedMaterials:null,
             assets,activeProfileRevisions,this.gizmoEdgeLimit,this.graphConformSignature(plan),this.colliderSignature(),
-            !EDITOR_NOT_IN_PREVIEW&&this.runtimeChunking?this.chunkTriangles:null]);
+            !EDITOR_NOT_IN_PREVIEW&&this.runtimeChunking?this.chunkTriangles:null,this.generateTangents]);
     }
     private graphMeshContext(plan:GeometryGraphPlan):
         Pick<GeometryGraphContext,'meshSource'|'meshRevision'|'meshSources'|'meshRevisions'>{
@@ -820,6 +822,7 @@ export class SplineGeometryGraphRenderer extends Component {
         // full-resolution collider. Explicit rebuild at same LOD keeps legacy behavior.
         const reuseCollision=!!collider&&lod!==this._lodLevel&&this._collisionBase===baseSignature&&this._collision.isBoundTo(collider);
         const useChunks=!EDITOR_NOT_IN_PREVIEW&&this.runtimeChunking;
+        if(useChunks&&this.generateTangents)throw Error('Generate Tangents is not yet supported with Runtime Chunking.');
         if(useChunks&&(!Number.isInteger(this.chunkTriangles)||this.chunkTriangles<256||this.chunkTriangles>8192||this.chunkTriangles%256!==0))throw Error('Invalid runtime chunk triangle budget.');
         if(useChunks&&renderer.mesh&&renderer.mesh!==this._mesh)throw Error('Runtime chunking requires an empty or graph-owned root MeshRenderer.');
         const collisionGeometry:CollisionGeometry[]=[],chunkOutputs:GraphMultiMeshChunk[]=[];
@@ -852,7 +855,7 @@ export class SplineGeometryGraphRenderer extends Component {
                 materialGroups=chunks.flatMap(c=>[...new Set(c.geometry.triangleMaterialSlots??[0])].sort((a,b)=>a-b).map(slot=>({outputId:c.outputId,slot})));
                 if(materialGroups.length>4)throw Error('Runtime chunks exceed four material groups.');
             }else{
-                const packed=createGraphMultiOutputMesh(chunks);
+                const packed=createGraphMultiOutputMesh(chunks,Mesh,this.generateTangents);
                 mesh=packed.mesh;materialGroups=packed.materialGroups;
             }
             outputIds=orderedIds;
@@ -867,8 +870,8 @@ export class SplineGeometryGraphRenderer extends Component {
             if(useChunks){
                 chunkOutputs.push({outputId:outputIds[0],geometry});
                 materialGroups=[...new Set(geometry.triangleMaterialSlots??[0])].sort((a,b)=>a-b).map(slot=>({outputId:outputIds[0],slot}));
-            }else if(geometry.triangleMaterialSlots!==undefined){
-                const packed=createGraphMultiOutputMesh([{outputId:outputIds[0],geometry}]);
+            }else if(geometry.triangleMaterialSlots!==undefined||this.generateTangents){
+                const packed=createGraphMultiOutputMesh([{outputId:outputIds[0],geometry}],Mesh,this.generateTangents);
                 mesh=packed.mesh;materialGroups=packed.materialGroups;
             }else{
                 mesh=utils.createMesh({positions:geometry.positions,normals:geometry.normals,

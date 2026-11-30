@@ -7,6 +7,7 @@
  */
 import {Mesh,Vec3,gfx} from 'cc';
 import {RoadGeometry} from './SplineRoadMath';
+import {generateGraphTangents} from './SplineGeometryTangents';
 import {geometryInputLinks} from './SplineGeometryGraph';
 import type {GeometryGraphPlan,GeometryGraphNode} from './SplineGeometryGraph';
 
@@ -26,6 +27,7 @@ const MAX_VERTICES=65536;
 const MAX_INDICES=393216;
 const MAX_BYTES=8*1024*1024;
 const VERTEX_STRIDE=32; // position XYZ, normal XYZ, UV
+const TANGENT_VERTEX_STRIDE=48; // + tangent XYZW
 const finite=(n:unknown):n is number=>typeof n==='number'&&Number.isFinite(n);
 const align4=(n:number)=>(n+3)&~3;
 const safeId=(id:unknown):id is string=>
@@ -84,11 +86,12 @@ export function graphOutputMeshSourceSlots(
 /** Validate every branch before allocating even a temporary Mesh.
  * Prevents huge multi-branch outputs from bypassing per-node geometry caps.
  */
-export function checkGraphMultiMesh(chunks:ReadonlyArray<GraphMultiMeshChunk>):{
+export function checkGraphMultiMesh(chunks:ReadonlyArray<GraphMultiMeshChunk>,includeTangents=false):{
     vertexCount:number;indexCount:number;
 }{
+    if(typeof includeTangents!=='boolean')throw Error('Invalid tangent stream option.');
     if(!Array.isArray(chunks)||chunks.length<1||chunks.length>4||
-       (chunks.length===1&&chunks[0]?.geometry?.triangleMaterialSlots===undefined))
+       (!includeTangents&&chunks.length===1&&chunks[0]?.geometry?.triangleMaterialSlots===undefined))
         throw Error('Multi-output Mesh requires 2–4 output branches or one material-mapped output.');
     let vertexCount=0,indexCount=0,primitiveCount=0;
     const ids=new Set<string>();
@@ -121,7 +124,7 @@ export function checkGraphMultiMesh(chunks:ReadonlyArray<GraphMultiMeshChunk>):{
         if(vertexCount>MAX_VERTICES||indexCount>MAX_INDICES)
             throw Error('Multi-output Mesh combined geometry exceeds 65536 vertices / 393216 indices.');
     }
-    if(vertexCount*VERTEX_STRIDE+indexCount*2+primitiveCount*4>MAX_BYTES)
+    if(vertexCount*(includeTangents?TANGENT_VERTEX_STRIDE:VERTEX_STRIDE)+indexCount*2+primitiveCount*4>MAX_BYTES)
         throw Error('Multi-output Mesh combined buffers exceed 8 MiB.');
     return {vertexCount,indexCount};
 }
@@ -130,9 +133,12 @@ export function checkGraphMultiMesh(chunks:ReadonlyArray<GraphMultiMeshChunk>):{
  * Production always calls it with the Cocos Mesh class.
  */
 export function createGraphMultiOutputMesh(
-    chunks:ReadonlyArray<GraphMultiMeshChunk>,MeshCtor:typeof Mesh=Mesh,
+    chunks:ReadonlyArray<GraphMultiMeshChunk>,MeshCtor:typeof Mesh=Mesh,includeTangents=false,
 ):GraphMultiMeshResult{
-    const counts=checkGraphMultiMesh(chunks);
+    const counts=checkGraphMultiMesh(chunks,includeTangents);
+    const stride=includeTangents?TANGENT_VERTEX_STRIDE:VERTEX_STRIDE;
+    // Generate against the full output before GPU allocation, not per primitive.
+    const tangentStreams=includeTangents?chunks.map(c=>generateGraphTangents(c.geometry,'destination')):[];
     const vertexBundles:Mesh.IVertexBundle[]=[];
     const primitives:Mesh.ISubMesh[]=[];
     const segments:{vertexOffset:number;groups:{indexOffset:number;indices:ReadonlyArray<number>}[]}[]=[];
@@ -143,14 +149,15 @@ export function createGraphMultiOutputMesh(
         new gfx.Attribute(gfx.AttributeName.ATTR_NORMAL,gfx.Format.RGB32F),
         new gfx.Attribute(gfx.AttributeName.ATTR_TEX_COORD,gfx.Format.RG32F),
     ];
+    if(includeTangents)attrs.push(new gfx.Attribute(gfx.AttributeName.ATTR_TANGENT,gfx.Format.RGBA32F));
     for(const {geometry:g,outputId} of chunks){
         offset=align4(offset);
         const vertexOffset=offset,count=g.positions.length/3;
-        const vertexLength=count*VERTEX_STRIDE;
+        const vertexLength=count*stride;
         vertexBundles.push({
             attributes:attrs.map(a=>new gfx.Attribute(a.name,a.format)),
             view:{offset:vertexOffset,length:vertexLength,
-                count,stride:VERTEX_STRIDE},
+                count,stride},
         });
         offset+=vertexLength;
         const bySlot=new Map<number,number[]>();
@@ -184,7 +191,7 @@ export function createGraphMultiOutputMesh(
         const count=g.positions.length/3;
         const {vertexOffset,groups}=segments[chunkIndex];
         for(let i=0;i<count;i++){
-            const at=vertexOffset+i*VERTEX_STRIDE;
+            const at=vertexOffset+i*stride;
             for(let k=0;k<3;k++){
                 const position=g.positions[i*3+k];
                 min[k]=Math.min(min[k],position);
@@ -194,6 +201,7 @@ export function createGraphMultiOutputMesh(
             }
             view.setFloat32(at+24,g.uvs[i*2],true);
             view.setFloat32(at+28,g.uvs[i*2+1],true);
+            if(includeTangents)for(let k=0;k<4;k++)view.setFloat32(at+32+k*4,tangentStreams[chunkIndex][i*4+k],true);
         }
         for(const group of groups)for(let i=0;i<group.indices.length;i++)
             view.setUint16(group.indexOffset+i*2,group.indices[i],true);

@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added experimental Generate Tangents renderer toggle for single/multi-output meshes, preserving legacy layout and rejecting incompatible runtime chunking. Native QA pending.
+
 - Added strict indexed tangent generation and preserved source vertex adjacency through triangle unwrap, graph cache and merge. Native tangent upload and normal bake integration pending.
 
 - Added triangle-local tangent normal CPU atlas core with signed source/destination UV derivative bases and rotated/mirrored normal reprojection. Shared native tangent streams and Inspector integration pending.
