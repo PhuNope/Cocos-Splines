@@ -164,4 +164,41 @@ function prepareMaterialSwitch(raw,outputId,action){
 async function commitMaterialSwitch(change,adapter){
  return commitMaterialState(change.plan,change.slots,change.history,adapter);
 }
-module.exports={prepareAssignment,commitAssignment,prepareRecordedAssignment,commitRecordedAssignment,prepareMaterialSwitch,commitMaterialSwitch,digest};
+/** Read-only inspection. Keep it independent of write transaction state;
+ * all actions still revalidate their own fresh plan. */
+function inspectMaterialHistory(raw,outputId){
+ const plan=state(raw,outputId),records=readHistory(plan.history),record=records.find(r=>r.outputId===outputId);
+ const layoutMatches=!!record&&same(record.groups,plan.groups);
+ const original=layoutMatches&&record.original.every(v=>plan.slots[v.index]===v.uuid);
+ const baked=layoutMatches&&record.original.every(v=>plan.slots[v.index]===record.baked);
+ const geometryMatches=record?record.geometryDigest===plan.geometryDigest:null;
+ const status=!record?'unrecorded':!layoutMatches?'layout-conflict':original&&baked?'original-and-baked':original?'original':baked?'baked':'reference-conflict';
+ // On layout conflict display old recorded slot identity separately; never
+ // label a different output's currently occupied physical slot as its own.
+ const slots=record?record.original.map(v=>({index:v.index,logicalSlot:record.groups[v.index].slot,
+  original:v.uuid,baked:record.baked,current:layoutMatches?plan.slots[v.index]:null})):
+  plan.indices.map(index=>({index,logicalSlot:plan.groups[index].slot,original:null,baked:null,current:plan.slots[index]}));
+ return {outputId,status,recordCount:records.length,recordedOutputs:records.map(r=>r.outputId),
+  geometryMatches,layoutMatches:record?layoutMatches:null,slots,
+  allowed:{original:!!(record&&layoutMatches&&(original||baked)&&!original),
+   baked:!!(record&&layoutMatches&&(original||baked)&&!baked&&geometryMatches),
+   forget:!!record}};
+}
+/** Query only bounded, unique recorded/current Material UUIDs. Distinguish
+ * missing/wrong type from an AssetDB request failure. Never trust HTML names. */
+async function resolveMaterialHistoryAssets(report,{request,assertCurrent}){
+ const ids=[...new Set(report.slots.flatMap(s=>[s.original,s.baked,s.current]).filter(v=>UUID.test(v||'')))];
+ const assets=[];
+ for(const uuid of ids){
+  assertCurrent();
+  let info;
+  try{info=await request('asset-db','query-asset-info',uuid);}
+  catch{assertCurrent();assets.push({uuid,state:'unknown'});continue;}
+  assertCurrent();
+  if(info?.uuid!==uuid||info.type!=='cc.Material'){assets.push({uuid,state:'missing'});continue;}
+  assets.push({uuid,state:'available',name:typeof info.name==='string'?info.name.slice(0,256):uuid,
+   url:typeof info.url==='string'?info.url.slice(0,1024):''});
+ }
+ return {...report,assets};
+}
+module.exports={prepareAssignment,commitAssignment,prepareRecordedAssignment,commitRecordedAssignment,prepareMaterialSwitch,commitMaterialSwitch,inspectMaterialHistory,resolveMaterialHistoryAssets,digest};

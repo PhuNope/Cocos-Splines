@@ -507,6 +507,9 @@
           "saveSharedGeometryGraphEdit"
         ]
       },
+      "query-pbr-material-history": {
+        "methods": ["queryPbrMaterialHistory"]
+      },
       "switch-pbr-materials": {
         "methods": ["switchPbrMaterials"]
       },

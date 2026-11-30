@@ -17,7 +17,7 @@ let lodGroupBusy=false;
 const {validateTextureOptions,buildBakedTexture,writeNewBakedTexture,buildPbrTextureSet,writeNewPbrTextureSet}=require('./SplineGeometryTexturePng');
 const {loadSourceTextureSlots,loadOrmTextureSlots,loadNormalTextureSlots,loadPbrTextureSlots,loadPbrOutputSlots}=require('./SplineGeometryTextureAssetSource');
 const {preflightPbrMaterial,createPbrMaterial}=require('./SplinePbrMaterialAsset');
-const {prepareRecordedAssignment,commitRecordedAssignment,prepareMaterialSwitch,commitMaterialSwitch,digest}=require('./SplinePbrMaterialAssignment');
+const {prepareRecordedAssignment,commitRecordedAssignment,prepareMaterialSwitch,commitMaterialSwitch,inspectMaterialHistory,resolveMaterialHistoryAssets,digest}=require('./SplinePbrMaterialAssignment');
 const {planKnotPositions,planSurfaceKnotPositions,transformFrame,validatedKnots}=require('./SplineKnotEditMath');
 const {commitKnotEdits}=require('./SplineBatchEditTransaction');
 const {commitJunctionTangent}=require('./SplineJunctionTangentTransaction');
@@ -1242,6 +1242,24 @@ const methods={
             if(!id)throw Error('Chọn Node chứa SplineGeometryGraphRenderer.');
             return await invokeScene('rebuildGeometryGraph',id);
         }catch(error){return alertError('rebuild-geometry-graph',error);}
+    },
+    /** Explicit read-only refresh; no Scene mutation, no Undo entry. */
+    async queryPbrMaterialHistory(outputId,expectedUuid){
+        try{
+            if(meshBakeBusy||lodGroupBusy)throw Error('Another Bake or LOD setup is pending.');
+            const uuid=singleGraphSelection(),root=Editor.Project?.path;
+            if(uuid!==expectedUuid)throw Error('Selection changed before history refresh.');
+            const assertCurrent=()=>{if(meshBakeBusy||lodGroupBusy||singleGraphSelection()!==uuid||Editor.Project?.path!==root)
+                throw Error('Selection, project or operation changed during history refresh.');};
+            const raw=await invokeScene('queryPbrAssignment',uuid,outputId);assertCurrent();
+            const report=await resolveMaterialHistoryAssets(inspectMaterialHistory(raw,outputId),{
+                request:(...args)=>Editor.Message.request(...args),assertCurrent});
+            // AssetDB lookups can yield. Recheck the exact read state before
+            // presenting names/status, not just the selected Node UUID.
+            const now=await invokeScene('queryPbrAssignment',uuid,outputId);assertCurrent();
+            if(!now?.ok||digest(now)!==digest(raw))throw Error('Renderer changed during history refresh; refresh again.');
+            return {ok:true,report};
+        }catch(error){return {ok:false,error:String(error?.message||error)};}
     },
     async switchPbrMaterials(outputId,action,expectedUuid){
         if(meshBakeBusy||lodGroupBusy)return {ok:false,error:'Another Bake or LOD setup is pending.'};

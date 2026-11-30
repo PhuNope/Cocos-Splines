@@ -279,3 +279,14 @@ Record preview SHA, reports, GLBs, import settings, Scene, UUIDs and screenshots
 | LT04 | Save/reopen, Undo/Redo, camera movement at aligned placement | Persisted TRS, correct LOD switching and source unchanged | NOT RUN |
 
 Record matrices, source/created UUIDs, import settings, camera/screenshots and preview SHA. Native tests remain pending.
+
+## Material History Inspector acceptance
+
+| ID | Action | Expected acceptance | Status |
+| --- | --- | --- | --- |
+| MH01 | Refresh each output before/after Bake + Assign, restore/reapply | Correct Original/Baked/current slot UUIDs and asset names; no new Undo entry | NOT RUN |
+| MH02 | Change geometry, material refs, output order or delete material | Stale atlas / reference / layout / missing asset diagnostics; actions still validate | NOT RUN |
+| MH03 | Switch selection/output during delayed refresh, close/reopen Inspector | Old response never populates another output; refresh explicitly | NOT RUN |
+| MH04 | Save/reopen, native Undo/Redo, multi-selection and graph drafts | Refresh reflects current record; disabled where editing is unsafe | NOT RUN |
+
+Record preview SHA, screenshots, material UUIDs and console. Offline status tests do not certify Inspector rendering or AssetDB responses.
