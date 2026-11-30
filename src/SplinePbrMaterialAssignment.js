@@ -128,6 +128,7 @@ function readHistory(value){
 function encodeHistory(records){return records.length?JSON.stringify({version:1,records}):'';}
 function requireOriginal(plan){
  const records=readHistory(plan.history),record=records.find(r=>r.outputId===plan.outputId);
+ if(!record&&records.length>=4)throw Error('PBR material history is full; forget an existing record first.');
  if(record&&(!same(record.groups,plan.groups)||record.original.some(v=>plan.slots[v.index]!==v.uuid)))
   throw Error('Restore Original Materials or forget the previous record before Bake + Assign.');
  return records;
@@ -140,6 +141,7 @@ async function commitRecordedAssignment(plan,uuid,adapter){
  const records=requireOriginal(plan),record={outputId:plan.outputId,groups:plan.groups,geometryDigest:plan.geometryDigest,
   original:plan.indices.map(index=>({index,uuid:plan.slots[index]})),baked:uuid};
  const next=encodeHistory([...records.filter(r=>r.outputId!==plan.outputId),record]);
+ readHistory(next);
  const slots=plan.slots.slice();for(const i of plan.indices)slots[i]=uuid;
  return commitMaterialState(plan,slots,next,adapter);
 }

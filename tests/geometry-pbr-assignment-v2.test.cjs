@@ -53,7 +53,22 @@ function harness(){
  s={...clone(base),history:''};failHistory=true;
  await assert.rejects(commitRecordedAssignment(prepareRecordedAssignment(s,'road'),ids[4],adapter),/restored/);
  assert.deepEqual(s.slots,base.slots);assert.equal(s.history,'');
- failHistory=false;s.history='malformed';assert.throws(()=>prepareRecordedAssignment(s,'road'),/history/);
+ failHistory=false;
+ // Records for two outputs remain independent even when one changes.
+ s={...clone(base),history:''};
+ await commitRecordedAssignment(prepareRecordedAssignment(s,'road'),ids[4],adapter);
+ await commitRecordedAssignment(prepareRecordedAssignment(s,'other'),ids[3],adapter);
+ assert.equal(JSON.parse(s.history).records.length,2);
+ await commitMaterialSwitch(prepareMaterialSwitch(s,'road','original'),adapter);
+ assert.deepEqual(s.slots,[ids[3],ids[1],ids[2],null]);
+ await commitMaterialSwitch(prepareMaterialSwitch(s,'other','original'),adapter);
+ assert.deepEqual(s.slots,base.slots);
+ await commitMaterialSwitch(prepareMaterialSwitch(s,'road','forget'),adapter);
+ assert.deepEqual(JSON.parse(s.history).records.map(r=>r.outputId),['other']);
+ const template=JSON.parse(s.history).records[0];
+ s.history=JSON.stringify({version:1,records:['a','b','c','d'].map(outputId=>({...template,outputId,groups:[{outputId,slot:0}]}))});
+ assert.throws(()=>prepareRecordedAssignment(s,'road'),/history is full/);
+ s.history='malformed';assert.throws(()=>prepareRecordedAssignment(s,'road'),/history/);
  console.log('PBR MATERIAL HISTORY: persistent refs, original/baked switch, geometry and conflict guards, record rollback.');
  console.log('PBR ASSIGNMENT V2 PASS: physical slots, stale guards, rollback, snapshot and no-op.');
 })().catch(e=>{console.error(e);process.exitCode=1;});
