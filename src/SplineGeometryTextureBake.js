@@ -8,7 +8,9 @@ const RESOLUTIONS=Object.freeze([64,128,256,512,1024,2048]);
 const MAX_VERTICES=65536,MAX_INDICES=393216,MAX_WORK=32*1024*1024;
 const DEFAULT_PALETTE=Object.freeze([[220,90,65,255],[66,155,225,255],[100,190,125,255],[220,185,80,255]].map(Object.freeze));
 const finite=x=>typeof x==='number'&&Number.isFinite(x);
-const edge=(a,b,x,y)=>(b[0]-a[0])*(y-a[1])-(b[1]-a[1])*(x-a[0]);
+const edgeRaw=(a,b,x,y)=>(b[0]-a[0])*(y-a[1])-(b[1]-a[1])*(x-a[0]);
+// Evaluate shared edges in canonical endpoint order to avoid asymmetric rounding.
+const edge=(a,b,x,y)=>a[0]<b[0]||(a[0]===b[0]&&a[1]<=b[1])?edgeRaw(a,b,x,y):-edgeRaw(b,a,x,y);
 // Opposite directions on a shared edge have complementary ownership.
 const topLeft=(a,b)=>b[1]<a[1]||(b[1]===a[1]&&b[0]>a[0]);
 const inside=(e,inclusive)=>e>0||(e===0&&inclusive);
