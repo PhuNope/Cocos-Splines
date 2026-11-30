@@ -15,6 +15,7 @@ import {validateSurfaceSettings,projectSurfaceCandidates} from './SplinePopulati
 import type {PopulationSurfaceRaycast} from './SplinePopulationSurfaceMath';
 import {filterPopulationShapeCandidates} from './SplinePopulationPreciseMath';
 import {filterSharedOccupancy,type SharedOccupant} from './SplineSharedOccupancyMath';
+import {scaledPrefabFootprint} from './SplinePrefabFootprintMath';
 import type {PopulationObstacleShape} from './SplinePopulationPreciseMath';
 import {offsetPopulationPoint,rotatePopulationPoint,scalePopulationPoint,alignPopulationPoint} from './SplinePopulationTransformMath';
 export type PopulationGraphPort='path'|'candidates'|'instances';
@@ -41,7 +42,7 @@ export interface PopulationGraphNode {
     rayHeight?:number;rayDepth?:number;surfaceOffset?:number;minNormalY?:number;skipMissing?:boolean;
     /** Optional per-assigned surface slot retention probabilities; [] disables. */
     targetDensities?:number[];densitySeed?:number;
-    clearance?:number;footprintRadius?:number;
+    clearance?:number;footprintRadius?:number;autoFootprint?:boolean;
 }
 export interface PopulationGraph {version:1;nodes:PopulationGraphNode[];output:string}
 export interface PopulationGraphPlan {readonly nodes:ReadonlyArray<Readonly<PopulationGraphNode>>;readonly output:string}
@@ -53,6 +54,8 @@ export interface PopulationGraphContext {
     surface?:{revision:string;targetCount:number;raycast:PopulationSurfaceRaycast};
     obstacles?:{revision:string;shapes:ReadonlyArray<PopulationObstacleShape>};
     occupancy?:{revision:string;occupants:ReadonlyArray<SharedOccupant>};
+    /** Authored prefab radii by slot, before placement scale and parent stretch. */
+    prefabFootprints?:{radii:ReadonlyArray<number>;parentStretch:number};
     terrains?:ReadonlyArray<{revision:string;sample:TerrainDensitySampler}|undefined>;
     materials?:ReadonlyArray<{revision:string;source:MaterialDensitySource}|undefined>;
 }
@@ -98,7 +101,7 @@ const TYPES:Readonly<Record<PopulationGraphNodeType,{input:PopulationGraphPort|n
     align:{input:'candidates',output:'candidates',params:['alignment']},
     surface:{input:'candidates',output:'candidates',params:['rayHeight','rayDepth','surfaceOffset','minNormalY','skipMissing','targetDensities','densitySeed']},
     obstacle:{input:'candidates',output:'candidates',params:['clearance','footprintRadius']},
-    sharedOccupancy:{input:'candidates',output:'candidates',params:['clearance','footprintRadius']},
+    sharedOccupancy:{input:'candidates',output:'candidates',params:['clearance','footprintRadius','autoFootprint']},
     prefab:{input:'candidates',output:'instances',params:['weights','seed']},
     output:{input:'instances',output:'instances',params:[]},
 };
@@ -210,6 +213,8 @@ export function compilePopulationGraph(raw:unknown):PopulationGraphPlan{
         }
         if((type==='obstacle'||type==='sharedOccupancy')&&((item.clearance!==undefined&&!bound(item.clearance,0,10000))||
            (item.footprintRadius!==undefined&&!bound(item.footprintRadius,0,100))))throw Error('Population Graph obstacle/shared occupancy clearance/radius invalid.');
+        if(type==='sharedOccupancy'&&item.autoFootprint!==undefined&&typeof item.autoFootprint!=='boolean')
+            throw Error('Population Graph autoFootprint must be boolean.');
         if(type==='prefab'){
             if(item.seed!==undefined&&!integer(item.seed,-2147483647,2147483647))
                 throw Error('Invalid Population Graph prefab seed.');
@@ -239,6 +244,9 @@ export function compilePopulationGraph(raw:unknown):PopulationGraphPlan{
     }
     visit(raw.output);
     if(done.size!==table.size)throw Error('Population Graph disconnected nodes.');
+    for(let i=0;i<ordered.length;i++)if(ordered[i].type==='sharedOccupancy'&&ordered[i].autoFootprint&&
+       ordered.slice(i+1).some(n=>n.type==='scale'||n.type==='offset'||n.type==='surface'))
+        throw Error('Automatic Shared Occupancy must follow all scale, offset and surface nodes.');
     return Object.freeze({nodes:Object.freeze(ordered),output:raw.output});
 }
 export function parsePopulationGraph(text:string):PopulationGraphPlan{
@@ -267,7 +275,7 @@ type PathValue={kind:'path';source:PopulationGraphSource};
 type CandidateValue={kind:'candidates';closed:boolean;points:PopulationGraphPoint[]};
 type InstanceValue={kind:'instances';points:PopulationGraphInstance[]};
 type Value=PathValue|CandidateValue|InstanceValue;
-interface CacheEntry {key:string;version:number;value:Value;reasons?:Map<number,PlacementReason>}
+interface CacheEntry {key:string;version:number;value:Value;reasons?:Map<number,PlacementReason>;radii?:Map<number,number>}
 const mix=(a:PopulationVector,b:PopulationVector,t:number):PopulationVector=>({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t,z:a.z+(b.z-a.z)*t});
 function basis(a:PopulationGraphFrame,b:PopulationGraphFrame,t:number):{forward:PopulationVector;up:PopulationVector}{
     const unit=(v:PopulationVector):PopulationVector=>{
@@ -307,6 +315,7 @@ export class PopulationGraphRunner {
     public evaluate(plan:PopulationGraphPlan,context:PopulationGraphContext,trace=false):PopulationGraphResult{
         if(!context||!Array.isArray(context.sources)||context.sources.length>3||
            !integer(context.prefabSlotCount,1,128))throw Error('Invalid Population Graph context.');
+        const prefabNode=plan.nodes.find(n=>n.type==='prefab');
         const next=new Map<string,CacheEntry>();let computed=0,reused=0,version=this.version;
         for(const n of plan.nodes){
             const parent=n.input===undefined?undefined:next.get(n.input);
@@ -315,6 +324,15 @@ export class PopulationGraphRunner {
             if(n.type==='prefab')validatePrefabWeights(n.weights!,context.prefabSlotCount);
             const surface=n.type==='surface'?context.surface:undefined,obstacles=n.type==='obstacle'?context.obstacles:undefined;
             const occupancy=n.type==='sharedOccupancy'?context.occupancy:undefined;
+            const auto=n.type==='sharedOccupancy'&&n.autoFootprint===true;
+            const footprints=auto?context.prefabFootprints:undefined;
+            if(auto){
+                if(!prefabNode)throw Error('Automatic Shared Occupancy requires downstream Prefab selection.');
+                validatePrefabWeights(prefabNode.weights!,context.prefabSlotCount);
+                if(!footprints||!Array.isArray(footprints.radii)||footprints.radii.length!==context.prefabSlotCount||
+                   Array.from(footprints.radii).some(r=>!bound(r,0,100))||!bound(footprints.parentStretch,0,1e7))
+                    throw Error('Automatic Shared Occupancy requires valid prefab footprint radii and parent stretch.');
+            }
             const terrain=n.type==='terrainDensity'?context.terrains?.[n.slot??0]:undefined;
             const material=n.type==='materialDensity'?context.materials?.[n.slot??0]:undefined;
             const validRevision=(r:unknown)=>typeof r==='string'&&r.length>0&&r.length<=8192;
@@ -338,10 +356,11 @@ export class PopulationGraphRunner {
                 validateMaterialDensity(materialPolicy(n),material.source.slotCount);
             }
             const key=JSON.stringify([n,parent?.version??null,source?.revision??null,source?.closed??null,n.type==='prefab'?context.prefabSlotCount:null,
-                surface?.revision??null,surface?.targetCount??null,obstacles?.revision??null,occupancy?.revision??null,terrain?.revision??null,material?.revision??null,material?.source.slotCount??null]);
+                surface?.revision??null,surface?.targetCount??null,obstacles?.revision??null,occupancy?.revision??null,terrain?.revision??null,material?.revision??null,material?.source.slotCount??null,
+                auto?[prefabNode!.weights,prefabNode!.seed??0,footprints!.radii,footprints!.parentStretch]:null]);
             const prior=this.cache.get(n.id);
             if(prior?.key===key){next.set(n.id,prior);reused++;continue;}
-            const input=parent?.value;let value:Value,reasons:Map<number,PlacementReason>|undefined;
+            const input=parent?.value;let value:Value,reasons:Map<number,PlacementReason>|undefined,radii:Map<number,number>|undefined;
             if(n.type==='spline'){
                 value={kind:'path',source:{...source!,frames:source!.frames.map((f:PopulationGraphFrame)=>({...f,position:copyVec(f.position),forward:copyVec(f.forward),up:copyVec(f.up)}))}};
             }else if((n.type==='count'||n.type==='spacing'||n.type==='random'||n.type==='jitter')&&input?.kind==='path'){
@@ -397,14 +416,20 @@ export class PopulationGraphRunner {
                 const kept=new Set(filterPopulationShapeCandidates(input.points,obstacles!.shapes,n.clearance??0,n.footprintRadius??0).map(p=>p.index));
                 value={...input,points:input.points.filter(p=>kept.has(p.index))};
             }else if(n.type==='sharedOccupancy'&&input?.kind==='candidates'){
-                const kept=new Set(filterSharedOccupancy(input.points.map(p=>({...p,radius:n.footprintRadius??0})),
-                    occupancy!.occupants,n.clearance??0).map(p=>p.index));
+                radii=new Map();
+                const candidates=input.points.map(p=>{
+                    const radius=auto?Math.max(n.footprintRadius??0,scaledPrefabFootprint(
+                        footprints!.radii[selectWeightedPrefab(prefabNode!.weights!,populationGate(prefabNode!.seed??0,p.index))],
+                        {x:footprints!.parentStretch,y:footprints!.parentStretch,z:footprints!.parentStretch},p.scale??1,{x:1,y:1,z:1})):n.footprintRadius??0;
+                    radii!.set(p.index,radius);return {...p,radius};
+                });
+                const kept=new Set(filterSharedOccupancy(candidates,occupancy!.occupants,n.clearance??0).map(p=>p.index));
                 value={...input,points:input.points.filter(p=>kept.has(p.index))};
             }else if(n.type==='prefab'&&input?.kind==='candidates'){
                 value={kind:'instances',points:input.points.map(p=>({...p,prefabSlot:selectWeightedPrefab(n.weights!,populationGate(n.seed??0,p.index))}))};
             }else if(n.type==='output'&&input?.kind==='instances')value=input;
             else throw Error('Population Graph invalid compiled input.');
-            next.set(n.id,{key,value,version:++version,reasons});computed++;
+            next.set(n.id,{key,value,version:++version,reasons,radii});computed++;
         }
         const result=next.get(plan.output)?.value;
         if(result?.kind!=='instances')throw Error('Population Graph missing instance output.');
@@ -416,21 +441,23 @@ export class PopulationGraphRunner {
     /** Derive trace from the exact cached stage values; never rerun a filter or raycast. */
     private trace(plan:PopulationGraphPlan,entries:Map<string,CacheEntry>,instances:PopulationGraphInstance[]):{diagnostics:PlacementDiagnostic[];stages:PopulationGraphStageSummary[]}{
         const diagnostics=new Map<number,PlacementDiagnostic>(),stages:PopulationGraphStageSummary[]=[];
+        const queriedRadii=new Map<number,number>();
         for(const n of plan.nodes){
             const entry=entries.get(n.id)!,before=n.input===undefined?undefined:entries.get(n.input)?.value,after=entry.value;
             if(after.kind==='path')continue;
             const incoming=before&&before.kind!=='path'?before.points:[],outgoing=after.points;
+            if(entry.radii)for(const [index,radius] of entry.radii)queriedRadii.set(index,Math.max(queriedRadii.get(index)??0,radius));
             const kept=new Set(outgoing.map(p=>p.index));
             const rejected=incoming.filter(p=>!kept.has(p.index));
             for(const p of rejected){
                 const reason:PlacementReason|undefined=n.type==='range'?'exclusion':n.type==='surface'?(entry.reasons?.get(p.index)??'surface'):n.type==='obstacle'?'collider':n.type==='sharedOccupancy'?'peer':entry.reasons?.get(p.index);
                 if(!reason||diagnostics.has(p.index))throw Error('Population Graph incomplete rejection attribution.');
-                diagnostics.set(p.index,{index:p.index,progress:p.progress,position:copyVec(p.position),radius:n.type==='sharedOccupancy'?n.footprintRadius??0:0,reason});
+                diagnostics.set(p.index,{index:p.index,progress:p.progress,position:copyVec(p.position),radius:queriedRadii.get(p.index)??0,reason});
             }
             stages.push({id:n.id,type:n.type,input:incoming.length,output:outgoing.length,rejected:rejected.length,
                 examples:rejected.slice(0,3).map(p=>p.index)});
         }
-        for(const p of instances)diagnostics.set(p.index,{index:p.index,progress:p.progress,position:copyVec(p.position),radius:0,reason:'accepted'});
+        for(const p of instances)diagnostics.set(p.index,{index:p.index,progress:p.progress,position:copyVec(p.position),radius:queriedRadii.get(p.index)??0,reason:'accepted'});
         return {diagnostics:[...diagnostics.values()].sort((a,b)=>a.index-b.index),stages};
     }
 }

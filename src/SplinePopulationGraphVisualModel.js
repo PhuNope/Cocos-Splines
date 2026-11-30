@@ -50,7 +50,7 @@ const TYPES={
  align:node('Alignment','candidates','candidates',{alignment:e('upright',['upright','surface','world'])},['alignment']),
  surface:node('Surface Projection','candidates','candidates',{rayHeight:n(5,0,10000),rayDepth:n(10,0,10000),surfaceOffset:n(0,-1000,1000),minNormalY:n(0,0,1),skipMissing:b(true),targetDensities:j([],v=>array(v,64,x=>num(x,0,1))),densitySeed:seed()}),
  obstacle:node('Obstacle Filter','candidates','candidates',{clearance:n(0,0,10000),footprintRadius:n(0,0,100)}),
- sharedOccupancy:node('Shared Occupancy','candidates','candidates',{clearance:n(0,0,10000),footprintRadius:n(0,0,100)}),
+ sharedOccupancy:node('Shared Occupancy','candidates','candidates',{clearance:n(0,0,10000),footprintRadius:n(0,0,100),autoFootprint:b(false)}),
  prefab:node('Weighted Prefab','candidates','instances',{weights:j([1],weights),seed:seed()},['weights']),
  output:node('Instance Output','instances','instances',{}),
 };
@@ -94,6 +94,9 @@ function parse(text){
   item=parent;
  }
  if(ordered.length!==map.size)throw Error('Disconnected nodes.');
+ for(let i=0;i<ordered.length;i++)if(ordered[i].type==='sharedOccupancy'&&ordered[i].autoFootprint&&
+    ordered.slice(i+1).some(n=>['scale','offset','surface'].includes(n.type)))
+  throw Error('Automatic Shared Occupancy must follow all scale, offset and surface nodes.');
  return {version:1,nodes:ordered,output:g.output};
 }
 const FILTERS=Object.keys(TYPES).filter(t=>TYPES[t].input==='candidates'&&TYPES[t].output==='candidates');

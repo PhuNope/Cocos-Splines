@@ -577,6 +577,13 @@ export class SplineObjectController extends Component {
         }
         if(plan.nodes.some(n=>n.type==='obstacle'))context.obstacles={revision:'fresh-obstacles',shapes:this.obstacleShapes()};
         if(plan.nodes.some(n=>n.type==='sharedOccupancy'))context.occupancy={revision:'fresh-occupancy',occupants:peerSnapshot??this.peerOccupants()};
+        if(plan.nodes.some(n=>n.type==='sharedOccupancy'&&n.autoFootprint)){
+            const selector=plan.nodes.find(n=>n.type==='prefab')!;
+            validatePrefabWeights(selector.weights!,this.prefabs.length);
+            const parent=this.spawnedRoot?.isValid?this.spawnedRoot:(this.parentNode||this.node);
+            context.prefabFootprints={parentStretch:parentLinearStretch(parent.worldMatrix),
+                radii:this.prefabs.map((p,i)=>selector.weights![i]===0?0:this.inferPrefabRadius(p))};
+        }
         const result=new PopulationGraphRunner().evaluate(plan,context,trace);
         return {...result,signature:this.graphSignature(plan,text,context.occupancy?.occupants)};
     }

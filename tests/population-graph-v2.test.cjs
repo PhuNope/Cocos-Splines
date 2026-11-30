@@ -45,6 +45,35 @@ try{
  const occupancyVisual=require(root+'/dist/SplinePopulationGraphVisualModel.js');
  assert(occupancyVisual.FILTERS.includes('sharedOccupancy'));
  assert.deepEqual(occupancyVisual.parse(JSON.stringify(occupancyGraph)).nodes,occupancyPlan.nodes);
+ // Automatic occupancy looks ahead to the same deterministic prefab selection.
+ const automatic=JSON.parse(JSON.stringify(occupancyGraph));
+ automatic.nodes[2].autoFootprint=true;automatic.nodes[2].footprintRadius=.25;
+ automatic.nodes.splice(2,0,{id:'scale',type:'scale',input:'dist',minScale:2,maxScale:2});
+ automatic.nodes[3].input='scale';
+ const autoPlan=compilePopulationGraph(automatic),autoRunner=new PopulationGraphRunner();
+ const autoCtx={...oc,prefabFootprints:{radii:[.5,1.5],parentStretch:1}};
+ assert.throws(()=>autoRunner.evaluate(autoPlan,oc),/footprint radii/);
+ const autoResult=autoRunner.evaluate(autoPlan,autoCtx,true);
+ const expectedAuto=Array.from({length:6},(_,i)=>i).filter(i=>{
+  const slot=selectWeightedPrefab([1,3],populationGate(55,i)),r=[1,3][slot];
+  return Math.min(i*2,10-i*2)>r+1+.5;
+ });
+ assert.deepEqual(autoResult.instances.map(p=>p.index),expectedAuto);
+ for(const d of autoResult.diagnostics)assert.equal(d.radius,[1,3][selectWeightedPrefab([1,3],populationGate(55,d.index))]);
+ assert.deepEqual(autoRunner.evaluate(autoPlan,autoCtx).metrics,{computed:0,reused:6,nodes:6});
+ const changedSelector=JSON.parse(JSON.stringify(automatic));changedSelector.nodes[4].weights=[1,0];
+ const changedAuto=autoRunner.evaluate(compilePopulationGraph(changedSelector),autoCtx);
+ assert.deepEqual(changedAuto.instances.map(p=>p.index),[2,3]);
+ assert.deepEqual(changedAuto.metrics,{computed:3,reused:3,nodes:6});
+ const stretched=autoRunner.evaluate(compilePopulationGraph(changedSelector),{...autoCtx,prefabFootprints:{radii:[.5,1.5],parentStretch:2}});
+ assert.deepEqual(stretched.instances.map(p=>p.index),[2,3]);
+ assert.equal(stretched.metrics.computed,3);
+ assert.throws(()=>autoRunner.evaluate(autoPlan,{...autoCtx,prefabFootprints:{radii:[NaN,1],parentStretch:1}}),/footprint radii/);
+ const lateScale=JSON.parse(JSON.stringify(automatic));
+ lateScale.nodes[2].input='peer';lateScale.nodes[3].input='dist';lateScale.nodes[4].input='scale';
+ assert.throws(()=>compilePopulationGraph(lateScale),/must follow/);
+ assert.throws(()=>occupancyVisual.parse(JSON.stringify(lateScale)),/must follow/);
+ assert.deepEqual(occupancyVisual.parse(JSON.stringify(automatic)).nodes,autoPlan.nodes);
  const before=JSON.stringify(first.instances);
  first.instances[0].position.x=999;
  assert.equal(JSON.stringify(runner.evaluate(plan,ctx).instances),before);
