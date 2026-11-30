@@ -122,7 +122,8 @@ declare module 'cc' {
     }
     export const gfx:{Attribute:new(name:string,format:number)=>{name:string;format:number};AttributeName:{ATTR_POSITION:string;ATTR_TEX_COORD:string;ATTR_NORMAL:string};PrimitiveMode:{TRIANGLE_LIST:number};Format:{RGB32F:number;RG32F:number;RGB16F:number;RG16F:number;RGB16I:number;RGB16UI:number;RG16I:number;RG16UI:number}};
     export class Color {constructor(r?:number,g?:number,b?:number,a?:number);r:number;g:number;b:number;a:number;}
-    export class Material {uuid:string;initialize(options:any):void;setProperty(key:string,value:any):void;destroy():void;}
+    export class Vec4 {x:number;y:number;z:number;w:number;constructor(x?:number,y?:number,z?:number,w?:number);}
+    export class Material {uuid:string;effectName:string;technique:number;passes:Array<{passIndex:number;defines:Record<string,string|number|boolean>;blendState:{targets:Array<{blend:boolean}>;isA2C:boolean};getHandle(name:string):number;getUniform<T>(handle:number,out:T):T}>;initialize(options:any):void;setProperty(key:string,value:any):void;destroy():void;}
     export class MeshRenderer extends Component {
         mesh:Mesh|null;
         setMaterial(m:Material,index:number):void;

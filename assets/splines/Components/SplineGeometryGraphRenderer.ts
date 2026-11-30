@@ -1,5 +1,5 @@
 import {EDITOR_NOT_IN_PREVIEW} from 'cc/env';
-import {_decorator,Component,MeshRenderer,Mesh,Material,JsonAsset,Vec3,Mat4,Node,utils,Collider,MeshCollider,RigidBody,PhysicsSystem,geometry} from 'cc';
+import {_decorator,Component,MeshRenderer,Mesh,Material,JsonAsset,Vec3,Vec4,Mat4,Node,utils,Collider,MeshCollider,RigidBody,PhysicsSystem,geometry} from 'cc';
 import {SplineContainer} from '../Core/SplineContainer';
 import {RoadFrame} from '../Core/SplineRoadMath';
 import {SplineGraphColliderBinding} from '../Core/SplineGraphColliderBinding';
@@ -298,6 +298,72 @@ export class SplineGeometryGraphRenderer extends Component {
         }
         const outputId=this.outputId.trim()||plan.output;
         return {outputs:[{outputId,geometry:runner.evaluate(plan,context,outputId)}]};
+    }
+    /** Constant opaque base color, evaluated from actual builtin pass uniforms.
+     * No GPU readback or inference of unsupported shader/texture behavior. */
+    private constantAlbedo(material:Material):number[]{
+        const standard=material.effectName==='builtin-standard';
+        if((!standard&&material.effectName!=='builtin-unlit')||material.technique!==0)
+            throw Error('Constant Albedo requires opaque builtin-standard or builtin-unlit.');
+        const pass=material.passes[0];
+        if(!pass||pass.passIndex!==0||!pass.defines||!pass.blendState||
+           pass.blendState.targets.some(t=>t.blend)||pass.blendState.isA2C)
+            throw Error('Constant Albedo requires an initialized opaque base pass.');
+        if(['USE_ALBEDO_MAP','USE_TEXTURE','USE_VERTEX_COLOR','USE_ALPHA_TEST'].some(k=>{
+            const value=pass.defines[k];return value!==undefined&&value!==false&&value!==0;
+        }))throw Error('Constant Albedo does not support texture, vertex color or alpha test.');
+        const read=(name:string):Vec4=>{
+            const handle=pass.getHandle(name);
+            if(!handle)throw Error('Constant Albedo uniform missing: '+name);
+            const v=pass.getUniform(handle,new Vec4());
+            if(!v||![v.x,v.y,v.z,v.w].every(Number.isFinite))throw Error('Invalid constant albedo uniform.');
+            return v;
+        };
+        const color=read(standard?'albedo':'mainColor');
+        const scale=read(standard?'albedoScaleAndCutoff':'colorScaleAndCutoff');
+        if(color.w!==1||[color.x,color.y,color.z,scale.x,scale.y,scale.z].some(n=>n<0))
+            throw Error('Constant Albedo requires nonnegative opaque color.');
+        // Pass uniforms are linear. Encode sRGB bytes, rejecting HDR rather
+        // than silently losing information in an RGBA8 export.
+        return [...([color.x*scale.x,color.y*scale.y,color.z*scale.z].map(n=>{
+            if(!Number.isFinite(n)||n>1+1e-6)throw Error('Constant Albedo exceeds RGBA8 range.');
+            n=Math.min(1,n);
+            return Math.round(255*(n<=.0031308?12.92*n:1.055*Math.pow(n,1/2.4)-.055));
+        })),255];
+    }
+    public snapshotGeometryAlbedoForBake(outputId:string):{
+        outputs:Array<{outputId:string;geometry:import('../Core/SplineRoadMath').RoadGeometry;
+            albedoSlots:Array<{slot:number;rgba:number[]}>}>}
+    {
+        const snapshot=this.snapshotGeometryForBake(),target=snapshot.outputs.find(o=>o.outputId===outputId);
+        if(!target)throw Error('Selected output is not rendered.');
+        const renderer=this.getComponent(MeshRenderer);
+        if(!renderer)throw Error('Constant Albedo requires a MeshRenderer.');
+        const groups=snapshot.outputs.flatMap(o=>[...new Set(o.geometry.triangleMaterialSlots??[0])]
+            .sort((a,b)=>a-b).map(slot=>({outputId:o.outputId,slot})));
+        if(groups.length<1||groups.length>4)throw Error('Constant Albedo requires 1–4 material primitives.');
+        const overrides=[this.material,this.materialB,this.materialC,this.materialD];
+        const plan=this.planFor(this.activeGraphJson());
+        const sources=this.renderAllOutputs&&this.autoBindImportedMaterials?
+            graphOutputMeshSourceSlots(plan,snapshot.outputs.map(o=>o.outputId)):snapshot.outputs.map(()=>null);
+        const sourceSlots=groups.map(g=>sources[snapshot.outputs.findIndex(o=>o.outputId===g.outputId)]);
+        const imported=this.importedMaterials(sourceSlots,overrides,renderer);
+        const sameLayout=groups.length===this._renderedMaterialGroups.length&&groups.every((g,i)=>
+            g.outputId===this._renderedMaterialGroups[i].outputId&&g.slot===this._renderedMaterialGroups[i].slot);
+        const albedoSlots:Array<{slot:number;rgba:number[]}>=[];
+        for(let i=0;i<groups.length;i++){
+            const g=groups[i];
+            if(g.outputId!==outputId)continue;
+            let material=overrides[i]||imported[i];
+            if(!material){
+                const current=renderer.getSharedMaterial(i);
+                if(!sameLayout||!current||current===this._fallback||current===this._boundMaterials[i])
+                    throw Error('Assign an explicit material for physical slot '+i+' or rebuild with a matching manual material.');
+                material=current;
+            }
+            albedoSlots.push({slot:g.slot,rgba:this.constantAlbedo(material)});
+        }
+        return {outputs:[{...target,albedoSlots}]};
     }
     private source():SplineContainer|null{
         return this.spline||this.getComponent(SplineContainer);

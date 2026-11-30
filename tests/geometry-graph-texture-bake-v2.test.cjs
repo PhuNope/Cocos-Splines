@@ -139,3 +139,13 @@ try{
  }
 }finally{fs.rmSync(temp,{recursive:true,force:true});}
 assert.deepEqual(require('../package.json').contributions.messages['bake-geometry-graph-texture'].methods,['bakeGeometryGraphTexture']);
+
+const albedoSlots=[{slot:0,rgba:[13,45,67,255]},{slot:1,rgba:[123,90,1,255]}];
+const albedo=bakeGeometryTexture(g,{resolution:64,mode:'constantAlbedo',albedoSlots});
+assert.deepEqual([...albedo.pixels.slice((64*63)*4,(64*63+1)*4)],albedoSlots[0].rgba);
+assert.deepEqual([...albedo.pixels.slice(63*4,64*4)],albedoSlots[1].rgba);
+assert.throws(()=>bakeGeometryTexture(g,{resolution:64,mode:'constantAlbedo'}),/exact material/);
+assert.throws(()=>bakeGeometryTexture(g,{resolution:64,mode:'constantAlbedo',albedoSlots:[albedoSlots[0],albedoSlots[0]]}),/slot color/);
+assert.throws(()=>buildBakedTexture(snapshot,{...options,mode:'constantAlbedo'}),/exact material/);
+const constantBuilt=buildBakedTexture({outputs:[{...snapshot.outputs[0],albedoSlots}]},{...options,mode:'constantAlbedo'});
+assert.equal(constantBuilt.report.mode,'constantAlbedo');assert.equal(constantBuilt.report.coveredPixels,1024);

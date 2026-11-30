@@ -157,6 +157,14 @@ async function run(){
   assert.equal(refreshError.created,true);assert.equal(refreshError.refreshPending,true);
   assert(fs.existsSync(pendingSave.filePath));
   assert.equal((await ext.methods.bakeGeometryGraphTexture(opts,'other')).ok,false);
+  refreshFails=false;
+  pendingSave={filePath:path.join(assets,'albedo.png')};
+  graph.snapshotGeometryAlbedoForBake=id=>{const s=graph.snapshotGeometryForBake();assert.equal(id,'output');
+   s.outputs[0].albedoSlots=[{slot:0,rgba:[5,100,200,255]}];return s;};
+  const albedo=await ext.methods.bakeGeometryGraphTexture({...opts,mode:'constantAlbedo'},'graph-node');
+  assert.equal(albedo.ok,true);assert.equal(albedo.report.mode,'constantAlbedo');
+  assert(fs.existsSync(pendingSave.filePath));
+  assert(requests.some(r=>r[2]?.method==='snapshotGeometryGraphAlbedoForBake'));
   const pkg=require(root+'/package.json');
   for(const key of ['import','export']){
    assert.deepEqual(pkg.contributions.messages[key+'-geometry-graph-asset'].methods,

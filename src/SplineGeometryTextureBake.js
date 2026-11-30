@@ -14,8 +14,8 @@ const edge=(a,b,x,y)=>a[0]<b[0]||(a[0]===b[0]&&a[1]<=b[1])?edgeRaw(a,b,x,y):-edg
 // Opposite directions on a shared edge have complementary ownership.
 const topLeft=(a,b)=>b[1]<a[1]||(b[1]===a[1]&&b[0]>a[0]);
 const inside=(e,inclusive)=>e>0||(e===0&&inclusive);
-function bakeGeometryTexture(geometry,{resolution=256,mode='materialId',palette=DEFAULT_PALETTE}={}){
- if(!RESOLUTIONS.includes(resolution)||!['materialId','localNormal'].includes(mode))
+function bakeGeometryTexture(geometry,{resolution=256,mode='materialId',palette=DEFAULT_PALETTE,albedoSlots}={}){
+ if(!RESOLUTIONS.includes(resolution)||!['materialId','localNormal','constantAlbedo'].includes(mode))
   throw Error('Invalid texture bake resolution or mode.');
  if(!Array.isArray(palette)||palette.length!==4||Array.from(palette).some(c=>!Array.isArray(c)||c.length!==4||Array.from(c).some(v=>!Number.isInteger(v)||v<0||v>255)||c[3]!==255))
   throw Error('Texture bake palette requires four opaque RGBA8 colors.');
@@ -33,6 +33,17 @@ function bakeGeometryTexture(geometry,{resolution=256,mode='materialId',palette=
  const slots=g.triangleMaterialSlots;
  if(slots!==undefined&&(!Array.isArray(slots)||slots.length!==m/3||Array.from(slots).some(s=>!Number.isInteger(s)||s<0||s>3)))
   throw Error('Invalid texture bake material slots.');
+ const albedo=new Map();
+ if(mode==='constantAlbedo'){
+  const used=new Set(slots??[0]);
+  if(!Array.isArray(albedoSlots)||albedoSlots.length!==used.size)throw Error('Constant Albedo requires exact material slot colors.');
+  for(const item of albedoSlots){
+   if(!item||!used.has(item.slot)||albedo.has(item.slot)||!Array.isArray(item.rgba)||item.rgba.length!==4||
+      Array.from(item.rgba).some(v=>!Number.isInteger(v)||v<0||v>255)||item.rgba[3]!==255)
+    throw Error('Invalid constant albedo slot color.');
+   albedo.set(item.slot,item.rgba.slice());
+  }
+ }
  if(mode==='localNormal')for(let i=0;i<n;i++)
   if(Math.hypot(...g.normals.slice(i*3,i*3+3))<1e-10)throw Error('Degenerate texture bake vertex normal.');
  const size=resolution,clamp=v=>Math.max(0,Math.min(1,v)),uvs=[];
@@ -63,6 +74,7 @@ function bakeGeometryTexture(geometry,{resolution=256,mode='materialId',palette=
    coverage[index]=1;covered++;written++;materialPixels[slot]++;
    const dst=index*4;
    if(mode==='materialId')pixels.set(palette[slot],dst);
+   else if(mode==='constantAlbedo')pixels.set(albedo.get(slot),dst);
    else{
     const weights=[e0/area,e1/area,e2/area],normal=[0,0,0];
     for(let j=0;j<3;j++)for(let k=0;k<3;k++)normal[k]+=g.normals[ids[j]*3+k]*weights[j];

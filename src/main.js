@@ -1204,11 +1204,13 @@ const methods={
             if(path.extname(choice.filePath).toLowerCase()!=='.png')throw Error('Texture Bake requires a .png destination.');
             const answer=await Editor.Dialog.info('Bake current Geometry Graph as a new PNG?',{
                 title:'Bake Texture',detail:choice.filePath+'\nOutput: '+settings.outputId+' · '+settings.resolution+' px · '+settings.mode+
-                    ' · gutter '+settings.gutterPixels+' px.\nDiagnostic texture only. No material assignment, overwrite or Scene Undo entry.',
+                    ' · gutter '+settings.gutterPixels+' px.\n'+(settings.mode==='constantAlbedo'?'Opaque constant base color only; no source texture sampling.':'Diagnostic texture only.')+' No material assignment, overwrite or Scene Undo entry.',
                 buttons:['Bake New Texture','Cancel'],default:1,cancel:1});
             if(answer?.response!==0)return {ok:false,canceled:true};
             if(!matches())throw Error('Selection or project changed before Texture Bake.');
-            const info=await invokeScene('snapshotGeometryGraphForBake',nodeUuid);
+            const info=settings.mode==='constantAlbedo'?
+                await invokeScene('snapshotGeometryGraphAlbedoForBake',nodeUuid,settings.outputId):
+                await invokeScene('snapshotGeometryGraphForBake',nodeUuid);
             if(!info?.ok)throw Error(info?.error||'Unable to evaluate Geometry Graph.');
             if(!matches())throw Error('Selection or project changed during evaluation.');
             const {content,report}=buildBakedTexture(info.snapshot,settings);

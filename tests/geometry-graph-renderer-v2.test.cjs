@@ -78,7 +78,7 @@ async function run(){
    _decorator:{
     ccclass:()=>x=>x,property:()=>{},menu:()=>x=>x,
     executeInEditMode:()=>x=>x,requireComponent:()=>x=>x,
-   },Node,Component,MeshRenderer,Mesh,Material,Vec3,Mat4,
+   },Node,Component,MeshRenderer,Mesh,Material,Vec3,Vec4:class Vec4{constructor(x=0,y=0,z=0,w=0){Object.assign(this,{x,y,z,w});}},Mat4,
    gfx:{Attribute:class Attribute{constructor(name,format){Object.assign(this,{name,format});}},
     AttributeName:{ATTR_POSITION:'a_position',ATTR_TEX_COORD:'a_texCoord',ATTR_NORMAL:'a_normal'},
     Format:{RGB32F:1,RG32F:2},PrimitiveMode:{TRIANGLE_LIST:4}},
@@ -660,6 +660,27 @@ async function run(){
    assert.equal(out.mesh,lastMapped);
    assert.deepEqual(renderer.getGraphMetrics(),beforeBakeMetrics);
    assert.equal(frameBuilds,authoredFrameBuilds);
+   const constant=(rgb,scale=[1,1,1],effectName='builtin-standard')=>{
+    const m=new Material();m.effectName=effectName;m.technique=0;
+    m.passes=[{passIndex:0,defines:{},blendState:{targets:[{blend:false}],isA2C:false},
+     getHandle:n=>['albedo','mainColor'].includes(n)?1:['albedoScaleAndCutoff','colorScaleAndCutoff'].includes(n)?2:0,
+     getUniform:(h,v)=>{const a=h===1?[...rgb,1]:[...scale,.5];return Object.assign(v,{x:a[0],y:a[1],z:a[2],w:a[3]});}}];
+    return m;
+   };
+   const oldOverrides=[renderer.material,renderer.materialB,renderer.materialC,renderer.materialD];
+   renderer.material=constant([1,0,0]);renderer.materialB=constant([0,1,0],[1,.5,1]);
+   renderer.materialC=constant([0,0,1],[1,1,1],'builtin-unlit');renderer.materialD=constant([.25,.25,.25]);
+   const albedoA=renderer.snapshotGeometryAlbedoForBake('outputA');
+   assert.deepEqual(albedoA.outputs[0].albedoSlots,[{slot:0,rgba:[255,0,0,255]},{slot:1,rgba:[0,188,0,255]},{slot:2,rgba:[0,0,255,255]}]);
+   assert.deepEqual(renderer.snapshotGeometryAlbedoForBake('outputB').outputs[0].albedoSlots,[{slot:0,rgba:[137,137,137,255]}]);
+   renderer.materialD.passes[0].defines.USE_ALBEDO_MAP=true;
+   assert.throws(()=>renderer.snapshotGeometryAlbedoForBake('outputB'),/does not support texture/);
+   assert.deepEqual(renderer.snapshotGeometryAlbedoForBake('outputA'),albedoA,'Unselected material does not block bake');
+   renderer.materialD=constant([1,1,1],[2,1,1]);
+   assert.throws(()=>renderer.snapshotGeometryAlbedoForBake('outputB'),/RGBA8 range/);
+   assert.throws(()=>renderer.snapshotGeometryAlbedoForBake('missing'),/not rendered/);
+   assert.equal(out.mesh,lastMapped);assert.deepEqual(renderer.getGraphMetrics(),beforeBakeMetrics);
+   [renderer.material,renderer.materialB,renderer.materialC,renderer.materialD]=oldOverrides;
    mappedGraph.nodes.find(n=>n.id==='extrudeB').profileMaterials={outer:0,endCap:1};
    renderer.graphJson=JSON.stringify(mappedGraph);
    assert.throws(()=>renderer.rebuild(),/four material primitives/i);

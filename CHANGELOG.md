@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added Constant Albedo texture export for opaque builtin standard/unlit materials using linear base-pass uniforms and physical group mapping. Source texture sampling and native acceptance pending.
+
 - Added Geometry Graph Bake Texture Inspector workflow for one rendered output, diagnostic mode, resolution and gutter. Exclusive PNG asset creation and refresh with selection guards; no automatic material assignment. Native acceptance pending.
 
 - Added bounded texture gutter dilation and lossless RGBA8 PNG encoding with separate padding mask and preserved raster coverage. File export and native import remain pending.
