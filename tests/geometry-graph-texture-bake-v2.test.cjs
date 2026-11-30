@@ -243,7 +243,9 @@ console.log('SOURCE TEXTURE V2 PASS: rotated source UV, wrap/filter, sRGB, mater
   let n=0;const failure={...fs,writeFileSync(fd,content){fs.writeFileSync(fd,content);if(++n===3)throw Error('injected set write failure');}};
   assert.throws(()=>writeNewPbrTextureSet(target,dir,set.files,{filesystem:failure}),/injected/);
   assert.deepEqual(fs.readdirSync(dir),[]);
-  const saved=writeNewPbrTextureSet(target,dir,set.files);assert.equal(saved.length,4);
+  assert.throws(()=>writeNewPbrTextureSet(target,dir,Array(4)),/ordered channels/);
+  const saved=writeNewPbrTextureSet(target,dir,set.files.map(f=>({...f,target:path.join(dir,'unexpected.png')})));assert.equal(saved.length,4);
+  assert.equal(fs.existsSync(path.join(dir,'unexpected.png')),false);
   for(const f of set.files)assert.deepEqual(fs.readFileSync(path.join(dir,'test_'+f.channel+'.png')),f.content);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
  console.log('PBR ATLAS SET: individual PNG parity, exact coverage, exclusive publication and injected rollback.');

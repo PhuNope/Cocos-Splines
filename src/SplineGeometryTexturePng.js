@@ -120,10 +120,10 @@ function buildPbrTextureSet(snapshot,options){
  if(!o.albedo||!o.emissive)throw Error('Missing PBR color channel.');
  const base={outputId:o.outputId,geometry:o.geometry};
  const inputs=[
-  ['albedo','texturedAlbedo',{...base,...o.albedo}],
+  ['albedo','texturedAlbedo',{...base,albedoSlots:o.albedo.albedoSlots,sourceTextureSlots:o.albedo.sourceTextureSlots}],
   ['normal','vertexNormal',{...base,normalSlots:o.normalSlots,sourceTangents:o.sourceTangents,destinationTangents:o.destinationTangents}],
   ['orm','sampledOrm',{...base,ormSlots:o.ormSlots}],
-  ['emissive','emissive',{...base,...o.emissive}]
+  ['emissive','emissive',{...base,albedoSlots:o.emissive.albedoSlots,sourceTextureSlots:o.emissive.sourceTextureSlots}]
  ];
  const files=inputs.map(([channel,mode,output])=>({channel,...buildBakedTexture({outputs:[output]},{...settings,mode})}));
  const baseline=files[0].report,keys=['coveredPixels','paddedPixels','transparentPixels','emptyTriangles'];
@@ -139,10 +139,10 @@ function buildPbrTextureSet(snapshot,options){
  * no AssetDB refresh until success. Not a crash-atomic filesystem transaction. */
 function writeNewPbrTextureSet(albedoPath,assetsRoot,files,{filesystem=fs}={}){
  if(typeof albedoPath!=='string'||!albedoPath.endsWith('_albedo.png')||
-    !Array.isArray(files)||files.length!==4||files.some((f,i)=>f?.channel!==PBR_CHANNELS[i]))
+    !Array.isArray(files)||files.length!==4||Array.from(files).some((f,i)=>f?.channel!==PBR_CHANNELS[i]))
   throw Error('PBR Atlas requires a new _albedo.png filename and four ordered channels.');
  const stem=albedoPath.slice(0,-'_albedo.png'.length);
- const targets=files.map(f=>({...validateTextureDestination(stem+'_'+f.channel+'.png',assetsRoot,f.content,filesystem),...f}));
+ const targets=files.map(f=>({...validateTextureDestination(stem+'_'+f.channel+'.png',assetsRoot,f.content,filesystem),channel:f.channel,content:f.content}));
  for(const t of targets)try{filesystem.lstatSync(t.target);throw Error('PBR Atlas destination already exists: '+t.target);}catch(e){if(e?.code!=='ENOENT')throw e;}
  const opened=[];
  try{

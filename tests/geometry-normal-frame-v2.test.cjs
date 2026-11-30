@@ -149,6 +149,21 @@ const {loadNormalTextureSlots}=require('../dist/SplineGeometryTextureAssetSource
   assert.equal(calls,2);assert.deepEqual(loaded[1],{slot:2});
   assert.deepEqual([...loaded[0].normalMap.pixels.slice(0,4)],[255,128,128,255]);
   assert.equal(loaded[2].normalMap.slot,3);assert.equal(loaded[0].normalStrength,0);assert.equal(loaded[2].normalStrength,5);
+  const {loadPbrTextureSlots}=require('../dist/SplineGeometryTextureAssetSource');
+  const emptyColors={sourceDescriptors:[],albedoSlots:[{slot:0,rgba:[255,255,255,255]}]};
+  const pbr={albedo:emptyColors,emissive:emptyColors,normalSlots:[{slot:0,normalStrength:2,normalMap:desc}],
+   ormSlots:[{slot:0,occlusionStrength:1,roughness:.5,metallic:.5,pbrMap:desc,occlusionMap:desc}]};
+  calls=0;
+  const pbrLoaded=await loadPbrTextureSlots(pbr,adapter);
+  assert.equal(calls,2,'Normal/PBR/AO roles share the decoded source image');
+  assert.equal(pbrLoaded.normalSlots[0].normalMap.pixels,pbrLoaded.ormSlots[0].pbrMap.pixels);
+  assert.equal(pbrLoaded.ormSlots[0].pbrMap.pixels,pbrLoaded.ormSlots[0].occlusionMap.pixels);
+  calls=0;
+  await assert.rejects(loadPbrTextureSlots({...pbr,albedo:{...emptyColors,sourceDescriptors:[{...desc,colorSpace:'srgb'}]}},adapter),/inconsistent/);
+  const large={...desc,width:2048,height:2048};
+  await assert.rejects(loadPbrTextureSlots({...pbr,normalSlots:[{slot:0,normalMap:large}],
+   ormSlots:[{...pbr.ormSlots[0],pbrMap:large,occlusionMap:undefined}]},adapter),/aggregate/);
+  assert.equal(calls,0,'Invalid combined budget/metadata fails before AssetDB reads');
   console.log('NORMAL MAP EXPORT V2: native raster convention, exact slot validation, decoded UUID reuse and flat fallback.');
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 })().catch(error=>{console.error(error);process.exitCode=1;});
