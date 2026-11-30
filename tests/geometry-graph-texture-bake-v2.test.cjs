@@ -212,3 +212,39 @@ checkPng(texturePadded);
 assert.deepEqual(bakeGeometryTexture(textured,texOptions),rotated);
 assert.equal(JSON.stringify(textured),beforeTexture);assert.deepEqual(colors,beforeColors);
 console.log('SOURCE TEXTURE V2 PASS: rotated source UV, wrap/filter, sRGB, material slots, budgets, PNG roundtrip.');
+
+ // Combined PBR set: exact single-channel parity, shared coverage, and safe publication.
+{
+ const {buildPbrTextureSet,writeNewPbrTextureSet}=require('../dist/SplineGeometryTexturePng');
+ const o={outputId:'road',geometry:small,albedo:{albedoSlots,sourceTextureSlots:[]},
+  emissive:{albedoSlots:[{slot:0,rgba:[0,0,0,255]},{slot:1,rgba:[100,50,20,255]}],sourceTextureSlots:[]},
+  ormSlots:[{slot:0,occlusionStrength:1,roughness:.2,metallic:.3},{slot:1,occlusionStrength:.5,roughness:.7,metallic:.8}],
+  normalSlots:[{slot:0},{slot:1}],sourceTangents:Array(4).fill([1,0,0,1]).flat(),destinationTangents:Array(4).fill([1,0,0,1]).flat()};
+ const settings={...options,mode:'pbrAtlas'},snap={outputs:[o]},before=JSON.stringify(snap);
+ const set=buildPbrTextureSet(snap,settings);
+ assert.deepEqual(set.files.map(f=>f.channel),['albedo','normal','orm','emissive']);
+ for(const f of set.files){
+  const mode={albedo:'texturedAlbedo',normal:'vertexNormal',orm:'sampledOrm',emissive:'emissive'}[f.channel];
+  const expected=buildBakedTexture({outputs:[{...o,...(f.channel==='albedo'?o.albedo:f.channel==='emissive'?o.emissive:{})}]},{...settings,mode});
+  assert.deepEqual(f.content,expected.content);
+ }
+ assert.equal(JSON.stringify(snap),before);
+ assert.throws(()=>buildPbrTextureSet(snap,{...settings,resolution:2048}),/options/);
+ assert.throws(()=>buildPbrTextureSet({outputs:[{...o,normalSlots:[]}]},settings),/exact material/);
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pbr-set-'));
+ try{
+  const target=path.join(dir,'test_albedo.png'),normal=path.join(dir,'test_normal.png');
+  fs.writeFileSync(normal,'keep');
+  assert.throws(()=>writeNewPbrTextureSet(target,dir,set.files),/already exists/);
+  assert.deepEqual(fs.readdirSync(dir),['test_normal.png']);assert.equal(fs.readFileSync(normal,'utf8'),'keep');
+  fs.unlinkSync(normal);fs.writeFileSync(normal+'.meta','keep');
+  assert.throws(()=>writeNewPbrTextureSet(target,dir,set.files),/meta/);
+  assert.deepEqual(fs.readdirSync(dir),['test_normal.png.meta']);fs.unlinkSync(normal+'.meta');
+  let n=0;const failure={...fs,writeFileSync(fd,content){fs.writeFileSync(fd,content);if(++n===3)throw Error('injected set write failure');}};
+  assert.throws(()=>writeNewPbrTextureSet(target,dir,set.files,{filesystem:failure}),/injected/);
+  assert.deepEqual(fs.readdirSync(dir),[]);
+  const saved=writeNewPbrTextureSet(target,dir,set.files);assert.equal(saved.length,4);
+  for(const f of set.files)assert.deepEqual(fs.readFileSync(path.join(dir,'test_'+f.channel+'.png')),f.content);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+ console.log('PBR ATLAS SET: individual PNG parity, exact coverage, exclusive publication and injected rollback.');
+}

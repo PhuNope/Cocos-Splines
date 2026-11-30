@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added experimental Creator PBR Atlas Set: one snapshot, shared source budget, four aligned PNGs, pre-encoded exclusive publication and ordinary write failure rollback. Native acceptance pending; no material mutation or GLB embedding.
+
 - Added experimental glTF/GLB-target normal atlas export, matching exported UV V reflection and tangent W reversal. Cross-pipeline byte/texel regression coverage; native importer/GPU parity pending.
 
 - Install Examples includes a persistent Normal Map Bake recipe with matched raw/atlas profiles, three material slots, asymmetric 64×64 linear normal PNG and native NB01–NB08 checklist. Native testing pending.

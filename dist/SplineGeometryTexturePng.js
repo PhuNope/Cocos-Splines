@@ -33,7 +33,8 @@ function validateTextureOptions(options){
  if(!options||typeof options!=='object'||Array.isArray(options)||
     !Object.keys(options).every(k=>['outputId','resolution','mode','gutterPixels'].includes(k))||
     typeof options.outputId!=='string'||!/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(options.outputId)||
-    !RESOLUTIONS.includes(options.resolution)||!['materialId','localNormal','constantAlbedo','texturedAlbedo','constantOrm','sampledOrm','emissive','vertexNormal','gltfNormal'].includes(options.mode)||
+    !RESOLUTIONS.includes(options.resolution)||!['materialId','localNormal','constantAlbedo','texturedAlbedo','constantOrm','sampledOrm','emissive','vertexNormal','gltfNormal','pbrAtlas'].includes(options.mode)||
+    (options.mode==='pbrAtlas'&&options.resolution>1024)||
     !Number.isInteger(options.gutterPixels)||options.gutterPixels<0||options.gutterPixels>MAX_GUTTER)
   throw Error('Invalid texture export options.');
  return {outputId:options.outputId,resolution:options.resolution,mode:options.mode,gutterPixels:options.gutterPixels};
@@ -54,6 +55,7 @@ function constantOrmColors(slots){
 }
 function buildBakedTexture(snapshot,options){
  const {outputId,resolution,mode,gutterPixels}=validateTextureOptions(options);
+ if(mode==='pbrAtlas')throw Error('Use buildPbrTextureSet for PBR Atlas.');
  const outputs=snapshot?.outputs;
  if(!Array.isArray(outputs)||outputs.length<1||outputs.length>4||
     Array.from(outputs).some(o=>!o||typeof o.outputId!=='string'||!/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(o.outputId))||
@@ -78,7 +80,7 @@ function buildBakedTexture(snapshot,options){
  const content=encodeBakedTexturePng(raster);
  return {content,report:{outputId,...raster.report,mode,...(normal?{normalTarget:gltfNormal?'gltf':'creator'}:{}),...(mode==='emissive'?{channels:'emissive',colorSpace:'srgb'}:{}),...(orm?{colorSpace:'linear',channels:'ORM',constantSlots:output.ormSlots.length,sourcePixels:0}:{}),fileBytes:content.length}};
 }
-function writeNewBakedTexture(file,assetsRoot,content,{filesystem=fs}={}){
+function validateTextureDestination(file,assetsRoot,content,filesystem){
  if(typeof file!=='string'||!path.isAbsolute(file)||path.extname(file).toLowerCase()!=='.png'||
     typeof assetsRoot!=='string'||!path.isAbsolute(assetsRoot))
   throw Error('Texture bake requires a new .png inside Project/assets.');
@@ -97,12 +99,72 @@ function writeNewBakedTexture(file,assetsRoot,content,{filesystem=fs}={}){
   if(!info.isDirectory()||info.isSymbolicLink())throw Error('Texture bake requires existing real asset directories.');
  }
  try{filesystem.lstatSync(target+'.meta');throw Error('Texture destination already has a .meta file.');}catch(e){if(e?.code!=='ENOENT')throw e;}
+ return {target,assetUrl:'db://assets/'+rel.split(path.sep).join('/')};
+}
+function writeNewBakedTexture(file,assetsRoot,content,{filesystem=fs}={}){
+ const {target,assetUrl}=validateTextureDestination(file,assetsRoot,content,filesystem);
  let fd;
  try{
   fd=filesystem.openSync(target,'wx',0o644);
   filesystem.writeFileSync(fd,content);
-  return {assetUrl:'db://assets/'+rel.split(path.sep).join('/'),bytes:content.length};
+  return {assetUrl,bytes:content.length};
  }catch(error){if(fd!==undefined)try{filesystem.unlinkSync(target);}catch{}throw error;}
  finally{if(fd!==undefined)filesystem.closeSync(fd);}
 }
-module.exports={encodeBakedTexturePng,MAX_PNG_BYTES,validateTextureOptions,buildBakedTexture,writeNewBakedTexture};
+const PBR_CHANNELS=Object.freeze(['albedo','normal','orm','emissive']);
+function buildPbrTextureSet(snapshot,options){
+ const settings=validateTextureOptions(options);
+ if(settings.mode!=='pbrAtlas'||snapshot?.outputs?.length!==1||
+    snapshot.outputs[0]?.outputId!==settings.outputId)throw Error('Invalid PBR Atlas snapshot/options.');
+ const o=snapshot.outputs[0];
+ if(!o.albedo||!o.emissive)throw Error('Missing PBR color channel.');
+ const base={outputId:o.outputId,geometry:o.geometry};
+ const inputs=[
+  ['albedo','texturedAlbedo',{...base,...o.albedo}],
+  ['normal','vertexNormal',{...base,normalSlots:o.normalSlots,sourceTangents:o.sourceTangents,destinationTangents:o.destinationTangents}],
+  ['orm','sampledOrm',{...base,ormSlots:o.ormSlots}],
+  ['emissive','emissive',{...base,...o.emissive}]
+ ];
+ const files=inputs.map(([channel,mode,output])=>({channel,...buildBakedTexture({outputs:[output]},{...settings,mode})}));
+ const baseline=files[0].report,keys=['coveredPixels','paddedPixels','transparentPixels','emptyTriangles'];
+ for(const f of files)if(keys.some(k=>f.report[k]!==baseline[k])||
+    JSON.stringify(f.report.materialPixels)!==JSON.stringify(baseline.materialPixels))
+  throw Error('PBR Atlas coverage mismatch.');
+ return {files,report:{mode:'pbrAtlas',outputId:settings.outputId,resolution:settings.resolution,
+  gutterPixels:settings.gutterPixels,coveredPixels:baseline.coveredPixels,paddedPixels:baseline.paddedPixels,
+  channels:files.map(f=>({channel:f.channel,...f.report})),fileBytes:files.reduce((n,f)=>n+f.content.length,0)}};
+}
+/** Reserve every destination before writing. Roll back only files created by
+ * this invocation, checking inode identity before removal. No overwrite and
+ * no AssetDB refresh until success. Not a crash-atomic filesystem transaction. */
+function writeNewPbrTextureSet(albedoPath,assetsRoot,files,{filesystem=fs}={}){
+ if(typeof albedoPath!=='string'||!albedoPath.endsWith('_albedo.png')||
+    !Array.isArray(files)||files.length!==4||files.some((f,i)=>f?.channel!==PBR_CHANNELS[i]))
+  throw Error('PBR Atlas requires a new _albedo.png filename and four ordered channels.');
+ const stem=albedoPath.slice(0,-'_albedo.png'.length);
+ const targets=files.map(f=>({...validateTextureDestination(stem+'_'+f.channel+'.png',assetsRoot,f.content,filesystem),...f}));
+ for(const t of targets)try{filesystem.lstatSync(t.target);throw Error('PBR Atlas destination already exists: '+t.target);}catch(e){if(e?.code!=='ENOENT')throw e;}
+ const opened=[];
+ try{
+  for(const t of targets){
+   const fd=filesystem.openSync(t.target,'wx',0o644),record={...t,fd,identity:null};
+   opened.push(record);record.identity=filesystem.fstatSync(fd);
+  }
+  for(const t of opened)filesystem.writeFileSync(t.fd,t.content);
+  for(const t of opened){filesystem.closeSync(t.fd);t.fd=undefined;}
+  return targets.map(t=>({channel:t.channel,assetUrl:t.assetUrl,bytes:t.content.length}));
+ }catch(error){
+  const failures=[];
+  for(const t of opened){
+   if(t.fd!==undefined)try{filesystem.closeSync(t.fd);}catch{failures.push(t.target);}
+   try{
+    const now=filesystem.lstatSync(t.target);
+    if(!t.identity||now.dev!==t.identity.dev||now.ino!==t.identity.ino)throw Error('Destination ownership changed.');
+    filesystem.unlinkSync(t.target);
+   }catch(e){if(e?.code!=='ENOENT')failures.push(t.target);}
+  }
+  if(failures.length)throw Error(String(error?.message||error)+'; rollback incomplete: '+[...new Set(failures)].join(', '));
+  throw error;
+ }
+}
+module.exports={encodeBakedTexturePng,MAX_PNG_BYTES,validateTextureOptions,buildBakedTexture,writeNewBakedTexture,buildPbrTextureSet,writeNewPbrTextureSet};

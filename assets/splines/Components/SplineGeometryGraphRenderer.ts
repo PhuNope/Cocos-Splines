@@ -396,7 +396,10 @@ export class SplineGeometryGraphRenderer extends Component {
         return {outputs:[{...target,albedoSlots:materials.map(({slot,material})=>({slot,rgba:this.constantAlbedo(material)}))}]};
     }
     public snapshotGeometryTexturedAlbedoForBake(outputId:string){
-        const {target,materials}=this.resolveAlbedoMaterials(outputId);
+        return this.captureTexturedAlbedo(this.resolveAlbedoMaterials(outputId));
+    }
+    private captureTexturedAlbedo({target,materials}:ReturnType<SplineGeometryGraphRenderer['resolveAlbedoMaterials']>){
+
         const sourceDescriptors:Array<ReturnType<SplineGeometryGraphRenderer['texturedAlbedo']>>=[];
         const albedoSlots:Array<{slot:number;rgba:number[]}>=[];
         for(const {slot,material} of materials){
@@ -458,7 +461,10 @@ export class SplineGeometryGraphRenderer extends Component {
      * No HDR normalization: reject potentially out-of-range map scales.
      */
     public snapshotGeometryEmissiveForBake(outputId:string){
-        const {target,materials}=this.resolveAlbedoMaterials(outputId);
+        return this.captureEmissive(this.resolveAlbedoMaterials(outputId));
+    }
+    private captureEmissive({target,materials}:ReturnType<SplineGeometryGraphRenderer['resolveAlbedoMaterials']>){
+
         const sourceDescriptors:Array<ReturnType<SplineGeometryGraphRenderer['texturedAlbedo']>>=[];
         const albedoSlots:Array<{slot:number;rgba:number[]}>=[];
         for(const {slot,material} of materials){
@@ -500,8 +506,10 @@ export class SplineGeometryGraphRenderer extends Component {
     /** Detached normal bake snapshot. Keep the renderer's original UV convention
      * for tangent frames; the editor raster reflects only destination UV V. */
     public snapshotGeometryNormalForBake(outputId:string){
+        return this.captureNormal(this.resolveAlbedoMaterials(outputId));
+    }
+    private captureNormal({target,materials}:ReturnType<SplineGeometryGraphRenderer['resolveAlbedoMaterials']>){
         if(!this.generateTangents)throw Error('Normal Map Bake requires Generate Tangents.');
-        const {target,materials}=this.resolveAlbedoMaterials(outputId);
         const normalSlots=materials.map(({slot,material})=>{
             if(material.effectName!=='builtin-standard'||material.technique!==0)
                 throw Error('Normal Map Bake requires opaque builtin-standard material.');
@@ -532,6 +540,20 @@ export class SplineGeometryGraphRenderer extends Component {
         });
         const frames=captureGraphNormalFrames(target.geometry);
         return {outputs:[{...target,normalSlots,sourceTangents:frames.sourceTangents,destinationTangents:frames.tangents}]};
+    }
+    /** Resolve graph geometry and actual physical material mapping once.
+     * All channels use the same detached target and synchronous material state. */
+    public snapshotGeometryPbrForBake(outputId:string){
+        if(!this.generateTangents)throw Error('PBR Atlas requires Generate Tangents.');
+        const resolved=this.resolveAlbedoMaterials(outputId);
+        const albedo=this.captureTexturedAlbedo(resolved).outputs[0];
+        const emissive=this.captureEmissive(resolved).outputs[0];
+        const normal=this.captureNormal(resolved).outputs[0];
+        return {outputs:[{...resolved.target,
+            albedo:{sourceDescriptors:albedo.sourceDescriptors,albedoSlots:albedo.albedoSlots},
+            emissive:{sourceDescriptors:emissive.sourceDescriptors,albedoSlots:emissive.albedoSlots},
+            ormSlots:resolved.materials.map(({slot,material})=>this.captureOrmMaterial(material,slot,true)),
+            normalSlots:normal.normalSlots,sourceTangents:normal.sourceTangents,destinationTangents:normal.destinationTangents}]};
     }
     private source():SplineContainer|null{
         return this.spline||this.getComponent(SplineContainer);

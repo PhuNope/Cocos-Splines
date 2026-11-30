@@ -120,7 +120,7 @@ async function loadValidatedGroups(groups,{assetsRoot,request,assertCurrent=()=>
 async function loadSourceTextureSlots(descriptors,adapter){
  return (await loadValidatedGroups([validateSourceDescriptors(descriptors)],adapter))[0];
 }
-async function loadOrmTextureSlots(descriptors,adapter){
+function prepareOrmTextureSlots(descriptors){
  if(!Array.isArray(descriptors)||descriptors.length<1||descriptors.length>4)
   throw Error('Sampled ORM requires 1–4 material descriptors.');
  const seen=new Set(),pbr=[],ao=[],byUuid=new Map();let total=0;
@@ -146,12 +146,18 @@ async function loadOrmTextureSlots(descriptors,adapter){
   if(previous&&(previous.width!==d.width||previous.height!==d.height))throw Error('Inconsistent Source ImageAsset dimensions.');
   byUuid.set(d.imageUuid,d);
  }
- const [pbrSlots,aoSlots]=await loadValidatedGroups(groups,adapter);
+ return {groups,slots};
+}
+function bindOrmSlots(slots,[pbrSlots,aoSlots]){
  return slots.map(s=>({...s,...(pbrSlots.some(m=>m.slot===s.slot)?{pbrMap:pbrSlots.find(m=>m.slot===s.slot)}:{}),
   ...(aoSlots.some(m=>m.slot===s.slot)?{occlusionMap:aoSlots.find(m=>m.slot===s.slot)}:{})}));
 }
+async function loadOrmTextureSlots(descriptors,adapter){
+ const {groups,slots}=prepareOrmTextureSlots(descriptors);
+ return bindOrmSlots(slots,await loadValidatedGroups(groups,adapter));
+}
 /** Validate all normal descriptors before performing any asset IO. */
-async function loadNormalTextureSlots(descriptors,adapter){
+function prepareNormalTextureSlots(descriptors){
  if(!Array.isArray(descriptors)||descriptors.length<1||descriptors.length>4)
   throw Error('Normal Map Bake requires 1–4 material descriptors.');
  const seen=new Set(),maps=[];
@@ -171,10 +177,39 @@ async function loadNormalTextureSlots(descriptors,adapter){
   }
   return {slot:d.slot,...(d.normalStrength===undefined?{}:{normalStrength:d.normalStrength})};
  });
- const [decoded]=await loadValidatedGroups([maps.length?validateSourceDescriptors(maps):[]],adapter);
+ return {slots,groups:[maps.length?validateSourceDescriptors(maps):[]]};
+}
+function bindNormalSlots(slots,[decoded]){
  return slots.map(s=>{
   const normalMap=decoded.find(m=>m.slot===s.slot);
   return normalMap?{...s,normalMap}:s;
  });
 }
-module.exports={validateSourceDescriptors,loadSourceTextureSlots,loadOrmTextureSlots,loadNormalTextureSlots,MAX_TOTAL_BYTES};
+async function loadNormalTextureSlots(descriptors,adapter){
+ const {groups,slots}=prepareNormalTextureSlots(descriptors);
+ return bindNormalSlots(slots,await loadValidatedGroups(groups,adapter));
+}
+/** Five descriptor groups, one decoded cache and one total referenced-pixel
+ * budget. Reject incompatible metadata before any AssetDB IO. */
+async function loadPbrTextureSlots(output,adapter){
+ const colors=[output?.albedo,output?.emissive].map(c=>{
+  if(!c||!Array.isArray(c.sourceDescriptors)||!Array.isArray(c.albedoSlots))
+   throw Error('Invalid PBR color channel descriptors.');
+  return c.sourceDescriptors.length?validateSourceDescriptors(c.sourceDescriptors):[];
+ });
+ const orm=prepareOrmTextureSlots(output.ormSlots),normal=prepareNormalTextureSlots(output.normalSlots);
+ const groups=[...colors,...orm.groups,...normal.groups],seen=new Map();let total=0;
+ for(const m of groups.flat()){
+  total+=m.width*m.height;
+  if(total>MAX_SOURCE_PIXELS)throw Error('PBR aggregate referenced source pixel budget exceeded.');
+  const previous=seen.get(m.imageUuid);
+  if(previous&&(previous.width!==m.width||previous.height!==m.height||previous.colorSpace!==m.colorSpace))
+   throw Error('PBR source image has inconsistent dimensions or color space.');
+  seen.set(m.imageUuid,m);
+ }
+ const [albedo,emissive,pbr,ao,normals]=await loadValidatedGroups(groups,adapter);
+ return {...output,albedo:{albedoSlots:output.albedo.albedoSlots,sourceTextureSlots:albedo},
+  emissive:{albedoSlots:output.emissive.albedoSlots,sourceTextureSlots:emissive},
+  ormSlots:bindOrmSlots(orm.slots,[pbr,ao]),normalSlots:bindNormalSlots(normal.slots,[normals])};
+}
+module.exports={validateSourceDescriptors,loadSourceTextureSlots,loadOrmTextureSlots,loadNormalTextureSlots,loadPbrTextureSlots,MAX_TOTAL_BYTES};
