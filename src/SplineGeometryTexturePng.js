@@ -33,10 +33,24 @@ function validateTextureOptions(options){
  if(!options||typeof options!=='object'||Array.isArray(options)||
     !Object.keys(options).every(k=>['outputId','resolution','mode','gutterPixels'].includes(k))||
     typeof options.outputId!=='string'||!/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(options.outputId)||
-    !RESOLUTIONS.includes(options.resolution)||!['materialId','localNormal','constantAlbedo','texturedAlbedo'].includes(options.mode)||
+    !RESOLUTIONS.includes(options.resolution)||!['materialId','localNormal','constantAlbedo','texturedAlbedo','constantOrm'].includes(options.mode)||
     !Number.isInteger(options.gutterPixels)||options.gutterPixels<0||options.gutterPixels>MAX_GUTTER)
   throw Error('Invalid texture export options.');
  return {outputId:options.outputId,resolution:options.resolution,mode:options.mode,gutterPixels:options.gutterPixels};
+}
+// Strict detached scalar contract. Keep data channels linear, not sRGB.
+function constantOrmColors(slots){
+ if(!Array.isArray(slots)||slots.length<1||slots.length>4)
+  throw Error('Constant ORM requires 1–4 slot descriptors.');
+ const seen=new Set();
+ return Array.from(slots,s=>{
+  if(!s||Object.keys(s).some(k=>!['slot','occlusion','roughness','metallic'].includes(k))||
+     !Number.isInteger(s.slot)||s.slot<0||s.slot>3||seen.has(s.slot)||s.occlusion!==1||
+     ![s.roughness,s.metallic].every(n=>typeof n==='number'&&Number.isFinite(n)&&n>=0&&n<=1))
+   throw Error('Invalid Constant ORM slot descriptor.');
+  seen.add(s.slot);
+  return {slot:s.slot,rgba:[255,Math.round(s.roughness*255),Math.round(s.metallic*255),255]};
+ });
 }
 function buildBakedTexture(snapshot,options){
  const {outputId,resolution,mode,gutterPixels}=validateTextureOptions(options);
@@ -49,13 +63,13 @@ function buildBakedTexture(snapshot,options){
  if(!output)throw Error('Selected output is not rendered; refresh the Inspector.');
  // Native textured mode uses top-origin destination UV0; retain original
  // sampling coordinates even when there is no alternate source stream.
- const textured=mode==='texturedAlbedo';
- const geometry=textured?{...output.geometry,sourceUvs:output.geometry.sourceUvs??output.geometry.uvs,
+ const textured=mode==='texturedAlbedo',orm=mode==='constantOrm';
+ const geometry=(textured||orm)?{...output.geometry,sourceUvs:output.geometry.sourceUvs??output.geometry.uvs,
   uvs:output.geometry.uvs.map((v,i)=>i%2?1-v:v)}:output.geometry;
- const raster=dilateTextureGutter(bakeGeometryTexture(geometry,{resolution,mode:textured?'mixedAlbedo':mode,
-  albedoSlots:textured?(output.albedoSlots??[]):output.albedoSlots,sourceTextureSlots:output.sourceTextureSlots}),gutterPixels);
+ const raster=dilateTextureGutter(bakeGeometryTexture(geometry,{resolution,mode:textured?'mixedAlbedo':orm?'constantAlbedo':mode,
+  albedoSlots:orm?constantOrmColors(output.ormSlots):textured?(output.albedoSlots??[]):output.albedoSlots,sourceTextureSlots:output.sourceTextureSlots}),gutterPixels);
  const content=encodeBakedTexturePng(raster);
- return {content,report:{outputId,...raster.report,mode,fileBytes:content.length}};
+ return {content,report:{outputId,...raster.report,mode,...(orm?{colorSpace:'linear',channels:'ORM',constantSlots:output.ormSlots.length,sourcePixels:0}:{}),fileBytes:content.length}};
 }
 function writeNewBakedTexture(file,assetsRoot,content,{filesystem=fs}={}){
  if(typeof file!=='string'||!path.isAbsolute(file)||path.extname(file).toLowerCase()!=='.png'||

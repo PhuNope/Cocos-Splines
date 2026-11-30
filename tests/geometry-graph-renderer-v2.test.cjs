@@ -696,6 +696,22 @@ async function run(){
    texture.info.mipFilter=2;assert.throws(()=>renderer.snapshotGeometryTexturedAlbedoForBake('outputB'),/mip filter/);texture.info.mipFilter=0;
    textured.passes[0].defines.ALBEDO_UV='v_uv1';assert.throws(()=>renderer.snapshotGeometryTexturedAlbedoForBake('outputB'),/UV0/);delete textured.passes[0].defines.ALBEDO_UV;
    texture.isCompressed=true;assert.throws(()=>renderer.snapshotGeometryTexturedAlbedoForBake('outputB'),/uncompressed/);texture.isCompressed=false;
+   const pbr=(values)=>{
+    const m=constant([1,1,1]);m.passes[0].getHandle=n=>n==='pbrParams'?3:0;
+    m.passes[0].getUniform=(h,v)=>Object.assign(v,{x:values[0],y:values[1],z:values[2],w:values[3]});
+    return m;
+   };
+   const savedMaterials=[renderer.material,renderer.materialB,renderer.materialC,renderer.materialD];
+   renderer.material=pbr([.2,.5,.75,.4]);renderer.materialB=pbr([1,.1,0,.5]);renderer.materialC=pbr([0,1,1,.6]);renderer.materialD=pbr([.8,.25,.9,.5]);
+   const ormA=renderer.snapshotGeometryConstantOrmForBake('outputA');
+   assert.deepEqual(ormA.outputs[0].ormSlots,[{slot:0,occlusion:1,roughness:.5,metallic:.75},{slot:1,occlusion:1,roughness:.1,metallic:0},{slot:2,occlusion:1,roughness:1,metallic:1}]);
+   assert.deepEqual(renderer.snapshotGeometryConstantOrmForBake('outputB').outputs[0].ormSlots,[{slot:0,occlusion:1,roughness:.25,metallic:.9}]);
+   renderer.materialD.passes[0].defines.USE_PBR_MAP=true;
+   assert.throws(()=>renderer.snapshotGeometryConstantOrmForBake('outputB'),/PBR\/AO maps/);
+   assert.deepEqual(renderer.snapshotGeometryConstantOrmForBake('outputA'),ormA);
+   renderer.materialD=pbr([0,1.1,0,.5]);assert.throws(()=>renderer.snapshotGeometryConstantOrmForBake('outputB'),/finite PBR/);
+   renderer.materialD=constant([1,1,1],[1,1,1],'builtin-unlit');assert.throws(()=>renderer.snapshotGeometryConstantOrmForBake('outputB'),/builtin-standard/);
+   [renderer.material,renderer.materialB,renderer.materialC,renderer.materialD]=savedMaterials;
    renderer.materialD=constant([1,1,1],[2,1,1]);
    assert.throws(()=>renderer.snapshotGeometryAlbedoForBake('outputB'),/RGBA8 range/);
    assert.throws(()=>renderer.snapshotGeometryAlbedoForBake('missing'),/not rendered/);

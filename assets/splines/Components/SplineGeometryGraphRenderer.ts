@@ -400,6 +400,30 @@ export class SplineGeometryGraphRenderer extends Component {
         }
         return {outputs:[{...target,sourceDescriptors,albedoSlots}]};
     }
+    /** Capture authored scalar channels only, not lighting or geometric AO.
+     * builtin-standard v3.8.8 uses AO=1 when neither PBR nor AO map is active.
+     */
+    public snapshotGeometryConstantOrmForBake(outputId:string){
+        const {target,materials}=this.resolveAlbedoMaterials(outputId);
+        const ormSlots=materials.map(({slot,material})=>{
+            if(material.effectName!=='builtin-standard'||material.technique!==0)
+                throw Error('Constant ORM requires opaque builtin-standard material.');
+            const pass=material.passes[0];
+            if(!pass||pass.passIndex!==0||!pass.defines||!pass.blendState||
+               pass.blendState.targets.some(t=>t.blend)||pass.blendState.isA2C)
+                throw Error('Constant ORM requires an initialized opaque base pass.');
+            const enabled=(k:string)=>{const v=pass.defines[k];return v!==undefined&&v!==false&&v!==0;};
+            if(['USE_PBR_MAP','USE_OCCLUSION_MAP','USE_ALPHA_TEST','USE_VERTEX_COLOR','IS_ANISOTROPY'].some(enabled))
+                throw Error('Constant ORM does not support PBR/AO maps, alpha test, vertex color or anisotropy.');
+            const handle=pass.getHandle('pbrParams');
+            if(!handle)throw Error('Constant ORM uniform pbrParams missing.');
+            const p=pass.getUniform(handle,new Vec4());
+            if(!p||![p.x,p.y,p.z,p.w].every(n=>typeof n==='number'&&Number.isFinite(n)&&n>=0&&n<=1))
+                throw Error('Constant ORM requires finite PBR parameters in [0,1].');
+            return {slot,occlusion:1,roughness:p.y,metallic:p.z};
+        });
+        return {outputs:[{...target,ormSlots}]};
+    }
     private source():SplineContainer|null{
         return this.spline||this.getComponent(SplineContainer);
     }

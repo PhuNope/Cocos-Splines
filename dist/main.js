@@ -1205,11 +1205,12 @@ const methods={
             if(path.extname(choice.filePath).toLowerCase()!=='.png')throw Error('Texture Bake requires a .png destination.');
             const answer=await Editor.Dialog.info('Bake current Geometry Graph as a new PNG?',{
                 title:'Bake Texture',detail:choice.filePath+'\nOutput: '+settings.outputId+' · '+settings.resolution+' px · '+settings.mode+
-                    ' · gutter '+settings.gutterPixels+' px.\n'+(settings.mode==='constantAlbedo'?'Opaque constant base color only; no source texture sampling.':settings.mode==='texturedAlbedo'?'Experimental opaque base colors and PNG textures with tint; no PBR lighting.':'Diagnostic texture only.')+' No material assignment, overwrite or Scene Undo entry.',
+                    ' · gutter '+settings.gutterPixels+' px.\n'+(settings.mode==='constantAlbedo'?'Opaque constant base color only; no source texture sampling.':settings.mode==='texturedAlbedo'?'Experimental opaque base colors and PNG textures with tint; no PBR lighting.':settings.mode==='constantOrm'?'Constant linear ORM: R=AO (1), G=roughness, B=metallic. No map sampling or specular bake.':'Diagnostic texture only.')+' No material assignment, overwrite or Scene Undo entry.',
                 buttons:['Bake New Texture','Cancel'],default:1,cancel:1});
             if(answer?.response!==0)return {ok:false,canceled:true};
             if(!matches())throw Error('Selection or project changed before Texture Bake.');
-            const info=settings.mode==='texturedAlbedo'?
+            const info=settings.mode==='constantOrm'?
+                await invokeScene('snapshotGeometryGraphConstantOrmForBake',nodeUuid,settings.outputId):settings.mode==='texturedAlbedo'?
                 await invokeScene('snapshotGeometryGraphTexturedAlbedoForBake',nodeUuid,settings.outputId):settings.mode==='constantAlbedo'?
                 await invokeScene('snapshotGeometryGraphAlbedoForBake',nodeUuid,settings.outputId):
                 await invokeScene('snapshotGeometryGraphForBake',nodeUuid);

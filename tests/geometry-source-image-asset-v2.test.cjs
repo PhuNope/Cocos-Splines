@@ -63,6 +63,18 @@ async function run(){
    {...mixedOutput,sourceTextureSlots:[{...nativeSlots[0],colorSpace:'linear'}]},
    {...mixedOutput,sourceTextureSlots:[...nativeSlots,...nativeSlots]},
   ])assert.throws(()=>buildBakedTexture({outputs:[invalid]},mixedOptions),/Albedo|albedo/);
+  const ormOptions={outputId:'out',mode:'constantOrm',resolution:64,gutterPixels:0};
+  const ormOutput={outputId:'out',geometry,ormSlots:[{slot:0,occlusion:1,roughness:.5,metallic:.25},{slot:2,occlusion:1,roughness:.1,metallic:1}]};
+  const orm=buildBakedTexture({outputs:[ormOutput]},ormOptions);
+  const ormPixels=decodeSourcePng(orm.content).pixels;
+  assert.deepEqual([...ormPixels.slice(0,4)],[255,128,64,255]);
+  assert.deepEqual([...ormPixels.slice(-4)],[255,26,255,255]);
+  assert.equal(orm.report.colorSpace,'linear');assert.equal(orm.report.channels,'ORM');assert.equal(orm.report.constantSlots,2);
+  for(const ormSlots of [[],[{...ormOutput.ormSlots[0],roughness:NaN},ormOutput.ormSlots[1]],
+   [{...ormOutput.ormSlots[0],occlusion:.5},ormOutput.ormSlots[1]],[ormOutput.ormSlots[0],ormOutput.ormSlots[0]],
+   [ormOutput.ormSlots[0]],[ormOutput.ormSlots[0],{...ormOutput.ormSlots[1],slot:1}]]){
+   assert.throws(()=>buildBakedTexture({outputs:[{...ormOutput,ormSlots}]},ormOptions),/ORM|Albedo|albedo/);
+  }
   assert.throws(()=>validateSourceDescriptors([descriptor,descriptor]),/descriptor/);
   assert.throws(()=>validateSourceDescriptors([descriptor,{...descriptor,slot:1,width:32}]),/dimensions/);
   assert.throws(()=>validateSourceDescriptors([{...descriptor,width:4096,height:4096}]),/pixel budget/);

@@ -189,6 +189,13 @@ async function run(){
   const allConstant=await ext.methods.bakeGeometryGraphTexture({...opts,mode:'texturedAlbedo'},'graph-node');
   assert.equal(allConstant.ok,true);assert.equal(allConstant.report.constantSlots,1);assert.equal(allConstant.report.sourcePixels,0);
   assert(fs.existsSync(pendingSave.filePath));
+  graph.snapshotGeometryConstantOrmForBake=id=>{const s=graph.snapshotGeometryForBake();assert.equal(id,'output');
+   s.outputs[0].ormSlots=[{slot:0,occlusion:1,roughness:.5,metallic:.25}];return s;};
+  pendingSave={filePath:path.join(assets,'constant-orm.png')};
+  const orm=await ext.methods.bakeGeometryGraphTexture({...opts,mode:'constantOrm'},'graph-node');
+  assert.equal(orm.ok,true);assert.equal(orm.report.mode,'constantOrm');assert.equal(orm.report.colorSpace,'linear');
+  assert(fs.existsSync(pendingSave.filePath));
+  assert(requests.some(r=>r[2]?.method==='snapshotGeometryGraphConstantOrmForBake'));
   const pkg=require(root+'/package.json');
   for(const key of ['import','export']){
    assert.deepEqual(pkg.contributions.messages[key+'-geometry-graph-asset'].methods,
