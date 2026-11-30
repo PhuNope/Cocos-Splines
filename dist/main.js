@@ -1205,11 +1205,12 @@ const methods={
             if(path.extname(choice.filePath).toLowerCase()!=='.png')throw Error('Texture Bake requires a .png destination.');
             const answer=await Editor.Dialog.info('Bake current Geometry Graph as a new PNG?',{
                 title:'Bake Texture',detail:choice.filePath+'\nOutput: '+settings.outputId+' · '+settings.resolution+' px · '+settings.mode+
-                    ' · gutter '+settings.gutterPixels+' px.\n'+(settings.mode==='constantAlbedo'?'Opaque constant base color only; no source texture sampling.':settings.mode==='texturedAlbedo'?'Experimental opaque base colors and PNG textures with tint; no PBR lighting.':settings.mode==='constantOrm'?'Constant linear ORM: R=AO (1), G=roughness, B=metallic. No map sampling or specular bake.':settings.mode==='sampledOrm'?'Experimental linear ORM from PBR/AO maps; no specular bake.':'Diagnostic texture only.')+' No material assignment, overwrite or Scene Undo entry.',
+                    ' · gutter '+settings.gutterPixels+' px.\n'+(settings.mode==='constantAlbedo'?'Opaque constant base color only; no source texture sampling.':settings.mode==='texturedAlbedo'?'Experimental opaque base colors and PNG textures with tint; no PBR lighting.':settings.mode==='constantOrm'?'Constant linear ORM: R=AO (1), G=roughness, B=metallic. No map sampling or specular bake.':settings.mode==='sampledOrm'?'Experimental linear ORM from PBR/AO maps; no specular bake.':settings.mode==='emissive'?'Experimental LDR emissive color/map and scale; no HDR or lighting bake.':'Diagnostic texture only.')+' No material assignment, overwrite or Scene Undo entry.',
                 buttons:['Bake New Texture','Cancel'],default:1,cancel:1});
             if(answer?.response!==0)return {ok:false,canceled:true};
             if(!matches())throw Error('Selection or project changed before Texture Bake.');
-            const info=settings.mode==='sampledOrm'?
+            const info=settings.mode==='emissive'?
+                await invokeScene('snapshotGeometryGraphEmissiveForBake',nodeUuid,settings.outputId):settings.mode==='sampledOrm'?
                 await invokeScene('snapshotGeometryGraphSampledOrmForBake',nodeUuid,settings.outputId):settings.mode==='constantOrm'?
                 await invokeScene('snapshotGeometryGraphConstantOrmForBake',nodeUuid,settings.outputId):settings.mode==='texturedAlbedo'?
                 await invokeScene('snapshotGeometryGraphTexturedAlbedoForBake',nodeUuid,settings.outputId):settings.mode==='constantAlbedo'?
@@ -1218,7 +1219,7 @@ const methods={
             if(!info?.ok)throw Error(info?.error||'Unable to evaluate Geometry Graph.');
             if(!matches())throw Error('Selection or project changed during evaluation.');
             let snapshot=info.snapshot;
-            if(settings.mode==='texturedAlbedo'){
+            if(settings.mode==='texturedAlbedo'||settings.mode==='emissive'){
                 const output=snapshot?.outputs?.find(o=>o.outputId===settings.outputId);
                 if(!output||snapshot.outputs.length!==1)throw Error('Invalid textured albedo snapshot.');
                 if(!Array.isArray(output.sourceDescriptors)||!Array.isArray(output.albedoSlots??[]))throw Error('Invalid albedo slot descriptors.');

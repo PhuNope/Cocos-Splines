@@ -33,7 +33,7 @@ function validateTextureOptions(options){
  if(!options||typeof options!=='object'||Array.isArray(options)||
     !Object.keys(options).every(k=>['outputId','resolution','mode','gutterPixels'].includes(k))||
     typeof options.outputId!=='string'||!/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(options.outputId)||
-    !RESOLUTIONS.includes(options.resolution)||!['materialId','localNormal','constantAlbedo','texturedAlbedo','constantOrm','sampledOrm'].includes(options.mode)||
+    !RESOLUTIONS.includes(options.resolution)||!['materialId','localNormal','constantAlbedo','texturedAlbedo','constantOrm','sampledOrm','emissive'].includes(options.mode)||
     !Number.isInteger(options.gutterPixels)||options.gutterPixels<0||options.gutterPixels>MAX_GUTTER)
   throw Error('Invalid texture export options.');
  return {outputId:options.outputId,resolution:options.resolution,mode:options.mode,gutterPixels:options.gutterPixels};
@@ -63,13 +63,13 @@ function buildBakedTexture(snapshot,options){
  if(!output)throw Error('Selected output is not rendered; refresh the Inspector.');
  // Native textured mode uses top-origin destination UV0; retain original
  // sampling coordinates even when there is no alternate source stream.
- const textured=mode==='texturedAlbedo',orm=mode==='constantOrm',sampled=mode==='sampledOrm';
+ const textured=mode==='texturedAlbedo'||mode==='emissive',orm=mode==='constantOrm',sampled=mode==='sampledOrm';
  const geometry=(textured||orm||sampled)?{...output.geometry,sourceUvs:output.geometry.sourceUvs??output.geometry.uvs,
   uvs:output.geometry.uvs.map((v,i)=>i%2?1-v:v)}:output.geometry;
  const raster=dilateTextureGutter(bakeGeometryTexture(geometry,{resolution,mode:textured?'mixedAlbedo':orm?'constantAlbedo':mode,
   albedoSlots:orm?constantOrmColors(output.ormSlots):textured?(output.albedoSlots??[]):output.albedoSlots,sourceTextureSlots:output.sourceTextureSlots,ormSlots:output.ormSlots}),gutterPixels);
  const content=encodeBakedTexturePng(raster);
- return {content,report:{outputId,...raster.report,mode,...(orm?{colorSpace:'linear',channels:'ORM',constantSlots:output.ormSlots.length,sourcePixels:0}:{}),fileBytes:content.length}};
+ return {content,report:{outputId,...raster.report,mode,...(mode==='emissive'?{channels:'emissive',colorSpace:'srgb'}:{}),...(orm?{colorSpace:'linear',channels:'ORM',constantSlots:output.ormSlots.length,sourcePixels:0}:{}),fileBytes:content.length}};
 }
 function writeNewBakedTexture(file,assetsRoot,content,{filesystem=fs}={}){
  if(typeof file!=='string'||!path.isAbsolute(file)||path.extname(file).toLowerCase()!=='.png'||

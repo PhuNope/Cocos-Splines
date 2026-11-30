@@ -95,6 +95,13 @@ async function run(){
   assert.equal(calls.length,0);
   assert.deepEqual(await loadOrmTextureSlots([ormDescriptors[1]],adapter),[ormDescriptors[1]]);
   assert.equal(calls.length,0);
+  const emissive=buildBakedTexture({outputs:[mixedOutput]},{...mixedOptions,mode:'emissive'});
+  assert.deepEqual(decodeSourcePng(emissive.content).pixels,mixedPixels);
+  assert.equal(emissive.report.channels,'emissive');assert.equal(emissive.report.colorSpace,'srgb');
+  const black=buildBakedTexture({outputs:[{...mixedOutput,sourceTextureSlots:[],albedoSlots:[{slot:0,rgba:[0,0,0,255]},{slot:2,rgba:[0,0,0,255]}]}]},{...mixedOptions,mode:'emissive'});
+  assert.equal(black.report.coveredPixels,4096);assert.equal(black.report.sourcePixels,0);
+  assert.deepEqual([...decodeSourcePng(black.content).pixels.slice(0,4)],[0,0,0,255]);
+  assert.throws(()=>buildBakedTexture({outputs:[{...mixedOutput,albedoSlots:[]}]},{...mixedOptions,mode:'emissive'}),/Mixed Albedo/);
   assert.throws(()=>validateSourceDescriptors([descriptor,descriptor]),/descriptor/);
   assert.throws(()=>validateSourceDescriptors([descriptor,{...descriptor,slot:1,width:32}]),/dimensions/);
   assert.throws(()=>validateSourceDescriptors([{...descriptor,width:4096,height:4096}]),/pixel budget/);

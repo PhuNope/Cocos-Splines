@@ -210,6 +210,13 @@ async function run(){
   const sampledOrm=await ext.methods.bakeGeometryGraphTexture({...opts,mode:'sampledOrm'},'graph-node');
   assert.equal(sampledOrm.ok,true);assert.equal(sampledOrm.report.pbrMaps,1);assert.equal(sampledOrm.report.occlusionMaps,1);
   assert.equal(sampledOrm.report.colorSpace,'linear');assert(fs.existsSync(pendingSave.filePath));
+  graph.snapshotGeometryEmissiveForBake=id=>{const s=graph.snapshotGeometryForBake();assert.equal(id,'output');
+   s.outputs[0].sourceDescriptors=[{slot:0,imageUuid:'source-image-001',width:64,height:64,wrapU:'clamp',wrapV:'clamp',filter:'nearest',colorSpace:'srgb',uvTransform:[1,-1,0,1],linearTint:[.5,1,1],filterEncoded:true}];
+   s.outputs[0].albedoSlots=[];return s;};
+  pendingSave={filePath:path.join(assets,'emissive.png')};
+  const emissive=await ext.methods.bakeGeometryGraphTexture({...opts,mode:'emissive'},'graph-node');
+  assert.equal(emissive.ok,true);assert.equal(emissive.report.channels,'emissive');assert.equal(emissive.report.colorSpace,'srgb');
+  assert(fs.existsSync(pendingSave.filePath));
   const pkg=require(root+'/package.json');
   for(const key of ['import','export']){
    assert.deepEqual(pkg.contributions.messages[key+'-geometry-graph-asset'].methods,

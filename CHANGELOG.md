@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added experimental LDR Emissive atlas export for opaque builtin-standard constant/map groups, respecting shader map replacement and linear emissive scale. HDR rejected; native acceptance pending.
+
 - Connected experimental Sampled ORM Inspector export to builtin PBR/AO Texture2D descriptors, common AssetDB budget and decoded source reuse. Native acceptance pending.
 
 - Added sampled ORM CPU atlas composition: linear floating-point filtering, PBR scalar factors, separate AO override and combined source limits. Native material extraction and Inspector pending.

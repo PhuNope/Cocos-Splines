@@ -449,6 +449,49 @@ export class SplineGeometryGraphRenderer extends Component {
         const {target,materials}=this.resolveAlbedoMaterials(outputId);
         return {outputs:[{...target,ormSlots:materials.map(({slot,material})=>this.captureOrmMaterial(material,slot,true))}]};
     }
+    /** builtin-standard uses emissiveMap instead of emissive.rgb when active.
+     * No HDR normalization: reject potentially out-of-range map scales.
+     */
+    public snapshotGeometryEmissiveForBake(outputId:string){
+        const {target,materials}=this.resolveAlbedoMaterials(outputId);
+        const sourceDescriptors:Array<ReturnType<SplineGeometryGraphRenderer['texturedAlbedo']>>=[];
+        const albedoSlots:Array<{slot:number;rgba:number[]}>=[];
+        for(const {slot,material} of materials){
+            if(material.effectName!=='builtin-standard'||material.technique!==0)
+                throw Error('Emissive Bake requires opaque builtin-standard material.');
+            const pass=material.passes[0];
+            if(!pass||pass.passIndex!==0||!pass.defines||!pass.blendState||
+               pass.blendState.targets.some(t=>t.blend)||pass.blendState.isA2C)
+                throw Error('Emissive Bake requires an initialized opaque base pass.');
+            const enabled=(k:string)=>{const v=pass.defines[k];return v!==undefined&&v!==false&&v!==0;};
+            if(enabled('USE_ALPHA_TEST')||enabled('USE_VERTEX_COLOR')||enabled('SAMPLE_FROM_RT'))
+                throw Error('Emissive Bake does not support alpha test, vertex color or render textures.');
+            const read=(name:string):Vec4=>{
+                const handle=pass.getHandle(name);
+                if(!handle)throw Error('Emissive uniform missing: '+name);
+                const v=pass.getUniform(handle,new Vec4());
+                if(!v||![v.x,v.y,v.z,v.w].every(Number.isFinite))
+                    throw Error('Invalid Emissive uniform: '+name);
+                return v;
+            };
+            const scale=read('emissiveScaleParam'),factors=[scale.x,scale.y,scale.z];
+            if(factors.some(n=>n<0))throw Error('Emissive Scale must be nonnegative.');
+            if(enabled('USE_EMISSIVE_MAP')){
+                if(pass.defines.EMISSIVE_UV!==undefined&&pass.defines.EMISSIVE_UV!=='v_uv')
+                    throw Error('Emissive Bake requires UV0 source map.');
+                if(factors.some(n=>n>1))throw Error('Emissive map scale may exceed LDR RGBA8 range; HDR is unsupported.');
+                sourceDescriptors.push({...this.textureBakeDescriptor(material,slot,'emissiveMap',read('tilingOffset'),'srgb'),
+                    linearTint:factors,filterEncoded:true});
+            }else{
+                const color=read('emissive'),rgb=[color.x,color.y,color.z];
+                if(rgb.some(n=>n<0))throw Error('Emissive Color must be nonnegative.');
+                const values=rgb.map((n,i)=>n*factors[i]);
+                if(values.some(n=>!Number.isFinite(n)||n>1))throw Error('Emissive exceeds LDR RGBA8 range; HDR is unsupported.');
+                albedoSlots.push({slot,rgba:[...values.map(n=>Math.round(255*(n<=.0031308?12.92*n:1.055*Math.pow(n,1/2.4)-.055))),255]});
+            }
+        }
+        return {outputs:[{...target,sourceDescriptors,albedoSlots}]};
+    }
     private source():SplineContainer|null{
         return this.spline||this.getComponent(SplineContainer);
     }
