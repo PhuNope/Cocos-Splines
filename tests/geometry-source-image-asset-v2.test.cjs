@@ -37,6 +37,15 @@ async function run(){
   assert.deepEqual([...result.pixels.slice(0,4)],[255,0,0,255]);
   assert.deepEqual([...result.pixels.slice(-4)],[0,0,255,255]);
   assert.deepEqual(fs.readFileSync(file),png);
+  const nativeSlots=await loadSourceTextureSlots([{...descriptor,uvTransform:[1,-1,0,1],linearTint:[.5,1,1],filterEncoded:true}],adapter);
+  const {buildBakedTexture}=require('../dist/SplineGeometryTexturePng');
+  const {decodeSourcePng}=require('../dist/SplineGeometryTexturePngDecode');
+  const nativeGeometry={...geometry,triangleMaterialSlots:[0,0]};
+  const native=buildBakedTexture({outputs:[{outputId:'out',geometry:nativeGeometry,sourceTextureSlots:nativeSlots}]},{outputId:'out',mode:'texturedAlbedo',resolution:64,gutterPixels:0});
+  assert.equal(native.report.mode,'texturedAlbedo');
+  const decodedNative=decodeSourcePng(native.content);
+  assert.deepEqual([...decodedNative.pixels.slice(0,4)],[188,0,0,255]);
+  assert.deepEqual([...decodedNative.pixels.slice(-4)],[0,0,255,255]);
   assert.throws(()=>validateSourceDescriptors([descriptor,descriptor]),/descriptor/);
   assert.throws(()=>validateSourceDescriptors([descriptor,{...descriptor,slot:1,width:32}]),/dimensions/);
   assert.throws(()=>validateSourceDescriptors([{...descriptor,width:4096,height:4096}]),/pixel budget/);

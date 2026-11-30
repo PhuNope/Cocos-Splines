@@ -33,7 +33,7 @@ function validateTextureOptions(options){
  if(!options||typeof options!=='object'||Array.isArray(options)||
     !Object.keys(options).every(k=>['outputId','resolution','mode','gutterPixels'].includes(k))||
     typeof options.outputId!=='string'||!/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(options.outputId)||
-    !RESOLUTIONS.includes(options.resolution)||!['materialId','localNormal','constantAlbedo'].includes(options.mode)||
+    !RESOLUTIONS.includes(options.resolution)||!['materialId','localNormal','constantAlbedo','texturedAlbedo'].includes(options.mode)||
     !Number.isInteger(options.gutterPixels)||options.gutterPixels<0||options.gutterPixels>MAX_GUTTER)
   throw Error('Invalid texture export options.');
  return {outputId:options.outputId,resolution:options.resolution,mode:options.mode,gutterPixels:options.gutterPixels};
@@ -47,9 +47,15 @@ function buildBakedTexture(snapshot,options){
   throw Error('Invalid texture bake snapshot.');
  const output=outputs.find(o=>o.outputId===outputId);
  if(!output)throw Error('Selected output is not rendered; refresh the Inspector.');
- const raster=dilateTextureGutter(bakeGeometryTexture(output.geometry,{resolution,mode,albedoSlots:output.albedoSlots}),gutterPixels);
+ // Native textured mode uses top-origin destination UV0; retain original
+ // sampling coordinates even when there is no alternate source stream.
+ const textured=mode==='texturedAlbedo';
+ const geometry=textured?{...output.geometry,sourceUvs:output.geometry.sourceUvs??output.geometry.uvs,
+  uvs:output.geometry.uvs.map((v,i)=>i%2?1-v:v)}:output.geometry;
+ const raster=dilateTextureGutter(bakeGeometryTexture(geometry,{resolution,mode:textured?'sourceTexture':mode,
+  albedoSlots:output.albedoSlots,sourceTextureSlots:output.sourceTextureSlots}),gutterPixels);
  const content=encodeBakedTexturePng(raster);
- return {content,report:{outputId,...raster.report,fileBytes:content.length}};
+ return {content,report:{outputId,...raster.report,mode,fileBytes:content.length}};
 }
 function writeNewBakedTexture(file,assetsRoot,content,{filesystem=fs}={}){
  if(typeof file!=='string'||!path.isAbsolute(file)||path.extname(file).toLowerCase()!=='.png'||

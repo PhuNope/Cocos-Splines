@@ -165,6 +165,22 @@ async function run(){
   assert.equal(albedo.ok,true);assert.equal(albedo.report.mode,'constantAlbedo');
   assert(fs.existsSync(pendingSave.filePath));
   assert(requests.some(r=>r[2]?.method==='snapshotGeometryGraphAlbedoForBake'));
+  const imageFile=path.join(assets,'source.png');
+  const sourceRaster={width:64,height:64,pixels:new Uint8Array(64*64*4)};
+  for(let i=0;i<4096;i++)sourceRaster.pixels.set([255,0,0,255],i*4);
+  fs.writeFileSync(imageFile,require(root+'/dist/SplineGeometryTexturePng').encodeBakedTexturePng(sourceRaster));
+  const prevRequest=Editor.Message.request;
+  Editor.Message.request=async(...args)=>{
+   if(args[0]==='asset-db'&&args[1]==='query-url')return 'db://assets/source.png';
+   if(args[0]==='asset-db'&&args[1]==='query-path')return imageFile;
+   return prevRequest(...args);
+  };
+  graph.snapshotGeometryTexturedAlbedoForBake=id=>{const s=graph.snapshotGeometryForBake();assert.equal(id,'output');
+   s.outputs[0].sourceDescriptors=[{slot:0,imageUuid:'source-image-001',width:64,height:64,wrapU:'clamp',wrapV:'clamp',filter:'nearest',colorSpace:'srgb',uvTransform:[1,-1,0,1],linearTint:[.5,1,1],filterEncoded:true}];return s;};
+  pendingSave={filePath:path.join(assets,'textured.png')};
+  const textured=await ext.methods.bakeGeometryGraphTexture({...opts,mode:'texturedAlbedo'},'graph-node');
+  assert.equal(textured.ok,true);assert.equal(textured.report.mode,'texturedAlbedo');
+  assert(fs.existsSync(pendingSave.filePath));
   const pkg=require(root+'/package.json');
   for(const key of ['import','export']){
    assert.deepEqual(pkg.contributions.messages[key+'-geometry-graph-asset'].methods,

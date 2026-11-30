@@ -6,7 +6,7 @@ const fs=require('node:fs'),path=require('node:path');
 const {decodeSourcePng,MAX_SOURCE_PNG_BYTES}=require('./SplineGeometryTexturePngDecode');
 const {MAX_SOURCE_PIXELS,MAX_SOURCE_EDGE,sourceTextureSamplers}=require('./SplineGeometryTextureSampler');
 const MAX_TOTAL_BYTES=MAX_SOURCE_PNG_BYTES;
-const descriptorKeys=['slot','imageUuid','width','height','wrapU','wrapV','filter','colorSpace','uvTransform'];
+const descriptorKeys=['slot','imageUuid','width','height','wrapU','wrapV','filter','colorSpace','uvTransform','linearTint','filterEncoded'];
 function validateSourceDescriptors(descriptors){
  if(!Array.isArray(descriptors)||descriptors.length<1||descriptors.length>4)
   throw Error('Source assets require 1–4 explicit image descriptors.');
@@ -23,6 +23,9 @@ function validateSourceDescriptors(descriptors){
   const transform=d.uvTransform===undefined?[1,1,0,0]:d.uvTransform;
   if(!Array.isArray(transform)||transform.length!==4||Array.from(transform).some(v=>typeof v!=='number'||!Number.isFinite(v)||Math.abs(v)>10000))
    throw Error('Invalid Source ImageAsset UV transform.');
+  if(d.linearTint!==undefined&&(!Array.isArray(d.linearTint)||d.linearTint.length!==3||Array.from(d.linearTint).some(v=>typeof v!=='number'||!Number.isFinite(v)||v<0||v>1))||
+     d.filterEncoded!==undefined&&typeof d.filterEncoded!=='boolean'||d.colorSpace!=='srgb'&&(d.linearTint!==undefined||d.filterEncoded===true))
+   throw Error('Invalid Source ImageAsset tint or encoded filtering.');
   seen.add(d.slot);
   if(colorSpace!==undefined&&colorSpace!==d.colorSpace)throw Error('Source ImageAssets must share one color space.');
   colorSpace=d.colorSpace;
@@ -31,7 +34,7 @@ function validateSourceDescriptors(descriptors){
   const prior=byUuid.get(d.imageUuid);
   if(prior&&(prior.width!==d.width||prior.height!==d.height))throw Error('Inconsistent Source ImageAsset dimensions.');
   byUuid.set(d.imageUuid,d);
-  return {...d,uvTransform:transform.slice()};
+  return {...d,uvTransform:transform.slice(),...(d.linearTint===undefined?{}:{linearTint:d.linearTint.slice()})};
  });
  return result;
 }
@@ -101,7 +104,8 @@ async function loadSourceTextureSlots(descriptors,{assetsRoot,request,assertCurr
    decoded.set(d.imageUuid,image);
   }
   slots.push({slot:d.slot,width:d.width,height:d.height,pixels:image.pixels,
-   wrapU:d.wrapU,wrapV:d.wrapV,filter:d.filter,colorSpace:d.colorSpace,uvTransform:d.uvTransform.slice()});
+   wrapU:d.wrapU,wrapV:d.wrapV,filter:d.filter,colorSpace:d.colorSpace,uvTransform:d.uvTransform.slice(),
+   ...(d.linearTint===undefined?{}:{linearTint:d.linearTint.slice()}),...(d.filterEncoded===undefined?{}:{filterEncoded:d.filterEncoded})});
  }
  // Validate exactly the same contract as the rasterizer (opaque alpha, etc).
  sourceTextureSamplers(slots,new Set(settings.map(d=>d.slot)));

@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added experimental Textured Albedo Inspector mode for opaque builtin UV0 PNG Texture2D sources with sampler/tiling and linear tint. Native UV/import acceptance pending.
+
 - Added guarded AssetDB PNG source resolver for explicit ImageAsset descriptors, with bounded file decoding and sampler integration. Corrected repeat seam fixture. Native material extraction and Textured Albedo Inspector pending.
 
 - Added bounded source PNG decoder for static 8-bit noninterlaced images with palette/alpha, five filters, CRC and exact inflate checks. Native source asset resolution and material binding pending.

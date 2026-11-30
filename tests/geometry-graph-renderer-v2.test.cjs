@@ -43,6 +43,7 @@ async function run(){
    initialize(opts){this.initialized=opts;}
    destroy(){this.destroyed=true;}
   }
+  class Texture2D{constructor(){this.width=64;this.height=64;this.image={uuid:'source-image-001',width:64,height:64};this.isCompressed=false;this.isAlphaAtlas=false;this.info={addressU:0,addressV:2,minFilter:2,magFilter:2,mipFilter:0,maxAnisotropy:1};}getSamplerInfo(){return this.info;}}
   class Mesh{
    constructor(data){this.data=data;this.destroyed=false;this.id=++index;this.struct=null;}
    reset(info){if(failCreate)throw Error('Injected mesh reset failure');
@@ -79,7 +80,7 @@ async function run(){
     ccclass:()=>x=>x,property:()=>{},menu:()=>x=>x,
     executeInEditMode:()=>x=>x,requireComponent:()=>x=>x,
    },Node,Component,MeshRenderer,Mesh,Material,Vec3,Vec4:class Vec4{constructor(x=0,y=0,z=0,w=0){Object.assign(this,{x,y,z,w});}},Mat4,
-   gfx:{Attribute:class Attribute{constructor(name,format){Object.assign(this,{name,format});}},
+   Texture2D,gfx:{Address:{WRAP:0,CLAMP:2},Filter:{NONE:0,POINT:1,LINEAR:2},Attribute:class Attribute{constructor(name,format){Object.assign(this,{name,format});}},
     AttributeName:{ATTR_POSITION:'a_position',ATTR_TEX_COORD:'a_texCoord',ATTR_NORMAL:'a_normal'},
     Format:{RGB32F:1,RG32F:2},PrimitiveMode:{TRIANGLE_LIST:4}},
    Color:class Color{constructor(r,g,b,a){Object.assign(this,{r,g,b,a});}},
@@ -676,6 +677,17 @@ async function run(){
    renderer.materialD.passes[0].defines.USE_ALBEDO_MAP=true;
    assert.throws(()=>renderer.snapshotGeometryAlbedoForBake('outputB'),/does not support texture/);
    assert.deepEqual(renderer.snapshotGeometryAlbedoForBake('outputA'),albedoA,'Unselected material does not block bake');
+   const textured=constant([1,.5,1]);textured.passes[0].defines.USE_ALBEDO_MAP=true;
+   const texture=new Texture2D();textured.getProperty=()=>texture;
+   textured.passes[0].getHandle=n=>n==='tilingOffset'?3:['albedo','mainColor'].includes(n)?1:2;
+   const oldGet=textured.passes[0].getUniform;
+   textured.passes[0].getUniform=(h,v)=>h===3?Object.assign(v,{x:2,y:3,z:.25,w:.5}):oldGet(h,v);
+   renderer.materialD=textured;
+   const textureSnapshot=renderer.snapshotGeometryTexturedAlbedoForBake('outputB');
+   assert.deepEqual(textureSnapshot.outputs[0].sourceDescriptors,[{slot:0,imageUuid:'source-image-001',width:64,height:64,wrapU:'repeat',wrapV:'clamp',filter:'bilinear',colorSpace:'srgb',uvTransform:[2,-3,.25,.5],linearTint:[1,.5,1],filterEncoded:true}]);
+   texture.info.mipFilter=2;assert.throws(()=>renderer.snapshotGeometryTexturedAlbedoForBake('outputB'),/mip filter/);texture.info.mipFilter=0;
+   textured.passes[0].defines.ALBEDO_UV='v_uv1';assert.throws(()=>renderer.snapshotGeometryTexturedAlbedoForBake('outputB'),/UV0/);delete textured.passes[0].defines.ALBEDO_UV;
+   texture.isCompressed=true;assert.throws(()=>renderer.snapshotGeometryTexturedAlbedoForBake('outputB'),/uncompressed/);texture.isCompressed=false;
    renderer.materialD=constant([1,1,1],[2,1,1]);
    assert.throws(()=>renderer.snapshotGeometryAlbedoForBake('outputB'),/RGBA8 range/);
    assert.throws(()=>renderer.snapshotGeometryAlbedoForBake('missing'),/not rendered/);

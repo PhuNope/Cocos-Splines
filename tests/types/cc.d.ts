@@ -120,10 +120,11 @@ declare module 'cc' {
         lineWidth:number;strokeColor:Color;clear():void;moveTo(x:number,y:number):void;
         lineTo(x:number,y:number):void;stroke():void;close():void;
     }
-    export const gfx:{Attribute:new(name:string,format:number)=>{name:string;format:number};AttributeName:{ATTR_POSITION:string;ATTR_TEX_COORD:string;ATTR_NORMAL:string};PrimitiveMode:{TRIANGLE_LIST:number};Format:{RGB32F:number;RG32F:number;RGB16F:number;RG16F:number;RGB16I:number;RGB16UI:number;RG16I:number;RG16UI:number}};
+    export const gfx:{Address:{WRAP:number;CLAMP:number};Filter:{NONE:number;POINT:number;LINEAR:number};Attribute:new(name:string,format:number)=>{name:string;format:number};AttributeName:{ATTR_POSITION:string;ATTR_TEX_COORD:string;ATTR_NORMAL:string};PrimitiveMode:{TRIANGLE_LIST:number};Format:{RGB32F:number;RG32F:number;RGB16F:number;RG16F:number;RGB16I:number;RGB16UI:number;RG16I:number;RG16UI:number}};
     export class Color {constructor(r?:number,g?:number,b?:number,a?:number);r:number;g:number;b:number;a:number;}
     export class Vec4 {x:number;y:number;z:number;w:number;constructor(x?:number,y?:number,z?:number,w?:number);}
-    export class Material {uuid:string;effectName:string;technique:number;passes:Array<{passIndex:number;defines:Record<string,string|number|boolean>;blendState:{targets:Array<{blend:boolean}>;isA2C:boolean};getHandle(name:string):number;getUniform<T>(handle:number,out:T):T}>;initialize(options:any):void;setProperty(key:string,value:any):void;destroy():void;}
+    export class Texture2D {image:{uuid:string;width:number;height:number}|null;width:number;height:number;isCompressed:boolean;isAlphaAtlas:boolean;getSamplerInfo():{addressU:number;addressV:number;minFilter:number;magFilter:number;mipFilter:number;maxAnisotropy:number};}
+    export class Material {getProperty(name:string,passIdx?:number):unknown;uuid:string;effectName:string;technique:number;passes:Array<{passIndex:number;defines:Record<string,string|number|boolean>;blendState:{targets:Array<{blend:boolean}>;isA2C:boolean};getHandle(name:string):number;getUniform<T>(handle:number,out:T):T}>;initialize(options:any):void;setProperty(key:string,value:any):void;destroy():void;}
     export class MeshRenderer extends Component {
         mesh:Mesh|null;
         setMaterial(m:Material,index:number):void;

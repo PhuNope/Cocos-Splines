@@ -15,7 +15,7 @@ function sourceTextureSamplers(slots,used){
  const samplers=new Map();let sourcePixels=0,colorSpace;
  for(const item of slots){
   if(!item||typeof item!=='object'||!used.has(item.slot)||samplers.has(item.slot)||
-     !Object.keys(item).every(k=>['slot','width','height','pixels','wrapU','wrapV','filter','colorSpace','uvTransform'].includes(k))||
+     !Object.keys(item).every(k=>['slot','width','height','pixels','wrapU','wrapV','filter','colorSpace','uvTransform','linearTint','filterEncoded'].includes(k))||
      !Number.isInteger(item.width)||!Number.isInteger(item.height)||item.width<1||item.height<1||
      item.width>MAX_SOURCE_EDGE||item.height>MAX_SOURCE_EDGE||
      !(item.pixels instanceof Uint8Array)||item.pixels.length!==item.width*item.height*4||
@@ -33,11 +33,17 @@ function sourceTextureSamplers(slots,used){
   // contract shared by the gutter raster; transparent source is unsupported.
   for(let i=3;i<item.pixels.length;i+=4)if(item.pixels[i]!==255)
    throw Error('Source Texture requires opaque RGBA8 pixels.');
+  const tint=item.linearTint??[1,1,1];
+  if(!Array.isArray(tint)||tint.length!==3||Array.from(tint).some(v=>!finite(v)||v<0||v>1)||
+     (item.filterEncoded!==undefined&&typeof item.filterEncoded!=='boolean')||
+     (item.colorSpace!=='srgb'&&(item.linearTint!==undefined||item.filterEncoded===true)))throw Error('Invalid Source Texture tint or encoded filtering.');
   const {width:w,height:h,pixels,wrapU,wrapV,filter}=item;
   const [su,sv,ou,ov]=transform;
   const coord=(v,wrap)=>wrap==='repeat'?v-Math.floor(v):clamp(v);
   const index=(i,n,wrap)=>wrap==='repeat'?((i%n)+n)%n:Math.max(0,Math.min(n-1,i));
-  const srgb=colorSpace==='srgb';
+  const srgb=colorSpace==='srgb',encoded=item.filterEncoded===true;
+  const tinted=tint.some(n=>n!==1);
+  const decode=n=>{n/=255;return n<=.04045?n/12.92:Math.pow((n+.055)/1.055,2.4);};
   // Internal sampling is synchronous; no writes to source or shared state.
   const sample=(u,v,dst,offset)=>{
    if(!finite(u)||!finite(v)||Math.abs(u)>MAX_UV+1||Math.abs(v)>MAX_UV+1)
@@ -45,17 +51,18 @@ function sourceTextureSamplers(slots,used){
    const x=coord(u*su+ou,wrapU)*w,y=(1-coord(v*sv+ov,wrapV))*h;
    if(filter==='nearest'){
     const ix=index(Math.floor(x),w,wrapU),iy=index(Math.floor(y),h,wrapV),p=(iy*w+ix)*4;
-    dst[offset]=pixels[p];dst[offset+1]=pixels[p+1];dst[offset+2]=pixels[p+2];
+    for(let k=0;k<3;k++)dst[offset+k]=tinted?linearToSrgb(srgbToLinear[pixels[p+k]]*tint[k]):pixels[p+k];
    }else{
     const fx=x-.5,fy=y-.5,ix=Math.floor(fx),iy=Math.floor(fy),tx=fx-ix,ty=fy-iy;
     const left=index(ix,w,wrapU),right=index(ix+1,w,wrapU);
     const top=index(iy,h,wrapV),bottom=index(iy+1,h,wrapV);
     const a=(top*w+left)*4,b=(top*w+right)*4,c=(bottom*w+left)*4,d=(bottom*w+right)*4;
     for(let k=0;k<3;k++){
-     const A=srgb?srgbToLinear[pixels[a+k]]:pixels[a+k],B=srgb?srgbToLinear[pixels[b+k]]:pixels[b+k];
-     const C=srgb?srgbToLinear[pixels[c+k]]:pixels[c+k],D=srgb?srgbToLinear[pixels[d+k]]:pixels[d+k];
+     const linear=srgb&&!encoded;
+     const A=linear?srgbToLinear[pixels[a+k]]:pixels[a+k],B=linear?srgbToLinear[pixels[b+k]]:pixels[b+k];
+     const C=linear?srgbToLinear[pixels[c+k]]:pixels[c+k],D=linear?srgbToLinear[pixels[d+k]]:pixels[d+k];
      const value=(A+(B-A)*tx)*(1-ty)+(C+(D-C)*tx)*ty;
-     dst[offset+k]=srgb?linearToSrgb(clamp(value)):Math.round(Math.max(0,Math.min(255,value)));
+     dst[offset+k]=srgb?linearToSrgb(clamp((encoded?decode(value):value)*tint[k])):Math.round(Math.max(0,Math.min(255,value)));
     }
    }
    dst[offset+3]=255;
