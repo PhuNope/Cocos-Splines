@@ -191,14 +191,19 @@ async function loadNormalTextureSlots(descriptors,adapter){
 }
 /** Five descriptor groups, one decoded cache and one total referenced-pixel
  * budget. Reject incompatible metadata before any AssetDB IO. */
-async function loadPbrTextureSlots(output,adapter){
+function preparePbrTextureSlots(output){
  const colors=[output?.albedo,output?.emissive].map(c=>{
   if(!c||!Array.isArray(c.sourceDescriptors)||!Array.isArray(c.albedoSlots))
    throw Error('Invalid PBR color channel descriptors.');
   return c.sourceDescriptors.length?validateSourceDescriptors(c.sourceDescriptors):[];
  });
  const orm=prepareOrmTextureSlots(output.ormSlots),normal=prepareNormalTextureSlots(output.normalSlots);
- const groups=[...colors,...orm.groups,...normal.groups],seen=new Map();let total=0;
+ return {output,orm,normal,groups:[...colors,...orm.groups,...normal.groups]};
+}
+async function loadPbrOutputSlots(outputs,adapter){
+ if(!Array.isArray(outputs)||outputs.length<1||outputs.length>4)throw Error('PBR requires 1–4 output snapshots.');
+ const prepared=Array.from(outputs,preparePbrTextureSlots);
+ const groups=prepared.flatMap(p=>p.groups),seen=new Map();let total=0;
  for(const m of groups.flat()){
   total+=m.width*m.height;
   if(total>MAX_SOURCE_PIXELS)throw Error('PBR aggregate referenced source pixel budget exceeded.');
@@ -207,9 +212,13 @@ async function loadPbrTextureSlots(output,adapter){
    throw Error('PBR source image has inconsistent dimensions or color space.');
   seen.set(m.imageUuid,m);
  }
- const [albedo,emissive,pbr,ao,normals]=await loadValidatedGroups(groups,adapter);
- return {...output,albedo:{albedoSlots:output.albedo.albedoSlots,sourceTextureSlots:albedo},
-  emissive:{albedoSlots:output.emissive.albedoSlots,sourceTextureSlots:emissive},
-  ormSlots:bindOrmSlots(orm.slots,[pbr,ao]),normalSlots:bindNormalSlots(normal.slots,[normals])};
+ const decoded=await loadValidatedGroups(groups,adapter);
+ return prepared.map(({output,orm,normal},i)=>{
+  const [albedo,emissive,pbr,ao,normals]=decoded.slice(i*5,i*5+5);
+  return {...output,albedo:{albedoSlots:output.albedo.albedoSlots,sourceTextureSlots:albedo},
+   emissive:{albedoSlots:output.emissive.albedoSlots,sourceTextureSlots:emissive},
+   ormSlots:bindOrmSlots(orm.slots,[pbr,ao]),normalSlots:bindNormalSlots(normal.slots,[normals])};
+ });
 }
-module.exports={validateSourceDescriptors,loadSourceTextureSlots,loadOrmTextureSlots,loadNormalTextureSlots,loadPbrTextureSlots,MAX_TOTAL_BYTES};
+async function loadPbrTextureSlots(output,adapter){return (await loadPbrOutputSlots([output],adapter))[0];}
+module.exports={validateSourceDescriptors,loadSourceTextureSlots,loadOrmTextureSlots,loadNormalTextureSlots,loadPbrTextureSlots,loadPbrOutputSlots,MAX_TOTAL_BYTES};

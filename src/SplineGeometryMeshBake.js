@@ -10,7 +10,7 @@ const {buildPbrTextureSet,validateTextureOptions}=require('./SplineGeometryTextu
 function buildBakedModel(snapshot,options={}){
  return encodeModel(snapshot,options);
 }
-function encodeModel(snapshot,{chunkTriangles,optimize=false,format='gltf'}={},atlas){
+function encodeModel(snapshot,{chunkTriangles,optimize=false,format='gltf'}={},atlases){
  if(typeof optimize!=='boolean'||!['gltf','glb'].includes(format))throw Error('Invalid Bake export options.');
  const chunked=chunkTriangles!==undefined;
  if(chunked&&!CHUNK_TRIANGLE_COUNTS.includes(chunkTriangles))throw Error('Invalid chunk triangle budget.');
@@ -138,37 +138,43 @@ function encodeModel(snapshot,{chunkTriangles,optimize=false,format='gltf'}={},a
  if(offset>(chunked?MAX_CHUNK_BYTES:MAX_BYTES))throw Error('Bake binary exceeds byte budget.');
  // Geometry budget remains separate from the bounded embedded PNG budget.
  const geometryBytes=offset;
- if(atlas){
+ if(atlases){
   model.images=[];model.textures=[];
   // No mip filtering: atlas gutter is bounded, and no mip chain is baked.
   model.samplers=[{magFilter:9729,minFilter:9729,wrapS:33071,wrapT:33071}];
-  for(const {channel,content} of atlas.files){
+  for(const atlas of atlases){
+   const outputId=atlas.report.outputId,base=model.textures.length;
+   for(const {channel,content} of atlas.files){
    const pad=(4-offset%4)%4;
    if(pad){buffers.push(Buffer.alloc(pad));offset+=pad;}
    const bufferView=model.bufferViews.length;
    model.bufferViews.push({buffer:0,byteOffset:offset,byteLength:content.length});
    const source=model.images.length;
-   model.images.push({name:channel,mimeType:'image/png',bufferView});
-   model.textures.push({name:channel,sampler:0,source});
+   const name=atlases.length===1?channel:outputId+'_'+channel;
+   model.images.push({name,mimeType:'image/png',bufferView});
+   model.textures.push({name,sampler:0,source});
    offset+=content.length;buffers.push(content);
    if(offset>MAX_FILE_BYTES)throw Error('Embedded PBR GLB exceeds 24 MiB file budget.');
   }
-  // Preserve physical slot order and primitive identity; share one atlas
-  // across all material slots in this selected graph output.
-  for(const material of model.materials){
-   material.pbrMetallicRoughness={baseColorFactor:[1,1,1,1],baseColorTexture:{index:0,texCoord:0},
-    metallicFactor:1,roughnessFactor:1,metallicRoughnessTexture:{index:2,texCoord:0}};
-   material.normalTexture={index:1,texCoord:0,scale:1};
-   material.occlusionTexture={index:2,texCoord:0,strength:1};
-   material.emissiveTexture={index:3,texCoord:0};material.emissiveFactor=[1,1,1];
+  // Exact output ID and logical slot, never a name prefix.
+  const entry=prepared.find(p=>p.outputId===outputId);
+  for(const slot of entry.groups.keys()){
+   const material=model.materials[materialIds.get(outputId+':'+slot)];
+   material.pbrMetallicRoughness={baseColorFactor:[1,1,1,1],baseColorTexture:{index:base,texCoord:0},
+    metallicFactor:1,roughnessFactor:1,metallicRoughnessTexture:{index:base+2,texCoord:0}};
+   material.normalTexture={index:base+1,texCoord:0,scale:1};
+   material.occlusionTexture={index:base+2,texCoord:0,strength:1};
+   material.emissiveTexture={index:base+3,texCoord:0};material.emissiveFactor=[1,1,1];
    material.alphaMode='OPAQUE';material.doubleSided=false;
+  }
   }
  }
  const binary=Buffer.concat(buffers);
  const report={format,optimize,chunked,input:inputStats,beforeVertices,vertices:afterVertices,
   removedVertices:beforeVertices-afterVertices,triangles:outputTriangles,meshCount:model.meshes.length,primitives,materialCount:model.materials.length,
   binaryBytes:offset,vertexBytesSaved,...(tangentVertices?{tangentVertices}:{}),outputs:outputStats,
-  ...(atlas?{embeddedPbr:true,geometryBytes,embeddedTextureBytes:atlas.report.fileBytes,textureCount:4,textureReport:atlas.report}:{})};
+  ...(atlases?{embeddedPbr:true,geometryBytes,embeddedTextureBytes:atlases.reduce((n,a)=>n+a.report.fileBytes,0),textureCount:atlases.length*4,
+   ...(atlases.length===1?{textureReport:atlases[0].report}:{textureReports:atlases.map(a=>a.report)})}:{})};
  model.buffers.push({byteLength:offset,...(format==='gltf'?{uri:'data:application/octet-stream;base64,'+binary.toString('base64')}:{})});
  // glTF extras are informational, not used to render or import the model.
  if(optimize||format==='glb')model.extras={cocosSplinesBake:report};
@@ -176,7 +182,7 @@ function encodeModel(snapshot,{chunkTriangles,optimize=false,format='gltf'}={},a
  if(format==='glb'){
   const json=Buffer.from(JSON.stringify(model),'utf8'),jsonPad=(4-json.length%4)%4,binPad=(4-binary.length%4)%4;
   const total=12+8+json.length+jsonPad+8+binary.length+binPad;
-  if(atlas&&total>MAX_FILE_BYTES)throw Error('Embedded PBR GLB exceeds 24 MiB file budget.');
+  if(atlases&&total>MAX_FILE_BYTES)throw Error('Embedded PBR GLB exceeds 24 MiB file budget.');
   const header=Buffer.alloc(20);header.writeUInt32LE(0x46546c67,0);header.writeUInt32LE(2,4);header.writeUInt32LE(total,8);
   header.writeUInt32LE(json.length+jsonPad,12);header.writeUInt32LE(0x4e4f534a,16);
   const binHeader=Buffer.alloc(8);binHeader.writeUInt32LE(binary.length+binPad,0);binHeader.writeUInt32LE(0x004e4942,4);
@@ -193,7 +199,32 @@ function buildPbrGlb(snapshot,options){
  // Destination frames are the same Float32 stream used by normal baking.
  // No second graph evaluation, no tangent regeneration after UV reflection.
  const geometry={...o.geometry,tangents:o.destinationTangents};
- return encodeModel({outputs:[{outputId:o.outputId,geometry}]},{format:'glb'},atlas);
+ return encodeModel({outputs:[{outputId:o.outputId,geometry}]},{format:'glb'},[atlas]);
+}
+/** All-output export: independent UV domains, one binary and global budgets. */
+function buildAllPbrGlb(snapshot,options){
+ const settings=validateTextureOptions(options),outputs=snapshot?.outputs;
+ if(settings.mode!=='pbrGlbAll'||!Array.isArray(outputs)||outputs.length<1||outputs.length>4)
+  throw Error('Invalid all-output PBR snapshot/options.');
+ const ids=new Set();let vertices=0,indices=0,groups=0;
+ for(const o of Array.from(outputs)){
+  if(!o||typeof o.outputId!=='string'||!/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(o.outputId)||ids.has(o.outputId))
+   throw Error('Invalid or duplicate PBR output ID.');
+  ids.add(o.outputId);
+  const g=o.geometry;
+  if(!g||!Array.isArray(g.positions)||!Array.isArray(g.indices))throw Error('Missing PBR output geometry.');
+  vertices+=g.positions.length/3;indices+=g.indices.length;
+  groups+=new Set(g.triangleMaterialSlots??[0]).size;
+  if(vertices>MAX_VERTICES||indices>MAX_INDICES||groups>4)throw Error('All-output PBR exceeds geometry/material budget.');
+ }
+ const atlases=[];let bytes=0;
+ for(const o of outputs){
+  const atlas=buildPbrTextureSet({outputs:[o]},{...settings,outputId:o.outputId,mode:'pbrGltfAtlas'});
+  bytes+=atlas.report.fileBytes;
+  if(bytes>MAX_FILE_BYTES)throw Error('Embedded PBR GLB exceeds 24 MiB file budget.');
+  atlases.push(atlas);
+ }
+ return encodeModel({outputs:outputs.map(o=>({outputId:o.outputId,geometry:{...o.geometry,tangents:o.destinationTangents}}))},{format:'glb'},atlases);
 }
 function encodeBakedGltf(snapshot,options={}){return buildBakedModel(snapshot,{...options,format:'gltf'}).content;}
 function writeNewBakedMesh(file,assetsRoot,content,{filesystem=fs}={}){
@@ -220,4 +251,4 @@ function writeNewBakedMesh(file,assetsRoot,content,{filesystem=fs}={}){
  }catch(e){if(fd!==undefined)try{filesystem.unlinkSync(target);}catch{}throw e;}
  finally{if(fd!==undefined)filesystem.closeSync(fd);}
 }
-module.exports={encodeBakedGltf,buildBakedModel,buildPbrGlb,writeNewBakedMesh};
+module.exports={encodeBakedGltf,buildBakedModel,buildPbrGlb,buildAllPbrGlb,writeNewBakedMesh};

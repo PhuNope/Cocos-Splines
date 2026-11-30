@@ -164,6 +164,15 @@ const {loadNormalTextureSlots}=require('../dist/SplineGeometryTextureAssetSource
   await assert.rejects(loadPbrTextureSlots({...pbr,normalSlots:[{slot:0,normalMap:large}],
    ormSlots:[{...pbr.ormSlots[0],pbrMap:large,occlusionMap:undefined}]},adapter),/aggregate/);
   assert.equal(calls,0,'Invalid combined budget/metadata fails before AssetDB reads');
+  const {loadPbrOutputSlots}=require('../dist/SplineGeometryTextureAssetSource');
+  const pair=await loadPbrOutputSlots([pbr,{...pbr,outputId:'other'}],adapter);
+  assert.equal(calls,2);assert.equal(pair[0].normalSlots[0].normalMap.pixels,pair[1].normalSlots[0].normalMap.pixels);
+  calls=0;
+  const largeOnly={...pbr,normalSlots:[{slot:0,normalMap:large}],ormSlots:[{slot:0,occlusionStrength:1,roughness:.5,metallic:.5}]};
+  await assert.rejects(loadPbrOutputSlots([largeOnly,largeOnly],adapter),/aggregate/);
+  assert.equal(calls,0);
+  await assert.rejects(loadPbrOutputSlots([pbr,{...pbr,normalSlots:[]}],adapter),/descriptor/);
+  assert.equal(calls,0);
   console.log('NORMAL MAP EXPORT V2: native raster convention, exact slot validation, decoded UUID reuse and flat fallback.');
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 })().catch(error=>{console.error(error);process.exitCode=1;});

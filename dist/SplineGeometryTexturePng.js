@@ -33,8 +33,8 @@ function validateTextureOptions(options){
  if(!options||typeof options!=='object'||Array.isArray(options)||
     !Object.keys(options).every(k=>['outputId','resolution','mode','gutterPixels'].includes(k))||
     typeof options.outputId!=='string'||!/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(options.outputId)||
-    !RESOLUTIONS.includes(options.resolution)||!['materialId','localNormal','constantAlbedo','texturedAlbedo','constantOrm','sampledOrm','emissive','vertexNormal','gltfNormal','pbrAtlas','pbrGltfAtlas','pbrAtlasMaterial','pbrAtlasAssign','pbrGlb'].includes(options.mode)||
-    (['pbrAtlas','pbrGltfAtlas','pbrAtlasMaterial','pbrAtlasAssign','pbrGlb'].includes(options.mode)&&options.resolution>1024)||
+    !RESOLUTIONS.includes(options.resolution)||!['materialId','localNormal','constantAlbedo','texturedAlbedo','constantOrm','sampledOrm','emissive','vertexNormal','gltfNormal','pbrAtlas','pbrGltfAtlas','pbrAtlasMaterial','pbrAtlasAssign','pbrGlb','pbrGlbAll'].includes(options.mode)||
+    (['pbrAtlas','pbrGltfAtlas','pbrAtlasMaterial','pbrAtlasAssign','pbrGlb','pbrGlbAll'].includes(options.mode)&&options.resolution>1024)||
     !Number.isInteger(options.gutterPixels)||options.gutterPixels<0||options.gutterPixels>MAX_GUTTER)
   throw Error('Invalid texture export options.');
  return {outputId:options.outputId,resolution:options.resolution,mode:options.mode,gutterPixels:options.gutterPixels};
@@ -60,7 +60,7 @@ function buildBakedTexture(snapshot,options){
 // Keep single-channel public API and existing Creator mode behavior intact.
 function buildTextureForTarget(snapshot,options,target){
  const {outputId,resolution,mode,gutterPixels}=validateTextureOptions(options);
- if(mode==='pbrGlb')throw Error('Use buildPbrGlb for embedded PBR export.');
+ if(mode==='pbrGlb'||mode==='pbrGlbAll')throw Error('Use buildPbrGlb for embedded PBR export.');
  if(['pbrAtlas','pbrGltfAtlas','pbrAtlasMaterial','pbrAtlasAssign'].includes(mode))throw Error('Use buildPbrTextureSet for PBR Atlas.');
  const outputs=snapshot?.outputs;
  if(!Array.isArray(outputs)||outputs.length<1||outputs.length>4||

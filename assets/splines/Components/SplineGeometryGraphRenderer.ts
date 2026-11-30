@@ -360,8 +360,8 @@ export class SplineGeometryGraphRenderer extends Component {
             wrapU:wrap(info.addressU),wrapV:wrap(info.addressV),filter:info.minFilter===gfx.Filter.POINT?'nearest':'bilinear',
             colorSpace,uvTransform:[uv.x,-uv.y,uv.z,1-uv.w]};
     }
-    private resolveAlbedoMaterials(outputId:string){
-        const snapshot=this.snapshotGeometryForBake(),target=snapshot.outputs.find(o=>o.outputId===outputId);
+    private resolveAlbedoMaterials(outputId:string,snapshot=this.snapshotGeometryForBake()){
+        const target=snapshot.outputs.find(o=>o.outputId===outputId);
         if(!target)throw Error('Selected output is not rendered.');
         const renderer=this.getComponent(MeshRenderer);
         if(!renderer)throw Error('Constant Albedo requires a MeshRenderer.');
@@ -545,15 +545,23 @@ export class SplineGeometryGraphRenderer extends Component {
      * All channels use the same detached target and synchronous material state. */
     public snapshotGeometryPbrForBake(outputId:string){
         if(!this.generateTangents)throw Error('PBR Atlas requires Generate Tangents.');
-        const resolved=this.resolveAlbedoMaterials(outputId);
+        return {outputs:[this.capturePbrOutput(this.resolveAlbedoMaterials(outputId))]};
+    }
+    /** Evaluate all rendered geometries once; capture materials synchronously. */
+    public snapshotGeometryAllPbrForBake(){
+        if(!this.renderAllOutputs||!this.generateTangents)throw Error('All-output PBR requires Render All Outputs and Generate Tangents.');
+        const snapshot=this.snapshotGeometryForBake();
+        return {outputs:snapshot.outputs.map(o=>this.capturePbrOutput(this.resolveAlbedoMaterials(o.outputId,snapshot)))};
+    }
+    private capturePbrOutput(resolved:ReturnType<SplineGeometryGraphRenderer['resolveAlbedoMaterials']>){
         const albedo=this.captureTexturedAlbedo(resolved).outputs[0];
         const emissive=this.captureEmissive(resolved).outputs[0];
         const normal=this.captureNormal(resolved).outputs[0];
-        return {outputs:[{...resolved.target,
+        return {...resolved.target,
             albedo:{sourceDescriptors:albedo.sourceDescriptors,albedoSlots:albedo.albedoSlots},
             emissive:{sourceDescriptors:emissive.sourceDescriptors,albedoSlots:emissive.albedoSlots},
             ormSlots:resolved.materials.map(({slot,material})=>this.captureOrmMaterial(material,slot,true)),
-            normalSlots:normal.normalSlots,sourceTangents:normal.sourceTangents,destinationTangents:normal.destinationTangents}]};
+            normalSlots:normal.normalSlots,sourceTangents:normal.sourceTangents,destinationTangents:normal.destinationTangents};
     }
     /** Read-only assignment preflight. Physical slots must match the current
      * full-resolution mesh, not the logical group number within an output. */

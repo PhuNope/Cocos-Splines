@@ -189,3 +189,13 @@ Capture preview SHA, Creator/viewer versions, import settings, reports, PNGs/GLB
 | MA05 | Multiple outputs with nonzero logical slot IDs | Correct physical slot order, unrelated output untouched | NOT RUN |
 
 Record exact preview SHA, Scene history, Inspector dumps, before/after refs and console. Mock tests do not certify Creator set-property/snapshot or prefab behavior.
+
+## All-output embedded PBR GLB acceptance
+
+| ID | Action | Expected acceptance | Status |
+| --- | --- | --- | --- |
+| MP01 | Render All Outputs on V2 graph, two independently packed outputs and distinct materials | One GLB, 8 embedded PNGs, physical order, no sidecars | NOT RUN |
+| MP02 | Reorder outputs and include multiple groups per output | Exact output-specific texture binding | NOT RUN |
+| MP03 | Shared source images, invalid second output, global budget or existing destination | Cache reused; no partial GLB published | NOT RUN |
+
+Record preview SHA, viewer/Creator version, GLB, source settings and screenshots. Native import unverified.

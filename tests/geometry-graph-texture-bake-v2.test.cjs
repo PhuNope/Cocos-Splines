@@ -363,6 +363,33 @@ console.log('SOURCE TEXTURE V2 PASS: rotated source UV, wrap/filter, sRGB, mater
   assert.throws(()=>writeNewBakedMesh(file,dir,packedBytes),/EEXIST/);
   assert.deepEqual(fs.readFileSync(file),packedBytes);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+ const {buildAllPbrGlb}=require('../dist/SplineGeometryMeshBake');
+ // Prefix-colliding output IDs and independent overlapping UV domains.
+ const second={...o,outputId:'road_extra',albedo:{albedoSlots:[{slot:0,rgba:[10,20,30,255]}],sourceTextureSlots:[]}};
+ const all={outputs:[second,multi]},allBefore=JSON.stringify(all),allSettings={...embeddedSettings,mode:'pbrGlbAll'};
+ const combined=buildAllPbrGlb(all,allSettings),end=20+combined.content.readUInt32LE(12);
+ const cm=JSON.parse(combined.content.subarray(20,end).toString('utf8')),cb=combined.content.subarray(end+8);
+ assert.equal(combined.report.textureCount,8);assert.equal(cm.materials.length,3);assert.equal(cm.images.length,8);
+ assert.deepEqual(cm.materials.map(m=>m.name),['road_extra_group_0','road_group_0','road_group_2']);
+ assert.deepEqual(cm.materials.map(m=>m.normalTexture.index),[1,5,5]);
+ assert.deepEqual(cm.materials.map(m=>m.occlusionTexture.index),[2,6,6]);
+ assert.deepEqual(cm.meshes[0].primitives.map(p=>p.material),[0,1,2]);
+ for(let k=0;k<2;k++){
+  const output=all.outputs[k],standalone=buildPbrTextureSet({outputs:[output]},{...settings,outputId:output.outputId,mode:'pbrGltfAtlas'});
+  assert.equal(combined.report.textureReports[k].outputId,output.outputId);
+  for(let i=0;i<4;i++){
+   const image=cm.images[4*k+i],v=cm.bufferViews[image.bufferView];
+   assert.equal(v.byteOffset%4,0);assert.deepEqual(cb.subarray(v.byteOffset,v.byteOffset+v.byteLength),standalone.files[i].content);
+  }
+ }
+ assert.equal(JSON.stringify(all),allBefore);
+ assert.deepEqual(buildAllPbrGlb(all,allSettings).content,combined.content);
+ assert.deepEqual(buildAllPbrGlb(snap,allSettings).content,packedBytes);
+ assert.throws(()=>buildAllPbrGlb({outputs:[o,o]},allSettings),/duplicate/);
+ assert.throws(()=>buildAllPbrGlb({outputs:[multi,{...multi,outputId:'b'},{...o,outputId:'c'}]},allSettings),/budget/);
+ assert.throws(()=>buildAllPbrGlb({outputs:[o,{...second,normalSlots:[]}]},allSettings),/material/);
+ assert.throws(()=>buildAllPbrGlb(all,{...allSettings,resolution:2048}),/options/);
+ console.log('ALL OUTPUT PBR GLB: independent atlas domains, physical group order and exact image bindings.');
  console.log('EMBEDDED PBR GLB: exact atlas PNG bytes, mesh accessors, shared material images, aligned BIN and exclusive write.');
  console.log('GLTF PBR ATLAS SET: all-channel UV target, reflected normal Y, binary mesh parity and aligned gutters.');
 }
