@@ -101,6 +101,30 @@ const expected=bakeGeometryTexture({...normalOutput.geometry,uvs:g.uvs.map((v,i)
 assert.deepEqual(decodeSourcePng(exported.content).pixels,expected.pixels);
 assert.equal(exported.report.basis,'indexed-vertex');assert.equal(exported.report.colorSpace,'linear');
 assert.throws(()=>buildBakedTexture({outputs:[{...normalOutput,sourceTangents:undefined}]},normalSettings),/tangent/);
+// A glTF normal atlas must follow exported V and W, not just reuse the
+// Creator PNG. Compare spatially reflected texels and signed basis.
+{
+ const asym={...map([255,128,128,255]),width:2,height:2,filter:'nearest',
+  pixels:new Uint8Array([204,153,230,255,128,179,244,255,64,128,238,255,128,38,218,255])};
+ const fixture={...normalOutput,geometry:{...g,sourceUvs:g.uvs},sourceTangents:dst,destinationTangents:dst,
+  normalSlots:[{slot:0,normalMap:asym,normalStrength:2}]};
+ const snapshot={outputs:[fixture]},before=JSON.stringify(snapshot);
+ const c=buildBakedTexture(snapshot,normalSettings);
+ const e=buildBakedTexture(snapshot,{...normalSettings,mode:'gltfNormal'});
+ const a=decodeSourcePng(c.content).pixels,b=decodeSourcePng(e.content).pixels;
+ assert.equal(c.report.normalTarget,'creator');assert.equal(e.report.normalTarget,'gltf');
+ assert.equal(c.report.coveredPixels,e.report.coveredPixels);
+ assert.notDeepEqual(a,b);
+ for(let y=0;y<64;y++)for(let x=0;x<64;x++){
+  const i=4*(y*64+x),j=4*((63-y)*64+x);
+  assert.equal(a[i],b[j]);assert(Math.abs(a[i+1]+b[j+1]-255)<=1);
+  assert.equal(a[i+2],b[j+2]);assert.equal(a[i+3],b[j+3]);
+ }
+ assert.equal(JSON.stringify(snapshot),before);
+ const flat=buildBakedTexture({outputs:[{...fixture,normalSlots:[{slot:0}]}]},{...normalSettings,mode:'gltfNormal'});
+ assert.deepEqual([...decodeSourcePng(flat.content).pixels.slice(0,4)],[128,128,255,255]);
+ assert.throws(()=>buildBakedTexture({outputs:[{...fixture,destinationTangents:undefined}]},{...normalSettings,mode:'gltfNormal'}),/tangent/);
+}
 const {loadNormalTextureSlots}=require('../dist/SplineGeometryTextureAssetSource');
 (async()=>{
  const fs=require('node:fs'),os=require('node:os'),path=require('node:path');

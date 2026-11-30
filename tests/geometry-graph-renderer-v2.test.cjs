@@ -182,7 +182,7 @@ async function run(){
    assert(renderer.getMeshGizmoGeometry()?.edgePairs.length>0);
    {
     const noTangents=out.mesh,snapshot=renderer.snapshotGeometryForBake().outputs[0];
-    const {generateGraphTangents}=require(temp+'/Core/SplineGeometryTangents.js');
+    const {generateGraphTangents,captureGraphNormalFrames}=require(temp+'/Core/SplineGeometryTangents.js');
     const {createGraphMultiOutputMesh}=require(temp+'/Core/SplineGeometryGraphMultiMesh.js');
     const expectTangents=(mesh,chunks)=>{
      const data=new DataView(mesh.data.buffer,mesh.data.byteOffset,mesh.data.byteLength);
@@ -216,6 +216,60 @@ async function run(){
     const chunks=[{outputId:'first',geometry:quad},{outputId:'second',geometry:{...quad,triangleMaterialSlots:undefined,uvs:[1,0,0,0,1,1,0,1]}}];
     const combined=createGraphMultiOutputMesh(chunks,Mesh,true);
     expectTangents(combined.mesh,chunks);
+    // Read actual renderer bytes and GLB accessors for the same indexed geometry,
+    // including a mirrored UV branch. Check every vertex, not a synthetic stream.
+    const {buildBakedModel}=require(root+'/dist/SplineGeometryMeshBake.js');
+    const {partitionGraphGeometry}=require(temp+'/Core/SplineGraphChunkMath.js');
+    const prepared=chunks.map(c=>({...c,geometry:{...c.geometry,tangents:captureGraphNormalFrames(c.geometry).tangents}}));
+    const glb=buildBakedModel({outputs:prepared},{format:'glb'}).content;
+    const binAt=20+glb.readUInt32LE(12),model=JSON.parse(glb.subarray(20,binAt).toString('utf8')),bin=glb.subarray(binAt+8);
+    const accessor=(id,k)=>{const a=model.accessors[id],v=model.bufferViews[a.bufferView];return bin.readFloatLE(v.byteOffset+k*4);};
+    const bytes=new DataView(combined.mesh.data.buffer,combined.mesh.data.byteOffset,combined.mesh.data.byteLength);
+    for(let j=0;j<prepared.length;j++){
+     const c=prepared[j],bundle=combined.mesh.struct.vertexBundles[j].view;
+     const p=model.meshes[0].primitives.find(p=>model.materials[p.material].name.startsWith(c.outputId+'_group_'));
+     const a=p.attributes;
+     for(let i=0;i<bundle.count;i++){
+      const at=bundle.offset+i*48;
+      for(let k=0;k<4;k++){
+       const value=bytes.getFloat32(at+32+4*k,true);
+       assert.equal(value,c.geometry.tangents[i*4+k]);
+       assert.equal(accessor(a.TANGENT,i*4+k),k===3?-value:value);
+      }
+      assert.equal(accessor(a.TEXCOORD_0,2*i),bytes.getFloat32(at+24,true));
+      assert.equal(accessor(a.TEXCOORD_0,2*i+1),Math.fround(1-c.geometry.uvs[2*i+1]));
+     }
+    }
+    // Real full-output generated tangents survive runtime partition and GLB
+    // partition/optimization. Use a skewed strip with shared border vertices.
+    const strip={positions:[],normals:[],uvs:[],indices:[],bands:0,ringCount:0};
+    for(let i=0;i<=150;i++){
+     strip.positions.push(i,0,0,i,1,0);strip.normals.push(0,0,1,0,0,1);
+     strip.uvs.push(i,(i%2)*.2,i+(i%2)*.35,1+(i%2)*.2);
+     if(i){const a=2*(i-1),b=2*i;strip.indices.push(a,b,a+1,b,b+1,a+1);}
+    }
+    const full={...strip,tangents:captureGraphNormalFrames(strip).tangents};
+    const leaves=partitionGraphGeometry(full,256);
+    assert(leaves.length>1);
+    for(const leaf of leaves){
+     const built=createGraphMultiOutputMesh([{outputId:'strip',geometry:leaf}],Mesh,true).mesh;
+     const v=built.struct.vertexBundles[0].view,d=new DataView(built.data.buffer,built.data.byteOffset,built.data.byteLength);
+     for(let i=0;i<v.count;i++){
+      const source=leaf.positions[i*3]*2+leaf.positions[i*3+1];
+      for(let k=0;k<4;k++)assert.equal(d.getFloat32(v.offset+i*48+32+k*4,true),full.tangents[source*4+k]);
+     }
+     built.destroy();
+    }
+    const chunkGlb=buildBakedModel({outputs:[{outputId:'strip',geometry:full}]},{format:'glb',chunkTriangles:256,optimize:true}).content;
+    const at=20+chunkGlb.readUInt32LE(12),cm=JSON.parse(chunkGlb.subarray(20,at).toString('utf8')),cb=chunkGlb.subarray(at+8);
+    const read=(id,k)=>cb.readFloatLE(cm.bufferViews[cm.accessors[id].bufferView].byteOffset+k*4);
+    for(const m of cm.meshes)for(const p of m.primitives){
+     const a=p.attributes;
+     for(let i=0;i<cm.accessors[a.POSITION].count;i++){
+      const source=read(a.POSITION,i*3)*2+read(a.POSITION,i*3+1);
+      for(let k=0;k<4;k++){const t=full.tangents[source*4+k];assert.equal(read(a.TANGENT,i*4+k),k===3?-t:t);}
+     }
+    }
     assert.deepEqual(combined.materialGroups,[{outputId:'first',slot:0},{outputId:'first',slot:2},{outputId:'second',slot:0}]);
     const view=new DataView(combined.mesh.data.buffer);
     assert.deepEqual(combined.mesh.struct.primitives.map(p=>Array.from({length:p.indexView.count},(_,i)=>view.getUint16(p.indexView.offset+i*2,true))),[[1,3,2],[0,1,2],[0,1,2,1,3,2]]);

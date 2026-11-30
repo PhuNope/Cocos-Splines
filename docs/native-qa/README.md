@@ -128,3 +128,5 @@ Use installed GeometryGraph/NormalBakeSetup.md and exact preview SHA. Capture so
 | NB08 | GLB/Creator import and runtime chunks | Compare signed tangents, UV reflection and shading; record nonuniform transform differences separately | NOT RUN |
 
 Offline tests do not certify native GPU, texture import or GLB parity.
+
+For NB08, export the full-resolution mesh with Generate Tangents and use **Normal Map for glTF/GLB (Experimental)** for the corresponding PNG. Compare the Creator-target PNG separately; the glTF export reflects V and W. Capture both PNGs, GLB, reports and importer settings. No automatic texture assignment; native status NOT RUN.

@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added experimental glTF/GLB-target normal atlas export, matching exported UV V reflection and tangent W reversal. Cross-pipeline byte/texel regression coverage; native importer/GPU parity pending.
+
 - Install Examples includes a persistent Normal Map Bake recipe with matched raw/atlas profiles, three material slots, asymmetric 64×64 linear normal PNG and native NB01–NB08 checklist. Native testing pending.
 
 - Normal Map Bake now supports per-material Normal Strength 0–5 using the Creator scalar XY scaling contract after float filtering; the baked map is applied at strength 1. Native GPU parity remains pending.

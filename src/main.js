@@ -1205,11 +1205,11 @@ const methods={
             if(path.extname(choice.filePath).toLowerCase()!=='.png')throw Error('Texture Bake requires a .png destination.');
             const answer=await Editor.Dialog.info('Bake current Geometry Graph as a new PNG?',{
                 title:'Bake Texture',detail:choice.filePath+'\nOutput: '+settings.outputId+' · '+settings.resolution+' px · '+settings.mode+
-                    ' · gutter '+settings.gutterPixels+' px.\n'+(settings.mode==='constantAlbedo'?'Opaque constant base color only; no source texture sampling.':settings.mode==='texturedAlbedo'?'Experimental opaque base colors and PNG textures with tint; no PBR lighting.':settings.mode==='constantOrm'?'Constant linear ORM: R=AO (1), G=roughness, B=metallic. No map sampling or specular bake.':settings.mode==='sampledOrm'?'Experimental linear ORM from PBR/AO maps; no specular bake.':settings.mode==='emissive'?'Experimental LDR emissive color/map and scale; no HDR or lighting bake.':settings.mode==='vertexNormal'?'Experimental linear tangent normal map; Generate Tangents and Normal Strength 0–5 required; apply baked map at strength 1.':'Diagnostic texture only.')+' No material assignment, overwrite or Scene Undo entry.',
+                    ' · gutter '+settings.gutterPixels+' px.\n'+(settings.mode==='constantAlbedo'?'Opaque constant base color only; no source texture sampling.':settings.mode==='texturedAlbedo'?'Experimental opaque base colors and PNG textures with tint; no PBR lighting.':settings.mode==='constantOrm'?'Constant linear ORM: R=AO (1), G=roughness, B=metallic. No map sampling or specular bake.':settings.mode==='sampledOrm'?'Experimental linear ORM from PBR/AO maps; no specular bake.':settings.mode==='emissive'?'Experimental LDR emissive color/map and scale; no HDR or lighting bake.':settings.mode==='gltfNormal'?'Experimental GLB/glTF normal map for reflected export UV V and tangent W; use strength 1.':settings.mode==='vertexNormal'?'Experimental linear tangent normal map; Generate Tangents and Normal Strength 0–5 required; apply baked map at strength 1.':'Diagnostic texture only.')+' No material assignment, overwrite or Scene Undo entry.',
                 buttons:['Bake New Texture','Cancel'],default:1,cancel:1});
             if(answer?.response!==0)return {ok:false,canceled:true};
             if(!matches())throw Error('Selection or project changed before Texture Bake.');
-            const info=settings.mode==='vertexNormal'?
+            const info=(settings.mode==='vertexNormal'||settings.mode==='gltfNormal')?
                 await invokeScene('snapshotGeometryGraphNormalForBake',nodeUuid,settings.outputId):settings.mode==='emissive'?
                 await invokeScene('snapshotGeometryGraphEmissiveForBake',nodeUuid,settings.outputId):settings.mode==='sampledOrm'?
                 await invokeScene('snapshotGeometryGraphSampledOrmForBake',nodeUuid,settings.outputId):settings.mode==='constantOrm'?
@@ -1235,7 +1235,7 @@ const methods={
                     request:(...args)=>Editor.Message.request(...args),assertCurrent:()=>{if(!matches())throw Error('Selection or project changed during ORM image loading.');}});
                 snapshot={outputs:[{outputId:output.outputId,geometry:output.geometry,ormSlots}]};
             }
-            if(settings.mode==='vertexNormal'){
+            if(settings.mode==='vertexNormal'||settings.mode==='gltfNormal'){
                 const output=snapshot?.outputs?.find(o=>o.outputId===settings.outputId);
                 if(!output||snapshot.outputs.length!==1)throw Error('Invalid normal map snapshot.');
                 const normalSlots=await loadNormalTextureSlots(output.normalSlots,{assetsRoot:assets,

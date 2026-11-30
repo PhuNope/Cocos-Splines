@@ -33,7 +33,7 @@ function validateTextureOptions(options){
  if(!options||typeof options!=='object'||Array.isArray(options)||
     !Object.keys(options).every(k=>['outputId','resolution','mode','gutterPixels'].includes(k))||
     typeof options.outputId!=='string'||!/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(options.outputId)||
-    !RESOLUTIONS.includes(options.resolution)||!['materialId','localNormal','constantAlbedo','texturedAlbedo','constantOrm','sampledOrm','emissive','vertexNormal'].includes(options.mode)||
+    !RESOLUTIONS.includes(options.resolution)||!['materialId','localNormal','constantAlbedo','texturedAlbedo','constantOrm','sampledOrm','emissive','vertexNormal','gltfNormal'].includes(options.mode)||
     !Number.isInteger(options.gutterPixels)||options.gutterPixels<0||options.gutterPixels>MAX_GUTTER)
   throw Error('Invalid texture export options.');
  return {outputId:options.outputId,resolution:options.resolution,mode:options.mode,gutterPixels:options.gutterPixels};
@@ -64,14 +64,19 @@ function buildBakedTexture(snapshot,options){
  // Native textured mode uses top-origin destination UV0; retain original
  // sampling coordinates even when there is no alternate source stream.
  const textured=mode==='texturedAlbedo'||mode==='emissive',orm=mode==='constantOrm',sampled=mode==='sampledOrm';
- const normal=mode==='vertexNormal';
+ const gltfNormal=mode==='gltfNormal',normal=mode==='vertexNormal'||gltfNormal;
  const geometry=(textured||orm||sampled||normal)?{...output.geometry,sourceUvs:output.geometry.sourceUvs??output.geometry.uvs,
-  uvs:output.geometry.uvs.map((v,i)=>i%2?1-v:v)}:output.geometry;
- const raster=dilateTextureGutter(bakeGeometryTexture(geometry,{resolution,mode:textured?'mixedAlbedo':orm?'constantAlbedo':mode,
+  uvs:gltfNormal?output.geometry.uvs:output.geometry.uvs.map((v,i)=>i%2?1-v:v)}:output.geometry;
+ // Mesh Bake exports V'=1-V and W'=-W. Raster rows are top-origin,
+ // so use original V as the raster's bottom-origin coordinate and flip
+ // only destination tangent handedness before reprojection/quantization.
+ const destinationTangents=gltfNormal&&Array.isArray(output.destinationTangents)?
+  output.destinationTangents.map((v,i)=>i%4===3?-v:v):output.destinationTangents;
+ const raster=dilateTextureGutter(bakeGeometryTexture(geometry,{resolution,mode:textured?'mixedAlbedo':orm?'constantAlbedo':normal?'vertexNormal':mode,
   albedoSlots:orm?constantOrmColors(output.ormSlots):textured?(output.albedoSlots??[]):output.albedoSlots,sourceTextureSlots:output.sourceTextureSlots,ormSlots:output.ormSlots,
-  normalSlots:output.normalSlots,sourceTangents:output.sourceTangents,destinationTangents:output.destinationTangents}),gutterPixels);
+  normalSlots:output.normalSlots,sourceTangents:output.sourceTangents,destinationTangents}),gutterPixels);
  const content=encodeBakedTexturePng(raster);
- return {content,report:{outputId,...raster.report,mode,...(mode==='emissive'?{channels:'emissive',colorSpace:'srgb'}:{}),...(orm?{colorSpace:'linear',channels:'ORM',constantSlots:output.ormSlots.length,sourcePixels:0}:{}),fileBytes:content.length}};
+ return {content,report:{outputId,...raster.report,mode,...(normal?{normalTarget:gltfNormal?'gltf':'creator'}:{}),...(mode==='emissive'?{channels:'emissive',colorSpace:'srgb'}:{}),...(orm?{colorSpace:'linear',channels:'ORM',constantSlots:output.ormSlots.length,sourcePixels:0}:{}),fileBytes:content.length}};
 }
 function writeNewBakedTexture(file,assetsRoot,content,{filesystem=fs}={}){
  if(typeof file!=='string'||!path.isAbsolute(file)||path.extname(file).toLowerCase()!=='.png'||
