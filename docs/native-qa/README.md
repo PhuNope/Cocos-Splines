@@ -312,3 +312,14 @@ Capture preview SHA, settings, report, actual exported bytes and Inspector scree
 | PP04 | Import verified package and create aligned LODGroup | Native importer accepts extras; source unchanged | NOT RUN |
 
 Record SHA, package IDs, GLBs and screenshots. Hashes are integrity checks, not signatures or proof of renderer identity.
+
+## PBR source content acceptance
+
+| ID | Action | Expected acceptance | Status |
+| --- | --- | --- | --- |
+| SC01 | Bake + Assign, save/reopen, Refresh while baked | Original assets resolved without switching refs; matching fingerprints | NOT RUN |
+| SC02 | Change supported scalar/map/sampler setting on original Material with same UUID | Settings stale, reapply blocked, Original restoration allowed | NOT RUN |
+| SC03 | Replace original PNG pixels under same UUID, refresh AssetDB | Pixel stale or source validation error; reapply blocked | NOT RUN |
+| SC04 | Change source image during Bake confirmation, missing source asset, legacy history | Assignment blocked on changed content; missing check unknown; explicit legacy warning | NOT RUN |
+
+Record preview SHA, asset UUIDs, source edits, history/report, Scene and console. Native reload/cache behavior remains unverified.

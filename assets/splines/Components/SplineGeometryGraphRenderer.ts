@@ -601,6 +601,17 @@ export class SplineGeometryGraphRenderer extends Component {
             })
         }))]};
     }
+    /** Inspect original Material assets without assigning them to the renderer.
+     * Slots are resolved against the current full-resolution physical layout. */
+    public snapshotPbrRecordedSources(outputId:string,originals:Material[]){
+        const state=this.snapshotPbrAssignment(outputId);
+        const groups=state.groups.filter(g=>g.outputId===outputId);
+        if(originals.length!==groups.length||originals.some(m=>!m||!m.isValid))
+            throw Error('Recorded source material layout unavailable.');
+        const target={outputId,geometry:state.geometry};
+        const captured=this.capturePbrOutput({target,materials:groups.map((g,i)=>({slot:g.slot,material:originals[i]}))});
+        return {outputId,albedo:captured.albedo,emissive:captured.emissive,ormSlots:captured.ormSlots,normalSlots:captured.normalSlots};
+    }
     private capturePbrOutput(resolved:ReturnType<SplineGeometryGraphRenderer['resolveAlbedoMaterials']>){
         const albedo=this.captureTexturedAlbedo(resolved).outputs[0];
         const emissive=this.captureEmissive(resolved).outputs[0];

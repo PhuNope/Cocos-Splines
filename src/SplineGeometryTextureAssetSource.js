@@ -2,7 +2,7 @@
 /** Main-process bridge: explicit ImageAsset UUIDs -> decoded CPU sampler slots.
  * No scene scans, GPU readback, material mutation, writes or fallback paths.
  */
-const fs=require('node:fs'),path=require('node:path');
+const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {decodeSourcePng,MAX_SOURCE_PNG_BYTES}=require('./SplineGeometryTexturePngDecode');
 const {MAX_SOURCE_PIXELS,MAX_SOURCE_EDGE,sourceTextureSamplers}=require('./SplineGeometryTextureSampler');
 const MAX_TOTAL_BYTES=MAX_SOURCE_PNG_BYTES;
@@ -221,4 +221,26 @@ async function loadPbrOutputSlots(outputs,adapter){
  });
 }
 async function loadPbrTextureSlots(output,adapter){return (await loadPbrOutputSlots([output],adapter))[0];}
-module.exports={validateSourceDescriptors,loadSourceTextureSlots,loadOrmTextureSlots,loadNormalTextureSlots,loadPbrTextureSlots,loadPbrOutputSlots,MAX_TOTAL_BYTES};
+/** Fingerprint only bake-relevant descriptors and the actual decoded pixels.
+ * No JSON expansion of pixel buffers, no geometry hash duplication. */
+function fingerprintPbrSource(descriptor,loaded){
+ const project=o=>({albedo:o.albedo,emissive:o.emissive,ormSlots:o.ormSlots,normalSlots:o.normalSlots});
+ const sha=v=>crypto.createHash('sha256').update(v).digest('hex');
+ const canonical=v=>{
+  if(Array.isArray(v))return v.map(canonical);
+  if(v&&typeof v==='object')return Object.fromEntries(Object.keys(v).sort().filter(k=>v[k]!==undefined).map(k=>[k,canonical(v[k])]));
+  return v;
+ };
+ const pixels=[],cache=new WeakMap();
+ const visit=(v,role)=>{
+  if(v instanceof Uint8Array){
+   let h=cache.get(v);if(!h){h=sha(v);cache.set(v,h);}
+   pixels.push([role,v.byteLength,h]);return;
+  }
+  if(Array.isArray(v)){v.forEach((x,i)=>visit(x,role+'/'+i));return;}
+  if(v&&typeof v==='object')for(const k of Object.keys(v).sort())visit(v[k],role+'/'+k);
+ };
+ visit(project(loaded),'pbr');
+ return {version:1,settingsDigest:sha(JSON.stringify(canonical(project(descriptor)))),pixelsDigest:sha(JSON.stringify(pixels))};
+}
+module.exports={validateSourceDescriptors,loadSourceTextureSlots,loadOrmTextureSlots,loadNormalTextureSlots,loadPbrTextureSlots,loadPbrOutputSlots,fingerprintPbrSource,MAX_TOTAL_BYTES};

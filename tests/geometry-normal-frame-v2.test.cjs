@@ -173,6 +173,18 @@ const {loadNormalTextureSlots}=require('../dist/SplineGeometryTextureAssetSource
   assert.equal(calls,0);
   await assert.rejects(loadPbrOutputSlots([pbr,{...pbr,normalSlots:[]}],adapter),/descriptor/);
   assert.equal(calls,0);
+  const {fingerprintPbrSource}=require('../dist/SplineGeometryTextureAssetSource');
+  const original=fingerprintPbrSource(pbr,pbrLoaded);
+  assert.equal(original.version,1);assert.match(original.settingsDigest,/^[0-9a-f]{64}$/);
+  assert.deepEqual(fingerprintPbrSource({...pbr,geometry:{positions:[5]}},pbrLoaded),original);
+  const changedSettings={...pbr,normalSlots:[{...pbr.normalSlots[0],normalStrength:.5}]};
+  const strength=fingerprintPbrSource(changedSettings,await loadPbrTextureSlots(changedSettings,adapter));
+  assert.notEqual(strength.settingsDigest,original.settingsDigest);assert.equal(strength.pixelsDigest,original.pixelsDigest);
+  fs.writeFileSync(image,encodeBakedTexturePng({width:64,height:64,pixels:new Uint8Array(Array(4096).fill([128,255,128,255]).flat())}));
+  const changedPixels=fingerprintPbrSource(pbr,await loadPbrTextureSlots(pbr,adapter));
+  assert.equal(changedPixels.settingsDigest,original.settingsDigest);assert.notEqual(changedPixels.pixelsDigest,original.pixelsDigest);
+  assert.deepEqual(fingerprintPbrSource(pbr,pbrLoaded),original,'Fingerprint uses captured pixels, not a mutable disk reference.');
+  console.log('PBR SOURCE CONTENT: actual PNG changes and material descriptor changes are independently detected.');
   console.log('NORMAL MAP EXPORT V2: native raster convention, exact slot validation, decoded UUID reuse and flat fallback.');
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 })().catch(error=>{console.error(error);process.exitCode=1;});

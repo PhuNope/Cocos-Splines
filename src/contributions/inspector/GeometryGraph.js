@@ -366,6 +366,11 @@ function formatPbrHistory(report){
   };
   const lines=[report.outputId+' · '+(titles[report.status]||report.status),
     'Saved outputs ('+report.recordCount+'/4): '+(report.recordedOutputs.join(', ')||'none')];
+  const content=report.sourceContent;
+  if(content?.status==='matched')lines.push('Source PBR settings and decoded image pixels match recorded bake.');
+  if(content?.status==='stale')lines.push('STALE ATLAS — source material settings '+(content.settingsMatch?'match':'CHANGED')+', source texture pixels '+(content.pixelsMatch?'match':'CHANGED')+'. Reapply is blocked.');
+  if(content?.status==='unknown')lines.push('SOURCE CONTENT NOT VERIFIED — '+content.error+'. Reapply is blocked.');
+  if(content?.status==='unrecorded')lines.push('Legacy record — no source content fingerprint; re-bake from originals to enable verification.');
   if(report.geometryMatches===false)lines.push('STALE ATLAS — geometry changed since bake. Reapply is blocked; restore originals if layout/references match.');
   if(report.layoutMatches===false)lines.push('Recorded physical layout differs; current slots not attributed to old record.');
   for(const s of report.slots){

@@ -99,6 +99,16 @@ async function commitMaterialState(plan,target,nextHistory,adapter){
 }
 // Bounded versioned records stored as one hidden serialized string. Never
 // trust edited Scene JSON; validate before use, including physical group IDs.
+function validSourceFingerprint(v){
+ return !!v&&v.version===1&&typeof v.settingsDigest==='string'&&/^[0-9a-f]{64}$/.test(v.settingsDigest)&&
+  typeof v.pixelsDigest==='string'&&/^[0-9a-f]{64}$/.test(v.pixelsDigest);
+}
+function compareSourceFingerprint(expected,current){
+ if(!expected)return {status:'unrecorded'};
+ if(!validSourceFingerprint(expected)||!validSourceFingerprint(current))throw Error('Invalid source content fingerprint.');
+ const settingsMatch=expected.settingsDigest===current.settingsDigest,pixelsMatch=expected.pixelsDigest===current.pixelsDigest;
+ return {status:settingsMatch&&pixelsMatch?'matched':'stale',settingsMatch,pixelsMatch};
+}
 function readHistory(value){
  if(value==='')return [];
  if(typeof value!=='string'||value.length>16384)throw Error('Invalid PBR material history.');
@@ -109,6 +119,7 @@ function readHistory(value){
  for(const r of h.records){
   if(!r||!validOutput(r.outputId)||ids.has(r.outputId)||!UUID.test(r.baked||'')||
      typeof r.geometryDigest!=='string'||!/^[0-9a-f]{64}$/.test(r.geometryDigest)||
+     (r.sourceFingerprint!==undefined&&!validSourceFingerprint(r.sourceFingerprint))||
      !Array.isArray(r.groups)||r.groups.length<1||r.groups.length>4||
      !Array.isArray(r.original)||r.original.length<1||r.original.length>4)
    throw Error('Invalid PBR material history record.');
@@ -136,10 +147,12 @@ function requireOriginal(plan){
 function prepareRecordedAssignment(raw,outputId){
  const plan=prepareAssignment(raw,outputId);requireOriginal(plan);return plan;
 }
-async function commitRecordedAssignment(plan,uuid,adapter){
+async function commitRecordedAssignment(plan,uuid,adapter,sourceFingerprint){
+ if(sourceFingerprint!==undefined&&!validSourceFingerprint(sourceFingerprint))throw Error('Invalid source content fingerprint.');
  if(!UUID.test(uuid||''))throw Error('Invalid baked Material UUID.');
  const records=requireOriginal(plan),record={outputId:plan.outputId,groups:plan.groups,geometryDigest:plan.geometryDigest,
-  original:plan.indices.map(index=>({index,uuid:plan.slots[index]})),baked:uuid};
+  original:plan.indices.map(index=>({index,uuid:plan.slots[index]})),baked:uuid,
+  ...(sourceFingerprint?{sourceFingerprint:{...sourceFingerprint}}:{})};
  const next=encodeHistory([...records.filter(r=>r.outputId!==plan.outputId),record]);
  readHistory(next);
  const slots=plan.slots.slice();for(const i of plan.indices)slots[i]=uuid;
@@ -159,9 +172,15 @@ function prepareMaterialSwitch(raw,outputId,action){
  if(action==='baked'&&record.geometryDigest!==plan.geometryDigest)throw Error('Geometry changed since bake; bake again from Original Materials.');
  const slots=plan.slots.slice();
  for(const v of record.original)slots[v.index]=action==='original'?v.uuid:record.baked;
- return {plan,slots,history:plan.history,required:[...new Set(record.original.map(v=>slots[v.index]))]};
+ return {plan,slots,history:plan.history,required:[...new Set(record.original.map(v=>slots[v.index]))],
+  ...(action==='baked'?{sourceCheck:{original:record.original,fingerprint:record.sourceFingerprint??null}}:{})};
 }
 async function commitMaterialSwitch(change,adapter){
+ if(change.sourceCheck?.fingerprint){
+  if(typeof adapter.checkSource!=='function')throw Error('Source content verification required before reapplying baked atlas.');
+  adapter.assertCurrent();const result=await adapter.checkSource(change.sourceCheck);adapter.assertCurrent();
+  if(result?.status!=='matched')throw Error('Original PBR material or texture content changed or could not be verified; bake again from Original Materials.');
+ }
  return commitMaterialState(change.plan,change.slots,change.history,adapter);
 }
 /** Read-only inspection. Keep it independent of write transaction state;
@@ -180,6 +199,7 @@ function inspectMaterialHistory(raw,outputId){
   plan.indices.map(index=>({index,logicalSlot:plan.groups[index].slot,original:null,baked:null,current:plan.slots[index]}));
  return {outputId,status,recordCount:records.length,recordedOutputs:records.map(r=>r.outputId),
   geometryMatches,layoutMatches:record?layoutMatches:null,slots,
+  sourceCheck:record&&layoutMatches?{original:record.original,fingerprint:record.sourceFingerprint??null}:null,
   allowed:{original:!!(record&&layoutMatches&&(original||baked)&&!original),
    baked:!!(record&&layoutMatches&&(original||baked)&&!baked&&geometryMatches),
    forget:!!record}};
@@ -201,4 +221,4 @@ async function resolveMaterialHistoryAssets(report,{request,assertCurrent}){
  }
  return {...report,assets};
 }
-module.exports={prepareAssignment,commitAssignment,prepareRecordedAssignment,commitRecordedAssignment,prepareMaterialSwitch,commitMaterialSwitch,inspectMaterialHistory,resolveMaterialHistoryAssets,digest};
+module.exports={prepareAssignment,commitAssignment,prepareRecordedAssignment,commitRecordedAssignment,prepareMaterialSwitch,commitMaterialSwitch,inspectMaterialHistory,resolveMaterialHistoryAssets,compareSourceFingerprint,digest};

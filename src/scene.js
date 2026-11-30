@@ -620,6 +620,39 @@ function queryPbrAssignment(uuid,outputId){
             ...comp.snapshotPbrAssignment(outputId)};
     }catch(error){return {ok:false,error:String(error?.message||error)};}
 }
+/** Read saved original assets directly, never change a renderer property. */
+async function queryPbrRecordedSources(uuid,outputId,refs){
+    try{
+        const before=queryPbrAssignment(uuid,outputId);
+        if(!before.ok)throw Error(before.error);
+        const indices=before.groups.flatMap((g,i)=>g.outputId===outputId?[i]:[]);
+        const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:@[0-9a-f]{5,32})?$/i;
+        if(!Array.isArray(refs)||refs.length!==indices.length||Array.from(refs).some((r,i)=>r?.index!==indices[i]||typeof r.uuid!=='string'||!UUID.test(r.uuid)))
+            throw Error('Invalid recorded source material refs.');
+        // Only allow refs actually stored on this renderer, not arbitrary loads.
+        const record=JSON.parse(before.history||'{"records":[]}').records?.find(r=>r.outputId===outputId);
+        if(JSON.stringify(record?.original)!==JSON.stringify(refs)||JSON.stringify(record?.groups)!==JSON.stringify(before.groups))
+            throw Error('Recorded original references or material layout changed.');
+        const cc=require('cc'),node=resolve(uuid),comp=node.components[before.componentIndex];
+        const check=()=>{
+            const now=queryPbrAssignment(uuid,outputId);
+            if(!now.ok||JSON.stringify(now)!==JSON.stringify(before)||resolve(uuid)!==node||node.components[before.componentIndex]!==comp)
+                throw Error('Renderer changed during source content capture.');
+        };
+        const cache=new Map(),materials=[];
+        for(const r of refs){
+            if(!cache.has(r.uuid)){
+                const m=await new Promise((resolve,reject)=>cc.assetManager.loadAny(r.uuid,(error,value)=>error?reject(error):resolve(value)));
+                check();
+                if(!(m instanceof cc.Material)||!m.isValid||m.uuid!==r.uuid)throw Error('Recorded source Material unavailable: '+r.uuid);
+                cache.set(r.uuid,m);
+            }
+            materials.push(cache.get(r.uuid));
+        }
+        check();
+        return {ok:true,output:comp.snapshotPbrRecordedSources(outputId,materials)};
+    }catch(error){return {ok:false,error:String(error?.message||error)};}
+}
 function rebuildGeometryGraph(uuid){
     const node=resolve(uuid);
     if(!node||node.isValid===false)return {ok:false,error:'Select an active Geometry Graph Renderer Node.'};
@@ -930,5 +963,5 @@ function queryTrafficConflicts(uuid){
     try{return {ok:true,...comp.diagnoseConflicts()};}
     catch(error){return {ok:false,error:String(error instanceof Error?error.message:error)};}
 }
-exports.methods={...junctionScene,snapshotGeometryGraphForBake,snapshotGeometryGraphAlbedoForBake,snapshotGeometryGraphTexturedAlbedoForBake,snapshotGeometryGraphConstantOrmForBake,snapshotGeometryGraphSampledOrmForBake,snapshotGeometryGraphEmissiveForBake,snapshotGeometryGraphNormalForBake,snapshotGeometryGraphPbrForBake,snapshotGeometryGraphAllPbrForBake,snapshotGeometryGraphPbrLodPackage,queryPbrAssignment,queryGeometryGraphAsset,queryGeometryProfileAsset,rebuildGeometryGraph,profileGeometryGraph,queryExampleGallery,queryPbrLodGroupScene,queryPbrLodAlignment,createPbrLodGroupHierarchy,queryTrafficConflicts,queryPlacementSummary,queryPopulationBatchSummary,respawnPopulationBatch,spawnPrefabs,executeTool,querySpline:query,querySvgGeometry,queryJsonGeometry,queryKnotEditFrame,listSurfaceTargets,snapToSurfaceTarget,queryKnotOrientations,queryKnotBatchState,queryArcDistribution,queryResamplePlan,queryResampleValid,refreshPreview,rebuildRoad,rebuildComponent,describeHandles,queryAnimate:animate,previewAnimate,restoreAnimate,describeSplit,moveKnot,placeAfter};
+exports.methods={...junctionScene,snapshotGeometryGraphForBake,snapshotGeometryGraphAlbedoForBake,snapshotGeometryGraphTexturedAlbedoForBake,snapshotGeometryGraphConstantOrmForBake,snapshotGeometryGraphSampledOrmForBake,snapshotGeometryGraphEmissiveForBake,snapshotGeometryGraphNormalForBake,snapshotGeometryGraphPbrForBake,snapshotGeometryGraphAllPbrForBake,snapshotGeometryGraphPbrLodPackage,queryPbrAssignment,queryPbrRecordedSources,queryGeometryGraphAsset,queryGeometryProfileAsset,rebuildGeometryGraph,profileGeometryGraph,queryExampleGallery,queryPbrLodGroupScene,queryPbrLodAlignment,createPbrLodGroupHierarchy,queryTrafficConflicts,queryPlacementSummary,queryPopulationBatchSummary,respawnPopulationBatch,spawnPrefabs,executeTool,querySpline:query,querySvgGeometry,queryJsonGeometry,queryKnotEditFrame,listSurfaceTargets,snapToSurfaceTarget,queryKnotOrientations,queryKnotBatchState,queryArcDistribution,queryResamplePlan,queryResampleValid,refreshPreview,rebuildRoad,rebuildComponent,describeHandles,queryAnimate:animate,previewAnimate,restoreAnimate,describeSplit,moveKnot,placeAfter};
 exports.load=function(){};exports.unload=function(){};

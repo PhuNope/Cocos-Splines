@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added source material descriptor and decoded PNG pixel fingerprints to PBR assignment history; recheck source pixels before assignment and original asset content before reapply, with stale/unknown/legacy Inspector diagnostics. Native reload acceptance pending.
+
 - Added deterministic SHA-256 LOD package provenance in GLB extras, per-payload integrity and shared ordered content identity, strict publication, mixed-set rejection, explicit legacy confirmation and dry-run parity. Native acceptance pending.
 
 - Added PBR Export Validation CPU dry-run for six PBR modes, with exact encoder/loader budgets, per-output/LOD/channel diagnostics and no file or Scene changes. Native acceptance pending.

@@ -16,9 +16,9 @@ const {readLodPackage,resolveLodPrefabs,createLodGroupWorkflow}=require('./Splin
 let lodGroupBusy=false;
 const {validateTextureOptions,buildBakedTexture,writeNewBakedTexture,buildPbrTextureSet,writeNewPbrTextureSet}=require('./SplineGeometryTexturePng');
 const {validatePbrExport}=require('./SplinePbrExportValidation');
-const {loadSourceTextureSlots,loadOrmTextureSlots,loadNormalTextureSlots,loadPbrTextureSlots,loadPbrOutputSlots}=require('./SplineGeometryTextureAssetSource');
+const {loadSourceTextureSlots,loadOrmTextureSlots,loadNormalTextureSlots,loadPbrTextureSlots,loadPbrOutputSlots,fingerprintPbrSource}=require('./SplineGeometryTextureAssetSource');
 const {preflightPbrMaterial,createPbrMaterial}=require('./SplinePbrMaterialAsset');
-const {prepareRecordedAssignment,commitRecordedAssignment,prepareMaterialSwitch,commitMaterialSwitch,inspectMaterialHistory,resolveMaterialHistoryAssets,digest}=require('./SplinePbrMaterialAssignment');
+const {prepareRecordedAssignment,commitRecordedAssignment,prepareMaterialSwitch,commitMaterialSwitch,inspectMaterialHistory,resolveMaterialHistoryAssets,compareSourceFingerprint,digest}=require('./SplinePbrMaterialAssignment');
 const {planKnotPositions,planSurfaceKnotPositions,transformFrame,validatedKnots}=require('./SplineKnotEditMath');
 const {commitKnotEdits}=require('./SplineBatchEditTransaction');
 const {commitJunctionTangent}=require('./SplineJunctionTangentTransaction');
@@ -67,6 +67,16 @@ function selectOnly(uuid){
     Editor.Selection.select('node',uuid);
 }
 async function invokeScene(method,...args){return Editor.Message.request('scene','execute-scene-script',{name:NAME,method,args});}
+async function checkRecordedPbrSource(uuid,outputId,check,root,assertCurrent){
+    if(!check?.fingerprint)return {status:'unrecorded'};
+    const r=await invokeScene('queryPbrRecordedSources',uuid,outputId,check.original);assertCurrent();
+    if(!r?.ok)throw Error(r?.error||'Original material capture unavailable.');
+    const loaded=await loadPbrTextureSlots(r.output,{assetsRoot:path.join(root,'assets'),request:(...args)=>Editor.Message.request(...args),assertCurrent});
+    assertCurrent();
+    const now=await invokeScene('queryPbrRecordedSources',uuid,outputId,check.original);assertCurrent();
+    if(!now?.ok||digest(now.output)!==digest(r.output))throw Error('Original material settings changed during content verification.');
+    return compareSourceFingerprint(check.fingerprint,fingerprintPbrSource(r.output,loaded));
+}
 function uuidResult(value){return Array.isArray(value)?value[0]:value;}
 async function makeNode(parent,name){
     const result=await Editor.Message.request('scene','create-node',{parent,name,snapshot:false});
@@ -1262,6 +1272,14 @@ const methods={
             const raw=await invokeScene('queryPbrAssignment',uuid,outputId);assertCurrent();
             const report=await resolveMaterialHistoryAssets(inspectMaterialHistory(raw,outputId),{
                 request:(...args)=>Editor.Message.request(...args),assertCurrent});
+            let sourceContent={status:report.sourceCheck?'unrecorded':'unavailable'};
+            if(report.sourceCheck?.fingerprint){
+                try{sourceContent=await checkRecordedPbrSource(uuid,outputId,report.sourceCheck,root,assertCurrent);}
+                catch(error){assertCurrent();sourceContent={status:'unknown',error:String(error?.message||error)};}
+            }
+            report.sourceContent=sourceContent;
+            if(sourceContent.status==='stale'||sourceContent.status==='unknown')report.allowed.baked=false;
+            delete report.sourceCheck;
             // AssetDB lookups can yield. Recheck the exact read state before
             // presenting names/status, not just the selected Node UUID.
             const now=await invokeScene('queryPbrAssignment',uuid,outputId);assertCurrent();
@@ -1281,7 +1299,8 @@ const methods={
             const label=action==='original'?'Restore Original Materials':action==='baked'?'Use Baked Materials':'Forget Material Record';
             const confirm=await Editor.Dialog.info(label+'?',{title:label,
                 detail:action==='forget'?'Remove saved references for '+outputId+' only. Current material references and all files remain unchanged.':
-                    'Output '+outputId+'; physical slots '+change.plan.indices.map(i=>'ABCD'[i]).join(', ')+'. No asset files are modified.',
+                    'Output '+outputId+'; physical slots '+change.plan.indices.map(i=>'ABCD'[i]).join(', ')+'. No asset files are modified.'+
+                    (action==='baked'&&!change.sourceCheck?.fingerprint?' Legacy record: source content is not verified. Re-bake from originals for a fingerprint.':''),
                 buttons:[label,'Cancel'],default:1,cancel:1});
             if(confirm?.response!==0)return {ok:false,canceled:true};
             assertCurrent();
@@ -1290,6 +1309,7 @@ const methods={
                 if(asset?.uuid!==uuid||asset.type!=='cc.Material')throw Error('Recorded Material asset missing: '+uuid);
             }
             const result=await commitMaterialSwitch(change,{read,assertCurrent,snapshot,
+                checkSource:check=>checkRecordedPbrSource(nodeUuid,outputId,check,root,assertCurrent),
                 write:(index,value)=>property(nodeUuid,change.plan.componentIndex,['material','materialB','materialC','materialD'][index],{uuid:value},'cc.Material',false),
                 writeHistory:value=>property(nodeUuid,change.plan.componentIndex,'pbrMaterialHistory',value,'String',false)});
             return {ok:true,...result,message:result.changed?label+' completed. Save Scene to persist.':'Already using requested materials.'};
@@ -1393,6 +1413,7 @@ const methods={
                 if(assignmentBefore&&digest(output.geometry)!==assignmentBefore.geometryDigest)throw Error('Geometry changed during assignment preflight.');
                 const loaded=await loadPbrTextureSlots(output,{assetsRoot:assets,
                     request:(...args)=>Editor.Message.request(...args),assertCurrent:()=>{if(!matches())throw Error('Selection or project changed during PBR image loading.');}});
+                const sourceFingerprint=assignMaterial?fingerprintPbrSource(output,loaded):null;
                 if(embedded){
                     const {content,report}=buildPbrGlb({outputs:[loaded],lodLevel:info.snapshot.lodLevel},settings);
                     if(!matches())throw Error('Selection or project changed before PBR GLB export.');
@@ -1437,10 +1458,16 @@ const methods={
                             if(!asset||asset.uuid!==uuid||asset.type!=='cc.Material')throw Error('New Material asset is not imported yet.');
                             const now=await invokeScene('snapshotGeometryGraphPbrForBake',nodeUuid,settings.outputId);assertCurrent();
                             if(!now?.ok||digest(now.snapshot)!==sourceDigest)throw Error('Source geometry or material settings changed; bake again before assigning.');
+                            const latest=await loadPbrTextureSlots(now.snapshot.outputs[0],{assetsRoot:assets,
+                                request:(...args)=>Editor.Message.request(...args),assertCurrent});assertCurrent();
+                            if(compareSourceFingerprint(sourceFingerprint,fingerprintPbrSource(now.snapshot.outputs[0],latest)).status!=='matched')
+                                throw Error('Source texture content changed; bake again before assigning.');
+                            const final=await invokeScene('snapshotGeometryGraphPbrForBake',nodeUuid,settings.outputId);assertCurrent();
+                            if(!final?.ok||digest(final.snapshot)!==sourceDigest)throw Error('Source material settings changed during texture verification.');
                             assignment=await commitRecordedAssignment(assignmentBefore,uuid,{
                                 read:()=>invokeScene('queryPbrAssignment',nodeUuid,settings.outputId),assertCurrent,
                                 write:(index,value)=>property(nodeUuid,assignmentBefore.componentIndex,['material','materialB','materialC','materialD'][index],{uuid:value},'cc.Material',false),writeHistory:value=>property(nodeUuid,assignmentBefore.componentIndex,'pbrMaterialHistory',value,'String',false),snapshot
-                            });
+                            },sourceFingerprint);
                         }else assignment={canceled:true};
                     }catch(error){assignmentError=String(error?.message||error);}
                 }else if(assignMaterial)assignmentError='Material not ready; no Scene assignment attempted.';
