@@ -960,7 +960,7 @@ export class SplineObjectController extends Component {
                 }else{
                     const ordinary=c.preparePlacement(true,occupied);
                     diagnostics=ordinary?.diagnostics??[];
-                    placements=ordinary?c.ordinaryPlacements(ordinary):[];
+                    placements=ordinary?Array.from(c.ordinaryPlacements(ordinary)):[];
                 }
                 const summary=summarizePlacementDiagnostics(diagnostics);
                 if(summary.accepted!==placements.length)throw Error('Population batch placement count mismatch.');
@@ -991,12 +991,13 @@ export class SplineObjectController extends Component {
         const placements=this.ordinaryPlacements(prepared);
         if(!pool)for(const placement of placements){
             const node=instantiate(placement.prefab);
+            node.name=placement.name;
             node.setParent(this.ensureSpawnRoot('Spline Objects'));
             placement.configure(node);this._generated.push(node);
         }
         if(pool){
             const staged=stagePopulationPlacements(this.spawnedRoot?.isValid?this.spawnedRoot:null,
-                this.parentNode||this.node,placements,pool);
+                this.parentNode||this.node,Array.from(placements),pool);
             this.spawnedRoot=staged.root;this._generated=staged.nodes;this.settlePool(pool);
         }
         this._graphMetrics={computed:0,reused:0,nodes:0};this._graphWarning='';
@@ -1004,9 +1005,8 @@ export class SplineObjectController extends Component {
         this._runtimeSpawned=!EDITOR_NOT_IN_PREVIEW;
         return this._generated.length;
     }
-    private ordinaryPlacements(prepared:NonNullable<ReturnType<SplineObjectController['preparePlacement']>>):PopulationPlacement[]{
+    private *ordinaryPlacements(prepared:NonNullable<ReturnType<SplineObjectController['preparePlacement']>>):IterableIterator<PopulationPlacement&{name:string}>{
         const {spline,variants,weights,start,closedLoop,span,steps,total,accepted,surfacePlan}=prepared;
-        const placements:PopulationPlacement[]=[];
         for(let i=0;i<total;i++){
             const d=this.method===InstantiateMethod.Distance?Math.min(span,i*steps):
                 (total>1?span*i/((closedLoop||!this.includeEndPoint)?total:total-1):0);
@@ -1019,8 +1019,9 @@ export class SplineObjectController extends Component {
                 selectWeightedPrefab(weights,this.rand(i,0)):
                 Math.min(variants.length-1,Math.floor(this.rand(i,0)*variants.length));
             const template=variants[variantIndex];
+            const name=`Spline Object ${String(i).padStart(3,'0')}`;
             const configure=(node:Node)=>{
-            node.name=`Spline Object ${String(i).padStart(3,'0')}`;
+            node.name=name;
             const frame=new Quat();Quat.multiply(frame,spline.node.worldRotation,spline.evaluateRotation(progress));
             const jitter=(axis:number,range:number)=>(this.rand(i,axis)*2-1)*range;
             const delta=new Vec3(this.offset.x+(modifier?.offset.x||0)+(noise?.x||0)+jitter(1,this.randomPosition.x),
@@ -1049,9 +1050,8 @@ export class SplineObjectController extends Component {
             s.x*=f*(modifier?.scale.x||1);s.y*=f*(modifier?.scale.y||1);s.z*=f*(modifier?.scale.z||1);
             node.setScale(s);
             };
-            placements.push({prefab:template,configure});
+            yield {prefab:template,configure,name};
         }
-        return placements;
     }
     private ensureSpawnRoot(name:string):Node{
         if(this.spawnedRoot?.isValid)return this.spawnedRoot;

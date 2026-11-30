@@ -72,7 +72,7 @@ export function stagePopulationBatch(plans:readonly PopulationBatchStagePlan[]):
     };
     for(const p of plans){
         if(!p||!p.parent||p.parent.isValid===false||!Array.isArray(p.placements)||p.placements.length>2048||
-           p.placements.some(x=>!x?.prefab||typeof x.configure!=='function'))
+           Array.from(p.placements).some(x=>!x?.prefab||typeof x.configure!=='function'))
             throw Error('Invalid population batch placement plan.');
         if(p.previous){
             if(p.previous.isValid===false||p.previous.parent!==p.parent||roots.has(p.previous)||
