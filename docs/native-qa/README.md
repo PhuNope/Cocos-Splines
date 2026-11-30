@@ -231,3 +231,14 @@ Record preview SHA, GLBs, reports, viewer version and screenshots. No automatic 
 | LPK04 | Import all three GLBs and manually configure LODGroup | Correct per-level textures; record switching/visual differences | NOT RUN |
 
 Record preview SHA, reports, files, import settings and screenshots. No native LODGroup generation or GPU certification.
+
+## Automatic PBR LODGroup acceptance
+
+| ID | Action | Expected acceptance | Status |
+| --- | --- | --- | --- |
+| LG01 | Import three package GLBs, select _LOD0.glb from menu | New hierarchy at origin, three native LOD entries, actual imported mesh renderer references | NOT RUN |
+| LG02 | Move camera through screen ratio thresholds 60%, 25%, 0% | Correct model switching, no simultaneous LODs, independent PBR textures retained | NOT RUN |
+| LG03 | Save/reopen Scene, Undo/Redo creation | Native serialized references and bounds persist; source assets unchanged | NOT RUN |
+| LG04 | Missing sibling/prefab, stale scene, malformed package, cancel | No successful partial hierarchy, no file mutations | NOT RUN |
+
+Record preview SHA, Creator version, imported asset UUIDs, hierarchy, Inspector, camera screenshots and console. Mock tests do not certify native import or scene history.

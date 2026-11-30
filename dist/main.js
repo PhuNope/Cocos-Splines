@@ -12,6 +12,8 @@ const {readProfileSnapshot,saveProfileIfUnchanged}=require('./SplineGeometryProf
 const {createProfilePreset}=require('./SplineGeometryProfileLibrary');
 const {writeNewProfileAsset}=require('./SplineGeometryProfileExport');
 const {buildBakedModel,buildPbrGlb,buildAllPbrGlb,buildPbrLodPackage,preflightPbrLodPackage,writeNewPbrLodPackage,writeNewBakedMesh}=require('./SplineGeometryMeshBake');
+const {readLodPackage,resolveLodPrefabs,createLodGroupWorkflow}=require('./SplinePbrLodGroup');
+let lodGroupBusy=false;
 const {validateTextureOptions,buildBakedTexture,writeNewBakedTexture,buildPbrTextureSet,writeNewPbrTextureSet}=require('./SplineGeometryTexturePng');
 const {loadSourceTextureSlots,loadOrmTextureSlots,loadNormalTextureSlots,loadPbrTextureSlots,loadPbrOutputSlots}=require('./SplineGeometryTextureAssetSource');
 const {preflightPbrMaterial,createPbrMaterial}=require('./SplinePbrMaterialAsset');
@@ -286,6 +288,43 @@ const methods={
     },
     /** Create the gallery in the CURRENT open Scene through native Scene
      * messages; the user saves the .scene using Creator. */
+    /** Create a new hierarchy from an existing imported package, not the source spline. */
+    async createPbrLodGroup(){
+        if(lodGroupBusy||meshBakeBusy)return {ok:false,error:'Another LOD setup or Bake is pending.'};
+        lodGroupBusy=true;
+        try{
+            const root=Editor.Project?.path;
+            if(typeof root!=='string'||!path.isAbsolute(root))throw Error('Project root unavailable.');
+            const initial=await invokeScene('queryPbrLodGroupScene');
+            if(!initial?.ok)throw Error(initial?.error||'Open an editable Scene.');
+            const choice=await Editor.Dialog.select({title:'Choose exported PBR _LOD0.glb',path:path.join(root,'assets'),
+                filters:[{name:'Binary glTF',extensions:['glb']}]});
+            if(choice?.canceled||!choice?.filePaths?.[0])return {ok:false,canceled:true};
+            const assertCurrent=async()=>{
+                if(Editor.Project?.path!==root)throw Error('Project changed during LOD setup.');
+                const current=await invokeScene('queryPbrLodGroupScene');
+                if(!current?.ok||current.sceneUuid!==initial.sceneUuid)throw Error('Scene changed during LOD setup.');
+            };
+            await assertCurrent();
+            const file=choice.filePaths[0],assets=path.join(root,'assets'),pack=readLodPackage(file,assets);
+            const answer=await Editor.Dialog.info('Create a NEW PBR LOD Group in Scene?',{
+                title:'Create PBR LOD Group',detail:pack.name+'\n'+pack.files.map(f=>'LOD'+f.lodLevel+': '+f.triangles+' triangles').join('\n')+
+                    '\nScreen ratios: 60%, 25%, 0% (no distance cull). Creates a new root at origin. Existing source nodes and assets remain unchanged.',
+                buttons:['Create LOD Group','Cancel'],default:1,cancel:1});
+            if(answer?.response!==0)return {ok:false,canceled:true};
+            await assertCurrent();
+            const prefabs=await resolveLodPrefabs(pack,{request:(...args)=>Editor.Message.request(...args),assertCurrent});
+            await assertCurrent();
+            const current=readLodPackage(file,assets);
+            if(current.files.some((f,i)=>f.digest!==pack.files[i].digest))throw Error('LOD package files changed during import resolution.');
+            const result=await createLodGroupWorkflow({sceneUuid:initial.sceneUuid,name:pack.name,prefabs},{
+                assertCurrent,create:spec=>invokeScene('createPbrLodGroupHierarchy',spec),snapshot,
+                remove:uuid=>Editor.Message.request('scene','remove-node',{uuid,snapshot:false}),select:selectOnly
+            });
+            console.log('[Cocos Splines] '+result.message);return result;
+        }catch(error){return alertError('create-pbr-lod-group',error);}
+        finally{lodGroupBusy=false;}
+    },
     async createExampleGallery(){
         try {
             const result=await createExampleGalleryWorkflow({
