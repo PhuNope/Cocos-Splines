@@ -206,7 +206,7 @@ async function run(){
     assert.deepEqual(renderer.getRenderedMaterialGroups(),[{outputId:'output',slot:0}]);
     const packedTangents=out.mesh;
     renderer.runtimeChunking=true;
-    assert.throws(()=>renderer.rebuild(),/Runtime Chunking/);
+    failCreate=true;assert.throws(()=>renderer.rebuild(),/reset failure/);failCreate=false;
     assert.equal(out.mesh,packedTangents);assert.equal(packedTangents.destroyed,false);
     renderer.runtimeChunking=false;
     failCreate=true;assert.throws(()=>renderer.rebuild(),/reset failure/);failCreate=false;
@@ -1079,11 +1079,24 @@ async function run(){
    multiRenderer.runtimeChunking=true;multiRenderer.chunkTriangles=256;
    multiRenderer.material=new Material();multiRenderer.materialB=new Material();
    multiRenderer.rebuild();
-   const chunks=multiRenderer.getRenderedChunkMeshes();
+   let chunks=multiRenderer.getRenderedChunkMeshes();
    assert.equal(chunks.length,2);assert.equal(multiOut.mesh,null);
    assert.equal(multiNode.children.length,2);
    assert.equal(multiNode.children[1].getComponent(MeshRenderer).getSharedMaterial(0),multiRenderer.materialB);
    multiRenderer.rebuild();assert.deepEqual(multiRenderer.getRenderedChunkMeshes(),chunks);
+   {
+    multiRenderer.generateTangents=true;multiRenderer.rebuild();
+    const tangentChunks=multiRenderer.getRenderedChunkMeshes();
+    assert.equal(tangentChunks.length,2);assert(chunks.every(m=>m.destroyed));
+    assert(tangentChunks.every(m=>m.struct.vertexBundles.every(b=>b.view.stride===48&&b.attributes.some(a=>a.name==='a_tangent'))));
+    multiRenderer.rebuild();assert.deepEqual(multiRenderer.getRenderedChunkMeshes(),tangentChunks);
+    multiRenderer.generateTangents=false;failCreate=true;
+    assert.throws(()=>multiRenderer.rebuild(),/reset failure/);failCreate=false;
+    assert.deepEqual(multiRenderer.getRenderedChunkMeshes(),tangentChunks);assert(tangentChunks.every(m=>!m.destroyed));
+    multiRenderer.rebuild();assert(tangentChunks.every(m=>m.destroyed));
+    assert(multiRenderer.getRenderedChunkMeshes().every(m=>m.struct.vertexBundles[0].view.stride===32));
+   }
+   chunks=multiRenderer.getRenderedChunkMeshes();
    revB++;multiRenderer.splineB.testOffset+=5;
    const stableCollider=collision.mesh;failCollisionBind=true;
    assert.throws(()=>multiRenderer.rebuild(),/collider bind failure/i);failCollisionBind=false;

@@ -7,7 +7,7 @@
  */
 import {Mesh,Vec3,gfx} from 'cc';
 import {RoadGeometry} from './SplineRoadMath';
-import {generateGraphTangents} from './SplineGeometryTangents';
+import {generateGraphTangents,validateGraphTangents} from './SplineGeometryTangents';
 import {geometryInputLinks} from './SplineGeometryGraph';
 import type {GeometryGraphPlan,GeometryGraphNode} from './SplineGeometryGraph';
 
@@ -138,7 +138,8 @@ export function createGraphMultiOutputMesh(
     const counts=checkGraphMultiMesh(chunks,includeTangents);
     const stride=includeTangents?TANGENT_VERTEX_STRIDE:VERTEX_STRIDE;
     // Generate against the full output before GPU allocation, not per primitive.
-    const tangentStreams=includeTangents?chunks.map(c=>generateGraphTangents(c.geometry,'destination')):[];
+    const tangentStreams=includeTangents?chunks.map(c=>c.geometry.tangents===undefined?
+        generateGraphTangents(c.geometry,'destination'):validateGraphTangents(c.geometry)):[];
     const vertexBundles:Mesh.IVertexBundle[]=[];
     const primitives:Mesh.ISubMesh[]=[];
     const segments:{vertexOffset:number;groups:{indexOffset:number;indices:ReadonlyArray<number>}[]}[]=[];

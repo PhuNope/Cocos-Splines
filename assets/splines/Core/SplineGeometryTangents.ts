@@ -75,3 +75,19 @@ export function generateGraphTangents(g:Readonly<RoadGeometry>,domain:'source'|'
  }
  return out;
 }
+
+/** Validate detached, already generated tangents without recomputing adjacency.
+ * Used when chunk topology differs from the full output topology.
+ */
+export function validateGraphTangents(g:Readonly<RoadGeometry>):number[]{
+ const count=g.positions.length/3,t=g.tangents;
+ if(!Number.isInteger(count)||count<3||count>65536||g.normals.length!==count*3||
+    !Array.isArray(t)||t.length!==count*4||Array.from(t).some(v=>!finite(v)))
+  throw Error('Invalid detached tangent stream.');
+ for(let i=0;i<count;i++){
+  const n=norm(read(g.normals,i),'vertex normal'),v:V3=[t[i*4],t[i*4+1],t[i*4+2]],w=t[i*4+3];
+  if(Math.abs(Math.hypot(...v)-1)>1e-5||Math.abs(dot(n,v))>1e-5||(w!==1&&w!==-1))
+   throw Error('Detached tangents must be unit, orthogonal and signed XYZW.');
+ }
+ return t;
+}

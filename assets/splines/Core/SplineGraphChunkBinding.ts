@@ -7,6 +7,7 @@ import {Node,Mesh,MeshRenderer,Material} from 'cc';
 import type {RoadGeometry} from './SplineRoadMath';
 import {createGraphMultiOutputMesh,GraphMaterialGroup,GraphMultiMeshChunk} from './SplineGeometryGraphMultiMesh';
 import {partitionGraphGeometry,MAX_CHUNKS} from './SplineGraphChunkMath';
+import {generateGraphTangents} from './SplineGeometryTangents';
 interface Entry {
     key:string;node:Node;renderer:MeshRenderer;mesh:Mesh;
     geometry:RoadGeometry;groups:number[];materials:Material[];
@@ -18,7 +19,7 @@ const equal=(a:ReadonlyArray<number>|undefined,b:ReadonlyArray<number>|undefined
     a===b||!!a&&!!b&&a.length===b.length&&a.every((v,i)=>v===b[i]);
 const sameGeometry=(a:RoadGeometry,b:RoadGeometry):boolean=>
     equal(a.positions,b.positions)&&equal(a.normals,b.normals)&&equal(a.uvs,b.uvs)&&
-    equal(a.indices,b.indices)&&equal(a.triangleMaterialSlots,b.triangleMaterialSlots);
+    equal(a.indices,b.indices)&&equal(a.triangleMaterialSlots,b.triangleMaterialSlots)&&equal(a.tangents,b.tangents);
 export class SplineGraphChunkBinding {
     private entries:Entry[]=[];
     public get count():number{return this.entries.length;}
@@ -54,16 +55,19 @@ export class SplineGraphChunkBinding {
         for(const c of changes)c.e.materials[c.i]=c.next;
     }
     public prepare(root:MeshRenderer,outputs:ReadonlyArray<GraphMultiMeshChunk>,
-        groups:ReadonlyArray<GraphMaterialGroup>,materials:ReadonlyArray<Material>,budget:number):GraphChunkTransaction{
+        groups:ReadonlyArray<GraphMaterialGroup>,materials:ReadonlyArray<Material>,budget:number,includeTangents=false):GraphChunkTransaction{
         const old=this.entries,byKey=new Map(old.map(e=>[e.key,e]));
         const next:Entry[]=[],created:Entry[]=[];
         let bytes=0;
         try{
             for(const output of outputs){
-                const leaves=partitionGraphGeometry(output.geometry,budget,MAX_CHUNKS-next.length);
+                // Generate using complete visual output adjacency; never recompute
+                // tangents on the remapped leaf or isolated material primitive.
+                const source=includeTangents?{...output.geometry,tangents:generateGraphTangents(output.geometry,'destination')}:output.geometry;
+                const leaves=partitionGraphGeometry(source,budget,MAX_CHUNKS-next.length);
                 for(let i=0;i<leaves.length;i++){
                     const geometry=leaves[i],key=output.outputId+':'+i;
-                    bytes+=geometry.positions.length/3*32+geometry.indices.length*2+16;
+                    bytes+=geometry.positions.length/3*(includeTangents?48:32)+geometry.indices.length*2+16;
                     if(bytes>16*1024*1024)throw Error('Runtime chunks exceed 16 MiB buffer budget.');
                     // One mapped output is accepted by the existing Mesh packer.
                     // Implicit default group 0 is represented explicitly here.
@@ -79,7 +83,7 @@ export class SplineGraphChunkBinding {
                        equal(previous.groups,physical)&&resolved.every((m,i)=>m===previous.materials[i])){
                         next.push(previous);continue;
                     }
-                    const packed=createGraphMultiOutputMesh([{outputId:output.outputId,geometry}]);
+                    const packed=createGraphMultiOutputMesh([{outputId:output.outputId,geometry}],Mesh,includeTangents);
                     let node:Node|null=null;
                     try{
                         node=new Node('Spline Chunk '+output.outputId+' '+i);node.active=false;

@@ -107,7 +107,7 @@ Do not certify visual parity from mock tests; compare actual native render with 
 | TN01 | Toggle Generate Tangents on/off on BasicRibbonGraph with Normal Map | 48-byte tangent layout when on, legacy mesh when off; no lost material | NOT RUN |
 | TN02 | Render All Outputs and mapped caps | XYZW in each bundle and correct material order | NOT RUN |
 | TN03 | Mirrored UV and asymmetric normal map | Correct signed handedness and shading | NOT RUN |
-| TN04 | Runtime Chunking with Generate Tangents | Explicit error; last mesh retained | NOT RUN |
+| TN04 | Runtime Chunking with Generate Tangents | Full-output tangent copies at shared chunk borders; no lighting seam introduced by remap; verify toggle/rollback | NOT RUN |
 | TN05 | Save/reopen, prefab override, invalid geometry and live toggle | Setting persists; last mesh retained on failure | NOT RUN |
 
 Mock tests verify byte layout only, not actual GPU shading.

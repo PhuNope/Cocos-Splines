@@ -1,4 +1,5 @@
 import type {RoadGeometry} from './SplineRoadMath';
+import {validateGraphTangents} from './SplineGeometryTangents';
 /** Deterministic triangle-centroid median partitions. Caller validates all
  * source streams/indices and overall input budgets before partitioning.
  * Keep original triangle winding and all vertex attributes. No clipping,
@@ -14,6 +15,7 @@ export function partitionGraphGeometry(g:Readonly<RoadGeometry>,maxTriangles:num
     [g.positions,g.normals,g.uvs].some(a=>a.some(v=>!Number.isFinite(v)))||g.indices.some(i=>!Number.isInteger(i)||i<0||i>=vertices)||
     (g.triangleMaterialSlots!==undefined&&(g.triangleMaterialSlots.length!==g.indices.length/3||g.triangleMaterialSlots.some(s=>!Number.isInteger(s)||s<0||s>3))))
   throw Error('Invalid runtime chunk geometry.');
+ const sourceTangents=g.tangents===undefined?undefined:validateGraphTangents(g);
  const count=g.indices.length/3;
  if(!Number.isInteger(count)||count<1||count>maxTriangles*maxChunks)
   throw Error('Chunk Bake exceeds chunk count budget.');
@@ -43,7 +45,7 @@ export function partitionGraphGeometry(g:Readonly<RoadGeometry>,maxTriangles:num
  return leaves.map(ids=>{
   // Within each leaf preserve source triangle order.
   ids.sort((a,b)=>a-b);
-  const map=new Map<number,number>(),positions:number[]=[],normals:number[]=[],uvs:number[]=[],indices:number[]=[],triangleMaterialSlots:number[]=[];
+  const map=new Map<number,number>(),positions:number[]=[],normals:number[]=[],uvs:number[]=[],indices:number[]=[],triangleMaterialSlots:number[]=[],tangents:number[]=[];
   for(const t of ids){
    for(let k=0;k<3;k++){
     const i=g.indices[t*3+k];
@@ -53,12 +55,13 @@ export function partitionGraphGeometry(g:Readonly<RoadGeometry>,maxTriangles:num
      positions.push(g.positions[i*3],g.positions[i*3+1],g.positions[i*3+2]);
      normals.push(g.normals[i*3],g.normals[i*3+1],g.normals[i*3+2]);
      uvs.push(g.uvs[i*2],g.uvs[i*2+1]);
+     if(sourceTangents)tangents.push(sourceTangents[i*4],sourceTangents[i*4+1],sourceTangents[i*4+2],sourceTangents[i*4+3]);
     }
     indices.push(j);
    }
    if(g.triangleMaterialSlots!==undefined)triangleMaterialSlots.push(g.triangleMaterialSlots[t]);
   }
-  return {positions,normals,uvs,indices,bands:0,ringCount:0,...(g.triangleMaterialSlots===undefined?{}:{triangleMaterialSlots})};
+  return {positions,normals,uvs,indices,bands:0,ringCount:0,...(sourceTangents?{tangents}:{}),...(g.triangleMaterialSlots===undefined?{}:{triangleMaterialSlots})};
  });
 }
 

@@ -3,7 +3,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('nod
 const root=path.resolve(__dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'vertex-tangents-'));
 try{
  cp.execFileSync('tsc',['-p',root+'/tsconfig.runtime.json','--noEmit','false','--outDir',temp],{stdio:'pipe'});
- const {generateGraphTangents}=require(temp+'/Core/SplineGeometryTangents.js');
+ const {generateGraphTangents,validateGraphTangents}=require(temp+'/Core/SplineGeometryTangents.js');
+ const {partitionGraphGeometry}=require(temp+'/Core/SplineGraphChunkMath.js');
  const {unwrapProfileUvTriangles}=require(temp+'/Core/SplineUvAtlas.js');
  const g={positions:[0,0,0,1,0,0,0,1,0,1,1,0],normals:Array(4).fill([0,0,1]).flat(),
   uvs:[0,0,1,0,0,1,1,1],indices:[0,1,2,1,3,2],bands:0,ringCount:0};
@@ -30,5 +31,34 @@ try{
  assert.throws(()=>generateGraphTangents({...g,uvs:Array(8).fill(0)}),/UV triangle/);
  assert.throws(()=>generateGraphTangents({...g,normals:Array(12).fill(0)}),/vertex normal/);
  assert.throws(()=>generateGraphTangents({...g,indices:[0,1,2]}),/Unreferenced/);
+ // A skewed indexed strip straddles a spatial partition; shared border
+ // tangent is the full-output average, not the per-leaf average.
+ const strip={positions:[],normals:[],uvs:[],indices:[],bands:0,ringCount:0};
+ for(let i=0;i<=300;i++){
+  strip.positions.push(i,0,0,i,1,0);strip.normals.push(0,0,1,0,0,1);
+  strip.uvs.push(i,0,i+(i%2)*.35,1);
+  if(i){const a=2*(i-1),b=2*i;strip.indices.push(a,b,a+1,b,b+1,a+1);}
+ }
+ const complete=generateGraphTangents(strip);
+ const prepared={...strip,tangents:complete},serialized=JSON.stringify(prepared);
+ const leaves=partitionGraphGeometry(prepared,256);
+ assert.equal(leaves.length,3);
+ let shared=0,different=0;const seen=new Map();
+ for(const leaf of leaves){
+  assert.equal(validateGraphTangents(leaf),leaf.tangents);
+  const recomputed=generateGraphTangents(leaf);
+  for(let i=0;i<leaf.positions.length/3;i++){
+   const original=leaf.positions[i*3]*2+leaf.positions[i*3+1];
+   near(leaf.tangents.slice(i*4,i*4+4),complete.slice(original*4,original*4+4));
+   const key=original,tuple=leaf.tangents.slice(i*4,i*4+4);
+   if(seen.has(key)){shared++;near(seen.get(key),tuple);}else seen.set(key,tuple);
+   if(tuple.some((v,k)=>Math.abs(v-recomputed[i*4+k])>1e-6))different++;
+  }
+ }
+ assert(shared>0);assert(different>0);
+ assert.equal(JSON.stringify(prepared),serialized);
+ assert.throws(()=>partitionGraphGeometry({...prepared,tangents:complete.slice(4)},256),/tangent stream/);
+ assert.throws(()=>validateGraphTangents({...prepared,tangents:complete.map((v,i)=>i===3?0:v)}),/signed XYZW/);
+ assert(partitionGraphGeometry(strip,256).every(g=>g.tangents===undefined));
  console.log('VERTEX TANGENTS V2 PASS: indexed averaging, mirrored seam, source adjacency and degenerate guards.');
 }finally{fs.rmSync(temp,{recursive:true,force:true});}

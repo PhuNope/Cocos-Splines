@@ -141,7 +141,7 @@ export class SplineGeometryGraphRenderer extends Component {
     @property({type:MeshCollider,tooltip:'Empty non-convex MeshCollider on this Node, with zero center and no RigidBody.'})
     colliderTarget:MeshCollider|null=null;
 
-    @property({type:CCBoolean,tooltip:'Emit tangent XYZW for normal maps. Requires valid UVs; no runtime chunking.'})
+    @property({type:CCBoolean,tooltip:'Emit tangent XYZW for normal maps. Requires valid indexed UVs.'})
     generateTangents=false;
     @property({tooltip:'Preview/runtime only: split visual geometry into independently rendered child meshes.'})
     runtimeChunking=false;
@@ -825,7 +825,6 @@ export class SplineGeometryGraphRenderer extends Component {
         // full-resolution collider. Explicit rebuild at same LOD keeps legacy behavior.
         const reuseCollision=!!collider&&lod!==this._lodLevel&&this._collisionBase===baseSignature&&this._collision.isBoundTo(collider);
         const useChunks=!EDITOR_NOT_IN_PREVIEW&&this.runtimeChunking;
-        if(useChunks&&this.generateTangents)throw Error('Generate Tangents is not yet supported with Runtime Chunking.');
         if(useChunks&&(!Number.isInteger(this.chunkTriangles)||this.chunkTriangles<256||this.chunkTriangles>8192||this.chunkTriangles%256!==0))throw Error('Invalid runtime chunk triangle budget.');
         if(useChunks&&renderer.mesh&&renderer.mesh!==this._mesh)throw Error('Runtime chunking requires an empty or graph-owned root MeshRenderer.');
         const collisionGeometry:CollisionGeometry[]=[],chunkOutputs:GraphMultiMeshChunk[]=[];
@@ -887,7 +886,7 @@ export class SplineGeometryGraphRenderer extends Component {
         let nextCollision:Mesh|null=null,chunkTransaction:GraphChunkTransaction|null=null;
         try{
             if(useChunks)chunkTransaction=this._chunks.prepare(renderer,chunkOutputs,materialGroups,
-                this.chunkMaterials(renderer,nextMaterialSlots,materialGroups.length),this.chunkTriangles);
+                this.chunkMaterials(renderer,nextMaterialSlots,materialGroups.length),this.chunkTriangles,this.generateTangents);
             if(collider&&!reuseCollision)nextCollision=this._collision.prepare(this.node,collider,collisionGeometry);
         }catch(error){chunkTransaction?.rollback();mesh?.destroy();throw error;}
         const previousMesh=this._mesh,previousBoundMesh=renderer.mesh;
