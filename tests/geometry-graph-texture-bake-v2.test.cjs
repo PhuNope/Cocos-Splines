@@ -467,6 +467,43 @@ console.log('SOURCE TEXTURE V2 PASS: rotated source UV, wrap/filter, sRGB, mater
  assert.throws(()=>buildPbrGlb(snap,{...embeddedSettings,lodLevel:2}),/snapshot LOD/);
  assert.throws(()=>buildPbrGlb({...snap,lodLevel:1},embeddedSettings),/snapshot LOD/);
  assert.throws(()=>buildPbrTextureSet(snap,{...settings,lodLevel:1}),/options/);
+ // Package writer: independently encoded GLBs, exclusive sibling reservation,
+ // no overwrite, rollback on injected second write and no writes on bad data.
+ const {buildPbrLodPackage,writeNewPbrLodPackage,preflightPbrLodPackage}=require('../dist/SplineGeometryMeshBake');
+ const geometryOnly=o=>({outputId:o.outputId,geometry:o.geometry,sourceTangents:o.sourceTangents,destinationTangents:o.destinationTangents});
+ const levels=[{lodLevel:0,outputs:all.outputs},...[1,2].map(lodLevel=>({lodLevel,outputs:all.outputs.map(geometryOnly)}))];
+ const pkgOpts={...allSettings,lodPack:true,chunkTriangles:256,optimize:true},pkg={levels};
+ const beforePkg=JSON.stringify(pkg),pack=buildPbrLodPackage(pkg,pkgOpts);
+ assert.equal(pack.files.length,3);assert.equal(pack.report.levels.length,3);
+ for(const f of pack.files){
+  const {lodPack,...opts}=pkgOpts;
+  assert.deepEqual(f.content,buildAllPbrGlb({outputs:all.outputs,lodLevel:f.lodLevel},{...opts,lodLevel:f.lodLevel}).content);
+  assert.equal(f.report.textureCount,8);
+ }
+ assert.equal(JSON.stringify(pkg),beforePkg);
+ assert.throws(()=>buildPbrLodPackage({levels:[levels[0],levels[2],levels[1]]},pkgOpts),/snapshot/);
+ assert.throws(()=>buildPbrLodPackage({levels:[levels[0],{...levels[1],outputs:[...levels[1].outputs].reverse()},levels[2]]},pkgOpts),/layout/);
+ assert.throws(()=>buildPbrLodPackage({levels:[levels[0],{...levels[1],outputs:all.outputs},levels[2]]},pkgOpts),/override/);
+ assert.throws(()=>buildPbrLodPackage(pkg,{...pkgOpts,lodLevel:0}),/options/);
+ assert.throws(()=>buildAllPbrGlb(all,pkgOpts),/buildPbrLodPackage/);
+ const folder=fs.mkdtempSync(path.join(os.tmpdir(),'pbr-lod-package-'));
+ try{
+  const target=path.join(folder,'road_LOD0.glb'),other=path.join(folder,'road_LOD2.glb');
+  assert.throws(()=>preflightPbrLodPackage(path.join(folder,'road.glb'),folder),/_LOD0/);
+  fs.writeFileSync(other,'keep');assert.throws(()=>writeNewPbrLodPackage(target,folder,pack.files),/exists/);
+  assert.deepEqual(fs.readdirSync(folder),['road_LOD2.glb']);fs.unlinkSync(other);
+  fs.writeFileSync(other+'.meta','keep');assert.throws(()=>writeNewPbrLodPackage(target,folder,pack.files),/meta/);
+  assert.deepEqual(fs.readdirSync(folder),['road_LOD2.glb.meta']);fs.unlinkSync(other+'.meta');
+  assert.throws(()=>writeNewPbrLodPackage(target,folder,[pack.files[0],{...pack.files[1],content:Buffer.alloc(20)},pack.files[2]]),/GLB header/);
+  assert.deepEqual(fs.readdirSync(folder),[]);
+  let count=0;const failure={...fs,writeFileSync(fd,content){fs.writeFileSync(fd,content);if(++count===2)throw Error('injected LOD write failure');}};
+  assert.throws(()=>writeNewPbrLodPackage(target,folder,pack.files,{filesystem:failure}),/injected/);
+  assert.deepEqual(fs.readdirSync(folder),[]);
+  const saved=writeNewPbrLodPackage(target,folder,pack.files);
+  assert.deepEqual(saved.map(f=>f.lodLevel),[0,1,2]);
+  for(const f of pack.files)assert.deepEqual(fs.readFileSync(path.join(folder,'road_LOD'+f.lodLevel+'.glb')),f.content);
+ }finally{fs.rmSync(folder,{recursive:true,force:true});}
+ console.log('PBR LOD PACKAGE: independent GLBs, stable output/material layout and exclusive rollback.');
  console.log('CHUNKED PBR GLB: exact oriented triangle attributes, lossless compaction, unchanged PNGs and shared atlas bindings.');
  console.log('ALL OUTPUT PBR GLB: independent atlas domains, physical group order and exact image bindings.');
  console.log('EMBEDDED PBR GLB: exact atlas PNG bytes, mesh accessors, shared material images, aligned BIN and exclusive write.');

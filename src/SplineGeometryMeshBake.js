@@ -195,6 +195,7 @@ function encodeModel(snapshot,{chunkTriangles,optimize=false,format='gltf',lodLe
 function buildPbrGlb(snapshot,options){
  const settings=validateTextureOptions(options);
  if(settings.mode!=='pbrGlb')throw Error('Invalid embedded PBR GLB options.');
+ if(settings.lodPack)throw Error('Use buildPbrLodPackage for all levels.');
  const {chunkTriangles,optimize,lodLevel=0,...textureSettings}=settings;
  if((snapshot?.lodLevel??0)!==lodLevel)throw Error('PBR snapshot LOD level does not match requested export.');
  const atlas=buildPbrTextureSet(snapshot,{...textureSettings,mode:'pbrGltfAtlas'});
@@ -209,6 +210,7 @@ function buildAllPbrGlb(snapshot,options){
  const settings=validateTextureOptions(options),outputs=snapshot?.outputs;
  if(settings.mode!=='pbrGlbAll'||!Array.isArray(outputs)||outputs.length<1||outputs.length>4)
   throw Error('Invalid all-output PBR snapshot/options.');
+ if(settings.lodPack)throw Error('Use buildPbrLodPackage for all levels.');
  const {chunkTriangles,optimize,lodLevel=0,...textureSettings}=settings;
  if((snapshot?.lodLevel??0)!==lodLevel)throw Error('PBR snapshot LOD level does not match requested export.');
  const ids=new Set();let vertices=0,indices=0,groups=0;
@@ -231,15 +233,45 @@ function buildAllPbrGlb(snapshot,options){
  }
  return encodeModel({outputs:outputs.map(o=>({outputId:o.outputId,geometry:{...o.geometry,tangents:o.destinationTangents}}))},{format:'glb',chunkTriangles,optimize,lodLevel},atlases);
 }
+const MAX_LOD_PACKAGE_BYTES=48*1024*1024;
+/** Material samplers belong to LOD0. Reduced snapshots supply geometry
+ * and their own tangents only. Encode each level independently. */
+function buildPbrLodPackage(snapshot,options){
+ const settings=validateTextureOptions(options),levels=snapshot?.levels;
+ if(!settings.lodPack||!Array.isArray(levels)||levels.length!==3||
+    Array.from(levels).some((s,i)=>s?.lodLevel!==i||!Array.isArray(s.outputs)||s.outputs.length<1||s.outputs.length>4))
+  throw Error('Invalid PBR LOD package snapshot/options.');
+ const base=levels[0].outputs,ids=base.map(o=>o?.outputId);
+ if(settings.mode==='pbrGlb'&&(ids.length!==1||ids[0]!==settings.outputId))throw Error('LOD package output mismatch.');
+ const groups=o=>JSON.stringify([...new Set(o.geometry.triangleMaterialSlots??[0])].sort((a,b)=>a-b));
+ for(const s of levels){
+  if(s.outputs.length!==base.length)throw Error('LOD package output layout mismatch.');
+  for(let i=0;i<base.length;i++){
+   const o=s.outputs[i];
+   if(!o||o.outputId!==ids[i]||!o.geometry||!base[i]?.geometry||groups(o)!==groups(base[i]))
+    throw Error('LOD package output/material layout mismatch.');
+   if(s.lodLevel&&Object.keys(o).some(k=>!['outputId','geometry','sourceTangents','destinationTangents'].includes(k)))
+    throw Error('Reduced LOD snapshot must not override material descriptors.');
+  }
+ }
+ const {lodPack,...single}=settings,build=settings.mode==='pbrGlbAll'?buildAllPbrGlb:buildPbrGlb;
+ const files=[];let fileBytes=0;
+ for(const s of levels){
+  const outputs=s.outputs.map((o,i)=>({...base[i],geometry:o.geometry,sourceTangents:o.sourceTangents,destinationTangents:o.destinationTangents}));
+  const result=build({outputs,lodLevel:s.lodLevel},{...single,lodLevel:s.lodLevel});
+  fileBytes+=result.content.length;
+  if(fileBytes>MAX_LOD_PACKAGE_BYTES)throw Error('PBR LOD package exceeds 48 MiB combined file budget.');
+  files.push({lodLevel:s.lodLevel,...result});
+ }
+ return {files,report:{atlasPolicy:'per-lod',outputIds:ids,fileBytes,levels:files.map(f=>({...f.report,lodLevel:f.lodLevel}))}};
+}
 function encodeBakedGltf(snapshot,options={}){return buildBakedModel(snapshot,{...options,format:'gltf'}).content;}
-function writeNewBakedMesh(file,assetsRoot,content,{filesystem=fs}={}){
+function validateMeshDestination(file,assetsRoot,filesystem){
  if(typeof file!=='string'||!path.isAbsolute(file)||!['.gltf','.glb'].includes(path.extname(file).toLowerCase())||
     typeof assetsRoot!=='string'||!path.isAbsolute(assetsRoot))throw Error('Bake requires a new .gltf or .glb inside Project/assets.');
  const root=path.resolve(assetsRoot),target=path.resolve(file),rel=path.relative(root,target);
  if(!rel||rel==='..'||rel.startsWith('..'+path.sep)||path.isAbsolute(rel))throw Error('Bake destination must be inside Project/assets.');
- const isGlb=path.extname(target).toLowerCase()==='.glb';
- if((isGlb?!Buffer.isBuffer(content):typeof content!=='string')||Buffer.byteLength(content)>MAX_FILE_BYTES)throw Error('Invalid Bake content type or size.');
- if(isGlb&&(content.length<20||content.readUInt32LE(0)!==0x46546c67||content.readUInt32LE(4)!==2||content.readUInt32LE(8)!==content.length))throw Error('Invalid GLB header.');
+
  let cursor=root;
  for(const segment of ['',...rel.split(path.sep).slice(0,-1)]){
   cursor=path.join(cursor,segment);
@@ -248,12 +280,65 @@ function writeNewBakedMesh(file,assetsRoot,content,{filesystem=fs}={}){
  }
  // lstat catches dangling .meta symlinks as well as ordinary files.
  try{filesystem.lstatSync(target+'.meta');throw Error('Bake destination already has a .meta file.');}catch(e){if(e?.code!=='ENOENT')throw e;}
+ return {target,assetUrl:'db://assets/'+rel.split(path.sep).join('/')};
+}
+function validateMeshContent(file,content){
+ const isGlb=path.extname(file).toLowerCase()==='.glb';
+ if((isGlb?!Buffer.isBuffer(content):typeof content!=='string')||Buffer.byteLength(content)>MAX_FILE_BYTES)throw Error('Invalid Bake content type or size.');
+ if(isGlb&&(content.length<20||content.readUInt32LE(0)!==0x46546c67||content.readUInt32LE(4)!==2||content.readUInt32LE(8)!==content.length))throw Error('Invalid GLB header.');
+}
+function writeNewBakedMesh(file,assetsRoot,content,{filesystem=fs}={}){
+ const {target,assetUrl}=validateMeshDestination(file,assetsRoot,filesystem);
+ validateMeshContent(target,content);
  let fd;
  try{
   fd=filesystem.openSync(target,'wx',0o644);
   filesystem.writeFileSync(fd,content);
-  return {assetUrl:'db://assets/'+rel.split(path.sep).join('/'),bytes:Buffer.byteLength(content)};
+  return {assetUrl,bytes:Buffer.byteLength(content)};
  }catch(e){if(fd!==undefined)try{filesystem.unlinkSync(target);}catch{}throw e;}
  finally{if(fd!==undefined)filesystem.closeSync(fd);}
 }
-module.exports={encodeBakedGltf,buildBakedModel,buildPbrGlb,buildAllPbrGlb,writeNewBakedMesh};
+/** Chosen path is LOD0. Check siblings and .meta before capture and write. */
+function preflightPbrLodPackage(lod0Path,assetsRoot,{filesystem=fs}={}){
+ if(typeof lod0Path!=='string'||!lod0Path.endsWith('_LOD0.glb'))
+  throw Error('PBR LOD package destination must end in _LOD0.glb.');
+ const stem=lod0Path.slice(0,-'_LOD0.glb'.length);
+ return [0,1,2].map(lodLevel=>{
+  const t=validateMeshDestination(stem+'_LOD'+lodLevel+'.glb',assetsRoot,filesystem);
+  try{filesystem.lstatSync(t.target);throw Error('LOD package destination already exists: '+t.target);}
+  catch(e){if(e?.code!=='ENOENT')throw e;}
+  return {...t,lodLevel};
+ });
+}
+/** Exclusive reservation of three paths, guarded rollback. Not crash-atomic. */
+function writeNewPbrLodPackage(lod0Path,assetsRoot,files,{filesystem=fs}={}){
+ if(!Array.isArray(files)||files.length!==3||Array.from(files).some((f,i)=>f?.lodLevel!==i||!Buffer.isBuffer(f.content)))
+  throw Error('Expected three ordered LOD GLBs.');
+ const targets=preflightPbrLodPackage(lod0Path,assetsRoot,{filesystem}).map((t,i)=>({...t,content:files[i].content}));
+ let total=0;
+ for(const t of targets){validateMeshContent(t.target,t.content);total+=t.content.length;}
+ if(total>MAX_LOD_PACKAGE_BYTES)throw Error('PBR LOD package exceeds 48 MiB combined file budget.');
+ const opened=[];
+ try{
+  for(const t of targets){
+   const fd=filesystem.openSync(t.target,'wx',0o644),record={...t,fd,identity:null};
+   opened.push(record);record.identity=filesystem.fstatSync(fd);
+  }
+  for(const t of opened)filesystem.writeFileSync(t.fd,t.content);
+  for(const t of opened){filesystem.closeSync(t.fd);t.fd=undefined;}
+  return targets.map(t=>({lodLevel:t.lodLevel,assetUrl:t.assetUrl,bytes:t.content.length}));
+ }catch(error){
+  const failures=[];
+  for(const t of opened){
+   if(t.fd!==undefined)try{filesystem.closeSync(t.fd);}catch{failures.push(t.target);}
+   try{
+    const now=filesystem.lstatSync(t.target);
+    if(!t.identity||now.dev!==t.identity.dev||now.ino!==t.identity.ino)throw Error('Destination ownership changed.');
+    filesystem.unlinkSync(t.target);
+   }catch(e){if(e?.code!=='ENOENT')failures.push(t.target);}
+  }
+  if(failures.length)throw Error(String(error?.message||error)+'; rollback incomplete: '+[...new Set(failures)].join(', '));
+  throw error;
+ }
+}
+module.exports={encodeBakedGltf,buildBakedModel,buildPbrGlb,buildAllPbrGlb,buildPbrLodPackage,preflightPbrLodPackage,writeNewPbrLodPackage,writeNewBakedMesh};

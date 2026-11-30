@@ -220,3 +220,14 @@ Record exact preview SHA, both GLBs, reports, Creator/external viewer versions a
 | LP03 | Multi-output, chunk and optimize on, unsupported node rejection | Correct material refs and independent atlases; no Scene changes or partial files | NOT RUN |
 
 Record preview SHA, GLBs, reports, viewer version and screenshots. No automatic LOD switch or native shading certification.
+
+## PBR all-level package acceptance
+
+| ID | Action | Expected acceptance | Status |
+| --- | --- | --- | --- |
+| LPK01 | Select All LODs and save Road_LOD0.glb | Three independent GLBs; per-level reports; no PNG/MTL sidecars | NOT RUN |
+| LPK02 | Multi-output and chunk/optimize enabled | Each level matches individual export geometry/material/texture binding | NOT RUN |
+| LPK03 | Existing sibling/meta, invalid reduced graph, cancellation or budget limit | No overwrite or partial successful set; ordinary write failure rollback | NOT RUN |
+| LPK04 | Import all three GLBs and manually configure LODGroup | Correct per-level textures; record switching/visual differences | NOT RUN |
+
+Record preview SHA, reports, files, import settings and screenshots. No native LODGroup generation or GPU certification.

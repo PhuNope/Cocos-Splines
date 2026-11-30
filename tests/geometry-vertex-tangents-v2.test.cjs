@@ -143,7 +143,7 @@ try{
  assert(supportsGraphLod(plan.nodes));assert(!supportsGraphLod([{type:'conform'}]));
  const source={frames,closed:false,revision:'normal-fixture'};
  let previous=packedMesh.indices.length;
- const hashes=new Set();
+ const hashes=new Set(),packageLevels=[{lodLevel:0,outputs:[pbr]}],individual=[];
  for(const level of [1,2]){
   const reduced=reduceGraphLodSource(source,level);
   assert.equal(reduced.frames.length,level===1?5:3);
@@ -153,9 +153,10 @@ try{
   assert.deepEqual([...new Set(mesh.triangleMaterialSlots)].sort(),[0,1,2]);
   const tangentPair=captureGraphNormalFrames(mesh);
   const o={...pbr,geometry:mesh,sourceTangents:tangentPair.sourceTangents,destinationTangents:tangentPair.tangents};
+  packageLevels.push({lodLevel:level,outputs:[{outputId:o.outputId,geometry:mesh,sourceTangents:o.sourceTangents,destinationTangents:o.destinationTangents}]});
   const lodSnap={outputs:[o],lodLevel:level},lodBefore=JSON.stringify(lodSnap);
   const lodOpts={...opts,resolution:512,mode:'pbrGlb',lodLevel:level,optimize:true};
-  const result=buildPbrGlb(lodSnap,lodOpts);
+  const result=buildPbrGlb(lodSnap,lodOpts);individual.push(result.content);
   const separate=buildPbrTextureSet(lodSnap,{...opts,resolution:512,mode:'pbrGltfAtlas'});
   const data=result.content,end=20+data.readUInt32LE(12),m=JSON.parse(data.subarray(20,end).toString('utf8')),b=data.subarray(end+8);
   assert.equal(result.report.lodLevel,level);assert.equal(result.report.atlasPolicy,'per-lod');
@@ -166,6 +167,16 @@ try{
   assert.deepEqual(buildAllPbrGlb(lodSnap,{...lodOpts,mode:'pbrGlbAll'}).content,result.content);
   assert.equal(JSON.stringify(lodSnap),lodBefore);
  }
+ const {buildPbrLodPackage}=require(root+'/dist/SplineGeometryMeshBake.js');
+ const packageSnapshot={levels:packageLevels},packageBefore=JSON.stringify(packageSnapshot);
+ const packageOpts={...opts,resolution:512,mode:'pbrGlb',lodPack:true,optimize:true};
+ const pack=buildPbrLodPackage(packageSnapshot,packageOpts);
+ assert.deepEqual(pack.files.map(f=>f.lodLevel),[0,1,2]);
+ assert.deepEqual(pack.files.slice(1).map(f=>f.content),individual);
+ assert.deepEqual(pack.files[0].content,buildPbrGlb(snap,{...opts,resolution:512,mode:'pbrGlb',optimize:true}).content);
+ assert.equal(pack.report.fileBytes,pack.files.reduce((n,f)=>n+f.content.length,0));
+ assert.deepEqual(pack.report.levels.map(l=>l.lodLevel),[0,1,2]);
+ assert.equal(JSON.stringify(packageSnapshot),packageBefore);
  assert.equal(hashes.size,2,'Different packed LODs must have independent normal maps.');
  assert.equal(JSON.stringify(snap),beforePbr);
  console.log('PBR LOD: real profile geometry, reduced samples, independent tangent/PNG and embedded GLB parity.');

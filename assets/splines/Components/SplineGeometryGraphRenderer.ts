@@ -293,9 +293,12 @@ export class SplineGeometryGraphRenderer extends Component {
     /** Detached explicit LOD evaluation; never changes runtime LOD state or
      * the graph-owned mesh. Reduced samples use the same policy as runtime. */
     private snapshotGeometryAtLod(level:GraphLodLevel,includeRenderTangents=false):{outputs:Array<{outputId:string;geometry:RoadGeometry}>}{
-        if(level!==0&&level!==1&&level!==2)throw Error('Invalid export LOD level.');
+        return this.snapshotGeometryLevels([level],includeRenderTangents)[0];
+    }
+    private snapshotGeometryLevels(levels:GraphLodLevel[],includeRenderTangents=false){
+        if(levels.some(level=>level!==0&&level!==1&&level!==2))throw Error('Invalid export LOD level.');
         const plan=this.planFor(this.activeGraphJson());
-        if(level!==0&&!supportsGraphLod(plan.nodes))throw Error('Graph contains nodes unsupported by LOD export.');
+        if(levels.some(level=>level!==0)&&!supportsGraphLod(plan.nodes))throw Error('Graph contains nodes unsupported by LOD export.');
         const nextFrames=this.prepareSplineFrames(plan);
         const context={...this.splineFrameContext(plan,nextFrames),worldUvLinear:this.worldUvLinear(),
             ...this.graphMeshContext(plan),...this.graphProfileContext(plan),...this.graphConformContext(plan)};
@@ -310,6 +313,7 @@ export class SplineGeometryGraphRenderer extends Component {
             return [{outputId,geometry:runner.evaluate(plan,ctx,outputId)}];
         };
         const full=evaluate(context);
+        return levels.map(level=>{
         let outputs=full;
         if(level!==0){
             const reduced=new Map<number,GeometryGraphSplineSource>(),bySource=new Map<GeometryGraphSplineSource,GeometryGraphSplineSource>();
@@ -326,6 +330,7 @@ export class SplineGeometryGraphRenderer extends Component {
         }
         return {outputs:outputs.map(o=>({...o,geometry:includeRenderTangents&&this.generateTangents?
             {...o.geometry,tangents:generateGraphTangents(o.geometry,'destination')}:o.geometry}))};
+        });
     }
     /** Constant opaque base color, evaluated from actual builtin pass uniforms.
      * No GPU readback or inference of unsupported shader/texture behavior. */
@@ -576,6 +581,22 @@ export class SplineGeometryGraphRenderer extends Component {
         if(!this.renderAllOutputs||!this.generateTangents)throw Error('All-output PBR requires Render All Outputs and Generate Tangents.');
         const snapshot=this.snapshotGeometryAtLod(level);
         return {outputs:snapshot.outputs.map(o=>this.capturePbrOutput(this.resolveAlbedoMaterials(o.outputId,snapshot))),...(level?{lodLevel:level}:{})};
+    }
+    /** One source context and full-resolution evaluation for all levels.
+     * Material descriptors captured once; reduced levels have fresh frames. */
+    public snapshotGeometryPbrLodPackage(outputId:string,all:boolean){
+        if(!this.generateTangents||(all&&!this.renderAllOutputs))throw Error('PBR LOD package requires Generate Tangents and Render All Outputs for all-output mode.');
+        const levels=this.snapshotGeometryLevels([0,1,2]);
+        const ids=all?levels[0].outputs.map(o=>o.outputId):[outputId];
+        const base=ids.map(id=>this.capturePbrOutput(this.resolveAlbedoMaterials(id,levels[0])));
+        return {levels:[{lodLevel:0,outputs:base},...levels.slice(1).map((s,i)=>({
+            lodLevel:i+1,outputs:ids.map(id=>{
+                const target=s.outputs.find(o=>o.outputId===id);
+                if(!target)throw Error('LOD output missing.');
+                const frames=captureGraphNormalFrames(target.geometry);
+                return {...target,sourceTangents:frames.sourceTangents,destinationTangents:frames.tangents};
+            })
+        }))]};
     }
     private capturePbrOutput(resolved:ReturnType<SplineGeometryGraphRenderer['resolveAlbedoMaterials']>){
         const albedo=this.captureTexturedAlbedo(resolved).outputs[0];

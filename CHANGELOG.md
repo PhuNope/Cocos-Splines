@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added All LODs PBR GLB package: shared source/material capture, independent LOD0/1/2 atlas and tangent streams, three sibling GLBs with exclusive reservation and rollback, per-level reports and 48 MiB combined budget. Native acceptance pending.
+
 - Added explicit LOD0/1/2 embedded PBR GLB export using runtime sample reduction with independent atlas and tangent capture per level. Separate GLBs, unchanged Scene, exact group validation and real-graph regressions; native acceptance pending.
 
 - Added optional spatial chunking and lossless vertex compaction for single/all-output embedded PBR GLB. Full-output atlas and tangent streams are preserved; chunk meshes share the corresponding output atlas. Exact triangle/PNG parity regressions; native acceptance pending.
