@@ -17,6 +17,8 @@ checkRel('dist/SplineGeometryMeshOptimize.js');
 checkRel('dist/SplineGeometryTextureBake.js');
 checkRel('dist/SplineGeometryTextureSampler.js');
 checkRel('dist/SplineGeometryTexturePng.js');
+checkRel('dist/SplineGeometryTexturePngDecode.js');
+checkRel('dist/SplinePngCrc.js');
 checkRel('dist/SplineGeometryGraphAssetWorkflow.js');
 for(const [name,method] of Object.entries({
     'query-geometry-graph-asset':'queryGeometryGraphAsset',

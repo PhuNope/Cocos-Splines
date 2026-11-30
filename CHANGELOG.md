@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added bounded source PNG decoder for static 8-bit noninterlaced images with palette/alpha, five filters, CRC and exact inflate checks. Native source asset resolution and material binding pending.
+
 - Added CPU source texture atlas sampling with source UV interpolation, explicit per-axis wrap, nearest/bilinear filtering, linear/sRGB color semantics and UV transform. Native source decoding and Inspector integration pending.
 
 - Preserve authored source UV coordinates through Profile triangle unwrap and atlas packing, including rotation/priority/padding. CPU graph snapshots and mixed Merge Mesh retain vertex-aligned sampling UVs; live UV0 and legacy schema unchanged. Source texture sampling pending.
