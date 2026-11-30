@@ -323,3 +323,14 @@ Record SHA, package IDs, GLBs and screenshots. Hashes are integrity checks, not 
 | SC04 | Change source image during Bake confirmation, missing source asset, legacy history | Assignment blocked on changed content; missing check unknown; explicit legacy warning | NOT RUN |
 
 Record preview SHA, asset UUIDs, source edits, history/report, Scene and console. Native reload/cache behavior remains unverified.
+
+## Source renderer provenance acceptance
+
+| ID | Action | Expected acceptance | Status |
+| --- | --- | --- | --- |
+| SP01 | Validate and Bake All LODs from same renderer | Shared ID, source identity and geometry/content proof match | NOT RUN |
+| SP02 | Select original, duplicate or another renderer | Match only available for original unchanged source | NOT RUN |
+| SP03 | Change source spline, output order, material or PNG | Alignment blocked; Scene Origin remains available | NOT RUN |
+| SP04 | Change placement during import or use old source-less package | Stale guards reject or rollback; old package origin only | NOT RUN |
+
+Record preview SHA, source UUIDs, GLBs and Scene. Source proof is not authentication or native cache certification.

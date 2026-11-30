@@ -411,6 +411,7 @@ function formatPbrValidation(result){
     r.mode+' · '+r.resolution+'px · gutter '+r.gutterPixels+' · '+r.textureTarget,
     r.fileCount+' output file(s) · '+r.fileBytes+' encoded bytes'];
   if(r.packageId)lines.push('LOD package SHA-256: '+r.packageId);
+  if(r.source)lines.push('Source renderer: '+r.source.nodeUuid+' / '+r.source.componentUuid+' · geometry '+r.source.geometryDigest);
   for(const l of r.levels){
     lines.push('LOD'+l.lodLevel+' · '+l.triangles+' triangles · '+l.textureCount+' PNGs · '+l.fileBytes+' bytes'+
       (l.meshCount===undefined?'':' · '+l.meshCount+' meshes · '+l.vertices+' vertices · '+l.removedVertices+' removed'));

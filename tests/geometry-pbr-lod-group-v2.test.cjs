@@ -2,7 +2,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {readLodPackage,resolveLodPrefabs,createLodHierarchy,createLodGroupWorkflow,captureLodAlignment,RATIOS}=require('../dist/SplinePbrLodGroup');
 const {buildPbrLodPackage}=require('../dist/SplineGeometryMeshBake');
-const {unsealLodGlb,inspectLodProvenance}=require('../dist/SplinePbrLodProvenance');
+const {unsealLodGlb,inspectLodProvenance,createLodSourceProof,compareLodSourceProof}=require('../dist/SplinePbrLodProvenance');
 const geometry={positions:[0,0,0,1,0,0,0,1,0,1,1,0],normals:Array(4).fill([0,0,1]).flat(),uvs:[0,0,1,0,0,1,1,1],indices:[0,1,2,1,3,2],triangleMaterialSlots:[0,0]};
 const t=Array(4).fill([1,0,0,1]).flat(),base={outputId:'road',geometry,sourceTangents:t,destinationTangents:t};
 const o={...base,albedo:{albedoSlots:[{slot:0,rgba:[255,255,255,255]}],sourceTextureSlots:[]},
@@ -39,6 +39,26 @@ class LODGroup{get lodCount(){return this.LODs.length;}recalculateBounds(){this.
   const file=path.join(dir,'road_LOD0.glb'),read=readLodPackage(file,dir);
   assert.deepEqual(read.files.map(f=>f.triangles),[2,2,2]);
   assert.equal(read.provenance.status,'verified');assert.equal(read.provenance.packageId,pack.report.packageId);
+  assert.equal(read.provenance.source,undefined);
+  const captured={sourceIdentity:{sceneUuid:'scene',nodeUuid:'source',componentUuid:'renderer'},
+   levels:[{lodLevel:0,outputs:[o]},{lodLevel:1,outputs:[base]},{lodLevel:2,outputs:[base]}]};
+  const options={mode:'pbrGlb',outputId:'road',resolution:64,gutterPixels:0,lodPack:true};
+  const proof=createLodSourceProof(captured,[o],options);
+  assert.equal(compareLodSourceProof(proof,proof).status,'matched');
+  assert.equal(compareLodSourceProof(proof,{...proof,nodeUuid:'another'}).status,'identity-mismatch');
+  assert.equal(compareLodSourceProof(proof,{...proof,geometryDigest:'a'.repeat(64)}).status,'geometry-stale');
+  const changed={...o,ormSlots:[{...o.ormSlots[0],roughness:.2}]};
+  const changedCapture={...captured,levels:[{lodLevel:0,outputs:[changed]},...captured.levels.slice(1)]};
+  assert.equal(compareLodSourceProof(proof,createLodSourceProof(changedCapture,[changed],options)).status,'material-stale');
+  const linked=buildPbrLodPackage({levels:captured.levels,sourceProof:proof},options);
+  assert.notEqual(linked.report.packageId,pack.report.packageId);
+  for(const f of linked.files){
+   assert.deepEqual(inspectLodProvenance(f.content,f.lodLevel).source,proof);
+   assert.deepEqual(unsealLodGlb(f.content,f.lodLevel),unsealLodGlb(pack.files[f.lodLevel].content,f.lodLevel));
+   fs.writeFileSync(path.join(dir,'road_LOD'+f.lodLevel+'.glb'),f.content);
+  }
+  assert.deepEqual(readLodPackage(file,dir).provenance.source,proof);
+  for(const f of pack.files)fs.writeFileSync(path.join(dir,'road_LOD'+f.lodLevel+'.glb'),f.content);
   const sibling=path.join(dir,'road_LOD2.glb'),original=pack.files[2].content;
   // Same topology/material groups and triangle count, different source color.
   const other={...o,albedo:{...o.albedo,albedoSlots:[{slot:0,rgba:[10,20,30,255]}]}};

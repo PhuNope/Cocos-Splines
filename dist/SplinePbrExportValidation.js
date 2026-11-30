@@ -4,6 +4,7 @@
 const {validateTextureOptions,buildPbrTextureSet}=require('./SplineGeometryTexturePng');
 const {buildPbrGlb,buildAllPbrGlb,buildPbrLodPackage}=require('./SplineGeometryMeshBake');
 const {loadPbrOutputSlots}=require('./SplineGeometryTextureAssetSource');
+const {createLodSourceProof}=require('./SplinePbrLodProvenance');
 const MODES=Object.freeze(['pbrAtlas','pbrGltfAtlas','pbrAtlasMaterial','pbrAtlasAssign','pbrGlb','pbrGlbAll']);
 function validatePbrOptions(options){
  const s=validateTextureOptions(options);
@@ -39,7 +40,7 @@ function validateLoadedPbrExport(snapshot,options){
  if(s.mode==='pbrAtlasMaterial'||s.mode==='pbrAtlasAssign')warnings.push('Material creation/import and native Scene assignment cannot be certified by dry-run; PNG bytes only.');
  return {mode:s.mode,resolution:s.resolution,gutterPixels:s.gutterPixels,textureTarget:embedded||s.mode==='pbrGltfAtlas'?'gltf':'creator',
   fileBytes:raw.fileBytes,fileCount:s.lodPack?3:embedded?1:4,levels,warnings,validated:'cpu-encode',writes:0,
-  ...(s.lodPack?{packageId:raw.packageId,payloadDigests:raw.payloadDigests}:{})};
+  ...(s.lodPack?{packageId:raw.packageId,payloadDigests:raw.payloadDigests,...(raw.source?{source:raw.source}:{})}:{})};
 }
 /** Capture once, decode once, run the exact selected encoder. Return stage
  * on first failure. Adapter supplies read-only Scene/AssetDB operations. */
@@ -62,7 +63,8 @@ async function validatePbrExport(options,adapter){
   const outputs=await loadPbrOutputSlots(base,adapter.loader);
   adapter.assertCurrent();
   stage='cpu-encode';
-  const loaded=s.lodPack?{levels:[{lodLevel:0,outputs},...snapshot.levels.slice(1)]}:{outputs,lodLevel:snapshot.lodLevel};
+  const loaded=s.lodPack?{levels:[{lodLevel:0,outputs},...snapshot.levels.slice(1)],
+   ...(snapshot.sourceIdentity?{sourceProof:createLodSourceProof(snapshot,outputs,s)}:{})}:{outputs,lodLevel:snapshot.lodLevel};
   const report=validateLoadedPbrExport(loaded,s);
   adapter.assertCurrent();
   return {ok:true,report};

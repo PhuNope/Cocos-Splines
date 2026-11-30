@@ -16,6 +16,7 @@ const {readLodPackage,resolveLodPrefabs,createLodGroupWorkflow}=require('./Splin
 let lodGroupBusy=false;
 const {validateTextureOptions,buildBakedTexture,writeNewBakedTexture,buildPbrTextureSet,writeNewPbrTextureSet}=require('./SplineGeometryTexturePng');
 const {validatePbrExport}=require('./SplinePbrExportValidation');
+const {createLodSourceProof,compareLodSourceProof}=require('./SplinePbrLodProvenance');
 const {loadSourceTextureSlots,loadOrmTextureSlots,loadNormalTextureSlots,loadPbrTextureSlots,loadPbrOutputSlots,fingerprintPbrSource}=require('./SplineGeometryTextureAssetSource');
 const {preflightPbrMaterial,createPbrMaterial}=require('./SplinePbrMaterialAsset');
 const {prepareRecordedAssignment,commitRecordedAssignment,prepareMaterialSwitch,commitMaterialSwitch,inspectMaterialHistory,resolveMaterialHistoryAssets,compareSourceFingerprint,digest}=require('./SplinePbrMaterialAssignment');
@@ -67,6 +68,24 @@ function selectOnly(uuid){
     Editor.Selection.select('node',uuid);
 }
 async function invokeScene(method,...args){return Editor.Message.request('scene','execute-scene-script',{name:NAME,method,args});}
+async function verifySelectedLodSource(uuid,expected,assets,assertCurrent){
+    if(!expected)return {status:'unrecorded'};
+    if(uuid!==expected.nodeUuid)return {status:'identity-mismatch'};
+    await assertCurrent();
+    const r=await invokeScene('snapshotGeometryGraphPbrLodPackage',uuid,expected.outputIds[0],expected.all);
+    await assertCurrent();
+    if(!r?.ok)throw Error(r?.error||'Unable to capture source renderer.');
+    const identity=r.snapshot?.sourceIdentity;
+    if(identity?.sceneUuid!==expected.sceneUuid||identity?.nodeUuid!==expected.nodeUuid||identity?.componentUuid!==expected.componentUuid)
+        return {status:'identity-mismatch'};
+    const outputs=await loadPbrOutputSlots(r.snapshot.levels[0].outputs,{assetsRoot:assets,request:(...args)=>Editor.Message.request(...args),
+        assertCurrent:()=>{if(singleGraphSelection()!==uuid||Editor.Project?.path!==path.dirname(assets))throw Error('Selection or project changed during source verification.');}});
+    await assertCurrent();
+    const now=await invokeScene('snapshotGeometryGraphPbrLodPackage',uuid,expected.outputIds[0],expected.all);
+    await assertCurrent();
+    if(!now?.ok||digest(now.snapshot)!==digest(r.snapshot))throw Error('Renderer changed during source verification.');
+    return compareLodSourceProof(expected,createLodSourceProof(r.snapshot,outputs,{mode:expected.all?'pbrGlbAll':'pbrGlb'}));
+}
 async function checkRecordedPbrSource(uuid,outputId,check,root,assertCurrent){
     if(!check?.fingerprint)return {status:'unrecorded'};
     const r=await invokeScene('queryPbrRecordedSources',uuid,outputId,check.original);assertCurrent();
@@ -328,11 +347,16 @@ const methods={
             }
             const source=sourceUuid?await invokeScene('queryPbrLodAlignment',sourceUuid):null;
             await assertCurrent();
-            const canAlign=source?.ok===true;
+            let sourceStatus={status:'unrecorded'};
+            if(source?.ok&&pack.provenance.source){
+                try{sourceStatus=await verifySelectedLodSource(sourceUuid,pack.provenance.source,assets,assertCurrent);}
+                catch(error){await assertCurrent();sourceStatus={status:'unknown',error:String(error?.message||error)};}
+            }
+            const canAlign=source?.ok===true&&sourceStatus.status==='matched';
             const answer=await Editor.Dialog.info('Create a NEW PBR LOD Group in Scene?',{
                 title:'Create PBR LOD Group',detail:pack.name+'\n'+(pack.provenance.status==='verified'?'Verified content package: '+pack.provenance.packageId:'UNVERIFIED legacy package')+'\n'+pack.files.map(f=>'LOD'+f.lodLevel+': '+f.triangles+' triangles').join('\n')+
                     '\nScreen ratios: 60%, 25%, 0% (no distance cull). Existing source nodes and assets remain unchanged.'+
-                    (canAlign?'\nMatch Selected Renderer copies its current world position, rotation and scale to a new Scene root. Use the matching exported package.':'\nScene origin only. '+(source?.error||'Select one renderer before opening this menu to align.')),
+                    (canAlign?'\nSource renderer identity, geometry and PBR content verified. Match Selected Renderer copies its current world transform to a new Scene root.':'\nScene origin only. Source verification: '+sourceStatus.status+'. '+(sourceStatus.error||source?.error||'Select the unchanged source renderer and use a newly exported package.')),
                 buttons:canAlign?['Match Selected Renderer','Scene Origin','Cancel']:['Scene Origin','Cancel'],default:canAlign?2:1,cancel:canAlign?2:1});
             if(!(canAlign?[0,1]:[0]).includes(answer?.response))return {ok:false,canceled:true};
             const alignment=canAlign&&answer.response===0?source.alignment:undefined;
@@ -350,9 +374,16 @@ const methods={
             await assertPlacement();
             const current=readLodPackage(file,assets);
             if(current.files.some((f,i)=>f.digest!==pack.files[i].digest))throw Error('LOD package files changed during import resolution.');
+            const assertSource=async()=>{
+                await assertPlacement();
+                if(alignment){const check=await verifySelectedLodSource(sourceUuid,pack.provenance.source,assets,assertPlacement);
+                    if(check.status!=='matched')throw Error('LOD source renderer no longer matches package: '+check.status);}
+                const live=readLodPackage(file,assets);
+                if(live.files.some((f,i)=>f.digest!==pack.files[i].digest))throw Error('LOD package files changed during setup.');
+            };
             const result=await createLodGroupWorkflow({sceneUuid:initial.sceneUuid,name:pack.name,prefabs,...(alignment?{alignment}:{})},{
-                assertCurrent,create:async spec=>{await assertPlacement();return invokeScene('createPbrLodGroupHierarchy',spec);},
-                snapshot:async()=>{await assertPlacement();return snapshot();},
+                assertCurrent,create:async spec=>{await assertSource();return invokeScene('createPbrLodGroupHierarchy',spec);},
+                snapshot:async()=>{await assertSource();return snapshot();},
                 remove:uuid=>Editor.Message.request('scene','remove-node',{uuid,snapshot:false}),select:selectOnly
             });
             console.log('[Cocos Splines] '+result.message);return {...result,provenance:pack.provenance};
@@ -1379,7 +1410,8 @@ const methods={
                         throw Error('Invalid PBR LOD package snapshot.');
                     const outputs=await loadPbrOutputSlots(levels[0].outputs,{assetsRoot:assets,
                         request:(...args)=>Editor.Message.request(...args),assertCurrent:()=>{if(!matches())throw Error('Selection or project changed during LOD source loading.');}});
-                    const {files,report}=buildPbrLodPackage({levels:[{lodLevel:0,outputs},...levels.slice(1)]},settings);
+                    const sourceProof=createLodSourceProof(info.snapshot,outputs,settings);
+                    const {files,report}=buildPbrLodPackage({levels:[{lodLevel:0,outputs},...levels.slice(1)],sourceProof},settings);
                     if(!matches())throw Error('Selection or project changed before LOD package export.');
                     const saved=writeNewPbrLodPackage(choice.filePath,assets,files),refreshPendingAssets=[];
                     for(const file of saved){

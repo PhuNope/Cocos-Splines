@@ -264,8 +264,8 @@ function buildPbrLodPackage(snapshot,options){
   if(fileBytes>MAX_LOD_PACKAGE_BYTES)throw Error('PBR LOD package exceeds 48 MiB combined file budget.');
   files.push({lodLevel:s.lodLevel,...result});
  }
- const sealed=sealLodPackage(files);
- return {files:sealed.files,report:{atlasPolicy:'per-lod',outputIds:ids,fileBytes:sealed.fileBytes,packageId:sealed.packageId,payloadDigests:sealed.payloadDigests,
+ const sealed=sealLodPackage(files,snapshot.sourceProof);
+ return {files:sealed.files,report:{atlasPolicy:'per-lod',outputIds:ids,fileBytes:sealed.fileBytes,packageId:sealed.packageId,payloadDigests:sealed.payloadDigests,...(sealed.source?{source:sealed.source}:{}),
   levels:sealed.files.map(f=>({...f.report,lodLevel:f.lodLevel}))}};
 }
 function encodeBakedGltf(snapshot,options={}){return buildBakedModel(snapshot,{...options,format:'gltf'}).content;}

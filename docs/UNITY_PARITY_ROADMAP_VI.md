@@ -313,6 +313,7 @@ Deterministic sampling/cache, nearest point, spline data, noise layers, connecto
 - [x] Phase 4.3g2b2b2c2b2n3b2b2b4e2j6 — exact CPU PBR export dry-run, shared validators and encoders, per-level/channel report, first-failure stages and parity regressions.
 - [x] Phase 4.3g2b2b2c2b2n3b2b2b4e2j7 — SHA-256 content-addressed LOD package provenance, per-level payload checks, strict writer/reader, explicit legacy consent and deterministic dry-run parity.
 - [x] Phase 4.3g2b2b2c2b2n3b2b2b4e2j8 — bake-relevant material settings and decoded texture pixel fingerprints, source content recheck on initial assignment/reapply, read-only original asset inspection and legacy compatibility.
+- [x] Phase 4.3g2b2b2c2b2n3b2b2b4e2j9 — source renderer identity and per-LOD geometry/material/pixel proof embedded in package payload, guarded alignment and dry-run integration.
 - [ ] Phase 4.3g2b2b2c2b2n3b2b2b4e2j — native LOD package/chunk/LODGroup/material restore/transform/history Inspector/export validation/provenance/content acceptance.
 - [ ] Phase 4.3g2b2b2b2c2b2n3b2b2b4d2b2b2b2 — execute native Creator 3.8.8 normal map PBR/Undo/Prefab/FBX/GPU acceptance and compare shader parity.
 - [x] Inspector UX cleanup: remove 20 static Inspector footnotes and all verbose inline roadmap/feature paragraphs (including Phase 4.2b shared JsonAsset explanation); trim Spline Container, Visual Graph and Profile Editor helper text and shorten long native component tooltips. No data/API/runtime changes; add template + tooltip regression coverage. Native 3.8.8 visual check pending.

@@ -124,7 +124,7 @@ declare module 'cc' {
     export class Color {constructor(r?:number,g?:number,b?:number,a?:number);r:number;g:number;b:number;a:number;}
     export class Vec4 {x:number;y:number;z:number;w:number;constructor(x?:number,y?:number,z?:number,w?:number);}
     export class Texture2D {image:{uuid:string;width:number;height:number}|null;width:number;height:number;isCompressed:boolean;isAlphaAtlas:boolean;getSamplerInfo():{addressU:number;addressV:number;minFilter:number;magFilter:number;mipFilter:number;maxAnisotropy:number};}
-    export class Material {getProperty(name:string,passIdx?:number):unknown;uuid:string;effectName:string;technique:number;passes:Array<{passIndex:number;defines:Record<string,string|number|boolean>;blendState:{targets:Array<{blend:boolean}>;isA2C:boolean};getHandle(name:string):number;getUniform<T>(handle:number,out:T):T}>;initialize(options:any):void;setProperty(key:string,value:any):void;destroy():void;}
+    export class Material {readonly isValid:boolean;getProperty(name:string,passIdx?:number):unknown;uuid:string;effectName:string;technique:number;passes:Array<{passIndex:number;defines:Record<string,string|number|boolean>;blendState:{targets:Array<{blend:boolean}>;isA2C:boolean};getHandle(name:string):number;getUniform<T>(handle:number,out:T):T}>;initialize(options:any):void;setProperty(key:string,value:any):void;destroy():void;}
     export class MeshRenderer extends Component {
         mesh:Mesh|null;
         setMaterial(m:Material,index:number):void;

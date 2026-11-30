@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added source renderer proof for editor LOD packages and dry-run, with source identity/all-level geometry/material/pixel checks before aligned LODGroup creation. Older source-less packages retain Scene Origin mode. Fixed offline Material.isValid typing; native acceptance pending.
+
 - Added source material descriptor and decoded PNG pixel fingerprints to PBR assignment history; recheck source pixels before assignment and original asset content before reapply, with stale/unknown/legacy Inspector diagnostics. Native reload acceptance pending.
 
 - Added deterministic SHA-256 LOD package provenance in GLB extras, per-payload integrity and shared ordered content identity, strict publication, mixed-set rejection, explicit legacy confirmation and dry-run parity. Native acceptance pending.

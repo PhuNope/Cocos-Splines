@@ -604,7 +604,11 @@ function snapshotGeometryGraphPbrLodPackage(uuid,outputId,all){
     const comps=node.components.filter(c=>classOf(c)==='Splines.SplineGeometryGraphRenderer');
     if(comps.length!==1||comps[0].enabled===false||typeof comps[0].snapshotGeometryPbrLodPackage!=='function')
         return {ok:false,error:'Select exactly one active Geometry Graph Renderer.'};
-    try{return {ok:true,snapshot:comps[0].snapshotGeometryPbrLodPackage(outputId,all)};}
+    try{
+        const scene=require('cc').director.getScene(),comp=comps[0];
+        return {ok:true,snapshot:{...comp.snapshotGeometryPbrLodPackage(outputId,all),
+            sourceIdentity:{sceneUuid:scene.uuid,nodeUuid:node.uuid,componentUuid:comp.uuid}}};
+    }
     catch(error){return {ok:false,error:String(error?.message||error)};}
 }
 function queryPbrAssignment(uuid,outputId){
