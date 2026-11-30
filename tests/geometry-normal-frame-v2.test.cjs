@@ -72,6 +72,23 @@ assert.throws(()=>bakeGeometryTexture(g,{...vopts,destinationTangents:[1,0,0,-1,
 assert.deepEqual(decodeSourcePng(encodeBakedTexturePng(dilateTextureGutter(vb,4))).pixels,vb.pixels);
 console.log('NORMAL FRAME V2 PASS: triangle derivatives, rotated/mirrored bases, smooth normals, slot maps and degenerate guards.');
 
+// Strength follows Creator 3.8.8: scale signed XY, keep Z, normalize.
+const strengthPixel=map([204,153,230,255]);
+const strengthOpts=s=>({...vopts,sourceTangents:dst,normalSlots:[{slot:0,normalMap:strengthPixel,normalStrength:s}]});
+const expectedStrength=s=>{
+ const v=[(204/127.5-1)*s,(153/127.5-1)*s,230/127.5-1],l=Math.hypot(...v);
+ return [...v.map(n=>Math.round((n/l*.5+.5)*255)),255];
+};
+for(const s of [0,.25,1,2,5])assert.deepEqual(first(bakeGeometryTexture(g,strengthOpts(s))),expectedStrength(s));
+const atOne=bakeGeometryTexture(g,strengthOpts(1));
+assert.deepEqual(atOne,bakeGeometryTexture(g,{...strengthOpts(1),normalSlots:[{slot:0,normalMap:strengthPixel}]}));
+const strongRotated=bakeGeometryTexture({...g,sourceUvs:rot},{...strengthOpts(2),sourceTangents:src});
+assert(strongRotated.pixels[0]<128&&strongRotated.pixels[1]>128);
+for(const invalid of [-1,5.01,NaN,Infinity,null,'1'])
+ assert.throws(()=>bakeGeometryTexture(g,strengthOpts(invalid)),/strength/);
+assert.throws(()=>bakeGeometryTexture(g,{...vopts,normalSlots:[{slot:0,normalStrength:1}]}),/strength/);
+// Do not make zero strength an unconditional flat shortcut: negative Z survives.
+assert.deepEqual(first(bakeGeometryTexture(g,{...strengthOpts(0),normalSlots:[{slot:0,normalMap:map([204,153,20,255]),normalStrength:0}]})),[128,128,0,255]);
 // Exercise the actual PNG export entry point: reflect raster V, not tangent W.
 const {buildBakedTexture,validateTextureOptions}=require('../dist/SplineGeometryTexturePng');
 const normalSettings={outputId:'out',resolution:64,mode:'vertexNormal',gutterPixels:0};
@@ -100,11 +117,14 @@ const {loadNormalTextureSlots}=require('../dist/SplineGeometryTextureAssetSource
   assert.deepEqual(await loadNormalTextureSlots([{slot:1}],adapter),[{slot:1}]);assert.equal(calls,0);
   await assert.rejects(loadNormalTextureSlots([{slot:0,normalMap:desc},{slot:0}],adapter),/descriptor/);
   await assert.rejects(loadNormalTextureSlots([{slot:0,normalMap:{...desc,colorSpace:'srgb'}}],adapter),/linear/);
+  for(const invalid of [-1,5.01,NaN,Infinity,null,'1'])
+   await assert.rejects(loadNormalTextureSlots([{slot:0,normalMap:desc,normalStrength:invalid}],adapter),/strength/);
+  await assert.rejects(loadNormalTextureSlots([{slot:0,normalStrength:0}],adapter),/strength/);
   assert.equal(calls,0);
-  const loaded=await loadNormalTextureSlots([{slot:0,normalMap:desc},{slot:2},{slot:3,normalMap:{...desc,slot:3}}],adapter);
+  const loaded=await loadNormalTextureSlots([{slot:0,normalMap:desc,normalStrength:0},{slot:2},{slot:3,normalMap:{...desc,slot:3},normalStrength:5}],adapter);
   assert.equal(calls,2);assert.deepEqual(loaded[1],{slot:2});
   assert.deepEqual([...loaded[0].normalMap.pixels.slice(0,4)],[255,128,128,255]);
-  assert.equal(loaded[2].normalMap.slot,3);
+  assert.equal(loaded[2].normalMap.slot,3);assert.equal(loaded[0].normalStrength,0);assert.equal(loaded[2].normalStrength,5);
   console.log('NORMAL MAP EXPORT V2: native raster convention, exact slot validation, decoded UUID reuse and flat fallback.');
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 })().catch(error=>{console.error(error);process.exitCode=1;});

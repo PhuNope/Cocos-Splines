@@ -524,10 +524,11 @@ export class SplineGeometryGraphRenderer extends Component {
                 return v;
             };
             // Creator 3.8.8 normalStrength aliases emissiveScaleParam.w.
-            // Do not silently approximate arbitrary shader strengths.
-            if(read('emissiveScaleParam').w!==1)
-                throw Error('Normal Map Bake requires Normal Strength = 1.');
-            return {slot,normalMap:this.textureBakeDescriptor(material,slot,'normalMap',read('tilingOffset'),'linear')};
+            // Match the exposed shader range, including zero and overdrive.
+            const normalStrength=read('emissiveScaleParam').w;
+            if(normalStrength<0||normalStrength>5)
+                throw Error('Normal Map Bake requires Normal Strength in [0,5].');
+            return {slot,normalStrength,normalMap:this.textureBakeDescriptor(material,slot,'normalMap',read('tilingOffset'),'linear')};
         });
         const frames=captureGraphNormalFrames(target.geometry);
         return {outputs:[{...target,normalSlots,sourceTangents:frames.sourceTangents,destinationTangents:frames.tangents}]};

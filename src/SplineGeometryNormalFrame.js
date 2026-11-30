@@ -66,11 +66,16 @@ function normalBakeSamplers(g,slots,used,{perVertex=false,sourceTangents,destina
  const destinationStream=perVertex?validateVertexTangents(g,destinationTangents,'Destination'):null;
  if(!Array.isArray(slots)||slots.length!==used.size||slots.length<1||slots.length>4)
   throw Error('Normal bake requires exact material slot descriptors.');
- const seen=new Set(),maps=[];
+ const seen=new Set(),maps=[],strengths=new Map();
  for(const s of slots){
-  if(!s||typeof s!=='object'||Array.isArray(s)||Object.keys(s).some(k=>!['slot','normalMap'].includes(k))||!used.has(s.slot)||seen.has(s.slot))
+  if(!s||typeof s!=='object'||Array.isArray(s)||Object.keys(s).some(k=>!['slot','normalMap','normalStrength'].includes(k))||!used.has(s.slot)||seen.has(s.slot))
    throw Error('Invalid normal bake slot descriptor.');
   seen.add(s.slot);
+  // Omitted strength preserves the existing detached CPU contract.
+  const strength=s.normalStrength===undefined?1:s.normalStrength;
+  if(!finite(strength)||strength<0||strength>5||s.normalMap===undefined&&s.normalStrength!==undefined)
+   throw Error('Invalid normal strength: expected a mapped slot and finite value in [0,5].');
+  strengths.set(s.slot,strength);
   if(s.normalMap!==undefined){
    if(!s.normalMap||s.normalMap.slot!==s.slot||s.normalMap.colorSpace!=='linear')
     throw Error('Normal bake requires linear source maps with matching slots.');
@@ -85,7 +90,7 @@ function normalBakeSamplers(g,slots,used,{perVertex=false,sourceTangents,destina
  // Preflight geometry and basis per triangle before raster allocation.
  function triangle(ids,slot){
   const dest=perVertex?null:triangleUvDerivatives(g.positions,g.uvs,ids);
-  const srcSample=texture?.samplers.get(slot);
+  const srcSample=texture?.samplers.get(slot),strength=strengths.get(slot);
   const src=srcSample&&!perVertex?triangleUvDerivatives(g.positions,sourceUvs,ids):null;
   const normals=ids.map(i=>unit(g.normals.slice(i*3,i*3+3),'vertex normal'));
   // Reject invalid corner bases even if a tiny triangle gets no texel.
@@ -105,9 +110,12 @@ function normalBakeSamplers(g,slots,used,{perVertex=false,sourceTangents,destina
    const source=perVertex?interpolatedVertexFrame(normals,srcT,weights):orthonormalFrame(src,normal);
    const u=uv[0][0]*w0+uv[1][0]*w1+uv[2][0]*w2,v=uv[0][1]*w0+uv[1][1]*w1+uv[2][1]*w2;
    srcSample(u,v,rgba,0);
-   // Standard signed RGB encoding (no green inversion or normal strength).
-   // Snap neutral 128 to zero only for the exact canonical flat RGB texel.
-   const sample=rgba[0]===128&&rgba[1]===128&&rgba[2]===255?[0,0,1]:[rgba[0]/127.5-1,rgba[1]/127.5-1,rgba[2]/127.5-1];
+   // Creator 3.8.8 CalculateNormalFromTangentSpace scales decoded X/Y,
+   // not Z, before the final normalization. Apply after float filtering,
+   // before basis conversion; destination material uses unit strength.
+   // Keep the existing canonical flat-texel convention.
+   const sample=rgba[0]===128&&rgba[1]===128&&rgba[2]===255?[0,0,1]:
+    [(rgba[0]/127.5-1)*strength,(rgba[1]/127.5-1)*strength,rgba[2]/127.5-1];
    const result=reprojectNormal(source,destination,sample);
    for(let k=0;k<3;k++)dst[offset+k]=Math.round(Math.max(0,Math.min(1,result[k]*.5+.5))*255);
    dst[offset+3]=255;

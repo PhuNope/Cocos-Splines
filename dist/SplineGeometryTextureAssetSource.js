@@ -156,17 +156,20 @@ async function loadNormalTextureSlots(descriptors,adapter){
   throw Error('Normal Map Bake requires 1–4 material descriptors.');
  const seen=new Set(),maps=[];
  const slots=Array.from(descriptors,d=>{
-  if(!d||typeof d!=='object'||Array.isArray(d)||Object.keys(d).some(k=>!['slot','normalMap'].includes(k))||
+  if(!d||typeof d!=='object'||Array.isArray(d)||Object.keys(d).some(k=>!['slot','normalMap','normalStrength'].includes(k))||
      !Number.isInteger(d.slot)||d.slot<0||d.slot>3||seen.has(d.slot))
    throw Error('Invalid Normal Map Bake material descriptor.');
   seen.add(d.slot);
+  if(d.normalStrength!==undefined&&(typeof d.normalStrength!=='number'||!Number.isFinite(d.normalStrength)||
+     d.normalStrength<0||d.normalStrength>5||d.normalMap===undefined))
+   throw Error('Invalid Normal Map Bake strength: expected a mapped slot and finite value in [0,5].');
   if(d.normalMap!==undefined){
    const m=d.normalMap;
    if(!m||m.slot!==d.slot||m.colorSpace!=='linear'||m.linearTint!==undefined||m.filterEncoded!==undefined)
     throw Error('Invalid linear Normal Map Bake source map.');
    maps.push(m);
   }
-  return {slot:d.slot};
+  return {slot:d.slot,...(d.normalStrength===undefined?{}:{normalStrength:d.normalStrength})};
  });
  const [decoded]=await loadValidatedGroups([maps.length?validateSourceDescriptors(maps):[]],adapter);
  return slots.map(s=>{

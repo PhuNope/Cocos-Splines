@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Normal Map Bake now supports per-material Normal Strength 0–5 using the Creator scalar XY scaling contract after float filtering; the baked map is applied at strength 1. Native GPU parity remains pending.
+
 - Added experimental Normal Map Texture Bake Inspector mode with indexed source/destination tangents, strict opaque builtin-standard UV0/strength-1 material capture, bounded linear PNG loading and neutral unmapped slots. Native acceptance and full CI verification pending.
 
 - Added shared indexed-vertex normal atlas reprojection using detached Float32 source/destination tangent frames from the runtime generator. Native material adapter and Inspector pending.
