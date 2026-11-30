@@ -86,6 +86,43 @@ assert.equal(optChunks.report.meshCount,3);assert.equal(optChunks.report.triangl
 assert.equal(optChunks.report.materialCount,3);
 assert.throws(()=>buildBakedModel(snapshot,{format:'obj'}),/options/i);
 assert.throws(()=>buildBakedModel(snapshot,{optimize:1}),/options/i);
+// Tangent export is opt-in by detached stream; V reflection negates W.
+const tangentGeometry={...geometry,tangents:Array(4).fill([1,0,0,1]).flat()};
+const tangentSnapshot={outputs:[{outputId:'road',geometry:tangentGeometry}]};
+const tangentBefore=JSON.stringify(tangentSnapshot);
+function readTangents(model,data,primitive){
+ const a=model.accessors[primitive.attributes.TANGENT],v=model.bufferViews[a.bufferView];
+ assert.equal(a.type,'VEC4');assert.equal(a.componentType,5126);
+ return Array.from({length:a.count*4},(_,i)=>data.readFloatLE(v.byteOffset+i*4));
+}
+const tg=buildBakedModel(tangentSnapshot),tm=JSON.parse(tg.content),tb=Buffer.from(tm.buffers[0].uri.split(',')[1],'base64');
+assert.equal(tg.report.tangentVertices,4);
+assert.deepEqual(readTangents(tm,tb,tm.meshes[0].primitives[0]),Array(4).fill([1,0,0,-1]).flat());
+assert.equal(JSON.stringify(tangentSnapshot),tangentBefore);
+assert.equal(p[0].attributes.TANGENT,undefined);
+const tangentDup={...tangentGeometry,positions:[...geometry.positions,0,0,0,0,0,0],normals:[...geometry.normals,0,0,1,0,0,1],
+ uvs:[...geometry.uvs,0,0,0,0],tangents:[...tangentGeometry.tangents,1,0,0,1,-1,0,0,-1],
+ indices:[0,1,2,4,1,2,5,1,2],triangleMaterialSlots:[0,0,1]};
+const td=optimizeBakeGeometry(tangentDup);
+assert.equal(td.positions.length/3,4);assert.deepEqual(td.tangents.slice(-4),[-1,0,0,-1]);
+const tangentCompacted=buildBakedModel({outputs:[{outputId:'road',geometry:tangentDup}]},{optimize:true,format:'glb'});
+assert.equal(tangentCompacted.report.vertexBytesSaved,96);
+assert.equal(tangentCompacted.report.tangentVertices,4);
+const tglb=tangentCompacted.content,tbin=20+tglb.readUInt32LE(12),tmodel=JSON.parse(tglb.subarray(20,tbin).toString('utf8'));
+assert.deepEqual(readTangents(tmodel,tglb.subarray(tbin+8),tmodel.meshes[0].primitives[0]).slice(-4),[-1,0,0,1]);
+const tangentGrid={...grid,tangents:Array.from({length:grid.positions.length/3},(_,i)=>i%2?[1,0,0,1]:[0,1,0,-1]).flat()};
+const tangentLeaves=partitionBakeGeometry(tangentGrid,256);
+const fullKeys=g=>g.indices.map(i=>JSON.stringify([...g.positions.slice(i*3,i*3+3),...g.tangents.slice(i*4,i*4+4)]));
+assert.deepEqual(tangentLeaves.flatMap(fullKeys).sort(),fullKeys(tangentGrid).sort());
+const tangentChunks=buildBakedModel({outputs:[{outputId:'road',geometry:tangentGrid}]},{chunkTriangles:256,optimize:true});
+const tcm=JSON.parse(tangentChunks.content),tcb=Buffer.from(tcm.buffers[0].uri.split(',')[1],'base64');
+assert.equal(tcm.meshes.length,3);
+for(const mesh of tcm.meshes)for(const primitive of mesh.primitives){
+ const a=readTangents(tcm,tcb,primitive);
+ assert(a.length>0);for(let i=0;i<a.length;i+=4)assert(a[i]===1&&a[i+3]===-1||a[i+1]===1&&a[i+3]===1);
+}
+for(const tangents of [[],Array(16).fill(0),Array(4).fill([1,0,0,0]).flat(),Array(4).fill([0,0,1,1]).flat(),Array(16)])
+ assert.throws(()=>buildBakedModel({outputs:[{outputId:'road',geometry:{...geometry,tangents}}]}),/tangent/i);
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'spline-bake-'));
 try{
  const assets=path.join(temp,'assets');fs.mkdirSync(assets);

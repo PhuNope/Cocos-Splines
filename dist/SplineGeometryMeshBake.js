@@ -24,6 +24,15 @@ function buildBakedModel(snapshot,{chunkTriangles,optimize=false,format='gltf'}=
      g.indices.some(i=>!Number.isInteger(i)||i<0||i>=n))throw Error('Invalid Bake geometry.');
   vertices+=n;indices+=g.indices.length;
   if(n>MAX_VERTICES||g.indices.length>MAX_INDICES||vertices>MAX_VERTICES*(chunked?4:1)||indices>MAX_INDICES*(chunked?4:1))throw Error('Bake exceeds geometry budget.');
+  const tangents=g.tangents;
+  if(tangents!==undefined){
+   if(!Array.isArray(tangents)||tangents.length!==4*n||Array.from(tangents).some(v=>typeof v!=='number'||!Number.isFinite(v)))throw Error('Invalid Bake tangent stream.');
+   for(let i=0;i<n;i++){
+    const [x,y,z,w]=tangents.slice(i*4,i*4+4),[nx,ny,nz]=g.normals.slice(i*3,i*3+3),l=Math.hypot(nx,ny,nz);
+    if(l<1e-10||Math.abs(Math.hypot(x,y,z)-1)>1e-5||Math.abs((nx*x+ny*y+nz*z)/l)>1e-5||(w!==1&&w!==-1))
+     throw Error('Bake tangents must be unit, orthogonal and signed XYZW.');
+   }
+  }
   const slots=g.triangleMaterialSlots;
   if(slots!==undefined&&(!Array.isArray(slots)||slots.length!==g.indices.length/3||Array.from(slots).some(s=>!Number.isInteger(s)||s<0||s>3)))throw Error('Invalid Bake material groups.');
   const groups=new Map();
@@ -59,7 +68,7 @@ function buildBakedModel(snapshot,{chunkTriangles,optimize=false,format='gltf'}=
      if(!groups.has(slot))groups.set(slot,[]);
      groups.get(slot).push(geometry.indices[t*3],geometry.indices[t*3+1],geometry.indices[t*3+2]);
     }
-    totalBytes+=n*32+geometry.indices.length*2+groups.size*4;
+    totalBytes+=n*(geometry.tangents?48:32)+geometry.indices.length*2+groups.size*4;
     if(totalBytes>MAX_CHUNK_BYTES)throw Error('Chunk Bake binary exceeds 16 MiB.');
     const name=outputId+'_chunk_'+String(i).padStart(3,'0');
     const meshIndex=model.meshes.length,nodeIndex=model.nodes.length;
@@ -71,7 +80,7 @@ function buildBakedModel(snapshot,{chunkTriangles,optimize=false,format='gltf'}=
   }
  }else for(const p of prepared)work.push({...p,meshIndex:0});
  const buffers=[];let offset=0;
- let beforeVertices=0,afterVertices=0,outputTriangles=0,primitives=0;
+ let beforeVertices=0,afterVertices=0,outputTriangles=0,primitives=0,vertexBytesSaved=0,tangentVertices=0;
  const outputStats=[];
  function accessor(values,componentType,type,count,target,min,max){
   const bytes=componentType===5123?2:4;
@@ -96,6 +105,8 @@ function buildBakedModel(snapshot,{chunkTriangles,optimize=false,format='gltf'}=
    if(!groups.has(slot))groups.set(slot,[]);
    groups.get(slot).push(g.indices[t*3],g.indices[t*3+1],g.indices[t*3+2]);
   }
+  vertexBytesSaved+=(item.n-n)*(g.tangents?48:32);
+  if(g.tangents)tangentVertices+=n;
   afterVertices+=n;outputTriangles+=g.indices.length/3;primitives+=groups.size;
   outputStats.push({outputId,mesh:model.meshes[meshIndex].name,beforeVertices:item.n,vertices:n,triangles:g.indices.length/3,primitives:groups.size});
   const min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];
@@ -111,6 +122,9 @@ function buildBakedModel(snapshot,{chunkTriangles,optimize=false,format='gltf'}=
   const uv=g.uvs.map((v,i)=>i%2?1-v:v);
   const attributes={POSITION:accessor(pos,5126,'VEC3',n,34962,min,max),
    NORMAL:accessor(normals,5126,'VEC3',n,34962),TEXCOORD_0:accessor(uv,5126,'VEC2',n,34962)};
+  // Existing export V reflection reverses the bitangent; preserve tangent XYZ
+  // and negate handedness W to describe the exported UV basis.
+  if(g.tangents)attributes.TANGENT=accessor(g.tangents.map((v,i)=>i%4===3?-v:v),5126,'VEC4',n,34962);
   for(const slot of [...groups.keys()].sort((a,b)=>a-b)){
    const list=groups.get(slot),material=materialIds.get(outputId+':'+slot);
    model.meshes[meshIndex].primitives.push({attributes,indices:accessor(list,5123,'SCALAR',list.length,34963),material,mode:4});
@@ -120,7 +134,7 @@ function buildBakedModel(snapshot,{chunkTriangles,optimize=false,format='gltf'}=
  const binary=Buffer.concat(buffers);
  const report={format,optimize,chunked,input:inputStats,beforeVertices,vertices:afterVertices,
   removedVertices:beforeVertices-afterVertices,triangles:outputTriangles,meshCount:model.meshes.length,primitives,materialCount:model.materials.length,
-  binaryBytes:offset,vertexBytesSaved:(beforeVertices-afterVertices)*32,outputs:outputStats};
+  binaryBytes:offset,vertexBytesSaved,...(tangentVertices?{tangentVertices}:{}),outputs:outputStats};
  model.buffers.push({byteLength:offset,...(format==='gltf'?{uri:'data:application/octet-stream;base64,'+binary.toString('base64')}:{})});
  // glTF extras are informational, not used to render or import the model.
  if(optimize||format==='glb')model.extras={cocosSplinesBake:report};

@@ -490,13 +490,13 @@ function profileGeometryGraph(uuid){
     catch(error){return {ok:false,error:String(error instanceof Error?error.message:error)};}
 }
 /** Read only: bake the current active graph, not a possibly stale live Mesh. */
-function snapshotGeometryGraphForBake(uuid){
+function snapshotGeometryGraphForBake(uuid,includeRenderTangents=false){
     const node=resolve(uuid);
     if(!node||node.isValid===false)return {ok:false,error:'Select an active Geometry Graph Renderer Node.'};
     const comps=node.components.filter(c=>classOf(c)==='Splines.SplineGeometryGraphRenderer');
     if(comps.length!==1||comps[0].enabled===false||typeof comps[0].snapshotGeometryForBake!=='function')
         return {ok:false,error:'Select a Node with exactly one active Geometry Graph Renderer.'};
-    try{return {ok:true,snapshot:comps[0].snapshotGeometryForBake()};}
+    try{return {ok:true,snapshot:comps[0].snapshotGeometryForBake(includeRenderTangents===true)};}
     catch(error){return {ok:false,error:String(error instanceof Error?error.message:error)};}
 }
 function snapshotGeometryGraphAlbedoForBake(uuid,outputId){

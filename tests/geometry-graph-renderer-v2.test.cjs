@@ -200,6 +200,9 @@ async function run(){
     };
     renderer.generateTangents=true;renderer.update();
     assert(noTangents.destroyed);expectTangents(out.mesh,[snapshot]);
+    assert.equal(renderer.snapshotGeometryForBake().outputs[0].geometry.tangents,undefined);
+    const exportSnapshot=renderer.snapshotGeometryForBake(true).outputs[0].geometry;
+    assert.deepEqual(exportSnapshot.tangents,generateGraphTangents(snapshot.geometry));
     assert.deepEqual(renderer.getRenderedMaterialGroups(),[{outputId:'output',slot:0}]);
     const packedTangents=out.mesh;
     renderer.runtimeChunking=true;

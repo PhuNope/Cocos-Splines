@@ -5,21 +5,22 @@
  * Caller validates bounded geometry before invoking.
  */
 function optimizeBakeGeometry(g){
- const map=new Map(),byOld=new Map(),positions=[],normals=[],uvs=[],indices=[];
+ const map=new Map(),byOld=new Map(),positions=[],normals=[],uvs=[],indices=[],tangents=[];
  for(const i of g.indices){
   let j=byOld.get(i);
   if(j===undefined){
    const p=g.positions.slice(i*3,i*3+3),n=g.normals.slice(i*3,i*3+3),uv=g.uvs.slice(i*2,i*2+2);
    // Number-to-string roundtrips exactly for finite doubles; signed zero
    // is intentionally equivalent (no effect on exported mesh attributes).
-   const key=[...p,...n,...uv].join(',');
+   const t=g.tangents===undefined?[]:g.tangents.slice(i*4,i*4+4);
+   const key=[...p,...n,...uv,...t].join(',');
    j=map.get(key);
-   if(j===undefined){j=map.size;map.set(key,j);positions.push(...p);normals.push(...n);uvs.push(...uv);}
+   if(j===undefined){j=map.size;map.set(key,j);positions.push(...p);normals.push(...n);uvs.push(...uv);tangents.push(...t);}
    byOld.set(i,j);
   }
   indices.push(j);
  }
- return {positions,normals,uvs,indices,...(g.triangleMaterialSlots===undefined?{}:{triangleMaterialSlots:g.triangleMaterialSlots.slice()})};
+ return {positions,normals,uvs,indices,...(g.tangents===undefined?{}:{tangents}),...(g.triangleMaterialSlots===undefined?{}:{triangleMaterialSlots:g.triangleMaterialSlots.slice()})};
 }
 /** Diagnostics only. Exact degenerate geometry detected at exported Float32
  * precision. Keep faces by default, including coincident/two-sided geometry. */

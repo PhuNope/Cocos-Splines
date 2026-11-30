@@ -38,7 +38,7 @@ function partitionBakeGeometry(g,maxTriangles,maxChunks=MAX_CHUNKS){
  return leaves.map(ids=>{
   // Within each leaf preserve source triangle order.
   ids.sort((a,b)=>a-b);
-  const map=new Map(),positions=[],normals=[],uvs=[],indices=[],triangleMaterialSlots=[];
+  const map=new Map(),positions=[],normals=[],uvs=[],indices=[],triangleMaterialSlots=[],tangents=[];
   for(const t of ids){
    for(let k=0;k<3;k++){
     const i=g.indices[t*3+k];
@@ -48,12 +48,13 @@ function partitionBakeGeometry(g,maxTriangles,maxChunks=MAX_CHUNKS){
      positions.push(g.positions[i*3],g.positions[i*3+1],g.positions[i*3+2]);
      normals.push(g.normals[i*3],g.normals[i*3+1],g.normals[i*3+2]);
      uvs.push(g.uvs[i*2],g.uvs[i*2+1]);
+     if(g.tangents!==undefined)tangents.push(...g.tangents.slice(i*4,i*4+4));
     }
     indices.push(j);
    }
    if(g.triangleMaterialSlots!==undefined)triangleMaterialSlots.push(g.triangleMaterialSlots[t]);
   }
-  return {positions,normals,uvs,indices,...(g.triangleMaterialSlots===undefined?{}:{triangleMaterialSlots})};
+  return {positions,normals,uvs,indices,...(g.tangents===undefined?{}:{tangents}),...(g.triangleMaterialSlots===undefined?{}:{triangleMaterialSlots})};
  });
 }
 module.exports={partitionBakeGeometry,CHUNK_TRIANGLE_COUNTS,MAX_CHUNKS};

@@ -1,7 +1,8 @@
 import {EDITOR_NOT_IN_PREVIEW} from 'cc/env';
 import {_decorator,CCBoolean,Component,MeshRenderer,Mesh,Material,JsonAsset,Vec3,Vec4,Mat4,Node,Texture2D,gfx,utils,Collider,MeshCollider,RigidBody,PhysicsSystem,geometry} from 'cc';
 import {SplineContainer} from '../Core/SplineContainer';
-import {RoadFrame} from '../Core/SplineRoadMath';
+import {RoadFrame,RoadGeometry} from '../Core/SplineRoadMath';
+import {generateGraphTangents} from '../Core/SplineGeometryTangents';
 import {SplineGraphColliderBinding} from '../Core/SplineGraphColliderBinding';
 import {SplineGraphChunkBinding} from '../Core/SplineGraphChunkBinding';
 import {selectGraphLod,reduceGraphLodSource,graphLodPathDistance,supportsGraphLod} from '../Core/SplineGraphLodMath';
@@ -140,7 +141,7 @@ export class SplineGeometryGraphRenderer extends Component {
     @property({type:MeshCollider,tooltip:'Empty non-convex MeshCollider on this Node, with zero center and no RigidBody.'})
     colliderTarget:MeshCollider|null=null;
 
-    @property({type:CCBoolean,tooltip:'Experimental: emit destination tangent XYZW for normal maps. Requires valid indexed UVs; incompatible with runtime chunking.'})
+    @property({type:CCBoolean,tooltip:'Emit tangent XYZW for normal maps. Requires valid UVs; no runtime chunking.'})
     generateTangents=false;
     @property({tooltip:'Preview/runtime only: split visual geometry into independently rendered child meshes.'})
     runtimeChunking=false;
@@ -286,20 +287,22 @@ export class SplineGeometryGraphRenderer extends Component {
     }
     /** Explicit bake evaluates current inputs using an isolated runner.
      * No live cache, generated Mesh, scene property or source asset is changed. */
-    public snapshotGeometryForBake():{outputs:Array<{outputId:string;geometry:import('../Core/SplineRoadMath').RoadGeometry}>}{
+    public snapshotGeometryForBake(includeRenderTangents=false):{outputs:Array<{outputId:string;geometry:import('../Core/SplineRoadMath').RoadGeometry}>}{
         const plan=this.planFor(this.activeGraphJson());
         const nextFrames=this.prepareSplineFrames(plan);
         const context={...this.splineFrameContext(plan,nextFrames),worldUvLinear:this.worldUvLinear(),
             ...this.graphMeshContext(plan),...this.graphProfileContext(plan),...this.graphConformContext(plan)};
         const runner=new GeometryGraphRunner();
+        const prepare=(g:RoadGeometry):RoadGeometry=>includeRenderTangents&&this.generateTangents?
+            {...g,tangents:generateGraphTangents(g,'destination')}:g;
         if(this.renderAllOutputs){
             if(plan.version!==2||!plan.outputs)throw Error('Bake All Outputs requires a V2 graph.');
             const order=resolveGraphOutputOrder(plan.outputs,this.outputOrder);
             const meshes=runner.evaluateOutputs(plan,context);
-            return {outputs:order.map(outputId=>({outputId,geometry:meshes[outputId]}))};
+            return {outputs:order.map(outputId=>({outputId,geometry:prepare(meshes[outputId])}))};
         }
         const outputId=this.outputId.trim()||plan.output;
-        return {outputs:[{outputId,geometry:runner.evaluate(plan,context,outputId)}]};
+        return {outputs:[{outputId,geometry:prepare(runner.evaluate(plan,context,outputId))}]};
     }
     /** Constant opaque base color, evaluated from actual builtin pass uniforms.
      * No GPU readback or inference of unsupported shader/texture behavior. */

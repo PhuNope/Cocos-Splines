@@ -1268,11 +1268,11 @@ const methods={
             if(path.extname(choice.filePath).toLowerCase()!=='.'+format)throw Error('Bake filename extension must match selected format.');
             if(singleGraphSelection()!==nodeUuid)throw Error('Selected renderer changed during Bake.');
             const answer=await Editor.Dialog.info('Bake current Geometry Graph as a new model?',{
-                title:'Bake Mesh',detail:choice.filePath+'\n'+(chunkTriangles===undefined?'Single mesh.':'Spatial chunks: max '+chunkTriangles+' triangles per mesh, up to 128 meshes.')+'\nUses current graph inputs, renderer-local geometry and placeholder material groups. Never overwrites or auto-assigns assets; no Scene Undo entry.',
+                title:'Bake Mesh',detail:choice.filePath+'\n'+(chunkTriangles===undefined?'Single mesh.':'Spatial chunks: max '+chunkTriangles+' triangles per mesh, up to 128 meshes.')+'\nUses current graph inputs, renderer-local geometry, Generate Tangents setting and placeholder material groups. Never overwrites or auto-assigns assets; no Scene Undo entry.',
                 buttons:['Bake New Mesh','Cancel'],default:1,cancel:1});
             if(answer?.response!==0)return {ok:false,canceled:true};
             if(singleGraphSelection()!==nodeUuid)throw Error('Selected renderer changed before Bake.');
-            const info=await invokeScene('snapshotGeometryGraphForBake',nodeUuid);
+            const info=await invokeScene('snapshotGeometryGraphForBake',nodeUuid,true);
             if(!info?.ok)throw Error(info?.error||'Unable to evaluate Geometry Graph.');
             if(singleGraphSelection()!==nodeUuid)throw Error('Selected renderer changed during evaluation.');
             const {content,report}=buildBakedModel(info.snapshot,{chunkTriangles,optimize,format});

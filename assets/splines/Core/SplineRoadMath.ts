@@ -36,7 +36,9 @@ export interface RoadGeometry {positions:number[];normals:number[];uvs:number[];
      * Same vertex order as UV0; absent means UV0 is the source stream. */
     sourceUvs?:number[];
     /** Dense logical source vertex IDs; retained when triangle unwrap duplicates vertices. */
-    sourceVertexIds?:number[]}
+    sourceVertexIds?:number[];
+    /** Detached destination tangent XYZW, generated for mesh export only. */
+    tangents?:number[]}
 interface CrossPoint {x:number;y:number}
 const add=(a:V3,b:V3):V3=>({x:a.x+b.x,y:a.y+b.y,z:a.z+b.z});
 const sub=(a:V3,b:V3):V3=>({x:a.x-b.x,y:a.y-b.y,z:a.z-b.z});

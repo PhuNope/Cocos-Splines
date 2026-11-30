@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Mesh Bake now preserves opt-in destination tangents in glTF/GLB, exact vertex compaction and exported chunks, with W reflection for exported UV V. Fixed Generate Tangents tooltip length. Native import acceptance pending.
+
 - Added experimental Generate Tangents renderer toggle for single/multi-output meshes, preserving legacy layout and rejecting incompatible runtime chunking. Native QA pending.
 
 - Added strict indexed tangent generation and preserved source vertex adjacency through triangle unwrap, graph cache and merge. Native tangent upload and normal bake integration pending.
