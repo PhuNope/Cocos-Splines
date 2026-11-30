@@ -71,3 +71,40 @@ for(const bad of [undefined,[],Array(16),repeat([0,0,1,1]),repeat([2,0,0,1]),rep
 assert.throws(()=>bakeGeometryTexture(g,{...vopts,destinationTangents:[1,0,0,-1,...dst.slice(4)]}),/handedness/);
 assert.deepEqual(decodeSourcePng(encodeBakedTexturePng(dilateTextureGutter(vb,4))).pixels,vb.pixels);
 console.log('NORMAL FRAME V2 PASS: triangle derivatives, rotated/mirrored bases, smooth normals, slot maps and degenerate guards.');
+
+// Exercise the actual PNG export entry point: reflect raster V, not tangent W.
+const {buildBakedTexture,validateTextureOptions}=require('../dist/SplineGeometryTexturePng');
+const normalSettings={outputId:'out',resolution:64,mode:'vertexNormal',gutterPixels:0};
+assert.deepEqual(validateTextureOptions(normalSettings),normalSettings);
+const normalOutput={outputId:'out',geometry:{...g,sourceUvs:rot},normalSlots:vopts.normalSlots,
+ sourceTangents:src,destinationTangents:dst};
+const normalSnapshot={outputs:[normalOutput]};
+const exported=buildBakedTexture(normalSnapshot,normalSettings);
+const expected=bakeGeometryTexture({...normalOutput.geometry,uvs:g.uvs.map((v,i)=>i%2?1-v:v)},vopts);
+assert.deepEqual(decodeSourcePng(exported.content).pixels,expected.pixels);
+assert.equal(exported.report.basis,'indexed-vertex');assert.equal(exported.report.colorSpace,'linear');
+assert.throws(()=>buildBakedTexture({outputs:[{...normalOutput,sourceTangents:undefined}]},normalSettings),/tangent/);
+const {loadNormalTextureSlots}=require('../dist/SplineGeometryTextureAssetSource');
+(async()=>{
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'normal-assets-'));
+ try{
+  const image=path.join(root,'normal.png');
+  fs.writeFileSync(image,encodeBakedTexturePng({width:64,height:64,pixels:new Uint8Array(Array(4096).fill([255,128,128,255]).flat())}));
+  let calls=0;
+  const adapter={assetsRoot:root,request:async(service,command,uuid)=>{
+   assert.equal(service,'asset-db');assert.equal(uuid,'normal123');calls++;
+   return command==='query-url'?'db://assets/normal.png':image;
+  }};
+  const desc={slot:0,imageUuid:'normal123',width:64,height:64,wrapU:'clamp',wrapV:'clamp',filter:'nearest',colorSpace:'linear'};
+  assert.deepEqual(await loadNormalTextureSlots([{slot:1}],adapter),[{slot:1}]);assert.equal(calls,0);
+  await assert.rejects(loadNormalTextureSlots([{slot:0,normalMap:desc},{slot:0}],adapter),/descriptor/);
+  await assert.rejects(loadNormalTextureSlots([{slot:0,normalMap:{...desc,colorSpace:'srgb'}}],adapter),/linear/);
+  assert.equal(calls,0);
+  const loaded=await loadNormalTextureSlots([{slot:0,normalMap:desc},{slot:2},{slot:3,normalMap:{...desc,slot:3}}],adapter);
+  assert.equal(calls,2);assert.deepEqual(loaded[1],{slot:2});
+  assert.deepEqual([...loaded[0].normalMap.pixels.slice(0,4)],[255,128,128,255]);
+  assert.equal(loaded[2].normalMap.slot,3);
+  console.log('NORMAL MAP EXPORT V2: native raster convention, exact slot validation, decoded UUID reuse and flat fallback.');
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+})().catch(error=>{console.error(error);process.exitCode=1;});

@@ -2,7 +2,7 @@ import {EDITOR_NOT_IN_PREVIEW} from 'cc/env';
 import {_decorator,CCBoolean,Component,MeshRenderer,Mesh,Material,JsonAsset,Vec3,Vec4,Mat4,Node,Texture2D,gfx,utils,Collider,MeshCollider,RigidBody,PhysicsSystem,geometry} from 'cc';
 import {SplineContainer} from '../Core/SplineContainer';
 import {RoadFrame,RoadGeometry} from '../Core/SplineRoadMath';
-import {generateGraphTangents} from '../Core/SplineGeometryTangents';
+import {generateGraphTangents,captureGraphNormalFrames} from '../Core/SplineGeometryTangents';
 import {SplineGraphColliderBinding} from '../Core/SplineGraphColliderBinding';
 import {SplineGraphChunkBinding} from '../Core/SplineGraphChunkBinding';
 import {selectGraphLod,reduceGraphLodSource,graphLodPathDistance,supportsGraphLod} from '../Core/SplineGraphLodMath';
@@ -496,6 +496,41 @@ export class SplineGeometryGraphRenderer extends Component {
             }
         }
         return {outputs:[{...target,sourceDescriptors,albedoSlots}]};
+    }
+    /** Detached normal bake snapshot. Keep the renderer's original UV convention
+     * for tangent frames; the editor raster reflects only destination UV V. */
+    public snapshotGeometryNormalForBake(outputId:string){
+        if(!this.generateTangents)throw Error('Normal Map Bake requires Generate Tangents.');
+        const {target,materials}=this.resolveAlbedoMaterials(outputId);
+        const normalSlots=materials.map(({slot,material})=>{
+            if(material.effectName!=='builtin-standard'||material.technique!==0)
+                throw Error('Normal Map Bake requires opaque builtin-standard material.');
+            const pass=material.passes[0];
+            if(!pass||pass.passIndex!==0||!pass.defines||!pass.blendState||
+               pass.blendState.targets.some(t=>t.blend)||pass.blendState.isA2C)
+                throw Error('Normal Map Bake requires an initialized opaque base pass.');
+            const enabled=(k:string)=>{const v=pass.defines[k];return v!==undefined&&v!==false&&v!==0;};
+            if(['USE_ALPHA_TEST','USE_VERTEX_COLOR','SAMPLE_FROM_RT','IS_ANISOTROPY'].some(enabled))
+                throw Error('Normal Map Bake does not support alpha test, vertex color, render textures or anisotropy.');
+            if(!enabled('USE_NORMAL_MAP'))return {slot};
+            if(pass.defines.NORMAL_UV!==undefined&&pass.defines.NORMAL_UV!=='v_uv')
+                throw Error('Normal Map Bake requires UV0 source maps.');
+            const read=(name:string):Vec4=>{
+                const handle=pass.getHandle(name);
+                if(!handle)throw Error('Normal Map Bake uniform missing: '+name);
+                const v=pass.getUniform(handle,new Vec4());
+                if(!v||![v.x,v.y,v.z,v.w].every(Number.isFinite))
+                    throw Error('Invalid Normal Map Bake uniform: '+name);
+                return v;
+            };
+            // Creator 3.8.8 normalStrength aliases emissiveScaleParam.w.
+            // Do not silently approximate arbitrary shader strengths.
+            if(read('emissiveScaleParam').w!==1)
+                throw Error('Normal Map Bake requires Normal Strength = 1.');
+            return {slot,normalMap:this.textureBakeDescriptor(material,slot,'normalMap',read('tilingOffset'),'linear')};
+        });
+        const frames=captureGraphNormalFrames(target.geometry);
+        return {outputs:[{...target,normalSlots,sourceTangents:frames.sourceTangents,destinationTangents:frames.tangents}]};
     }
     private source():SplineContainer|null{
         return this.spline||this.getComponent(SplineContainer);

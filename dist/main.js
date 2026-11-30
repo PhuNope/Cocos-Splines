@@ -13,7 +13,7 @@ const {createProfilePreset}=require('./SplineGeometryProfileLibrary');
 const {writeNewProfileAsset}=require('./SplineGeometryProfileExport');
 const {buildBakedModel,writeNewBakedMesh}=require('./SplineGeometryMeshBake');
 const {validateTextureOptions,buildBakedTexture,writeNewBakedTexture}=require('./SplineGeometryTexturePng');
-const {loadSourceTextureSlots,loadOrmTextureSlots}=require('./SplineGeometryTextureAssetSource');
+const {loadSourceTextureSlots,loadOrmTextureSlots,loadNormalTextureSlots}=require('./SplineGeometryTextureAssetSource');
 const {planKnotPositions,planSurfaceKnotPositions,transformFrame,validatedKnots}=require('./SplineKnotEditMath');
 const {commitKnotEdits}=require('./SplineBatchEditTransaction');
 const {commitJunctionTangent}=require('./SplineJunctionTangentTransaction');
@@ -1205,11 +1205,12 @@ const methods={
             if(path.extname(choice.filePath).toLowerCase()!=='.png')throw Error('Texture Bake requires a .png destination.');
             const answer=await Editor.Dialog.info('Bake current Geometry Graph as a new PNG?',{
                 title:'Bake Texture',detail:choice.filePath+'\nOutput: '+settings.outputId+' · '+settings.resolution+' px · '+settings.mode+
-                    ' · gutter '+settings.gutterPixels+' px.\n'+(settings.mode==='constantAlbedo'?'Opaque constant base color only; no source texture sampling.':settings.mode==='texturedAlbedo'?'Experimental opaque base colors and PNG textures with tint; no PBR lighting.':settings.mode==='constantOrm'?'Constant linear ORM: R=AO (1), G=roughness, B=metallic. No map sampling or specular bake.':settings.mode==='sampledOrm'?'Experimental linear ORM from PBR/AO maps; no specular bake.':settings.mode==='emissive'?'Experimental LDR emissive color/map and scale; no HDR or lighting bake.':'Diagnostic texture only.')+' No material assignment, overwrite or Scene Undo entry.',
+                    ' · gutter '+settings.gutterPixels+' px.\n'+(settings.mode==='constantAlbedo'?'Opaque constant base color only; no source texture sampling.':settings.mode==='texturedAlbedo'?'Experimental opaque base colors and PNG textures with tint; no PBR lighting.':settings.mode==='constantOrm'?'Constant linear ORM: R=AO (1), G=roughness, B=metallic. No map sampling or specular bake.':settings.mode==='sampledOrm'?'Experimental linear ORM from PBR/AO maps; no specular bake.':settings.mode==='emissive'?'Experimental LDR emissive color/map and scale; no HDR or lighting bake.':settings.mode==='vertexNormal'?'Experimental linear tangent normal map; Generate Tangents and unit Normal Strength required.':'Diagnostic texture only.')+' No material assignment, overwrite or Scene Undo entry.',
                 buttons:['Bake New Texture','Cancel'],default:1,cancel:1});
             if(answer?.response!==0)return {ok:false,canceled:true};
             if(!matches())throw Error('Selection or project changed before Texture Bake.');
-            const info=settings.mode==='emissive'?
+            const info=settings.mode==='vertexNormal'?
+                await invokeScene('snapshotGeometryGraphNormalForBake',nodeUuid,settings.outputId):settings.mode==='emissive'?
                 await invokeScene('snapshotGeometryGraphEmissiveForBake',nodeUuid,settings.outputId):settings.mode==='sampledOrm'?
                 await invokeScene('snapshotGeometryGraphSampledOrmForBake',nodeUuid,settings.outputId):settings.mode==='constantOrm'?
                 await invokeScene('snapshotGeometryGraphConstantOrmForBake',nodeUuid,settings.outputId):settings.mode==='texturedAlbedo'?
@@ -1234,6 +1235,15 @@ const methods={
                     request:(...args)=>Editor.Message.request(...args),assertCurrent:()=>{if(!matches())throw Error('Selection or project changed during ORM image loading.');}});
                 snapshot={outputs:[{outputId:output.outputId,geometry:output.geometry,ormSlots}]};
             }
+            if(settings.mode==='vertexNormal'){
+                const output=snapshot?.outputs?.find(o=>o.outputId===settings.outputId);
+                if(!output||snapshot.outputs.length!==1)throw Error('Invalid normal map snapshot.');
+                const normalSlots=await loadNormalTextureSlots(output.normalSlots,{assetsRoot:assets,
+                    request:(...args)=>Editor.Message.request(...args),assertCurrent:()=>{if(!matches())throw Error('Selection or project changed during normal image loading.');}});
+                snapshot={outputs:[{outputId:output.outputId,geometry:output.geometry,normalSlots,
+                    sourceTangents:output.sourceTangents,destinationTangents:output.destinationTangents}]};
+            }
+            if(!matches())throw Error('Selection or project changed before texture export.');
             const {content,report}=buildBakedTexture(snapshot,settings);
             const saved=writeNewBakedTexture(choice.filePath,assets,content);
             const summary=' | '+report.coveredPixels+' covered, '+report.paddedPixels+' padded, '+report.transparentPixels+

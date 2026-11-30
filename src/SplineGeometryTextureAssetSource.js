@@ -150,4 +150,28 @@ async function loadOrmTextureSlots(descriptors,adapter){
  return slots.map(s=>({...s,...(pbrSlots.some(m=>m.slot===s.slot)?{pbrMap:pbrSlots.find(m=>m.slot===s.slot)}:{}),
   ...(aoSlots.some(m=>m.slot===s.slot)?{occlusionMap:aoSlots.find(m=>m.slot===s.slot)}:{})}));
 }
-module.exports={validateSourceDescriptors,loadSourceTextureSlots,loadOrmTextureSlots,MAX_TOTAL_BYTES};
+/** Validate all normal descriptors before performing any asset IO. */
+async function loadNormalTextureSlots(descriptors,adapter){
+ if(!Array.isArray(descriptors)||descriptors.length<1||descriptors.length>4)
+  throw Error('Normal Map Bake requires 1–4 material descriptors.');
+ const seen=new Set(),maps=[];
+ const slots=Array.from(descriptors,d=>{
+  if(!d||typeof d!=='object'||Array.isArray(d)||Object.keys(d).some(k=>!['slot','normalMap'].includes(k))||
+     !Number.isInteger(d.slot)||d.slot<0||d.slot>3||seen.has(d.slot))
+   throw Error('Invalid Normal Map Bake material descriptor.');
+  seen.add(d.slot);
+  if(d.normalMap!==undefined){
+   const m=d.normalMap;
+   if(!m||m.slot!==d.slot||m.colorSpace!=='linear'||m.linearTint!==undefined||m.filterEncoded!==undefined)
+    throw Error('Invalid linear Normal Map Bake source map.');
+   maps.push(m);
+  }
+  return {slot:d.slot};
+ });
+ const [decoded]=await loadValidatedGroups([maps.length?validateSourceDescriptors(maps):[]],adapter);
+ return slots.map(s=>{
+  const normalMap=decoded.find(m=>m.slot===s.slot);
+  return normalMap?{...s,normalMap}:s;
+ });
+}
+module.exports={validateSourceDescriptors,loadSourceTextureSlots,loadOrmTextureSlots,loadNormalTextureSlots,MAX_TOTAL_BYTES};
