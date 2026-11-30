@@ -499,6 +499,9 @@
           "saveSharedGeometryGraphEdit"
         ]
       },
+      "bake-geometry-graph-texture": {
+        "methods": ["bakeGeometryGraphTexture"]
+      },
       "bake-geometry-graph-mesh": {
         "methods": ["bakeGeometryGraphMesh"]
       },

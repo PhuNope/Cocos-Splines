@@ -12,6 +12,7 @@ const {readProfileSnapshot,saveProfileIfUnchanged}=require('./SplineGeometryProf
 const {createProfilePreset}=require('./SplineGeometryProfileLibrary');
 const {writeNewProfileAsset}=require('./SplineGeometryProfileExport');
 const {buildBakedModel,writeNewBakedMesh}=require('./SplineGeometryMeshBake');
+const {validateTextureOptions,buildBakedTexture,writeNewBakedTexture}=require('./SplineGeometryTexturePng');
 const {planKnotPositions,planSurfaceKnotPositions,transformFrame,validatedKnots}=require('./SplineKnotEditMath');
 const {commitKnotEdits}=require('./SplineBatchEditTransaction');
 const {commitJunctionTangent}=require('./SplineJunctionTangentTransaction');
@@ -1183,6 +1184,46 @@ const methods={
             if(!id)throw Error('Chọn Node chứa SplineGeometryGraphRenderer.');
             return await invokeScene('rebuildGeometryGraph',id);
         }catch(error){return alertError('rebuild-geometry-graph',error);}
+    },
+    async bakeGeometryGraphTexture(options,expectedUuid){
+        if(meshBakeBusy)return {ok:false,error:'Another Geometry Graph Bake is pending.'};
+        meshBakeBusy=true;
+        try{
+            const nodeUuid=singleGraphSelection(),settings=validateTextureOptions(options);
+            if(typeof expectedUuid!=='string'||expectedUuid!==nodeUuid)throw Error('Selected renderer changed before Texture Bake.');
+            if(typeof Editor.Dialog?.save!=='function'||typeof Editor.Dialog?.info!=='function')
+                throw Error('Native save/confirmation unavailable; no texture baked.');
+            const root=Editor.Project?.path;
+            if(typeof root!=='string'||!path.isAbsolute(root))throw Error('Project root unavailable.');
+            const assets=path.join(root,'assets'),matches=()=>singleGraphSelection()===nodeUuid&&Editor.Project?.path===root;
+            const choice=await Editor.Dialog.save({title:'Bake NEW Geometry Graph Texture',
+                path:path.join(assets,'BakedSpline_'+settings.outputId+'_'+settings.mode+'.png'),
+                filters:[{name:'PNG RGBA8',extensions:['png']}]});
+            if(choice?.canceled||!choice?.filePath)return {ok:false,canceled:true};
+            if(!matches())throw Error('Selection or project changed during Texture Bake.');
+            if(path.extname(choice.filePath).toLowerCase()!=='.png')throw Error('Texture Bake requires a .png destination.');
+            const answer=await Editor.Dialog.info('Bake current Geometry Graph as a new PNG?',{
+                title:'Bake Texture',detail:choice.filePath+'\nOutput: '+settings.outputId+' · '+settings.resolution+' px · '+settings.mode+
+                    ' · gutter '+settings.gutterPixels+' px.\nDiagnostic texture only. No material assignment, overwrite or Scene Undo entry.',
+                buttons:['Bake New Texture','Cancel'],default:1,cancel:1});
+            if(answer?.response!==0)return {ok:false,canceled:true};
+            if(!matches())throw Error('Selection or project changed before Texture Bake.');
+            const info=await invokeScene('snapshotGeometryGraphForBake',nodeUuid);
+            if(!info?.ok)throw Error(info?.error||'Unable to evaluate Geometry Graph.');
+            if(!matches())throw Error('Selection or project changed during evaluation.');
+            const {content,report}=buildBakedTexture(info.snapshot,settings);
+            const saved=writeNewBakedTexture(choice.filePath,assets,content);
+            const summary=' | '+report.coveredPixels+' covered, '+report.paddedPixels+' padded, '+report.transparentPixels+
+                ' transparent texels; '+report.emptyTriangles+' unsampled triangles; '+report.fileBytes+' bytes.';
+            try{
+                const result=await Editor.Message.request('asset-db','refresh-asset',saved.assetUrl);
+                if(result===false)throw Error('AssetDB returned false.');
+                return {ok:true,created:true,...saved,report,message:'Baked texture saved: '+saved.assetUrl+summary};
+            }catch(error){
+                return {ok:true,created:true,refreshPending:true,...saved,report,message:'Baked texture saved; refresh Assets manually: '+String(error?.message||error)+summary};
+            }
+        }catch(error){return alertError('bake-geometry-graph-texture',error);}
+        finally{meshBakeBusy=false;}
     },
     async bakeGeometryGraphMesh(options){
         if(meshBakeBusy)return {ok:false,error:'Another Mesh Bake is pending.'};

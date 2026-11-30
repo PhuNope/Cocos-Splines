@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added Geometry Graph Bake Texture Inspector workflow for one rendered output, diagnostic mode, resolution and gutter. Exclusive PNG asset creation and refresh with selection guards; no automatic material assignment. Native acceptance pending.
+
 - Added bounded texture gutter dilation and lossless RGBA8 PNG encoding with separate padding mask and preserved raster coverage. File export and native import remain pending.
 
 - Added CPU Geometry Graph UV0 texture raster foundation for material-group colors and renderer-local normal diagnostics, bounded work and sampled overlap validation. PNG export, PBR and native Inspector remain pending.

@@ -22,6 +22,14 @@ const template=base.template+[
  '<button type="button" class="spl-btn spl-vg-copy-local">Copy Asset to Local</button>',
  '<button type="button" class="spl-btn spl-vg-refresh">Refresh Asset View</button>',
  '</div>',
+ '<details class="spl-section" open><summary>Bake Texture · UV0</summary>',
+ '<div class="spl-vg-toolbar">',
+ '<label>Output <select class="spl-vg-texture-output" aria-label="Texture output"></select></label>',
+ '<label>Mode <select class="spl-vg-texture-mode"><option value="materialId">Material ID</option><option value="localNormal">Local Normal</option></select></label>',
+ '<label>Resolution <select class="spl-vg-texture-size">'+[64,128,256,512,1024,2048].map(n=>'<option value="'+n+'" '+(n===256?'selected':'')+'>'+n+' px</option>').join('')+'</select></label>',
+ '<label>Gutter <select class="spl-vg-texture-gutter">'+[0,1,2,4,8,16,32].map(n=>'<option value="'+n+'" '+(n===4?'selected':'')+'>'+n+' px</option>').join('')+'</select></label>',
+ '<button type="button" class="spl-btn spl-vg-texture-bake">Bake Texture…</button>',
+ '</div><div class="spl-vg-texture-status" role="status"></div></details>',
  '<div class="spl-vg-toolbar spl-vg-shared-toolbar">',
  '<button type="button" class="spl-btn spl-vg-edit-shared">Edit Shared Asset…</button>',
  '<button type="button" class="spl-btn spl-vg-save-shared">Save Shared JSON…</button>',
@@ -149,6 +157,7 @@ const style=base.style+[
 ].join('\n');
 const $={...base.$,
   vgExport:'.spl-vg-export',vgImport:'.spl-vg-import',vgBake:'.spl-vg-bake',vgBakeChunks:'.spl-vg-bake-chunks',vgChunkBudget:'.spl-vg-chunk-budget',vgBakeFormat:'.spl-vg-bake-format',vgBakeOptimize:'.spl-vg-bake-optimize',
+  vgTextureOutput:'.spl-vg-texture-output',vgTextureMode:'.spl-vg-texture-mode',vgTextureSize:'.spl-vg-texture-size',vgTextureGutter:'.spl-vg-texture-gutter',vgTextureBake:'.spl-vg-texture-bake',vgTextureStatus:'.spl-vg-texture-status',
   vgCopyLocal:'.spl-vg-copy-local',vgRefresh:'.spl-vg-refresh',
   vgEditShared:'.spl-vg-edit-shared',vgSaveShared:'.spl-vg-save-shared',
   vgDiscardShared:'.spl-vg-discard-shared',
@@ -369,10 +378,23 @@ function render(panel){
     panel.$[key].disabled=!!draft||busy||(['vgBake','vgBakeChunks','vgChunkBudget','vgBakeFormat','vgBakeOptimize'].includes(key)&&!!panel._vgBakeBusy);
   if(panel.$?.vgConflict)panel.$.vgConflict.textContent=reviewText;
   if(panel.$?.vgRefresh)panel.$.vgRefresh.disabled=!!draft||busy;
+  const textureBlocked=!!draft||busy||!!panel._vgBakeBusy||!!panel._vgAuthoredDraft||!!panel._vgAuthoredBusy||!!panel._vgTextureMulti;
+  for(const key of ['vgTextureOutput','vgTextureMode','vgTextureSize','vgTextureGutter','vgTextureBake'])if(panel.$?.[key])panel.$[key].disabled=true;
+  panel._vgTextureOutputs=[];
   const stage=panel.$?.vgStage,properties=panel.$?.vgProperties;
   if(!stage||!properties)return;
   try{
     const view=graph.parseGraph(panel._vgGraphJson);
+    const textureOutputs=panel._vgRenderAllOutputs===true?view.outputs:[panel._vgProfileOutputId||view.graph.output];
+    if(textureOutputs.every(id=>view.outputs.includes(id))){
+      panel._vgTextureOutputs=textureOutputs.slice();
+      if(panel.$?.vgTextureOutput){
+        const previous=panel.$.vgTextureOutput.value;
+        panel.$.vgTextureOutput.innerHTML=textureOutputs.map(id=>'<option value="'+id+'">'+id+'</option>').join('');
+        panel.$.vgTextureOutput.value=textureOutputs.includes(previous)?previous:textureOutputs[0];
+      }
+      for(const key of ['vgTextureOutput','vgTextureMode','vgTextureSize','vgTextureGutter','vgTextureBake'])if(panel.$?.[key])panel.$[key].disabled=textureBlocked;
+    }
     if(panel.$?.vgOrderList){
       const enabled=panel._vgRenderAllOutputs===true&&view.graph.version===2&&
         view.outputs.length>=2;
@@ -594,6 +616,7 @@ const inspector={
   template,style,$,
   update(dump){
     base.update.call(this,dump);
+    this._vgTextureMulti=[dump?.values,dump?.value?.graphJson?.values].some(v=>Array.isArray(v)&&v.length>1);
     const graphJson=dump?.value?.graphJson?.value,
       layoutJson=dump?.value?.graphLayoutJson?.value;
     if(typeof graphJson!=='string'||typeof layoutJson!=='string'){
@@ -640,7 +663,7 @@ const inspector={
     this._vgLayoutJson=layoutJson;
     if(!shared)this._vgGraphJson=graphJson;
     else if(changedShared){this._vgGraphJson='Asset loading';}
-    if(changed||!this._vgRendered){this._vgRendered=true;render(this);}
+    if(changed||!this._vgRendered||this._vgTextureMulti!==this._vgTextureRenderedMulti){this._vgTextureRenderedMulti=this._vgTextureMulti;this._vgRendered=true;render(this);}
     if(shared&&changedShared&&this.$?.vgRefresh)void refreshAsset(this);
     if(!shared&&changedShared)this._vgRequestToken=(this._vgRequestToken||0)+1;
   },
@@ -1082,6 +1105,23 @@ const inspector={
       }catch(error){status(this,String(error?.message||error),true);}
       finally{this._vgBakeBusy=false;}
     })();
+    this.$?.vgTextureBake?.addEventListener('click',()=>void(async()=>{
+      if(this._vgSharedDraft||this._vgSharedBusy||this._vgBakeBusy||this._vgAuthoredDraft||this._vgAuthoredBusy||this._vgTextureMulti||this.$.vgTextureBake.disabled)return;
+      const ids=Editor.Selection.getSelected('node')||[],uuid=ids.length===1?ids[0]:null;
+      const outputId=this.$.vgTextureOutput.value;
+      if(!uuid||!this._vgTextureOutputs.includes(outputId))return;
+      const options={outputId,mode:this.$.vgTextureMode.value||'materialId',
+        resolution:Number(this.$.vgTextureSize.value||256),gutterPixels:Number(this.$.vgTextureGutter.value||4)};
+      const token=this._vgProfileRequestToken;
+      const current=()=>this._vgProfileRequestToken===token&&Editor.Selection.getSelected('node')?.length===1&&Editor.Selection.getSelected('node')[0]===uuid;
+      this._vgBakeBusy=true;render(this);
+      if(this.$.vgTextureStatus)this.$.vgTextureStatus.textContent='Baking texture…';
+      try{
+        const result=await Editor.Message.request('cocos-splines','bake-geometry-graph-texture',options,uuid);
+        if(current()&&this.$.vgTextureStatus)this.$.vgTextureStatus.textContent=result?.canceled?'Canceled.':String(result?.message||result?.error||'Texture Bake failed.');
+      }catch(error){if(current()&&this.$.vgTextureStatus)this.$.vgTextureStatus.textContent=String(error?.message||error);}
+      finally{this._vgBakeBusy=false;if(this._vgGraphJson!==null){if(!current()&&this.$.vgTextureStatus)this.$.vgTextureStatus.textContent='';render(this);}}
+    })());
     this.$?.vgBake?.addEventListener('click',()=>bakeMesh(false));
     this.$?.vgBakeChunks?.addEventListener('click',()=>bakeMesh(true));
     this.$?.vgRefresh?.addEventListener('click',()=>void refreshAsset(this));

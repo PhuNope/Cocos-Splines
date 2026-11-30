@@ -4,7 +4,8 @@
  * No third-party dependency, disk write, or GPU readback.
  */
 const {deflateSync}=require('node:zlib');
-const {RESOLUTIONS}=require('./SplineGeometryTextureBake');
+const fs=require('node:fs'),path=require('node:path');
+const {RESOLUTIONS,MAX_GUTTER,bakeGeometryTexture,dilateTextureGutter}=require('./SplineGeometryTextureBake');
 const SIGNATURE=Buffer.from([137,80,78,71,13,10,26,10]);
 const MAX_PNG_BYTES=17*1024*1024;
 const crcTable=new Uint32Array(256);
@@ -36,4 +37,53 @@ function encodeBakedTexturePng(raster){
  if(output.length>MAX_PNG_BYTES)throw Error('Encoded texture exceeds PNG byte budget.');
  return output;
 }
-module.exports={encodeBakedTexturePng,MAX_PNG_BYTES};
+function validateTextureOptions(options){
+ if(!options||typeof options!=='object'||Array.isArray(options)||
+    !Object.keys(options).every(k=>['outputId','resolution','mode','gutterPixels'].includes(k))||
+    typeof options.outputId!=='string'||!/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(options.outputId)||
+    !RESOLUTIONS.includes(options.resolution)||!['materialId','localNormal'].includes(options.mode)||
+    !Number.isInteger(options.gutterPixels)||options.gutterPixels<0||options.gutterPixels>MAX_GUTTER)
+  throw Error('Invalid texture export options.');
+ return {outputId:options.outputId,resolution:options.resolution,mode:options.mode,gutterPixels:options.gutterPixels};
+}
+function buildBakedTexture(snapshot,options){
+ const {outputId,resolution,mode,gutterPixels}=validateTextureOptions(options);
+ const outputs=snapshot?.outputs;
+ if(!Array.isArray(outputs)||outputs.length<1||outputs.length>4||
+    Array.from(outputs).some(o=>!o||typeof o.outputId!=='string'||!/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(o.outputId))||
+    new Set(outputs.map(o=>o.outputId)).size!==outputs.length)
+  throw Error('Invalid texture bake snapshot.');
+ const output=outputs.find(o=>o.outputId===outputId);
+ if(!output)throw Error('Selected output is not rendered; refresh the Inspector.');
+ const raster=dilateTextureGutter(bakeGeometryTexture(output.geometry,{resolution,mode}),gutterPixels);
+ const content=encodeBakedTexturePng(raster);
+ return {content,report:{outputId,...raster.report,fileBytes:content.length}};
+}
+function writeNewBakedTexture(file,assetsRoot,content,{filesystem=fs}={}){
+ if(typeof file!=='string'||!path.isAbsolute(file)||path.extname(file).toLowerCase()!=='.png'||
+    typeof assetsRoot!=='string'||!path.isAbsolute(assetsRoot))
+  throw Error('Texture bake requires a new .png inside Project/assets.');
+ const root=path.resolve(assetsRoot),target=path.resolve(file),rel=path.relative(root,target);
+ if(!rel||rel==='..'||rel.startsWith('..'+path.sep)||path.isAbsolute(rel))
+  throw Error('Texture destination must be inside Project/assets.');
+ if(!Buffer.isBuffer(content)||content.length<33||content.length>MAX_PNG_BYTES||
+    !content.subarray(0,8).equals(SIGNATURE)||content.readUInt32BE(8)!==13||
+    content.toString('ascii',12,16)!=='IHDR'||!RESOLUTIONS.includes(content.readUInt32BE(16))||
+    content.readUInt32BE(16)!==content.readUInt32BE(20)||content[24]!==8||content[25]!==6)
+  throw Error('Invalid baked PNG content.');
+ let cursor=root;
+ for(const segment of ['',...rel.split(path.sep).slice(0,-1)]){
+  cursor=path.join(cursor,segment);
+  const info=filesystem.lstatSync(cursor);
+  if(!info.isDirectory()||info.isSymbolicLink())throw Error('Texture bake requires existing real asset directories.');
+ }
+ try{filesystem.lstatSync(target+'.meta');throw Error('Texture destination already has a .meta file.');}catch(e){if(e?.code!=='ENOENT')throw e;}
+ let fd;
+ try{
+  fd=filesystem.openSync(target,'wx',0o644);
+  filesystem.writeFileSync(fd,content);
+  return {assetUrl:'db://assets/'+rel.split(path.sep).join('/'),bytes:content.length};
+ }catch(error){if(fd!==undefined)try{filesystem.unlinkSync(target);}catch{}throw error;}
+ finally{if(fd!==undefined)filesystem.closeSync(fd);}
+}
+module.exports={encodeBakedTexturePng,MAX_PNG_BYTES,validateTextureOptions,buildBakedTexture,writeNewBakedTexture};

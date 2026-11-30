@@ -104,3 +104,38 @@ checkPng(expanded);checkPng(normal);checkPng(tie);
 assert.throws(()=>encodeBakedTexturePng({...result,pixels:new Uint8Array(4)}),/raster/);
 assert.throws(()=>encodeBakedTexturePng({...result,height:128}),/raster/);
 console.log('GEOMETRY TEXTURE GUTTER/PNG V2 PASS: deterministic dilation, preserved coverage, CRC, lossless pixels.');
+
+const {buildBakedTexture,writeNewBakedTexture,validateTextureOptions}=require('../dist/SplineGeometryTexturePng');
+const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+const options={outputId:'road',mode:'materialId',resolution:64,gutterPixels:4};
+const snapshot={outputs:[{outputId:'road',geometry:small},{outputId:'other',geometry:g}]};
+const built=buildBakedTexture(snapshot,options);
+assert.equal(built.report.coveredPixels,1024);
+assert.equal(built.report.paddedPixels,536);
+assert.equal(built.report.outputId,'road');
+assert.throws(()=>buildBakedTexture(snapshot,{...options,outputId:'missing'}),/not rendered/);
+assert.throws(()=>buildBakedTexture({outputs:[snapshot.outputs[0],snapshot.outputs[0]]},options),/snapshot/);
+assert.throws(()=>validateTextureOptions({...options,gutterPixels:33}),/options/);
+assert.throws(()=>validateTextureOptions({...options,extra:true}),/options/);
+const temp=fs.mkdtempSync(path.join(os.tmpdir(),'spline-texture-bake-'));
+try{
+ const assets=path.join(temp,'assets');fs.mkdirSync(assets);
+ const target=path.join(assets,'texture.png');
+ assert.equal(writeNewBakedTexture(target,assets,built.content).assetUrl,'db://assets/texture.png');
+ assert.deepEqual(fs.readFileSync(target),built.content);
+ assert.throws(()=>writeNewBakedTexture(target,assets,built.content),/EEXIST/);
+ assert.throws(()=>writeNewBakedTexture(path.join(temp,'outside.png'),assets,built.content),/inside/);
+ assert.throws(()=>writeNewBakedTexture(path.join(assets,'bad.jpg'),assets,built.content),/png/);
+ assert.throws(()=>writeNewBakedTexture(path.join(assets,'invalid.png'),assets,Buffer.alloc(33)),/Invalid baked PNG/);
+ fs.writeFileSync(path.join(assets,'orphan.png.meta'),'{}');
+ assert.throws(()=>writeNewBakedTexture(path.join(assets,'orphan.png'),assets,built.content),/meta/);
+ const failed=path.join(assets,'failed.png');
+ const adapter={...fs,writeFileSync(fd,content){fs.writeFileSync(fd,content.subarray(0,8));throw Error('injected disk failure');}};
+ assert.throws(()=>writeNewBakedTexture(failed,assets,built.content,{filesystem:adapter}),/injected/);
+ assert.equal(fs.existsSync(failed),false);
+ if(process.platform!=='win32'){
+  fs.symlinkSync(temp,path.join(assets,'linked'),'dir');
+  assert.throws(()=>writeNewBakedTexture(path.join(assets,'linked','bad.png'),assets,built.content),/real asset directories/);
+ }
+}finally{fs.rmSync(temp,{recursive:true,force:true});}
+assert.deepEqual(require('../package.json').contributions.messages['bake-geometry-graph-texture'].methods,['bakeGeometryGraphTexture']);

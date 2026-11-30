@@ -126,6 +126,37 @@ async function run(){
   const beforeDialog=dialogImport;
   assert.equal((await ext.methods.importGeometryGraphAsset()).ok,false);
   assert.equal(dialogImport,beforeDialog,'No file selector without selected Graph node');
+  selected='graph-node';
+  const assets=path.join(work,'assets');fs.mkdirSync(assets);
+  let evaluated=0,confirmResponse=0,refreshFails=false,changeSelection=false;
+  graph.snapshotGeometryForBake=()=>{evaluated++;return {outputs:[{outputId:'output',geometry:{
+   positions:[0,0,0,1,0,0,0,1,0],normals:[0,0,1,0,0,1,0,0,1],uvs:[0,0,1,0,0,1],indices:[0,1,2]
+  }}]};};
+  Editor.Dialog.info=async()=>{if(changeSelection)selected='other';return {response:confirmResponse};};
+  const originalRequest=Editor.Message.request;
+  Editor.Message.request=async(...args)=>{
+   if(args[0]==='asset-db'&&args[1]==='refresh-asset'){requests.push(args);return !refreshFails;}
+   return originalRequest(...args);
+  };
+  const opts={outputId:'output',mode:'materialId',resolution:64,gutterPixels:4};
+  const bake=()=>ext.methods.bakeGeometryGraphTexture(opts,'graph-node');
+  pendingSave=null;assert.equal((await bake()).canceled,true);assert.equal(evaluated,0);
+  pendingSave={filePath:path.join(assets,'texture.png')};confirmResponse=1;
+  assert.equal((await bake()).canceled,true);assert.equal(evaluated,0);
+  confirmResponse=0;changeSelection=true;
+  assert.equal((await bake()).ok,false);assert.equal(evaluated,0);
+  changeSelection=false;selected='graph-node';
+  const beforeBake=requests.length,texture=await bake();
+  assert.equal(texture.ok,true);assert.equal(texture.created,true);
+  assert.equal(texture.report.outputId,'output');
+  assert(fs.existsSync(pendingSave.filePath));
+  assert(!requests.slice(beforeBake).some(r=>r[1]==='set-property'||r[1]==='snapshot'));
+  assert.equal((await bake()).ok,false);
+  pendingSave={filePath:path.join(assets,'normal.png')};refreshFails=true;
+  const refreshError=await ext.methods.bakeGeometryGraphTexture({...opts,mode:'localNormal'},'graph-node');
+  assert.equal(refreshError.created,true);assert.equal(refreshError.refreshPending,true);
+  assert(fs.existsSync(pendingSave.filePath));
+  assert.equal((await ext.methods.bakeGeometryGraphTexture(opts,'other')).ok,false);
   const pkg=require(root+'/package.json');
   for(const key of ['import','export']){
    assert.deepEqual(pkg.contributions.messages[key+'-geometry-graph-asset'].methods,
