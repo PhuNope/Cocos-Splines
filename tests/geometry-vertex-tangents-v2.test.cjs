@@ -98,6 +98,45 @@ try{
  assert(baked.report.coveredPixels>0&&baked.report.paddedPixels>0);
  assert.equal(JSON.stringify(packedMesh),beforeBake);
  const decoded=decodeSourcePng(baked.content);assert.equal(decoded.width,1024);assert.equal(decoded.height,1024);
+ // PBR example reuses exactly the evaluated geometry and installed PNGs.
+ const {buildPbrTextureSet}=require(root+'/dist/SplineGeometryTexturePng.js');
+ const {buildPbrGlb}=require(root+'/dist/SplineGeometryMeshBake.js');
+ const readMap=(filename,slot,colorSpace)=>{const img=decodeSourcePng(fs.readFileSync(recipe+'Textures/'+filename));
+  return {slot,width:img.width,height:img.height,pixels:img.pixels,wrapU:'clamp',wrapV:'clamp',filter:'nearest',colorSpace,uvTransform:[1,-1,0,1]};};
+ const srgb=n=>Math.round(255*(n<=.0031308?12.92*n:1.055*Math.pow(n,1/2.4)-.055));
+ const colorSlot=(slot,rgb)=>({slot,rgba:[...rgb.map(srgb),255]});
+ const pbr={...output,
+  albedo:{albedoSlots:[colorSlot(1,[.25,.5,.75]),colorSlot(2,[.15,.3,.6])],
+   sourceTextureSlots:[{...readMap('PbrBakeAlbedo.png',0,'srgb'),linearTint:[.8,.7,.9]}]},
+  emissive:{albedoSlots:[colorSlot(1,[0,0,0]),colorSlot(2,[0,0,0])],
+   sourceTextureSlots:[{...readMap('PbrBakeEmissive.png',0,'srgb'),linearTint:[.5,.75,1],filterEncoded:true}]},
+  ormSlots:[{slot:0,occlusionStrength:.6,roughness:.7,metallic:.8,pbrMap:readMap('PbrBakeOrm.png',0,'linear')},
+   {slot:1,occlusionStrength:.8,roughness:.4,metallic:.25,pbrMap:readMap('PbrBakeOrm.png',1,'linear')},
+   {slot:2,occlusionStrength:1,roughness:.9,metallic:.1}]};
+ const snap={outputs:[pbr]},beforePbr=JSON.stringify(snap);
+ const opts={outputId:'output',resolution:1024,gutterPixels:4};
+ const creator=buildPbrTextureSet(snap,{...opts,mode:'pbrAtlas'});
+ const material=buildPbrTextureSet(snap,{...opts,mode:'pbrAtlasMaterial'});
+ const gltf=buildPbrTextureSet(snap,{...opts,mode:'pbrGltfAtlas'});
+ const embedded=buildPbrGlb(snap,{...opts,mode:'pbrGlb'});
+ assert.deepEqual(creator.files.map(f=>f.report.sourcePixels),[4096,8192,8192,4096]);
+ assert.deepEqual(creator.files.map(f=>f.report.texturedSlots),[1,2,2,1]);
+ assert.deepEqual(creator.files.map(f=>f.report.constantSlots),[2,1,1,2]);
+ assert.deepEqual(creator.files.map(f=>f.content),material.files.map(f=>f.content));
+ assert.deepEqual(creator.files[1].content,baked.content);
+ for(const set of [creator,gltf]){
+  const pixels=set.files.map(f=>decodeSourcePng(f.content).pixels);
+  for(let i=3;i<pixels[0].length;i+=4)for(let k=1;k<4;k++)assert.equal(pixels[k][i],pixels[0][i]);
+ }
+ const bytes=embedded.content,at=20+bytes.readUInt32LE(12),model=JSON.parse(bytes.subarray(20,at).toString('utf8')),bin=bytes.subarray(at+8);
+ assert.equal(model.materials.length,3);assert.equal(model.images.length,4);assert.equal(model.textures.length,4);
+ for(let i=0;i<4;i++){
+  const view=model.bufferViews[model.images[i].bufferView];
+  assert.deepEqual(bin.subarray(view.byteOffset,view.byteOffset+view.byteLength),gltf.files[i].content);
+ }
+ assert.equal(embedded.report.tangentVertices,packedMesh.positions.length/3);
+ assert.equal(JSON.stringify(snap),beforePbr);
+ console.log('PBR BAKE EXAMPLE: real packed graph, four source maps, Creator/material/glTF atlas parity and embedded GLB.');
  console.log('NORMAL BAKE EXAMPLE: actual profile graph, tangent frames and PNG bake.');
  }
  console.log('VERTEX TANGENTS V2 PASS: indexed averaging, mirrored seam, source adjacency and degenerate guards.');

@@ -69,6 +69,19 @@ try {
  assert.deepEqual([...image.pixels.slice(-4)],[128,38,218,255]);
  assert(fs.readFileSync(path.join(normalExample,'NormalBakeSetup.md'),'utf8').includes('NB01–NB08'));
  }
+ {
+ const fixtures={"Textures/PbrBakeAlbedo.png":[[192,80,40,255],[50,160,80,255],[40,80,200,255],[220,185,75,255]],"Textures/PbrBakeOrm.png":[[64,32,224,255],[160,224,32,255],[224,96,160,255],[96,176,96,255]],"Textures/PbrBakeEmissive.png":[[180,20,10,255],[10,120,30,255],[20,40,160,255],[0,0,0,255]]};
+ const {decodeSourcePng}=require('../dist/SplineGeometryTexturePngDecode');
+ for(const [name,expected] of Object.entries(fixtures)){
+  const bytes=fs.readFileSync(path.join(first.folder,'GeometryGraph',name));
+  assert(bytes.equals(fs.readFileSync(path.join(root,'examples/installable/GeometryGraph',name))));
+  const image=decodeSourcePng(bytes);assert.equal(image.width,64);assert.equal(image.height,64);
+  for(let y=0;y<64;y++)for(let x=0;x<64;x++){
+   const i=(y*64+x)*4;assert.deepEqual([...image.pixels.slice(i,i+4)],expected[(y>=32?2:0)+(x>=32?1:0)]);
+  }
+ }
+ assert(fs.readFileSync(path.join(first.folder,'GeometryGraph/PbrBakeSetup.md'),'utf8').includes('PB01–PB06'));
+ }
  const mixed=JSON.parse(fs.readFileSync(path.join(first.folder,'GeometryGraph/MixedAlbedoGraph.json'),'utf8'));
  assert.deepEqual(mixed.nodes.find(n=>n.type==='extrude').profileMaterials,{outer:0,startCap:1,endCap:2});
  assert(fs.readFileSync(path.join(first.folder,'GeometryGraph/TextureBakeSetup.md'),'utf8').includes('T01–T08'));
@@ -256,7 +269,11 @@ try {
    ['ribbon','tube','extrude']);
  const custom=path.join(first.folder,'ExampleGallery.ts');
  fs.appendFileSync(custom,'\n// USER MODIFICATION PRESERVED\n');
+ const userPbr=path.join(first.folder,'GeometryGraph/Textures/PbrBakeAlbedo.png');
+ fs.appendFileSync(userPbr,'user edit');const userBytes=fs.readFileSync(userPbr);
+ fs.writeFileSync(userPbr+'.meta','user UUID');
  const second=installSplineExamples({projectPath:project,extensionRoot:root});
+ assert.deepEqual(fs.readFileSync(userPbr),userBytes);assert.equal(fs.readFileSync(userPbr+'.meta','utf8'),'user UUID');
  assert.equal(second.installed,0);
  assert.equal(second.skipped,EXAMPLE_FILES.length);
  assert(fs.readFileSync(custom,'utf8').includes('USER MODIFICATION PRESERVED'));

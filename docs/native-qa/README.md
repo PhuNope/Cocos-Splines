@@ -163,3 +163,17 @@ Record exact Creator version, preview SHA, importer settings including compressi
 | PG04 | Invalid UV, disabled tangents, stale selection, existing GLB/meta or size limit | No overwrite or partial successful export | NOT RUN |
 
 Record preview SHA, GLB, viewer/importer versions, screenshots and validator output. Offline tests do not certify native import or identical lighting/specular response.
+
+## Installable end-to-end PBR example
+Use GeometryGraph/PbrBakeSetup.md after Install Examples; all cases NOT RUN.
+
+| ID | Action | Expected acceptance | Status |
+| --- | --- | --- | --- |
+| PB01 | Install, import four asymmetric source maps, build paired renderers | Same geometry; three mapped/constant material groups, valid atlas UVs | NOT RUN |
+| PB02 | Bake Creator atlas and Creator material mode at 1024/gutter 4 | Same four PNG pixel contents; actual imported Texture2D refs and unit factors | NOT RUN |
+| PB03 | Export glTF atlas and embedded GLB before assigning baked material | Four corresponding embedded images, three primitives, no sidecars | NOT RUN |
+| PB04 | Compare reference/Creator material and imported GLB under fixed lighting | Corresponding sampled channels align; compare normal strength and neutral cap | NOT RUN |
+| PB05 | Change tiling/strength and test invalid options, existing filenames, cancel | No overwrite or source mutation; meaningful errors | NOT RUN |
+| PB06 | Save/reopen scene and reinstall example after editing a fixture | Material refs persist, edited fixture and .meta preserved | NOT RUN |
+
+Capture preview SHA, Creator/viewer versions, import settings, reports, PNGs/GLB, material UUIDs and screenshots. Offline byte parity does not certify GPU/importer results.
