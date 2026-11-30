@@ -2,6 +2,7 @@
  * Input paths are immutable snapshots in WORLD space with cumulative distance.
  * Each stage owns its data; a failed evaluation never publishes partial output.
  */
+import {validateMaterialDensity,planMaterialDensity,type MaterialDensitySource} from './SplineMaterialDensityMath';
 import {validateTerrainDensityLayers,planTerrainDensity,type TerrainDensityLayer,type TerrainDensitySampler} from './SplineTerrainDensityMath';
 import {validateDensityTexture,planTextureDensity,type PopulationDensityTexture} from './SplineTextureDensityMath';
 import {validateDensityRegions,planSpatialDensity,type PopulationDensityRegion} from './SplineSpatialDensityMath';
@@ -16,7 +17,7 @@ import {filterPopulationShapeCandidates} from './SplinePopulationPreciseMath';
 import type {PopulationObstacleShape} from './SplinePopulationPreciseMath';
 import {offsetPopulationPoint,rotatePopulationPoint,scalePopulationPoint,alignPopulationPoint} from './SplinePopulationTransformMath';
 export type PopulationGraphPort='path'|'candidates'|'instances';
-export type PopulationGraphNodeType='spline'|'count'|'spacing'|'random'|'jitter'|'range'|'density'|'spatialDensity'|'textureDensity'|'terrainDensity'|'offset'|'rotation'|'scale'|'align'|'surface'|'obstacle'|'prefab'|'output';
+export type PopulationGraphNodeType='spline'|'count'|'spacing'|'random'|'jitter'|'range'|'density'|'spatialDensity'|'textureDensity'|'terrainDensity'|'materialDensity'|'offset'|'rotation'|'scale'|'align'|'surface'|'obstacle'|'prefab'|'output';
 export interface PopulationGraphFrame {
     position:PopulationVector;forward:PopulationVector;up:PopulationVector;distance:number;
 }
@@ -31,6 +32,7 @@ export interface PopulationGraphNode {
     regions?:PopulationDensityRegion[];baseDensity?:number;
     texture?:PopulationDensityTexture;
     layers?:TerrainDensityLayer[];defaultDensity?:number;outsideDensity?:number;
+    materialDensities?:number[];
     weights?:number[];
     offset?:PopulationVector;space?:'frame'|'world';
     minDegrees?:PopulationVector;maxDegrees?:PopulationVector;
@@ -50,6 +52,7 @@ export interface PopulationGraphContext {
     surface?:{revision:string;targetCount:number;raycast:PopulationSurfaceRaycast};
     obstacles?:{revision:string;shapes:ReadonlyArray<PopulationObstacleShape>};
     terrains?:ReadonlyArray<{revision:string;sample:TerrainDensitySampler}|undefined>;
+    materials?:ReadonlyArray<{revision:string;source:MaterialDensitySource}|undefined>;
 }
 export interface PopulationGraphPoint extends PopulationCandidate {
     distance:number;forward:PopulationVector;up:PopulationVector;
@@ -86,6 +89,7 @@ const TYPES:Readonly<Record<PopulationGraphNodeType,{input:PopulationGraphPort|n
     spatialDensity:{input:'candidates',output:'candidates',params:['regions','baseDensity','seed']},
     textureDensity:{input:'candidates',output:'candidates',params:['texture','seed']},
     terrainDensity:{input:'candidates',output:'candidates',params:['slot','layers','defaultDensity','outsideDensity','seed']},
+    materialDensity:{input:'candidates',output:'candidates',params:['slot','materialDensities','rayHeight','rayDepth','outsideDensity','seed']},
     offset:{input:'candidates',output:'candidates',params:['offset','space']},
     rotation:{input:'candidates',output:'candidates',params:['minDegrees','maxDegrees','seed']},
     scale:{input:'candidates',output:'candidates',params:['minScale','maxScale','seed']},
@@ -102,6 +106,7 @@ function policy(n:Readonly<PopulationGraphNode>,closed:boolean){
     return {density:n.density??1,seed:n.seed??0,densityKeys:n.densityKeys??[],
         exclusions:n.exclusions??[],minWorldSpacing:n.minWorldSpacing??0,closed};
 }
+function materialPolicy(n:Readonly<PopulationGraphNode>){return {densities:n.materialDensities!,rayHeight:n.rayHeight??5,rayDepth:n.rayDepth??10,outsideDensity:n.outsideDensity??0,seed:n.seed??0};}
 function surfaceSettings(n:Readonly<PopulationGraphNode>,targetCount:number){
     return {rayHeight:n.rayHeight??5,rayDepth:n.rayDepth??10,surfaceOffset:n.surfaceOffset??0,
         minNormalY:n.minNormalY??0,skipMissing:n.skipMissing??true,targetCount};
@@ -109,7 +114,7 @@ function surfaceSettings(n:Readonly<PopulationGraphNode>,targetCount:number){
 const vectorParam=(v:unknown,limit:number):v is PopulationVector=>record(v)&&keys(v,['x','y','z'])&&['x','y','z'].every(k=>bound(v[k],-limit,limit));
 function freezeNode(n:PopulationGraphNode):Readonly<PopulationGraphNode>{
     const value=JSON.parse(JSON.stringify(n)) as PopulationGraphNode;
-    for(const k of ['densityKeys','exclusions','weights','targetDensities','layers'] as const){
+    for(const k of ['densityKeys','exclusions','weights','targetDensities','layers','materialDensities'] as const){
         const array=value[k];
         if(array){for(const entry of array)if(typeof entry==='object')Object.freeze(entry);Object.freeze(array);}
     }
@@ -172,6 +177,11 @@ export function compilePopulationGraph(raw:unknown):PopulationGraphPlan{
             if(item.slot!==undefined&&!integer(item.slot,0,7)||item.defaultDensity!==undefined&&!bound(item.defaultDensity,0,1)||
                 item.outsideDensity!==undefined&&!bound(item.outsideDensity,0,1)||item.seed!==undefined&&!integer(item.seed,-2147483647,2147483647))
                 throw Error('Invalid terrain density slot, probabilities or seed.');
+        }
+        if(type==='materialDensity'){
+            if(item.slot!==undefined&&!integer(item.slot,0,7))throw Error('Invalid material density slot.');
+            for(const k of ['rayHeight','rayDepth','outsideDensity','seed'] as const)if(item[k]===null)throw Error('Invalid material density parameter.');
+            validateMaterialDensity(materialPolicy(item as unknown as PopulationGraphNode));
         }
         if(type==='offset'&&(!vectorParam(item.offset,10000)||(item.space!==undefined&&item.space!=='frame'&&item.space!=='world')))
             throw Error('Population Graph offset requires bounded xyz and frame/world space.');
@@ -302,6 +312,7 @@ export class PopulationGraphRunner {
             if(n.type==='prefab')validatePrefabWeights(n.weights!,context.prefabSlotCount);
             const surface=n.type==='surface'?context.surface:undefined,obstacles=n.type==='obstacle'?context.obstacles:undefined;
             const terrain=n.type==='terrainDensity'?context.terrains?.[n.slot??0]:undefined;
+            const material=n.type==='materialDensity'?context.materials?.[n.slot??0]:undefined;
             const validRevision=(r:unknown)=>typeof r==='string'&&r.length>0&&r.length<=8192;
             if(n.type==='surface'){
                 if(!surface||!validRevision(surface.revision)||typeof surface.raycast!=='function')throw Error('Population Graph requires a surface snapshot and revision.');
@@ -313,8 +324,12 @@ export class PopulationGraphRunner {
                 throw Error('Population Graph requires an obstacle snapshot and revision.');
             if(n.type==='terrainDensity'&&(!terrain||!validRevision(terrain.revision)||typeof terrain.sample!=='function'))
                 throw Error('Population Graph requires a terrain density snapshot in slot '+(n.slot??0)+'.');
+            if(n.type==='materialDensity'){
+                if(!material||!validRevision(material.revision)||typeof material.source?.hit!=='function')throw Error('Population Graph requires a material density snapshot.');
+                validateMaterialDensity(materialPolicy(n),material.source.slotCount);
+            }
             const key=JSON.stringify([n,parent?.version??null,source?.revision??null,source?.closed??null,n.type==='prefab'?context.prefabSlotCount:null,
-                surface?.revision??null,surface?.targetCount??null,obstacles?.revision??null,terrain?.revision??null]);
+                surface?.revision??null,surface?.targetCount??null,obstacles?.revision??null,terrain?.revision??null,material?.revision??null,material?.source.slotCount??null]);
             const prior=this.cache.get(n.id);
             if(prior?.key===key){next.set(n.id,prior);reused++;continue;}
             const input=parent?.value;let value:Value,reasons:Map<number,PlacementReason>|undefined;
@@ -344,6 +359,10 @@ export class PopulationGraphRunner {
                 const rejected=new Map<number,PlacementReason>();
                 const kept=new Set(planTerrainDensity(input.points,terrain!.sample,{layers:n.layers??[],defaultDensity:n.defaultDensity??1,
                     outsideDensity:n.outsideDensity??0,seed:n.seed??0},index=>rejected.set(index,'density')));
+                reasons=rejected;value={...input,points:input.points.filter(p=>kept.has(p.index))};
+            }else if(n.type==='materialDensity'&&input?.kind==='candidates'){
+                const rejected=new Map<number,PlacementReason>();
+                const kept=new Set(planMaterialDensity(input.points,material!.source,materialPolicy(n),index=>rejected.set(index,'density')));
                 reasons=rejected;value={...input,points:input.points.filter(p=>kept.has(p.index))};
             }else if(n.type==='offset'&&input?.kind==='candidates'){
                 value={...input,points:input.points.map(p=>offsetPopulationPoint(p,n.offset!,n.space??'frame'))};

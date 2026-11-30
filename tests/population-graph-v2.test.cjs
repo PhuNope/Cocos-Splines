@@ -357,6 +357,37 @@ try{
   assert(runner.evaluate(compilePopulationGraph(example),tc,true).instances.length>0);
   console.log('TERRAIN DENSITY PASS: local block channels, seam handling, normalized blend, outside policy and graph cache/rollback.');
  }
+ // Material density: nearest double-sided triangle, stable tie order, cache.
+ {
+  const {createMaterialDensitySource,planMaterialDensity}=require(dir+'/Core/SplineMaterialDensityMath.js');
+  const {buildProximityTriangleMesh}=require(dir+'/Core/SplineProximityMesh.js');
+  const quad=(a,b,y)=>buildProximityTriangleMesh([v(a,y,-1),v(b,y,-1),v(b,y,1),v(a,y,1)],[0,1,2,0,2,3]);
+  const lower=quad(0,10,-1),upper=quad(0,5,2);
+  const material=createMaterialDensitySource([lower,upper]);
+  assert.equal(material.hit(v(0),5,10),1);assert.equal(material.hit(v(5),5,10),1);
+  assert.equal(material.hit(v(5.01),5,10),0);assert.equal(material.hit(v(10),5,10),0);
+  assert.equal(material.hit(v(11),5,10),null);assert.equal(material.hit(v(2),1,10),0);
+  assert.equal(material.hit(v(2),1,0),null);
+  assert.equal(createMaterialDensitySource([upper,upper]).hit(v(2),5,10),0);
+  const node={type:'materialDensity',materialDensities:[1,0],seed:67};
+  const mc={...ctx,materials:[{revision:'mesh1',source:material}]};
+  const result=runner.evaluate(chain([node]),mc,true);
+  assert.deepEqual(result.instances.map(p=>p.index),[3,4]);
+  assert.deepEqual(result.diagnostics.map(d=>d.reason),['density','density','density','accepted','accepted']);
+  assert.equal(runner.evaluate(chain([node]),mc,true).metrics.computed,0);
+  const changed=runner.evaluate(chain([node]),{...mc,materials:[{revision:'mesh2',source:createMaterialDensitySource([lower,quad(20,30,2)])}]});
+  assert.deepEqual(changed.instances,base);assert.equal(changed.metrics.computed,3);
+  assert.deepEqual(run([{type:'offset',space:'world',offset:v(0,0,5)},node],mc),[]);
+  assert.deepEqual(run([{...node,outsideDensity:1},{type:'offset',space:'world',offset:v(0,0,5)}],mc).map(x=>x.index),[3,4]);
+  const prior=runner.metrics;assert.throws(()=>run([{...node,materialDensities:[1]}],mc),/slot count/);assert.deepEqual(runner.metrics,prior);
+  assert.throws(()=>run([node],ctx),/material density snapshot/);
+  for(const change of [{materialDensities:[]},{materialDensities:[2,0]},{slot:8},{rayHeight:-1},{rayHeight:0,rayDepth:0},{seed:1.2}])
+   assert.throws(()=>chain([{...node,...change}]));
+  let rejected=0;assert.throws(()=>planMaterialDensity(base,{slotCount:2,hit:p=>p.x===10?2:1},{densities:[1,0],rayHeight:5,rayDepth:10,outsideDensity:0,seed:0},()=>rejected++));assert.equal(rejected,0);
+  const demo=JSON.parse(fs.readFileSync(root+'/examples/installable/Population/MaterialDensityPopulationGraph.json','utf8'));
+  assert(runner.evaluate(compilePopulationGraph(demo),mc,true).instances.length>0);
+  console.log('MATERIAL DENSITY PASS: nearest slot, no fallthrough, bounded rays, stable ties, cache and rollback.');
+ }
  // Exact trace from cached values, with no extra raycasts or RNG pass.
  const tracePlan=chain([{type:'range',startProgress:0,endProgress:.8},ground,align,{type:'obstacle',clearance:0}, {type:'density',density:0}]);
  const traceBefore=rayCount;const traced=runner.evaluate(tracePlan,surfaceCtx,true);

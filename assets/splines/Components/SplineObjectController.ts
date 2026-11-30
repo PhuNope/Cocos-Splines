@@ -19,6 +19,7 @@ import {prefabHierarchyRadius,prefabMeshAabbRadius,prefabBoxRadius,
     type FootprintNode} from '../Core/SplinePrefabFootprintMath';
 import {PopulationSurfacePlacement,PopulationSurfaceSettings,projectSurfaceCandidates,surfaceBasis} from '../Core/SplinePopulationSurfaceMath';
 import {filterSharedOccupancy,type SharedOccupancyCandidate,type SharedOccupant} from '../Core/SplineSharedOccupancyMath';
+import {materialDensitySource} from '../Core/SplineMaterialDensityAdapter';
 import {terrainDensitySource} from '../Core/SplineTerrainDensityAdapter';
 import {DEFAULT_POPULATION_GRAPH,parsePopulationGraph,PopulationGraphRunner} from '../Core/SplinePopulationGraph';
 import type {PopulationGraphPlan,PopulationGraphContext,PopulationGraphInstance,PopulationGraphMetrics,PopulationGraphResult} from '../Core/SplinePopulationGraph';
@@ -68,7 +69,9 @@ export class SplineObjectController extends Component {
     @property({type:SplineContainer}) graphSplineB:SplineContainer|null=null;
     @property({type:SplineContainer}) graphSplineC:SplineContainer|null=null;
     @property({type:[Node],tooltip:'Explicit Terrain Nodes for terrainDensity slots 0–7.'}) graphTerrainNodes:Node[]=[];
-    @property({tooltip:'Increment after Terrain paint/layer edits to trigger rebuildOnChange; explicit Respawn always samples live data.'}) graphTerrainRevision=0;
+    @property({tooltip:'Increment after Terrain paint edits; Respawn reads live weights.'}) graphTerrainRevision=0;
+    @property({type:[Node],tooltip:'Static MeshRenderer Nodes for materialDensity slots 0–7.'}) graphMaterialNodes:Node[]=[];
+    @property({tooltip:'Increment after in-place mesh edits; Respawn reads current geometry.'}) graphMaterialRevision=0;
     @property({min:2,max:64,step:1,tooltip:'World path sampling per curve for graph distribution.'}) graphSamplesPerCurve=16;
     @property({type:SplineModifiers}) modifiers:SplineModifiers|null=null;
     @property({type:SplineNoise,tooltip:'Optional seeded layered offset in spline-frame Right/Up/Forward coordinates. No Knot changes.'})
@@ -422,6 +425,11 @@ export class SplineObjectController extends Component {
                 plan.nodes.filter(n=>n.type==='terrainDensity').map(n=>{
                     const node=this.graphTerrainNodes[n.slot??0],t=typeof Terrain==='function'?node?.getComponent(Terrain):null;
                     return [node?.uuid,node?.isValid,node?.activeInHierarchy,matrix(node),t?.enabled,t?.valid,t?.blockCount,t?.tileSize,t?.weightMapSize];
+                })]:null,
+            plan.nodes.some(n=>n.type==='materialDensity')?[this.graphMaterialRevision,
+                plan.nodes.filter(n=>n.type==='materialDensity').map(n=>{
+                    const node=this.graphMaterialNodes[n.slot??0],r=typeof MeshRenderer==='function'?node?.getComponent(MeshRenderer):null;
+                    return [node?.uuid,node?.isValid,node?.activeInHierarchy,matrix(node),r?.enabled,r?.mesh?.uuid,r?.mesh?.hash,r?.mesh?.allowDataAccess];
                 })]:null]);
     }
     /** Read-only evaluation of current graph inputs. Explicit respawn always
@@ -458,6 +466,14 @@ export class SplineObjectController extends Component {
                 const slot=n.slot??0;if(!terrains[slot])terrains[slot]={revision:'fresh-terrain',sample:terrainDensitySource(this.graphTerrainNodes[slot])};
             }
             context.terrains=terrains;
+        }
+        if(plan.nodes.some(n=>n.type==='materialDensity')){
+            if(!Array.isArray(this.graphMaterialNodes)||this.graphMaterialNodes.length>8)throw Error('Population Graph supports up to 8 material mesh Nodes.');
+            const materials:NonNullable<PopulationGraphContext['materials']>[number][]=[];
+            for(const n of plan.nodes)if(n.type==='materialDensity'){
+                const slot=n.slot??0;if(!materials[slot])materials[slot]={revision:'fresh-material',source:materialDensitySource(this.graphMaterialNodes[slot])};
+            }
+            context.materials=materials;
         }
         if(plan.nodes.some(n=>n.type==='obstacle'))context.obstacles={revision:'fresh-obstacles',shapes:this.obstacleShapes()};
         const result=new PopulationGraphRunner().evaluate(plan,context,trace);

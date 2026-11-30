@@ -43,6 +43,7 @@ const TYPES={
  spatialDensity:node('Spatial Density Field','candidates','candidates',{regions:j([],regions),baseDensity:n(1,0,1),seed:seed()}),
  textureDensity:node('Texture Density Mask','candidates','candidates',{texture:j({width:1,height:1,values:[1],minU:0,maxU:10,minV:0,maxV:10},densityTexture),seed:seed()},['texture']),
  terrainDensity:node('Terrain Layer Density','candidates','candidates',{slot:n(0,0,7,true),layers:j([],terrainLayers),defaultDensity:n(1,0,1),outsideDensity:n(0,0,1),seed:seed()}),
+ materialDensity:node('Mesh Material Density','candidates','candidates',{slot:n(0,0,7,true),materialDensities:j([1],v=>array(v,16,x=>num(x,0,1))&&v.length>0),rayHeight:n(5,0,10000),rayDepth:n(10,0,10000),outsideDensity:n(0,0,1),seed:seed()},['materialDensities']),
  offset:node('Position Offset','candidates','candidates',{offset:j(xyz(),v=>vector(v,10000)),space:e('frame',['frame','world'])},['offset']),
  rotation:node('Random Rotation','candidates','candidates',{minDegrees:j(xyz(),v=>vector(v,360)),maxDegrees:j(xyz(),v=>vector(v,360)),seed:seed()},['minDegrees','maxDegrees']),
  scale:node('Random Scale','candidates','candidates',{minScale:n(1,.001,100),maxScale:n(1,.001,100),seed:seed()},['minScale','maxScale']),
@@ -72,7 +73,7 @@ function validateNode(item){
  }
  if(item.type==='rotation'&&['x','y','z'].some(k=>item.minDegrees[k]>item.maxDegrees[k]))throw Error('Rotation minimum exceeds maximum.');
  if(item.type==='scale'&&item.minScale>item.maxScale)throw Error('Scale minimum exceeds maximum.');
- if(item.type==='surface'&&(item.rayHeight??5)+(item.rayDepth??10)<=1e-6)throw Error('Surface ray range must be positive.');
+ if(['surface','materialDensity'].includes(item.type)&&(item.rayHeight??5)+(item.rayDepth??10)<=1e-6)throw Error('Surface ray range must be positive.');
 }
 function parse(text){
  if(typeof text!=='string'||text.length<2||text.length>16384)throw Error('Population Graph JSON must be 2–16384 characters.');

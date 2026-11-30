@@ -350,7 +350,8 @@ Editor 3.8.8 smoke checks, example scenes, docs, performance, breaking-change mi
 - [x] Phase 4.8f3a — CPU textureDensity candidate node with bounded normalized scalar grid, World plane projection, nearest/bilinear filtering, reject/clamp/repeat, V flip/invert, deterministic filtering, immutable plan/schema parity, diagnostics and installed example.
 - [x] Phase 4.8f3b — Editor PNG-to-density draft importer, bounded PNG/RGBA dimensions, channel selection, area-weighted aspect-preserving downsample, JSON budget preflight, async selection/draft guards, no scene commit until Apply; offline decoder adapter and Inspector tests.
 - [x] Phase 4.8f3c1 — Terrain layer density node using explicit Terrain Nodes and Creator 3.8.8 public getBlockLayers/getWeight APIs, per-block layer-ID mapping, normalized local bilinear weights, manual terrain paint revision, diagnostics, examples and headless adapter tests. Native Creator acceptance pending.
-- [ ] Phase 4.8f3c2 — mesh material density masks and native Terrain paint/transform acceptance.
+- [x] Phase 4.8f3c2 — static CPU-readable MeshRenderer submesh density masks, bounded vertical BVH query, nearest-hit/no-fallthrough semantics, explicit slots, diagnostics, editor and example; shorten terrain revision tooltip to pass compact Inspector gate.
+- [ ] Phase 4.8f3c3 — native Terrain paint/transform and MeshRenderer material density acceptance.
 
 ## Chính sách legacy
 
