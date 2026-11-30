@@ -4,7 +4,7 @@ Cocos Splines is an Inspector-driven spline extension for **Cocos Creator >= 3.8
 
 ## Installation
 
-Place the extension at `<project>/extensions/cocos-splines`, enable it from the Extension Manager, and allow the Asset DB to import its TypeScript components.
+Extract the V2 preview ZIP directly into `<project>/extensions/cocos-splines` (package.json must be at that root), install the matching Cocos-Gizmos v3.0.3+ dependency, enable both extensions and allow Asset DB to import their TypeScript components. Use **Install Examples** to copy project-owned examples; existing user edits are preserved. Creator 3.8.8 native acceptance is still pending. See [V2 release readiness (Vietnamese)](docs/V2_RELEASE_READINESS_VI.md).
 
 ## Included components
 

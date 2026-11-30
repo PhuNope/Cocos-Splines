@@ -4,7 +4,7 @@ Plugin spline cho **Cocos Creator >= 3.8.2**, chỉnh trực tiếp trong Inspec
 
 ## Cài đặt
 
-Đặt thư mục plugin tại `<project>/extensions/cocos-splines`, bật extension trong Extension Manager rồi để Asset DB import các TypeScript component.
+Giải nén ZIP preview trực tiếp vào `<project>/extensions/cocos-splines` (package.json nằm ngay thư mục gốc), cài Cocos-Gizmos v3.0.3+ tương thích, bật hai extension và để Asset DB import component. Chọn **Install Examples** để cài ví dụ vào project, không ghi đè chỉnh sửa của bạn. Xem [kiểm tra sẵn sàng V2](docs/V2_RELEASE_READINESS_VI.md); nghiệm thu native Creator 3.8.8 chưa hoàn tất.
 
 ## Các nhóm tính năng
 

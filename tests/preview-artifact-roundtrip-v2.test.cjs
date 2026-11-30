@@ -35,4 +35,6 @@ function walk(dir){
 walk(artifact);
 assert(!fs.existsSync(path.join(artifact,'cocos-splines','package.json')),
  'Double folder nesting after download is not installable');
-console.log('PREVIEW ARTIFACT ONE-ZIP ROUNDTRIP PASS: package.json at extracted root, no inner ZIP or extra folder.');
+const audit=require('../scripts/distribution-layout.cjs').auditPackage(artifact,{preview:true,installExamples:true});
+assert(audit.exampleInstallTested);
+console.log('PREVIEW ARTIFACT ONE-ZIP ROUNDTRIP PASS: package.json at extracted root, no inner ZIP or extra folder. '+JSON.stringify(audit));

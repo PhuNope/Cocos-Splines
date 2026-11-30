@@ -1,3 +1,10 @@
+# Unreleased — V2 quality and distribution readiness
+
+- Added headway/proximity indexing, shared geometry/offset sampling, modifier and container caches, mesh deformation and graph preparation optimizations; headless integration and operation-count regressions.
+- Added installable native profiling fixture and offline multi-run comparison. Native Creator 3.8.8 acceptance and device baselines are still NOT RUN.
+- Unified preview/local distribution inputs, including all bundled examples; validates manifest paths, script metadata and actual example installation from extracted package. Local audit dry-run creates no archive.
+- Preview branch v2 only. Package version unchanged; no tag, release or publish.
+
 # Unreleased — Phase 4.2b Shared Geometry Graph Assets (V2 Preview)
 
 - Added native Cocos `JsonAsset` reuse for typed Geometry Graphs, with an explicit `Use Graph Asset` opt-in, read-only shared source and independent component-local fallback, output Mesh and layout.

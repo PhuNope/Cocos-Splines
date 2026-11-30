@@ -37,4 +37,6 @@ for(const forbidden of ['node_modules','.git','.github','tests','src','builds'])
  assert(!fs.existsSync(path.join(stage,forbidden)),forbidden+' cannot ship');
 assert(!fs.readdirSync(path.join(root,'builds')).some(n=>n.endsWith('.zip')),
  'No preview ZIP should be generated prior to GitHub upload-artifact');
-console.log('SINGLE-LAYER PREVIEW PASS: stage is directly installable, no nested archives.');
+const audit=require('../scripts/distribution-layout.cjs').auditPackage(stage,{preview:true,installExamples:true});
+assert(audit.examples>0&&audit.scripts>0);
+console.log('SINGLE-LAYER PREVIEW PASS: stage is directly installable, no nested archives. '+JSON.stringify(audit));

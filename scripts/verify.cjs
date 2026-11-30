@@ -121,4 +121,8 @@ for(const dir of ['Core','Components']){
  }
 }
 for(const dir of ['assets','assets/splines','assets/splines/Core','assets/splines/Components'])checkRel(dir+'.meta');
+// All catalog sources and actual distribution paths are checked by the
+// shared dry-run contract; do not write a ZIP as part of verification.
+for(const [,source] of require('../dist/SplineExampleInstaller.js').EXAMPLE_FILES)checkRel(source);
+checkRel('docs/V2_RELEASE_READINESS_VI.md');
 console.log('VERIFY PASS: Editor manifest, scripts, asset DB and UUID metadata.');

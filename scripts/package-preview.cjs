@@ -13,45 +13,11 @@ const rawSha=process.env.BUILD_SHA||process.env.GITHUB_SHA||'';
 const sha=/^[0-9a-f]{7,40}$/i.test(rawSha)?rawSha.toLowerCase():'local';
 const outputDir=path.join(root,'builds');
 const extension=path.join(outputDir,'cocos-splines');
-const allowed=[
-    'package.json','README.md','README_VI.md','CHANGELOG.md','LICENSE',
-    'assets','dist','docs','examples',
-];
-const required=[
-    'package.json','dist/main.js','dist/scene.js',
-    'assets/splines/Core/SplineKnot.ts',
-    'assets/splines/Editor/SplineKnotGizmos.ts',
-    'dist/SplineExampleInstaller.js','examples/installable/ExampleGallery.ts',
-    'examples/installable/Performance/NativeProfilingSetup.ts','examples/installable/Performance/NativeFrameWindow.ts',
-    'examples/installable/Performance/NATIVE_QA.md',
-    'docs/native-qa/compare-native-profiles.cjs','docs/native-qa/comparison-template.json','docs/native-qa/README.md',
-];
-function checkPackageTree(base){
-    const pending=[base];
-    while(pending.length){
-        const dir=pending.pop();
-        for(const item of fs.readdirSync(dir,{withFileTypes:true})){
-            const file=path.join(dir,item.name);
-            if(item.isSymbolicLink())throw Error('Preview contains a symlink: '+file);
-            if(item.isDirectory())pending.push(file);
-            else if(!item.isFile())throw Error('Preview contains unsupported file: '+file);
-            else if(/\.(?:zip|7z|rar|tar|tgz|gz)$/i.test(item.name))
-                throw Error('Nested archive is not allowed inside preview: '+file);
-        }
-    }
-}
+const {stageDistribution,auditPackage}=require('./distribution-layout.cjs');
 fs.mkdirSync(outputDir,{recursive:true});
 // Always start clean: stale files cannot leak into the installable extension.
 fs.rmSync(extension,{recursive:true,force:true});
-fs.mkdirSync(extension,{recursive:true});
-for(const entry of allowed){
-    const src=path.join(root,entry);
-    if(!fs.existsSync(src))throw Error('Missing preview build input: '+entry);
-    fs.cpSync(src,path.join(extension,entry),{recursive:true});
-}
-for(const file of required)
-    if(!fs.statSync(path.join(extension,file)).isFile())
-        throw Error('Incomplete preview: '+file);
+stageDistribution(root,extension);
 fs.writeFileSync(path.join(extension,'PREVIEW_BUILD.txt'),[
     'Cocos Splines V2 — TEST BUILD ONLY',
     'Branch: v2',
@@ -64,6 +30,7 @@ fs.writeFileSync(path.join(extension,'PREVIEW_BUILD.txt'),[
     'Native Cocos Creator Editor acceptance is not yet certified.',
     '',
 ].join('\n'));
-checkPackageTree(extension);
+const audit=auditPackage(extension,{preview:true,installExamples:true});
+console.log('PREVIEW DISTRIBUTION AUDIT: '+JSON.stringify(audit));
 console.log('V2 SINGLE-LAYER PREVIEW: '+extension);
 console.log('GitHub Actions uploads this directory as ONE ZIP; it contains no ZIP.');

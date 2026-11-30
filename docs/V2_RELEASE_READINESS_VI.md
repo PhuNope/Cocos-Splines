@@ -1,0 +1,31 @@
+# V2 — Kiểm tra sẵn sàng phát hành
+
+**Trạng thái: PREVIEW trên v2, chưa chứng nhận native, chưa được duyệt phát hành.** Phiên bản manifest giữ nguyên cho đến khi chủ project chốt.
+
+## Cổng nghiệm thu
+
+| Cổng | Điều kiện | Trạng thái |
+| --- | --- | --- |
+| Offline | Typecheck runtime/examples, build, verify, regression, profiling, CI artifact roundtrip trên đúng commit | Xem CI của commit đang test |
+| Distribution | package.json ở gốc sau một lần giải nén; assets/dist/docs/examples đầy đủ; metadata, installer và cấu hình Inspector hợp lệ | Audit tự động, xem CI |
+| Native | N01–N10 tại Creator 3.8.8, log và cảnh báo property, Undo/Redo, Prefab, scene, GPU/Physics, benchmark thực tế | NOT RUN |
+| Scope | Xác định hạng mục Unity parity mở rộng nào nằm ngoài V2 và hạng mục nào buộc phải xử lý | Cần chủ project duyệt |
+| Release | Chủ project yêu cầu chốt, duyệt phiên bản, changelog và đúng commit đã nghiệm thu | Chưa duyệt |
+
+## Kiểm tra package
+
+Từ checkout: `npm run build`, `npm run audit:distribution`. Dry-run dùng thư mục tạm, kiểm tra tất cả source trong Install Examples, cài/reinstall vào project tạm và xóa project tạm. Không tạo ZIP/tag/release. Cả preview và local ZIP dùng cùng danh sách file. CI tải lại preview artifact và kiểm tra installer trên nội dung thật đã giải nén. Local `npm run package` chỉ đóng gói file ZIP trên máy (cần zip/unzip), không publish. Không chạy lệnh này trước khi cần local package.
+
+## Phạm vi rà soát roadmap
+
+Roadmap lịch sử vẫn chứa các mục chưa đánh dấu, kể cả yêu cầu được xử lý trong phase sau. Không coi số checkbox là tỷ lệ hoàn thành; không tự đóng các mục native hoặc yêu cầu chưa được đối chiếu. Các mục mở chính:
+- Native: Undo/Redo và prefab overrides, gizmo picking, asset reimport, Collider/Terrain, geometry/PBR, runtime lifecycle, Creator build.
+- Mở rộng: rotating-shape exact narrowphase/physical collision/server-authoritative traffic, richer SVG/JSON authoring metadata, terrain/material density masks, multi-controller scheduling/persisted footprints, texture baking, certified continuous geometric error bounds. Chưa có quyết định loại khỏi V2; cần xác định scope trước khi chốt.
+- Các mục historical như group move, single-knot serialized transaction, closed/world arc distribution, graph branching có phần triển khai ở phase sau; đối chiếu bằng test/commit và native evidence, không xóa lịch sử.
+
+Xem [roadmap](UNITY_PARITY_ROADMAP_VI.md), [native QA](../examples/installable/Performance/NATIVE_QA.md), [comparison](native-qa/README.md).
+
+## Checklist nâng cấp
+
+Backup project/scene/prefab trước khi thay extension; cài đúng Cocos-Gizmos, giữ UUID metadata, không copy đè examples đã sửa; kiểm tra serialized enum/default và component references. Không tự động migration các custom script hoặc scene legacy. Chạy N01–N10 trên bản ZIP chính xác dự kiến chốt. Không có tuyên bố Unity parity 100% hay native performance pass.
+
