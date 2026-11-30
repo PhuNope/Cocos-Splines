@@ -268,3 +268,14 @@ Capture exact preview SHA, saved Scene/Prefab, UUIDs, Inspector state and histor
 | AP08 | Forget one record and reinstall Examples after editing fixture | Only selected record removed; user edits and .meta preserved | NOT RUN |
 
 Record preview SHA, reports, GLBs, import settings, Scene, UUIDs and screenshots. Offline graph/package tests do not certify native behavior.
+
+## LODGroup transform alignment acceptance
+
+| ID | Action | Expected acceptance | Status |
+| --- | --- | --- | --- |
+| LT01 | Select renderer with nonzero position, rotation, positive nonuniform scale; use matching LOD package | New Scene root world matrix matches source; bounds recalculate | NOT RUN |
+| LT02 | Parent with translation/rotation/uniform scale | Same world alignment, no source/prefab hierarchy modification | NOT RUN |
+| LT03 | Parent-induced shear, negative/zero scale, stale source/selection | Match unavailable or rejected, no partial hierarchy; origin remains available | NOT RUN |
+| LT04 | Save/reopen, Undo/Redo, camera movement at aligned placement | Persisted TRS, correct LOD switching and source unchanged | NOT RUN |
+
+Record matrices, source/created UUIDs, import settings, camera/screenshots and preview SHA. Native tests remain pending.

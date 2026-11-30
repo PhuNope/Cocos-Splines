@@ -295,6 +295,7 @@ const methods={
         try{
             const root=Editor.Project?.path;
             if(typeof root!=='string'||!path.isAbsolute(root))throw Error('Project root unavailable.');
+            const selection=selected().slice(),sourceUuid=selection.length===1?selection[0]:null;
             const initial=await invokeScene('queryPbrLodGroupScene');
             if(!initial?.ok)throw Error(initial?.error||'Open an editable Scene.');
             const choice=await Editor.Dialog.select({title:'Choose exported PBR _LOD0.glb',path:path.join(root,'assets'),
@@ -307,18 +308,33 @@ const methods={
             };
             await assertCurrent();
             const file=choice.filePaths[0],assets=path.join(root,'assets'),pack=readLodPackage(file,assets);
+            const source=sourceUuid?await invokeScene('queryPbrLodAlignment',sourceUuid):null;
+            await assertCurrent();
+            const canAlign=source?.ok===true;
             const answer=await Editor.Dialog.info('Create a NEW PBR LOD Group in Scene?',{
                 title:'Create PBR LOD Group',detail:pack.name+'\n'+pack.files.map(f=>'LOD'+f.lodLevel+': '+f.triangles+' triangles').join('\n')+
-                    '\nScreen ratios: 60%, 25%, 0% (no distance cull). Creates a new root at origin. Existing source nodes and assets remain unchanged.',
-                buttons:['Create LOD Group','Cancel'],default:1,cancel:1});
-            if(answer?.response!==0)return {ok:false,canceled:true};
+                    '\nScreen ratios: 60%, 25%, 0% (no distance cull). Existing source nodes and assets remain unchanged.'+
+                    (canAlign?'\nMatch Selected Renderer copies its current world position, rotation and scale to a new Scene root. Use the matching exported package.':'\nScene origin only. '+(source?.error||'Select one renderer before opening this menu to align.')),
+                buttons:canAlign?['Match Selected Renderer','Scene Origin','Cancel']:['Scene Origin','Cancel'],default:canAlign?2:1,cancel:canAlign?2:1});
+            if(!(canAlign?[0,1]:[0]).includes(answer?.response))return {ok:false,canceled:true};
+            const alignment=canAlign&&answer.response===0?source.alignment:undefined;
+            const assertPlacement=async()=>{
+                await assertCurrent();
+                if(alignment){
+                    const ids=selected();if(ids.length!==1||ids[0]!==sourceUuid)throw Error('Source selection changed during LOD setup.');
+                    const live=await invokeScene('queryPbrLodAlignment',sourceUuid);
+                    if(!live?.ok||JSON.stringify(live.alignment)!==JSON.stringify(alignment))throw Error('Source renderer transform changed during LOD setup.');
+                    await assertCurrent();
+                }
+            };
             await assertCurrent();
-            const prefabs=await resolveLodPrefabs(pack,{request:(...args)=>Editor.Message.request(...args),assertCurrent});
-            await assertCurrent();
+            const prefabs=await resolveLodPrefabs(pack,{request:(...args)=>Editor.Message.request(...args),assertCurrent:assertPlacement});
+            await assertPlacement();
             const current=readLodPackage(file,assets);
             if(current.files.some((f,i)=>f.digest!==pack.files[i].digest))throw Error('LOD package files changed during import resolution.');
-            const result=await createLodGroupWorkflow({sceneUuid:initial.sceneUuid,name:pack.name,prefabs},{
-                assertCurrent,create:spec=>invokeScene('createPbrLodGroupHierarchy',spec),snapshot,
+            const result=await createLodGroupWorkflow({sceneUuid:initial.sceneUuid,name:pack.name,prefabs,...(alignment?{alignment}:{})},{
+                assertCurrent,create:async spec=>{await assertPlacement();return invokeScene('createPbrLodGroupHierarchy',spec);},
+                snapshot:async()=>{await assertPlacement();return snapshot();},
                 remove:uuid=>Editor.Message.request('scene','remove-node',{uuid,snapshot:false}),select:selectOnly
             });
             console.log('[Cocos Splines] '+result.message);return result;

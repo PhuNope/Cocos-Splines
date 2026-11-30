@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
-const {readLodPackage,resolveLodPrefabs,createLodHierarchy,createLodGroupWorkflow,RATIOS}=require('../dist/SplinePbrLodGroup');
+const {readLodPackage,resolveLodPrefabs,createLodHierarchy,createLodGroupWorkflow,captureLodAlignment,RATIOS}=require('../dist/SplinePbrLodGroup');
 const {buildPbrLodPackage}=require('../dist/SplineGeometryMeshBake');
 const geometry={positions:[0,0,0,1,0,0,0,1,0,1,1,0],normals:Array(4).fill([0,0,1]).flat(),uvs:[0,0,1,0,0,1,1,1],indices:[0,1,2,1,3,2],triangleMaterialSlots:[0,0]};
 const t=Array(4).fill([1,0,0,1]).flat(),base={outputId:'road',geometry,sourceTangents:t,destinationTangents:t};
@@ -19,7 +19,14 @@ class Node{
  removeFromParent(){this.parent=null;}
  destroy(){this.isValid=false;this.removeFromParent();}
  addComponent(C){const c=new C();this.components.push(c);return c;}
+ setPosition(x,y,z){this.worldPosition={x,y,z};}
+ setRotation(x,y,z,w){this.worldRotation={x,y,z,w};}
+ setScale(x,y,z){this.worldScale={x,y,z};}
+ get worldMatrix(){return this.matrixOverride??Mat4.fromRTS(new Mat4(),this.worldRotation??{x:0,y:0,z:0,w:1},this.worldPosition??{x:0,y:0,z:0},this.worldScale??{x:1,y:1,z:1});}
 }
+// Minimal independent matrix composer for the native API mock.
+class Mat4{static fromRTS(out,q,p,s){const {x,y,z,w}=q;const a=[(1-2*y*y-2*z*z)*s.x,2*(x*y+z*w)*s.x,2*(x*z-y*w)*s.x,0,2*(x*y-z*w)*s.y,(1-2*x*x-2*z*z)*s.y,2*(y*z+x*w)*s.y,0,2*(x*z+y*w)*s.z,2*(y*z-x*w)*s.z,(1-2*x*x-2*y*y)*s.z,0,p.x,p.y,p.z,1];a.forEach((v,i)=>out['m'+String(i).padStart(2,'0')]=v);return out;}}
+class GraphRenderer{constructor(){this.uuid='graph-component';this.enabled=true;}}
 class MeshRenderer{constructor(){this.enabled=true;this.mesh={struct:{primitives:[{indexView:{count:6}}]}};}}
 class Prefab{}
 class LOD{get rendererCount(){return this.renderers.length;}}
@@ -55,6 +62,29 @@ class LODGroup{get lodCount(){return this.LODs.length;}recalculateBounds(){this.
   assert.deepEqual(root.children.map(n=>n.name),['LOD0','LOD1','LOD2']);
   assert.equal(group.LODs[2].renderers[0],root.children[2].children[0].components[0]);
   fail=true;await assert.rejects(createLodHierarchy(spec,cc),/static MeshRenderers/);assert.equal(scene.children.length,1);fail=false;
+  // Explicit root placement with source world TRS (including a rotated,
+  // non-uniform positive scale). Source is never moved or reparented.
+  cc.Mat4=Mat4;cc.js={getClassName:c=>c instanceof GraphRenderer?'Splines.SplineGeometryGraphRenderer':'other'};
+  const source=new Node('source');source.parent=scene;source.addComponent(GraphRenderer);
+  source.setPosition(3,-4,5);source.setRotation(0,Math.SQRT1_2,0,Math.SQRT1_2);source.setScale(2,3,4);
+  const alignment=captureLodAlignment(source,cc),before=JSON.stringify(alignment);
+  const aligned=await createLodHierarchy({...spec,alignment},cc);
+  const alignedRoot=scene.children.find(n=>n.uuid===aligned.uuid);
+  assert.equal(aligned.placement,'source-transform');
+  assert.deepEqual(alignedRoot.worldMatrix,source.worldMatrix);
+  assert.equal(JSON.stringify(captureLodAlignment(source,cc)),before);
+  assert.equal(source.parent,scene);assert.equal(result.placement,'scene-origin');
+  const n=scene.children.length;
+  source.setPosition(4,-4,5);
+  await assert.rejects(createLodHierarchy({...spec,alignment},cc),/transform changed/);assert.equal(scene.children.length,n);
+  source.setPosition(3,-4,5);source.matrixOverride={...source.worldMatrix,m04:.25};
+  assert.throws(()=>captureLodAlignment(source,cc),/shear/);source.matrixOverride=null;
+  source.setScale(-1,1,1);assert.throws(()=>captureLodAlignment(source,cc),/positive/);
+  source.setScale(2,3,4);
+  const originalLoad=cc.assetManager.loadAny;
+  cc.assetManager.loadAny=(uuid,cb)=>{source.setPosition(9,9,9);originalLoad(uuid,cb);};
+  await assert.rejects(createLodHierarchy({...spec,alignment},cc),/transform changed/);assert.equal(scene.children.length,n);
+  cc.assetManager.loadAny=originalLoad;
   let removed=0,snapshots=0;
   const adapter={assertCurrent:async()=>{},create:async()=>({ok:true,uuid:'created',sceneUuid:scene.uuid}),snapshot:async()=>{snapshots++;return false;},remove:async()=>{removed++;},select:()=>{}};
   await assert.rejects(createLodGroupWorkflow(spec,adapter),/snapshot/);assert.equal(removed,1);assert.equal(snapshots,1);

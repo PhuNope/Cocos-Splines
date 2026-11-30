@@ -70,10 +70,46 @@ async function resolveLodPrefabs(pack,{request,assertCurrent}){
  }
  return prefabs;
 }
+const MATRIX_KEYS=Array.from({length:16},(_,i)=>'m'+String(i).padStart(2,'0'));
+const finiteArray=(v,n)=>Array.isArray(v)&&v.length===n&&Array.from(v).every(Number.isFinite);
+const matrixArray=m=>MATRIX_KEYS.map(k=>m[k]);
+const nearMatrix=(a,b)=>finiteArray(a,16)&&finiteArray(b,16)&&a.every((v,i)=>Math.abs(v-b[i])<=1e-6*Math.max(1,Math.abs(v),Math.abs(b[i])));
+function validAlignment(a){
+ return a&&typeof a.sourceUuid==='string'&&a.sourceUuid.length>0&&a.sourceUuid.length<=128&&
+  typeof a.componentUuid==='string'&&a.componentUuid.length>0&&a.componentUuid.length<=128&&
+  finiteArray(a.position,3)&&finiteArray(a.rotation,4)&&finiteArray(a.scale,3)&&finiteArray(a.matrix,16)&&
+  Math.abs(Math.hypot(...a.rotation)-1)<1e-5&&a.scale.every(v=>v>=1e-5&&v<=1e5);
+}
+/** Pure read, no transform setters on the source. Reject affine shear,
+ * reflection and singular transforms rather than silently approximate them. */
+function captureLodAlignment(node,cc){
+ if(!node||node.isValid===false||node.activeInHierarchy===false)throw Error('Select an active Geometry Graph Renderer.');
+ const matches=node.components.filter(c=>cc.js.getClassName(c)==='Splines.SplineGeometryGraphRenderer');
+ if(matches.length!==1||matches[0].enabled===false||matches[0].isValid===false)throw Error('Select exactly one active Geometry Graph Renderer.');
+ const p=node.worldPosition,q=node.worldRotation,s=node.worldScale;
+ const value={sourceUuid:node.uuid,componentUuid:matches[0].uuid,position:[p.x,p.y,p.z],
+  rotation:[q.x,q.y,q.z,q.w],scale:[s.x,s.y,s.z],matrix:matrixArray(node.worldMatrix)};
+ if(!validAlignment(value))throw Error('LOD alignment requires finite non-singular positive world scale and unit rotation.');
+ const rebuilt=matrixArray(cc.Mat4.fromRTS(new cc.Mat4(),q,p,s));
+ if(!nearMatrix(rebuilt,value.matrix))throw Error('Source world transform contains shear or reflection; use Scene origin or remove shear.');
+ return value;
+}
+function assertLodAlignment(scene,a,cc){
+ if(!validAlignment(a))throw Error('Invalid LOD alignment.');
+ const stack=[scene];let node=null;
+ while(stack.length){const n=stack.pop();if(n.uuid===a.sourceUuid){node=n;break;}for(const child of n.children)stack.push(child);}
+ const current=captureLodAlignment(node,cc);
+ if(current.componentUuid!==a.componentUuid||!nearMatrix(current.matrix,a.matrix)||
+    !current.position.every((v,i)=>v===a.position[i])||
+    !current.rotation.every((v,i)=>v===a.rotation[i])||!current.scale.every((v,i)=>v===a.scale[i]))
+  throw Error('Source renderer transform changed during LOD setup.');
+ return current;
+}
 function validSpec(spec){
  return typeof spec?.sceneUuid==='string'&&spec.sceneUuid.length>0&&typeof spec.name==='string'&&spec.name.length>0&&spec.name.length<=180&&
   Array.isArray(spec.prefabs)&&spec.prefabs.length===3&&Array.from(spec.prefabs).every((p,i)=>p?.lodLevel===i&&PREFAB.test(p.uuid||'')&&
-   Number.isInteger(p.triangles)&&p.triangles>0)&&new Set(spec.prefabs.map(p=>p.uuid)).size===3;
+   Number.isInteger(p.triangles)&&p.triangles>0)&&new Set(spec.prefabs.map(p=>p.uuid)).size===3&&
+  (spec.alignment===undefined||validAlignment(spec.alignment));
 }
 /** Native LOD APIs verified against Creator 3.8.8 lodgroup-component.ts.
  * Load all prefab assets before attaching a new root. Only MeshRenderers are
@@ -83,16 +119,20 @@ async function createLodHierarchy(spec,cc){
  const scene=cc.director.getScene(),assertScene=()=>{
   if(!scene||scene.uuid!==spec.sceneUuid||scene.isValid===false||cc.director.getScene()!==scene)throw Error('Scene changed during LOD setup.');
  };
- assertScene();
+ const assertSource=()=>{assertScene();if(spec.alignment)assertLodAlignment(scene,spec.alignment,cc);};
+ assertSource();
  const assets=[];
  for(const p of spec.prefabs){
   const asset=await new Promise((resolve,reject)=>cc.assetManager.loadAny(p.uuid,(error,value)=>error?reject(error):resolve(value)));
-  assertScene();if(!(asset instanceof cc.Prefab))throw Error('Imported asset is not a Prefab.');
+  assertSource();if(!(asset instanceof cc.Prefab))throw Error('Imported asset is not a Prefab.');
   assets.push(asset);
  }
  let root=null,attached=false;
  try{
   root=new cc.Node(spec.name);
+  if(spec.alignment){
+   root.setPosition(...spec.alignment.position);root.setRotation(...spec.alignment.rotation);root.setScale(...spec.alignment.scale);
+  }
   const levels=[],rendererCounts=[];
   for(let i=0;i<3;i++){
    const holder=new cc.Node('LOD'+i);holder.parent=root;
@@ -118,16 +158,19 @@ async function createLodHierarchy(spec,cc){
    const lod=new cc.LOD();lod.screenUsagePercentage=RATIOS[i];lod.renderers=renderers;
    levels.push(lod);rendererCounts.push(renderers.length);
   }
-  assertScene();
+  assertSource();
   // Activate only after the entire new subtree is ready. Source prefab
   // assets are never modified; the engine owns their instantiated references.
   root.parent=scene;attached=true;
+  if(spec.alignment&&!nearMatrix(matrixArray(root.worldMatrix),spec.alignment.matrix))
+   throw Error('LODGroup root world transform does not match the source; Scene root transform may not be identity.');
   const group=root.addComponent(cc.LODGroup);group.LODs=levels;group.recalculateBounds();
   if(group.lodCount!==3||!Number.isFinite(group.objectSize)||group.objectSize<=0||
      group.LODs.some((l,i)=>l.screenUsagePercentage!==RATIOS[i]||l.rendererCount!==rendererCounts[i]))
    throw Error('Native LODGroup verification failed.');
-  assertScene();
-  return {ok:true,uuid:root.uuid,sceneUuid:scene.uuid,rendererCounts,ratios:[...RATIOS],objectSize:group.objectSize};
+  assertSource();
+  return {ok:true,uuid:root.uuid,sceneUuid:scene.uuid,rendererCounts,ratios:[...RATIOS],objectSize:group.objectSize,
+   placement:spec.alignment?'source-transform':'scene-origin'};
  }catch(error){
   if(root){if(attached&&root.parent===scene)root.removeFromParent();root.destroy();}
   throw error;
@@ -156,4 +199,4 @@ async function createLodGroupWorkflow(spec,{assertCurrent,create,snapshot,remove
   throw Error(String(error?.message||error)+cleanup);
  }
 }
-module.exports={readLodPackage,resolveLodPrefabs,createLodHierarchy,createLodGroupWorkflow,RATIOS};
+module.exports={readLodPackage,resolveLodPrefabs,createLodHierarchy,createLodGroupWorkflow,captureLodAlignment,assertLodAlignment,RATIOS};

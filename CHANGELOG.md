@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added optional selected-renderer world TRS alignment for new PBR LODGroup, exact matrix guard, stale source checks and mock regressions. Scene-origin mode retained; native acceptance pending.
+
 - Added Advanced PBR & LOD installable graph and Edit Mode recipe: independent spline slots, four material groups, full/chunked and all-level GLBs, native LODGroup and material history checks. Real graph/package regressions and AP01–AP08 native checklist.
 
 - Added persistent per-output PBR material history with confirmed Original/Baked/Forget Inspector actions, native serialized record and slot transaction, stale atlas/reference guards and rollback regressions. Native persistence/Undo pending.
