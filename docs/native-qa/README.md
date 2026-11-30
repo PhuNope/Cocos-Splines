@@ -177,3 +177,15 @@ Use GeometryGraph/PbrBakeSetup.md after Install Examples; all cases NOT RUN.
 | PB06 | Save/reopen scene and reinstall example after editing a fixture | Material refs persist, edited fixture and .meta preserved | NOT RUN |
 
 Capture preview SHA, Creator/viewer versions, import settings, reports, PNGs/GLB, material UUIDs and screenshots. Offline byte parity does not certify GPU/importer results.
+
+## PBR Material assignment acceptance
+
+| ID | Action | Expected acceptance | Status |
+| --- | --- | --- | --- |
+| MA01 | Bake + Assign with explicit saved source overrides; confirm second dialog | Only selected output physical slots changed; other slots/source assets untouched | NOT RUN |
+| MA02 | Native Undo then Redo | Previous material refs restored then baked refs restored; PNG/MTL remain | NOT RUN |
+| MA03 | Cancel second dialog, change graph/selection or leave implicit target override | No assignment; generated assets retained if already exported | NOT RUN |
+| MA04 | Prefab instance assignment, save/reopen, Undo/Redo | Native overrides and serialized references correct | NOT RUN |
+| MA05 | Multiple outputs with nonzero logical slot IDs | Correct physical slot order, unrelated output untouched | NOT RUN |
+
+Record exact preview SHA, Scene history, Inspector dumps, before/after refs and console. Mock tests do not certify Creator set-property/snapshot or prefab behavior.

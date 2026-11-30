@@ -555,6 +555,21 @@ export class SplineGeometryGraphRenderer extends Component {
             ormSlots:resolved.materials.map(({slot,material})=>this.captureOrmMaterial(material,slot,true)),
             normalSlots:normal.normalSlots,sourceTangents:normal.sourceTangents,destinationTangents:normal.destinationTangents}]};
     }
+    /** Read-only assignment preflight. Physical slots must match the current
+     * full-resolution mesh, not the logical group number within an output. */
+    public snapshotPbrAssignment(outputId:string){
+        if(!EDITOR_NOT_IN_PREVIEW||!this.generateTangents||this._lodLevel!==0)
+            throw Error('PBR material assignment requires Edit Mode and full-resolution tangents.');
+        const snapshot=this.snapshotGeometryForBake();
+        const groups=snapshot.outputs.flatMap(o=>[...new Set(o.geometry.triangleMaterialSlots??[0])]
+            .sort((a,b)=>a-b).map(slot=>({outputId:o.outputId,slot})));
+        if(groups.length<1||groups.length>4||!groups.some(g=>g.outputId===outputId)||
+           JSON.stringify(groups)!==JSON.stringify(this.getRenderedMaterialGroups()))
+            throw Error('Rendered material layout changed; rebuild before assigning.');
+        const overrides=[this.material,this.materialB,this.materialC,this.materialD];
+        return {groups,geometry:snapshot.outputs.find(o=>o.outputId===outputId)!.geometry,
+            slots:overrides.map(m=>m===null?null:m.uuid||'')};
+    }
     private source():SplineContainer|null{
         return this.spline||this.getComponent(SplineContainer);
     }

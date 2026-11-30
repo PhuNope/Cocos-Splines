@@ -33,8 +33,8 @@ function validateTextureOptions(options){
  if(!options||typeof options!=='object'||Array.isArray(options)||
     !Object.keys(options).every(k=>['outputId','resolution','mode','gutterPixels'].includes(k))||
     typeof options.outputId!=='string'||!/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(options.outputId)||
-    !RESOLUTIONS.includes(options.resolution)||!['materialId','localNormal','constantAlbedo','texturedAlbedo','constantOrm','sampledOrm','emissive','vertexNormal','gltfNormal','pbrAtlas','pbrGltfAtlas','pbrAtlasMaterial','pbrGlb'].includes(options.mode)||
-    (['pbrAtlas','pbrGltfAtlas','pbrAtlasMaterial','pbrGlb'].includes(options.mode)&&options.resolution>1024)||
+    !RESOLUTIONS.includes(options.resolution)||!['materialId','localNormal','constantAlbedo','texturedAlbedo','constantOrm','sampledOrm','emissive','vertexNormal','gltfNormal','pbrAtlas','pbrGltfAtlas','pbrAtlasMaterial','pbrAtlasAssign','pbrGlb'].includes(options.mode)||
+    (['pbrAtlas','pbrGltfAtlas','pbrAtlasMaterial','pbrAtlasAssign','pbrGlb'].includes(options.mode)&&options.resolution>1024)||
     !Number.isInteger(options.gutterPixels)||options.gutterPixels<0||options.gutterPixels>MAX_GUTTER)
   throw Error('Invalid texture export options.');
  return {outputId:options.outputId,resolution:options.resolution,mode:options.mode,gutterPixels:options.gutterPixels};
@@ -61,7 +61,7 @@ function buildBakedTexture(snapshot,options){
 function buildTextureForTarget(snapshot,options,target){
  const {outputId,resolution,mode,gutterPixels}=validateTextureOptions(options);
  if(mode==='pbrGlb')throw Error('Use buildPbrGlb for embedded PBR export.');
- if(['pbrAtlas','pbrGltfAtlas','pbrAtlasMaterial'].includes(mode))throw Error('Use buildPbrTextureSet for PBR Atlas.');
+ if(['pbrAtlas','pbrGltfAtlas','pbrAtlasMaterial','pbrAtlasAssign'].includes(mode))throw Error('Use buildPbrTextureSet for PBR Atlas.');
  const outputs=snapshot?.outputs;
  if(!Array.isArray(outputs)||outputs.length<1||outputs.length>4||
     Array.from(outputs).some(o=>!o||typeof o.outputId!=='string'||!/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(o.outputId))||
@@ -121,7 +121,7 @@ function writeNewBakedTexture(file,assetsRoot,content,{filesystem=fs}={}){
 const PBR_CHANNELS=Object.freeze(['albedo','normal','orm','emissive']);
 function buildPbrTextureSet(snapshot,options){
  const settings=validateTextureOptions(options);
- if(!['pbrAtlas','pbrGltfAtlas','pbrAtlasMaterial'].includes(settings.mode)||!Array.isArray(snapshot?.outputs)||snapshot.outputs.length!==1||
+ if(!['pbrAtlas','pbrGltfAtlas','pbrAtlasMaterial','pbrAtlasAssign'].includes(settings.mode)||!Array.isArray(snapshot?.outputs)||snapshot.outputs.length!==1||
     snapshot.outputs[0]?.outputId!==settings.outputId)throw Error('Invalid PBR Atlas snapshot/options.');
  const target=settings.mode==='pbrGltfAtlas'?'gltf':'creator';
  const o=snapshot.outputs[0];

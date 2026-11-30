@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added experimental opt-in PBR Atlas + Assign Material: confirm assignment after asset creation, validate physical slots and source snapshot, native serialized writes with readback/one snapshot and guarded rollback. Native Undo/Redo/Prefab acceptance pending.
+
 - Install Examples adds a persistent PBR Bake recipe and asymmetric Albedo/ORM/Emissive PNGs, reusing the Normal Bake graph/profiles. Real-graph four-mode atlas/GLB regression and native PB01–PB06 checklist; native testing pending.
 
 - Added experimental single-output GLB + Embedded PBR: one snapshot for mesh and glTF atlas, four aligned embedded PNG images, shared ORM and material refs, 24 MiB cap and offline parity tests. Native importer acceptance pending.
