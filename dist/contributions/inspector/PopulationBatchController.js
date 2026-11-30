@@ -25,7 +25,7 @@ function formatBatchSummary(s){
  const name=x=>{
   if(!x||typeof x.name!=='string'||x.name.length>120||typeof x.uuid!=='string'||!x.uuid||x.uuid.length>128)
    throw Error('Invalid batch member.');
-  return x.name.replace(/[\\r\\n]/g,' ');
+  return x.name.replace(/[\r\n]/g,' ');
  };
  const count=(n,max)=>Number.isInteger(n)&&n>=0&&n<=max;
  let total=0,accepted=0;
@@ -35,21 +35,21 @@ function formatBatchSummary(s){
      !count(r.internalOccupantCount,32768)||!count(r.externalOccupantCount,32768)||
      !Array.isArray(r.acceptedExamples)||r.acceptedExamples.length>3||r.acceptedExamples.some(n=>!count(n,2047)))
    throw Error('Invalid batch summary row.');
-  const summary=formatPlacementSummary(r.summary).replace(/\\nSnapshot:.*$/,'');
+  const summary=formatPlacementSummary(r.summary).replace(/\nSnapshot:.*$/,'');
   total+=r.summary.total;accepted+=r.summary.accepted;
-  return (i+1)+'. '+name(r)+' · Priority '+r.priority+' · '+r.mode+'\\n'+summary+
-   '\\nInternal peers: '+(r.internalPeers.map(name).join(', ')||'—')+' ('+r.internalOccupantCount+' occupants)'+
-   '\\nExternal peers: '+(r.externalPeers.map(name).join(', ')||'—')+' ('+r.externalOccupantCount+' occupants)'+
-   '\\nAccepted indexes: '+(r.acceptedExamples.join(', ')||'—')+
-   '\\nGenerated root: '+(r.publishesRoot?'expected':'not available')+
+  return (i+1)+'. '+name(r)+' · Priority '+r.priority+' · '+r.mode+'\n'+summary+
+   '\nInternal peers: '+(r.internalPeers.map(name).join(', ')||'—')+' ('+r.internalOccupantCount+' occupants)'+
+   '\nExternal peers: '+(r.externalPeers.map(name).join(', ')||'—')+' ('+r.externalOccupantCount+' occupants)'+
+   '\nAccepted indexes: '+(r.acceptedExamples.join(', ')||'—')+
+   '\nGenerated root: '+(r.publishesRoot?'expected':'not available')+
    (r.spawnOnStart?' · Spawn On Start enabled':'')+(r.rebuildOnChange?' · Rebuild On Change enabled':'');
  });
  if(s.total!==total||s.accepted!==accepted||s.rejected!==total-accepted||(!s.failed&&(s.skipped.length||s.error)))
   throw Error('Invalid batch summary totals.');
- const failure=s.failed?'\\nFailed: '+name(s.failed)+' · '+String(s.error||'Unknown error').slice(0,500)+
-  '\\nSkipped: '+(s.skipped.map(name).join(', ')||'—'):'';
- return (s.failed?'Partial simulation':'Simulation complete')+'\\nTotal: '+total+' | Accepted: '+accepted+' | Rejected: '+(total-accepted)+
-  failure+'\\n\\n'+rows.join('\\n\\n')+'\\n\\nStatic-input estimate · '+initial;
+ const failure=s.failed?'\nFailed: '+name(s.failed)+' · '+String(s.error||'Unknown error').slice(0,500)+
+  '\nSkipped: '+(s.skipped.map(name).join(', ')||'—'):'';
+ return (s.failed?'Partial simulation':'Simulation complete')+'\nTotal: '+total+' | Accepted: '+accepted+' | Rejected: '+(total-accepted)+
+  failure+'\n\n'+rows.join('\n\n')+'\n\nStatic-input estimate · '+initial;
 }
 function refresh(panel,dump){
  const next=key(dump);
