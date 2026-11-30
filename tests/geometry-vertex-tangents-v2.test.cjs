@@ -36,7 +36,8 @@ try{
  const strip={positions:[],normals:[],uvs:[],indices:[],bands:0,ringCount:0};
  for(let i=0;i<=300;i++){
   strip.positions.push(i,0,0,i,1,0);strip.normals.push(0,0,1,0,0,1);
-  strip.uvs.push(i,0,i+(i%2)*.35,1);
+  // V oscillation changes the U derivative on adjacent spans.
+  strip.uvs.push(i,(i%2)*.2,i+(i%2)*.35,1+(i%2)*.2);
   if(i){const a=2*(i-1),b=2*i;strip.indices.push(a,b,a+1,b,b+1,a+1);}
  }
  const complete=generateGraphTangents(strip);
