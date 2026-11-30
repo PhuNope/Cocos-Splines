@@ -36,3 +36,71 @@ assert.throws(()=>bakeGeometryTexture({...g,indices:Array(20).fill([0,1,2]).flat
 assert.throws(()=>bakeGeometryTexture({...g,uvs:g.uvs.map(v=>v*.0001)},{resolution:64}),/no covered texels/);
 assert(Object.isFrozen(RESOLUTIONS));
 console.log('GEOMETRY TEXTURE BAKE V2 PASS: atlas raster, material IDs, local normals, overlap and work bounds.');
+
+const {dilateTextureGutter,MAX_GUTTER}=require('../dist/SplineGeometryTextureBake');
+const {encodeBakedTexturePng}=require('../dist/SplineGeometryTexturePng');
+const {inflateSync}=require('node:zlib');
+const sourceBefore=JSON.stringify(island),expanded=dilateTextureGutter(island,4);
+assert.equal(expanded.report.coveredPixels,1024);
+assert.equal(expanded.report.paddedPixels,4*32*4+2*4*3);
+assert.equal(expanded.report.transparentPixels,4096-1024-expanded.report.paddedPixels);
+assert.equal(JSON.stringify(island),sourceBefore);
+assert.deepEqual(expanded.coverage,island.coverage);
+for(let i=0;i<4096;i++){
+ const x=i%64,y=Math.floor(i/64);
+ const distance=Math.max(16-x,0,x-47)+Math.max(16-y,0,y-47);
+ assert.equal(expanded.padding[i],distance>0&&distance<=4?distance:0);
+ if(island.coverage[i])assert.deepEqual(expanded.pixels.slice(i*4,i*4+4),island.pixels.slice(i*4,i*4+4));
+ assert.equal(expanded.pixels[i*4+3],distance<=4?255:0);
+}
+assert.deepEqual(dilateTextureGutter(island,4),expanded);
+const zero=dilateTextureGutter(island,0);
+assert.deepEqual(zero.pixels,island.pixels);assert.notEqual(zero.pixels,island.pixels);
+assert.equal(zero.report.paddedPixels,0);
+assert.equal(dilateTextureGutter(result,MAX_GUTTER).report.paddedPixels,0);
+assert.throws(()=>dilateTextureGutter(island,33),/gutter/);
+assert.throws(()=>dilateTextureGutter(island,-1),/gutter/);
+assert.throws(()=>dilateTextureGutter(island,1.5),/gutter/);
+assert.throws(()=>dilateTextureGutter(expanded,1),/undilated/);
+const seed={width:64,height:64,pixels:new Uint8Array(64*64*4),coverage:new Uint8Array(64*64)};
+const put=(x,y,color)=>{const i=y*64+x;seed.coverage[i]=1;seed.pixels.set(color,i*4);};
+put(1,1,[255,0,0,255]);put(3,1,[0,255,0,255]);
+const tie=dilateTextureGutter(seed,2);
+assert.deepEqual([...tie.pixels.slice((64+2)*4,(64+3)*4)],[255,0,0,255]);
+assert.equal(tie.padding[64+2],1);
+assert.equal(tie.padding[63],0,'No row wrapping');
+assert.equal(tie.padding[0],2);
+assert.equal(tie.coverage[64+2],0);
+assert.throws(()=>dilateTextureGutter({...seed,coverage:new Uint8Array(4096)},2));
+const invalid=seed.coverage.slice();invalid[0]=2;
+assert.throws(()=>dilateTextureGutter({...seed,coverage:invalid},2),/coverage value/);
+// Independently verify PNG chunk CRCs, row order and exact lossless RGBA bytes.
+function crc32(data){
+ let crc=0xffffffff;
+ for(const byte of data){crc^=byte;for(let k=0;k<8;k++)crc=(crc&1)?0xedb88320^(crc>>>1):crc>>>1;}
+ return (crc^0xffffffff)>>>0;
+}
+function checkPng(raster){
+ const bytes=encodeBakedTexturePng(raster);
+ assert(Buffer.isBuffer(bytes));assert.deepEqual([...bytes.subarray(0,8)],[137,80,78,71,13,10,26,10]);
+ assert.deepEqual(encodeBakedTexturePng(raster),bytes);
+ let p=8;const chunks=[];
+ while(p<bytes.length){
+  const len=bytes.readUInt32BE(p),type=bytes.toString('ascii',p+4,p+8),data=bytes.subarray(p+8,p+8+len);
+  assert.equal(bytes.readUInt32BE(p+8+len),crc32(bytes.subarray(p+4,p+8+len)));
+  chunks.push({type,data});p+=12+len;
+ }
+ assert.equal(p,bytes.length);assert.deepEqual(chunks.map(c=>c.type),['IHDR','IDAT','IEND']);
+ assert.deepEqual([...chunks[0].data],[0,0,0,64,0,0,0,64,8,6,0,0,0]);
+ const raw=inflateSync(chunks[1].data);
+ assert.equal(raw.length,64*(64*4+1));
+ for(let y=0;y<64;y++){
+  assert.equal(raw[y*257],0);
+  assert.deepEqual(raw.subarray(y*257+1,(y+1)*257),Buffer.from(raster.pixels.subarray(y*256,(y+1)*256)));
+ }
+ assert.equal(chunks[2].data.length,0);
+}
+checkPng(expanded);checkPng(normal);checkPng(tie);
+assert.throws(()=>encodeBakedTexturePng({...result,pixels:new Uint8Array(4)}),/raster/);
+assert.throws(()=>encodeBakedTexturePng({...result,height:128}),/raster/);
+console.log('GEOMETRY TEXTURE GUTTER/PNG V2 PASS: deterministic dilation, preserved coverage, CRC, lossless pixels.');

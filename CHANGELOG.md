@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added bounded texture gutter dilation and lossless RGBA8 PNG encoding with separate padding mask and preserved raster coverage. File export and native import remain pending.
+
 - Added CPU Geometry Graph UV0 texture raster foundation for material-group colors and renderer-local normal diagnostics, bounded work and sampled overlap validation. PNG export, PBR and native Inspector remain pending.
 
 - Added fixed and automatic Shared Occupancy graph example presets, reproducible setup instructions, shipped-preset regression coverage and native acceptance checklist. Native execution pending.

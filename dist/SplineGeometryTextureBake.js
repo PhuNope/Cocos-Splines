@@ -78,4 +78,64 @@ function bakeGeometryTexture(geometry,{resolution=256,mode='materialId',palette=
  return {width:size,height:size,pixels,coverage,report:{mode,resolution,triangles:triangles.length,
   coveredPixels:covered,uncoveredPixels:size*size-covered,emptyTriangles,materialPixels,rasterWork:work}};
 }
-module.exports={bakeGeometryTexture,RESOLUTIONS};
+
+/** Bounded multi-source breadth-first dilation. Four-connected Manhattan
+ * distance, row-major seed order, fixed left/right/up/down tie order.
+ * Original coverage is never expanded; a separate padding mask is returned.
+ * Each texel is enqueued at most once, even for the largest gutter.
+ */
+const MAX_GUTTER=32;
+function validateRaster(raster){
+ if(!raster||!RESOLUTIONS.includes(raster.width)||raster.width!==raster.height||
+    !(raster.pixels instanceof Uint8Array)||raster.pixels.length!==raster.width*raster.height*4)
+  throw Error('Invalid texture bake RGBA raster.');
+ return raster.width;
+}
+function dilateTextureGutter(raster,gutterPixels=4){
+ const size=validateRaster(raster),count=size*size;
+ if(!Number.isInteger(gutterPixels)||gutterPixels<0||gutterPixels>MAX_GUTTER)
+  throw Error('Texture gutter must be 0–32 pixels.');
+ if(!(raster.coverage instanceof Uint8Array)||raster.coverage.length!==count)
+  throw Error('Invalid texture bake coverage.');
+ const pixels=new Uint8Array(raster.pixels),coverage=new Uint8Array(raster.coverage);
+ const padding=new Uint8Array(count);
+ let covered=0;
+ for(let i=0;i<count;i++){
+  if(coverage[i]!==0&&coverage[i]!==1)throw Error('Invalid texture bake coverage value.');
+  if(coverage[i]){
+   if(pixels[i*4+3]!==255)throw Error('Covered texture texels must be opaque.');
+   covered++;
+  }else if(pixels[i*4]||pixels[i*4+1]||pixels[i*4+2]||pixels[i*4+3])
+   throw Error('Dilation requires an undilated transparent background.');
+ }
+ if(!covered)throw Error('Texture gutter requires covered texels.');
+ let padded=0;
+ if(gutterPixels&&covered<count){
+  const queue=new Uint32Array(count);
+  let head=0,tail=0;
+  for(let i=0;i<count;i++)if(coverage[i])queue[tail++]=i;
+  const visit=(from,to,depth)=>{
+   if(coverage[to]||padding[to])return;
+   padding[to]=depth;
+   const src=from*4,dst=to*4;
+   pixels[dst]=pixels[src];pixels[dst+1]=pixels[src+1];
+   pixels[dst+2]=pixels[src+2];pixels[dst+3]=pixels[src+3];
+   queue[tail++]=to;padded++;
+  };
+  while(head<tail){
+   const i=queue[head++],depth=padding[i]+1;
+   if(depth>gutterPixels)continue;
+   const x=i%size;
+   if(x>0)visit(i,i-1,depth);
+   if(x<size-1)visit(i,i+1,depth);
+   if(i>=size)visit(i,i-size,depth);
+   if(i<count-size)visit(i,i+size,depth);
+  }
+ }
+ return {width:size,height:size,pixels,coverage,padding,report:{
+  ...raster.report,coveredPixels:covered,uncoveredPixels:count-covered,
+  gutterPixels,paddedPixels:padded,transparentPixels:count-covered-padded,
+  ...(Array.isArray(raster.report?.materialPixels)?{materialPixels:raster.report.materialPixels.slice()}:{})
+ }};
+}
+module.exports={bakeGeometryTexture,dilateTextureGutter,RESOLUTIONS,MAX_GUTTER};
