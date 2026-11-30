@@ -389,6 +389,78 @@ console.log('SOURCE TEXTURE V2 PASS: rotated source UV, wrap/filter, sRGB, mater
  assert.throws(()=>buildAllPbrGlb({outputs:[multi,{...multi,outputId:'b'},{...o,outputId:'c'}]},allSettings),/budget/);
  assert.throws(()=>buildAllPbrGlb({outputs:[o,{...second,normalSlots:[]}]},allSettings),/material/);
  assert.throws(()=>buildAllPbrGlb(all,{...allSettings,resolution:2048}),/options/);
+ // Full-output atlas is independent of partitioning/compaction. Each strip
+ // has 300 triangles with duplicated authored vertices, and a shared edge
+ // between spatial chunks. Mirror the second output's destination UVs.
+ const strip=(outputId,mirrored=false)=>{
+  const geometry={positions:[],normals:[],uvs:[],indices:[],triangleMaterialSlots:[]},tangents=[];
+  for(let x=0;x<150;x++){
+   for(const tri of [[[x,0],[x+1,0],[x,1]],[[x+1,0],[x+1,1],[x,1]]]){
+    for(const [u,v] of tri){
+     geometry.indices.push(geometry.positions.length/3);
+     geometry.positions.push(u,v,mirrored?2:0);geometry.normals.push(0,0,1);
+     geometry.uvs.push(mirrored?1-u/150:u/150,v);
+     tangents.push(mirrored?-1:1,0,0,mirrored?-1:1);
+    }
+    geometry.triangleMaterialSlots.push(x%2?2:0);
+   }
+  }
+  return {...multi,outputId,geometry,sourceTangents:tangents.slice(),destinationTangents:tangents};
+ };
+ const stripA=strip('strip'),stripB=strip('strip_alt',true);
+ const strips={outputs:[stripA,stripB]},stripsBefore=JSON.stringify(strips);
+ const stripOpts={...allSettings,resolution:256};
+ const full=buildAllPbrGlb(strips,stripOpts);
+ const parseGlb=b=>{const at=20+b.readUInt32LE(12);return {model:JSON.parse(b.subarray(20,at).toString('utf8')),bin:b.subarray(at+8)};};
+ const fullData=parseGlb(full.content);
+ const readVec=(data,id,i)=>{
+  const a=data.model.accessors[id],v=data.model.bufferViews[a.bufferView],n={SCALAR:1,VEC2:2,VEC3:3,VEC4:4}[a.type],bytes=a.componentType===5123?2:4;
+  return Array.from({length:n},(_,k)=>a.componentType===5123?data.bin.readUInt16LE(v.byteOffset+(i*n+k)*bytes):data.bin.readFloatLE(v.byteOffset+(i*n+k)*bytes));
+ };
+ // Compare complete oriented triangles in exported attribute space,
+ // independent of spatial partition order and remapped vertex indices.
+ const triangles=data=>{
+  const list=[];
+  for(const m of data.model.meshes)for(const p of m.primitives){
+   const count=data.model.accessors[p.indices].count;
+   for(let i=0;i<count;i+=3){
+    const vertices=[];
+    for(let j=0;j<3;j++){
+     const id=readVec(data,p.indices,i+j)[0];
+     vertices.push(['POSITION','NORMAL','TEXCOORD_0','TANGENT'].map(k=>readVec(data,p.attributes[k],id)));
+    }
+    list.push(JSON.stringify([p.material,vertices]));
+   }
+  }
+  return list.sort();
+ };
+ const imageBytes=(data,i)=>{const v=data.model.bufferViews[data.model.images[i].bufferView];return data.bin.subarray(v.byteOffset,v.byteOffset+v.byteLength);};
+ const fullTriangles=triangles(fullData);
+ const variants=[{optimize:true},{chunkTriangles:256},{chunkTriangles:256,optimize:true}];
+ for(const extra of variants){
+  const result=buildAllPbrGlb(strips,{...stripOpts,...extra}),data=parseGlb(result.content);
+  assert.equal(result.report.triangles,600);assert.equal(result.report.textureCount,8);
+  assert.equal(result.report.chunked,!!extra.chunkTriangles);assert.equal(result.report.optimize,!!extra.optimize);
+  assert.equal(data.model.materials.length,4);assert.deepEqual(data.model.materials,fullData.model.materials);
+  assert.deepEqual(triangles(data),fullTriangles);
+  for(let i=0;i<8;i++)assert.deepEqual(imageBytes(data,i),imageBytes(fullData,i));
+  if(extra.chunkTriangles){
+   assert(data.model.meshes.length>=4);assert.equal(data.model.nodes[0].children.length,data.model.meshes.length);
+   for(const m of data.model.meshes)assert(m.primitives.reduce((sum,p)=>sum+data.model.accessors[p.indices].count/3,0)<=256);
+  }
+  if(extra.optimize)assert(result.report.removedVertices>0);
+ }
+ const oneOpts={...embeddedSettings,outputId:'strip',resolution:256,chunkTriangles:256,optimize:true};
+ const one=buildPbrGlb({outputs:[stripA]},oneOpts);
+ assert.equal(one.report.textureCount,4);assert.equal(one.report.chunked,true);assert(one.report.removedVertices>0);
+ assert.deepEqual(one.content,buildPbrGlb({outputs:[stripA]},oneOpts).content);
+ assert.equal(JSON.stringify(strips),stripsBefore);
+ for(const extra of [{chunkTriangles:0},{chunkTriangles:512},{chunkTriangles:'256'},{optimize:1},{optimize:null}]){
+  assert.throws(()=>buildAllPbrGlb(strips,{...stripOpts,...extra}),/options/);
+ }
+ assert.throws(()=>buildPbrTextureSet(snap,{...settings,optimize:true}),/options/);
+ assert.throws(()=>buildBakedTexture(snap,{...settings,mode:'gltfNormal',chunkTriangles:256}),/options/);
+ console.log('CHUNKED PBR GLB: exact oriented triangle attributes, lossless compaction, unchanged PNGs and shared atlas bindings.');
  console.log('ALL OUTPUT PBR GLB: independent atlas domains, physical group order and exact image bindings.');
  console.log('EMBEDDED PBR GLB: exact atlas PNG bytes, mesh accessors, shared material images, aligned BIN and exclusive write.');
  console.log('GLTF PBR ATLAS SET: all-channel UV target, reflected normal Y, binary mesh parity and aligned gutters.');

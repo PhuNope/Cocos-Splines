@@ -28,6 +28,8 @@ const template=base.template+[
  '<label>Mode <select class="spl-vg-texture-mode"><option value="materialId">Material ID</option><option value="localNormal">Local Normal</option><option value="constantAlbedo">Constant Albedo</option><option value="texturedAlbedo">Textured Albedo (Experimental)</option><option value="constantOrm">Constant ORM (Experimental)</option><option value="sampledOrm">Sampled ORM (Experimental)</option><option value="emissive">Emissive (Experimental)</option><option value="vertexNormal">Normal Map (Experimental)</option><option value="gltfNormal">Normal Map for glTF/GLB (Experimental)</option><option value="pbrAtlas">PBR Atlas Set (Experimental, ≤1024)</option><option value="pbrAtlasMaterial">PBR Atlas + Creator Material (Experimental, ≤1024)</option><option value="pbrAtlasAssign">PBR Atlas + Assign Material (Experimental, ≤1024)</option><option value="pbrGltfAtlas">PBR Atlas Set for glTF/GLB (Experimental, ≤1024)</option><option value="pbrGlb">GLB + Embedded PBR (Experimental, ≤1024)</option><option value="pbrGlbAll">GLB + All Rendered PBR Outputs (ignores Output selector, ≤1024)</option></select></label>',
  '<label>Resolution <select class="spl-vg-texture-size">'+[64,128,256,512,1024,2048].map(n=>'<option value="'+n+'" '+(n===256?'selected':'')+'>'+n+' px</option>').join('')+'</select></label>',
  '<label>Gutter <select class="spl-vg-texture-gutter">'+[0,1,2,4,8,16,32].map(n=>'<option value="'+n+'" '+(n===4?'selected':'')+'>'+n+' px</option>').join('')+'</select></label>',
+ '<label>PBR GLB chunks <select class="spl-vg-pbr-chunks" aria-label="PBR GLB maximum triangles per chunk"><option value="0">Off</option><option value="256">256 tris</option><option value="1024">1024 tris</option><option value="4096">4096 tris</option><option value="8192">8192 tris</option></select></label>',
+ '<label><input type="checkbox" class="spl-vg-pbr-optimize"> PBR GLB lossless optimize</label>',
  '<button type="button" class="spl-btn spl-vg-texture-bake">Bake Texture…</button>',
  '</div><div class="spl-vg-texture-status" role="status"></div></details>',
  '<div class="spl-vg-toolbar spl-vg-shared-toolbar">',
@@ -157,7 +159,7 @@ const style=base.style+[
 ].join('\n');
 const $={...base.$,
   vgExport:'.spl-vg-export',vgImport:'.spl-vg-import',vgBake:'.spl-vg-bake',vgBakeChunks:'.spl-vg-bake-chunks',vgChunkBudget:'.spl-vg-chunk-budget',vgBakeFormat:'.spl-vg-bake-format',vgBakeOptimize:'.spl-vg-bake-optimize',
-  vgTextureOutput:'.spl-vg-texture-output',vgTextureMode:'.spl-vg-texture-mode',vgTextureSize:'.spl-vg-texture-size',vgTextureGutter:'.spl-vg-texture-gutter',vgTextureBake:'.spl-vg-texture-bake',vgTextureStatus:'.spl-vg-texture-status',
+  vgTextureOutput:'.spl-vg-texture-output',vgTextureMode:'.spl-vg-texture-mode',vgTextureSize:'.spl-vg-texture-size',vgTextureGutter:'.spl-vg-texture-gutter',vgTextureBake:'.spl-vg-texture-bake',vgTextureStatus:'.spl-vg-texture-status',vgPbrChunks:'.spl-vg-pbr-chunks',vgPbrOptimize:'.spl-vg-pbr-optimize',
   vgCopyLocal:'.spl-vg-copy-local',vgRefresh:'.spl-vg-refresh',
   vgEditShared:'.spl-vg-edit-shared',vgSaveShared:'.spl-vg-save-shared',
   vgDiscardShared:'.spl-vg-discard-shared',
@@ -380,6 +382,7 @@ function render(panel){
   if(panel.$?.vgRefresh)panel.$.vgRefresh.disabled=!!draft||busy;
   const textureBlocked=!!draft||busy||!!panel._vgBakeBusy||!!panel._vgAuthoredDraft||!!panel._vgAuthoredBusy||!!panel._vgTextureMulti;
   for(const key of ['vgTextureOutput','vgTextureMode','vgTextureSize','vgTextureGutter','vgTextureBake'])if(panel.$?.[key])panel.$[key].disabled=true;
+  for(const key of ['vgPbrChunks','vgPbrOptimize'])if(panel.$?.[key])panel.$[key].disabled=true;
   panel._vgTextureOutputs=[];
   const stage=panel.$?.vgStage,properties=panel.$?.vgProperties;
   if(!stage||!properties)return;
@@ -394,6 +397,8 @@ function render(panel){
         panel.$.vgTextureOutput.value=textureOutputs.includes(previous)?previous:textureOutputs[0];
       }
       for(const key of ['vgTextureOutput','vgTextureMode','vgTextureSize','vgTextureGutter','vgTextureBake'])if(panel.$?.[key])panel.$[key].disabled=textureBlocked;
+      const embedded=['pbrGlb','pbrGlbAll'].includes(panel.$?.vgTextureMode?.value);
+      for(const key of ['vgPbrChunks','vgPbrOptimize'])if(panel.$?.[key])panel.$[key].disabled=textureBlocked||!embedded;
     }
     if(panel.$?.vgOrderList){
       const enabled=panel._vgRenderAllOutputs===true&&view.graph.version===2&&
@@ -1105,6 +1110,7 @@ const inspector={
       }catch(error){status(this,String(error?.message||error),true);}
       finally{this._vgBakeBusy=false;}
     })();
+    this.$?.vgTextureMode?.addEventListener('change',()=>render(this));
     this.$?.vgTextureBake?.addEventListener('click',()=>void(async()=>{
       if(this._vgSharedDraft||this._vgSharedBusy||this._vgBakeBusy||this._vgAuthoredDraft||this._vgAuthoredBusy||this._vgTextureMulti||this.$.vgTextureBake.disabled)return;
       const ids=Editor.Selection.getSelected('node')||[],uuid=ids.length===1?ids[0]:null;
@@ -1112,6 +1118,11 @@ const inspector={
       if(!uuid||!this._vgTextureOutputs.includes(outputId))return;
       const options={outputId,mode:this.$.vgTextureMode.value||'materialId',
         resolution:Number(this.$.vgTextureSize.value||256),gutterPixels:Number(this.$.vgTextureGutter.value||4)};
+      if(['pbrGlb','pbrGlbAll'].includes(options.mode)){
+        const chunkTriangles=Number(this.$?.vgPbrChunks?.value||0);
+        if(chunkTriangles)options.chunkTriangles=chunkTriangles;
+        options.optimize=this.$?.vgPbrOptimize?.checked===true;
+      }
       const token=this._vgProfileRequestToken;
       const current=()=>this._vgProfileRequestToken===token&&Editor.Selection.getSelected('node')?.length===1&&Editor.Selection.getSelected('node')[0]===uuid;
       this._vgBakeBusy=true;render(this);

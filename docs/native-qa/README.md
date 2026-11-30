@@ -199,3 +199,14 @@ Record exact preview SHA, Scene history, Inspector dumps, before/after refs and 
 | MP03 | Shared source images, invalid second output, global budget or existing destination | Cache reused; no partial GLB published | NOT RUN |
 
 Record preview SHA, viewer/Creator version, GLB, source settings and screenshots. Native import unverified.
+
+## Chunked PBR GLB acceptance
+
+| ID | Action | Expected acceptance | Status |
+| --- | --- | --- | --- |
+| CP01 | Export same packed geometry with chunks Off then 256/1024 and optimize off/on | All triangles and PBR atlas content preserved; mesh count changes; no sidecars | NOT RUN |
+| CP02 | Compare adjacent chunks with asymmetric normal maps and mirrored UVs | No new shading discontinuity at shared boundaries; same atlas refs | NOT RUN |
+| CP03 | All outputs, multiple material slots, reorder outputs | All chunks use their output's four maps, correct material groups | NOT RUN |
+| CP04 | Exceed chunk/file budget, invalid geometry, existing destination | Clear rejection and no partial new GLB | NOT RUN |
+
+Record exact preview SHA, both GLBs, reports, Creator/external viewer versions and seam screenshots. Offline triangle/PNG parity is not native GPU certification.

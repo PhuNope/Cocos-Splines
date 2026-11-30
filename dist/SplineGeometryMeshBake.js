@@ -194,18 +194,20 @@ function encodeModel(snapshot,{chunkTriangles,optimize=false,format='gltf'}={},a
 function buildPbrGlb(snapshot,options){
  const settings=validateTextureOptions(options);
  if(settings.mode!=='pbrGlb')throw Error('Invalid embedded PBR GLB options.');
- const atlas=buildPbrTextureSet(snapshot,{...settings,mode:'pbrGltfAtlas'});
+ const {chunkTriangles,optimize,...textureSettings}=settings;
+ const atlas=buildPbrTextureSet(snapshot,{...textureSettings,mode:'pbrGltfAtlas'});
  const o=snapshot.outputs[0];
  // Destination frames are the same Float32 stream used by normal baking.
  // No second graph evaluation, no tangent regeneration after UV reflection.
  const geometry={...o.geometry,tangents:o.destinationTangents};
- return encodeModel({outputs:[{outputId:o.outputId,geometry}]},{format:'glb'},[atlas]);
+ return encodeModel({outputs:[{outputId:o.outputId,geometry}]},{format:'glb',chunkTriangles,optimize},[atlas]);
 }
 /** All-output export: independent UV domains, one binary and global budgets. */
 function buildAllPbrGlb(snapshot,options){
  const settings=validateTextureOptions(options),outputs=snapshot?.outputs;
  if(settings.mode!=='pbrGlbAll'||!Array.isArray(outputs)||outputs.length<1||outputs.length>4)
   throw Error('Invalid all-output PBR snapshot/options.');
+ const {chunkTriangles,optimize,...textureSettings}=settings;
  const ids=new Set();let vertices=0,indices=0,groups=0;
  for(const o of Array.from(outputs)){
   if(!o||typeof o.outputId!=='string'||!/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(o.outputId)||ids.has(o.outputId))
@@ -219,12 +221,12 @@ function buildAllPbrGlb(snapshot,options){
  }
  const atlases=[];let bytes=0;
  for(const o of outputs){
-  const atlas=buildPbrTextureSet({outputs:[o]},{...settings,outputId:o.outputId,mode:'pbrGltfAtlas'});
+  const atlas=buildPbrTextureSet({outputs:[o]},{...textureSettings,outputId:o.outputId,mode:'pbrGltfAtlas'});
   bytes+=atlas.report.fileBytes;
   if(bytes>MAX_FILE_BYTES)throw Error('Embedded PBR GLB exceeds 24 MiB file budget.');
   atlases.push(atlas);
  }
- return encodeModel({outputs:outputs.map(o=>({outputId:o.outputId,geometry:{...o.geometry,tangents:o.destinationTangents}}))},{format:'glb'},atlases);
+ return encodeModel({outputs:outputs.map(o=>({outputId:o.outputId,geometry:{...o.geometry,tangents:o.destinationTangents}}))},{format:'glb',chunkTriangles,optimize},atlases);
 }
 function encodeBakedGltf(snapshot,options={}){return buildBakedModel(snapshot,{...options,format:'gltf'}).content;}
 function writeNewBakedMesh(file,assetsRoot,content,{filesystem=fs}={}){
