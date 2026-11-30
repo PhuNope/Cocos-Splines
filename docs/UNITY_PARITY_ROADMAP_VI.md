@@ -346,7 +346,8 @@ Editor 3.8.8 smoke checks, example scenes, docs, performance, breaking-change mi
 - [ ] Quality/performance C2b — execute Native Creator 3.8.8 N01–N10 acceptance matrix and capture real device/target baselines; resolve native issues before final release approval.
 - [x] Quality/performance D1 — shared preview/local distribution contract, all installer catalog sources and script UUID audit, actual example install/reinstall on extracted artifact, dry-run and release-readiness guide. No tag/release; native gates remain open.
 - [x] Phase 4.8f1 — opt-in surface-region density masks on Population Graph surface nodes; nearest valid hit then deterministic target-slot retention, stable authored slots across disabled targets, editor schema and exact density rejection diagnostics, installed graph and regression tests.
-- [ ] Phase 4.8f2 — terrain texture/splat or mesh material sampling adapter (requires native data access validation), spatial density fields and native acceptance.
+- [x] Phase 4.8f2 — World-space spatialDensity candidate node, ordered sphere/AABB probability regions with smooth exterior falloff, immutable bounded schema, deterministic original-index filtering, post-transform/projection placement, exact diagnostics and installed example; 2048 × 64 parity gate.
+- [ ] Phase 4.8f3 — terrain texture/splat or mesh material sampling adapter (requires native data access validation), native acceptance.
 
 ## Chính sách legacy
 

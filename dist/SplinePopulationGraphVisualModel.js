@@ -15,6 +15,11 @@ const seed=()=>n(0,-2147483647,2147483647,true);
 const array=(x,max,fn)=>Array.isArray(x)&&x.length<=max&&Array.from(x).every(fn);
 const densityKeys=x=>array(x,64,k=>rec(k)&&keys(k,['progress','density'])&&num(k.progress,0,1)&&num(k.density,0,1))&&new Set(x.map(k=>k.progress)).size===x.length;
 const exclusions=x=>array(x,64,k=>rec(k)&&keys(k,['startProgress','endProgress'])&&num(k.startProgress,0,1)&&num(k.endProgress,0,1));
+const spatialVector=(v,min,max)=>rec(v)&&keys(v,['x','y','z'])&&['x','y','z'].every(k=>num(v[k],min,max));
+const regions=x=>array(x,64,r=>rec(r)&&spatialVector(r.center,-1e7,1e7)&&num(r.density,0,1)&&
+ (r.falloff===undefined||num(r.falloff,0,10000))&&(
+ r.shape==='sphere'?keys(r,['shape','center','density','falloff','radius'])&&num(r.radius,.001,10000):
+ r.shape==='box'&&keys(r,['shape','center','density','falloff','halfExtents'])&&spatialVector(r.halfExtents,.001,10000)));
 const weights=x=>array(x,128,w=>num(w,0,10000))&&x.length>=1&&x.some(w=>w>0);
 const node=(label,input,output,fields,required=[])=>({label,input,output,fields,required});
 const TYPES={
@@ -25,6 +30,7 @@ const TYPES={
  jitter:node('Jittered','path','candidates',{count:n(10,1,2048,true),seed:seed(),jitter:n(1,0,1)},['count']),
  range:node('Progress Range','candidates','candidates',{startProgress:n(0,0,1),endProgress:n(1,0,1)},['startProgress','endProgress']),
  density:node('Density / Spacing','candidates','candidates',{density:n(1,0,1),seed:seed(),densityKeys:j([],densityKeys),exclusions:j([],exclusions),minWorldSpacing:n(0,0,10000)}),
+ spatialDensity:node('Spatial Density Field','candidates','candidates',{regions:j([],regions),baseDensity:n(1,0,1),seed:seed()}),
  offset:node('Position Offset','candidates','candidates',{offset:j(xyz(),v=>vector(v,10000)),space:e('frame',['frame','world'])},['offset']),
  rotation:node('Random Rotation','candidates','candidates',{minDegrees:j(xyz(),v=>vector(v,360)),maxDegrees:j(xyz(),v=>vector(v,360)),seed:seed()},['minDegrees','maxDegrees']),
  scale:node('Random Scale','candidates','candidates',{minScale:n(1,.001,100),maxScale:n(1,.001,100),seed:seed()},['minScale','maxScale']),

@@ -199,6 +199,63 @@ try{
   const example=JSON.parse(fs.readFileSync(root+'/examples/installable/Population/SurfaceDensityPopulationGraph.json','utf8'));
   assert(runner.evaluate(compilePopulationGraph(example),mc).instances.every(x=>x.position.y===3));
  }
+ // World-space layered density fields: inclusive cores, smooth outside shell,
+ // actual post-offset/post-projection position, deterministic identity.
+ {
+  const {spatialDensityAt,planSpatialDensity}=require(dir+'/Core/SplineSpatialDensityMath.js');
+  const sphere={shape:'sphere',center:v(5),radius:2,density:0,falloff:2};
+  const box={shape:'box',center:v(5),halfExtents:v(1,1,1),density:1,falloff:2};
+  for(const [x,expected] of [[0,1],[1,1],[2,.5],[3,0],[5,0],[7,0],[8,.5],[9,1],[10,1]])
+    assert.equal(spatialDensityAt(v(x),[sphere]),expected);
+  assert.equal(spatialDensityAt(v(5),[sphere,box]),1);
+  assert.equal(spatialDensityAt(v(5),[box,sphere]),0);
+  assert.equal(spatialDensityAt(v(7),[sphere,box]),.5);
+  assert.equal(spatialDensityAt(v(6,1,1),[box],0),1);
+  assert.equal(spatialDensityAt(v(8,1,1),[box],0),0);
+  const corner={...box,center:v(),halfExtents:v(1,1,1)};
+  assert.equal(spatialDensityAt(v(1,2,1),[corner],0),.5);
+  assert(spatialDensityAt(v(2,2,1),[corner],0)<.5);
+  assert.equal(spatialDensityAt(v(5),[],.25),.25);
+  const hard={...sphere,falloff:0};
+  assert.equal(spatialDensityAt(v(7),[hard]),0);
+  assert.equal(spatialDensityAt(v(7.00001),[hard]),1);
+  const field={type:'spatialDensity',regions:[sphere],baseDensity:1,seed:67};
+  const expected=base.filter(p=>populationGate(67,p.index)<spatialDensityAt(p.position,[sphere]));
+  const result=runner.evaluate(chain([field]),ctx,true);
+  assert.deepEqual(result.instances,expected);
+  assert(result.diagnostics.every(d=>d.reason===(expected.some(p=>p.index===d.index)?'accepted':'density')));
+  assert.equal(runner.evaluate(chain([field]),ctx,true).metrics.computed,0);
+  assert.deepEqual(run([{type:'range',startProgress:.25,endProgress:1},field]),expected.filter(p=>p.progress>=.25));
+  assert.deepEqual(run([{type:'spatialDensity'}]),base);
+  assert.deepEqual(run([{...field,baseDensity:0,regions:[]}]),[]);
+  const offset={type:'offset',space:'world',offset:v(0,20,0)};
+  assert.deepEqual(run([offset,field]),run([offset]));
+  assert.deepEqual(run([field,offset]).map(p=>p.index),expected.map(p=>p.index));
+  const afterSurface={type:'spatialDensity',baseDensity:0,regions:[{shape:'box',center:v(5,3,0),halfExtents:v(10,1,10),density:1}]};
+  assert.equal(run([afterSurface]).length,0);
+  assert.deepEqual(run([ground,afterSurface],surfaceCtx),run([ground],surfaceCtx));
+  const compiled=chain([{...field,regions:[sphere,box]}]);
+  assert(Object.isFrozen(compiled.nodes[2].regions)&&Object.isFrozen(compiled.nodes[2].regions[0].center)&&Object.isFrozen(compiled.nodes[2].regions[1].halfExtents));
+  const mutable={...sphere,center:v(5)};
+  const frozen=chain([{...field,regions:[mutable]}]);mutable.center.x=999;
+  assert.equal(frozen.nodes[2].regions[0].center.x,5);
+  const big=Array.from({length:2048},(_,index)=>({index,progress:index/2047,position:v(index/204.7)}));
+  const layers=Array.from({length:64},(_,i)=>({shape:'sphere',center:v(i/8),radius:.05,falloff:.2,density:i%2}));
+  assert.deepEqual(planSpatialDensity(big,layers,.7,19),big.filter(p=>populationGate(19,p.index)<spatialDensityAt(p.position,layers,.7)).map(p=>p.index));
+  let rejects=0;assert.throws(()=>planSpatialDensity([...big.slice(0,2),{...big[2],position:v(NaN)}],[],0,19,()=>rejects++));assert.equal(rejects,0);
+  const editor=require(root+'/dist/SplinePopulationGraphVisualModel.js');
+  for(const regions of [null,[{...sphere,shape:'capsule'}],[{...sphere,radius:0}],[{...sphere,density:1.01}],
+    [{...sphere,falloff:-1}],[{...box,halfExtents:v(1,0,1)}],[{...sphere,unknown:true}],Array(65).fill(sphere)]){
+   const raw={version:1,output:'out',nodes:[{id:'s',type:'spline'},{id:'c',input:'s',type:'count',count:5},
+    {id:'f',input:'c',type:'spatialDensity',regions},{id:'p',input:'f',type:'prefab',weights:[1]},{id:'out',input:'p',type:'output'}]};
+   assert.throws(()=>compilePopulationGraph(raw));assert.throws(()=>editor.parse(JSON.stringify(raw)));
+  }
+  assert.throws(()=>chain([{...field,baseDensity:-1}]));assert.throws(()=>chain([{...field,seed:1.5}]));
+  const example=JSON.parse(fs.readFileSync(root+'/examples/installable/Population/SpatialDensityPopulationGraph.json','utf8'));
+  const demo=runner.evaluate(compilePopulationGraph(example),ctx,true);
+  assert(demo.instances.length>0&&demo.diagnostics.some(d=>d.reason==='density'));
+  console.log('SPATIAL DENSITY PASS: sphere/box shells, ordered overrides, 2048 candidates x 64 regions, stable IDs and schema parity.');
+ }
  // Exact trace from cached values, with no extra raycasts or RNG pass.
  const tracePlan=chain([{type:'range',startProgress:0,endProgress:.8},ground,align,{type:'obstacle',clearance:0}, {type:'density',density:0}]);
  const traceBefore=rayCount;const traced=runner.evaluate(tracePlan,surfaceCtx,true);
