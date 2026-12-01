@@ -454,6 +454,73 @@ function createJunctionScene({resolve,classOf,queryKnotEditFrame,sceneId,sceneRo
        chain:chain.path,guard:multiJunctionFingerprint(junctions)};
    }catch(error){return {ok:false,error:String(error?.message||error)};}
  }
+ /** Scoped, read-only evidence; identities and local spline content are
+  * separate so a prefab instance can be compared without UUID equality.
+  * No native history API or serialized asset inspection.
+  */
+ function captureJoinQaScene(){
+   try{
+     const crypto=require('node:crypto'),hash=v=>crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
+     const root=sceneRoot(),id=sceneId();
+     if(!root||root.isValid===false||root.uuid!==id)throw Error('Open an active Scene.');
+     const stack=[root],seen=new Set(),ids=new Set(),splines=[];
+     const vec=(p,rotation=false)=>{
+       const a=rotation?[p?.x,p?.y,p?.z,p?.w]:[p?.x,p?.y,p?.z];
+       if(!a.every(Number.isFinite))throw Error('Nonfinite spline capture transform.');
+       return a;
+     };
+     const validId=v=>typeof v==='string'&&v.length>0&&v.length<=160;
+     const handle=h=>h?[vec(h.position),vec(h.rotation,true)]:null;
+     while(stack.length){
+       const node=stack.pop();
+       if(!node||node.isValid===false||seen.has(node)||!validId(node.uuid)||ids.has(node.uuid))
+         throw Error('Invalid or duplicate Scene node.');
+       seen.add(node);ids.add(node.uuid);
+       if(seen.size>20000)throw Error('Join QA Scene scan exceeds 20000 nodes.');
+       const components=(node.components||[]).filter(c=>c&&c.isValid!==false);
+       const containers=components.filter(c=>classOf(c)==='Splines.SplineContainer');
+       if(containers.length>1)throw Error('Multiple spline containers on one node.');
+       if(containers.length){
+         const s=containers[0],knots=s.knots;
+         if(splines.length>=256||!Array.isArray(knots)||knots.length>128||
+            typeof s.getNaturalResolvedKnots!=='function'||!node.parent||!validId(node.parent.uuid))
+           throw Error('Join QA spline inventory exceeds scope or is invalid.');
+         const knotIds=new Set();
+         const authored=knots.map(k=>{
+           const n=k?.node;
+           if(!n||n.isValid===false||n.parent!==node||!validId(n.uuid)||knotIds.has(n.uuid))
+             throw Error('Invalid direct-child Knot in Join QA capture.');
+           knotIds.add(n.uuid);
+           if(!Number.isInteger(k.mode)||!Number.isFinite(k.tension))throw Error('Invalid Knot mode/tension.');
+           return {position:vec(n.position),rotation:vec(n.rotation,true),mode:k.mode,
+             tension:k.tension,enabled:k.enabled!==false,tangentsInKnotSpace:!!k.tangentsInKnotSpace,
+             tangentIn:vec(k.tangentIn),tangentOut:vec(k.tangentOut),
+             inHandle:handle(k.tangentInHandle),outHandle:handle(k.tangentOutHandle)};
+         });
+         const resolved=s.getNaturalResolvedKnots().map(k=>[vec(k.position),vec(k.tangentIn),vec(k.tangentOut),k.mode]);
+         if(resolved.length!==authored.length)throw Error('Resolved Knot count differs.');
+         const componentTypes=components.map(classOf).map(String).sort();
+         const content={closed:!!s.closed,reversed:!!s.reversed,enabled:s.enabled!==false,
+           dimension:s.dimension,samplesPerCurve:s.samplesPerCurve,
+           appearance:captureContainerAppearance(s),authored,resolved};
+         if(![0,1,2].includes(s.dimension)||!Number.isInteger(s.samplesPerCurve))
+           throw Error('Invalid spline settings.');
+         const contentHash=hash(content);
+         const placementHash=hash([vec(node.position),vec(node.rotation,true),vec(node.scale)]);
+         const identityHash=hash([node.parent.uuid,[...knotIds],componentTypes,contentHash,placementHash]);
+         splines.push({uuid:node.uuid,parentUuid:node.parent.uuid,knots:knots.length,
+           closed:!!s.closed,reversed:!!s.reversed,contentHash,placementHash,identityHash,
+           independentBroken:components.length===1&&authored.every(k=>k.mode===4&&!k.inHandle&&!k.outHandle)});
+       }
+       for(const child of node.children||[])stack.push(child);
+     }
+     const junctionHash=hash(multiJunctionFingerprint(allSceneJunctions()));
+     if(sceneRoot()!==root||sceneId()!==id)throw Error('Scene changed during Join QA capture.');
+     splines.sort((a,b)=>a.uuid.localeCompare(b.uuid));
+     return {ok:true,report:{schema:'cocos-splines-join-qa-snapshot-v1',
+       sceneUuid:id,junctionHash,splines,nativeAcceptance:'NOT_CERTIFIED'}};
+   }catch(error){return {ok:false,error:String(error?.message||error)};}
+ }
  function queryMultiJunctionJoinValid(uuid,guard){
    try{
      if(!junctionAt(uuid)||typeof guard!=='string'||!guard||
@@ -689,6 +756,6 @@ function createJunctionScene({resolve,classOf,queryKnotEditFrame,sceneId,sceneRo
     queryJunctionConversionPlan,queryJunctionConversionState,
     queryJunctionJoinPlan,queryJunctionJoinValid,
     queryJunctionFanoutPlan,
-    queryMultiJunctionJoinPlan,queryMultiJunctionJoinValid};
+    queryMultiJunctionJoinPlan,queryMultiJunctionJoinValid,captureJoinQaScene};
 }
 module.exports={createJunctionScene};

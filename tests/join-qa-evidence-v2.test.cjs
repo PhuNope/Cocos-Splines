@@ -1,0 +1,18 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {parseSnapshot,reviewSequence}=require('../docs/native-qa/validate-join-qa.cjs');
+const row=(uuid,hash='a')=>({uuid,parentUuid:'scene',knots:4,closed:false,reversed:false,independentBroken:true,contentHash:hash.repeat(64),placementHash:'b'.repeat(64),identityHash:'c'.repeat(64)});
+const source=row('source'),joined=row('joined'),instance=row('instance');
+const capture=(i,splines)=>({schema:'cocos-splines-join-qa-snapshot-v1',sceneUuid:'scene',pluginVersion:'0.9.12',capturedAt:new Date(1000*i).toISOString(),junctionHash:'d'.repeat(64),splines,nativeAcceptance:'NOT_CERTIFIED'});
+const sequence=()=>[capture(1,[source]),capture(2,[source,joined]),capture(3,[source]),capture(4,[source,joined]),capture(5,[source,joined,instance])];
+assert.equal(reviewSequence(sequence()).status,'matched-reported-sequence');
+assert.equal(reviewSequence(sequence().slice(0,4)).prefabInstanceUuid,null);
+let rows=sequence();rows[2].splines.push(joined);assert(reviewSequence(rows).issues.some(x=>x.kind==='undo-drift'));
+rows=sequence();rows[4].splines[2]=row('instance','e');assert(reviewSequence(rows).issues.some(x=>x.kind==='prefab-content-drift'));
+rows=sequence();rows[1].junctionHash='f'.repeat(64);assert(reviewSequence(rows).issues.some(x=>x.kind==='join-collateral-drift'));
+rows=sequence();rows[1].splines[0]=row('source','e');assert(reviewSequence(rows).issues.some(x=>x.kind==='join-collateral-drift'));
+rows=sequence();rows[1].splines.push(joined);assert.throws(()=>reviewSequence(rows),/duplicate/);
+rows=sequence();rows[2].capturedAt=rows[1].capturedAt;assert.throws(()=>reviewSequence(rows),/timestamps/);
+assert.deepEqual(parseSnapshot('Console [CocosSplinesJoinQa] '+JSON.stringify(rows[0])),rows[0]);
+assert.throws(()=>parseSnapshot('x'.repeat(262145)),/exceeds/);
+console.log('JOIN QA EVIDENCE PASS: synthetic reported lifecycle and instance parity only.');

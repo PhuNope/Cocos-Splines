@@ -62,6 +62,16 @@ const sceneApi=createJunctionScene({
  sceneRoot:()=>scene,sceneId:()=>scene.uuid,
  queryKnotEditFrame:id=>({ok:true,matrix:registry.get(id).worldMatrix}),
 });
+const evidence=sceneApi.captureJoinQaScene();
+assert(evidence.ok,evidence.error);
+assert.equal(evidence.report.splines.length,5);
+assert.equal(evidence.report.nativeAcceptance,'NOT_CERTIFIED');
+assert.equal(sceneApi.captureJoinQaScene().report.junctionHash,evidence.report.junctionHash);
+const savedTangent=A.knots[0].tangentOut.x;
+A.knots[0].tangentOut.x+=1;
+assert.notEqual(sceneApi.captureJoinQaScene().report.splines.find(s=>s.uuid==='a').contentHash,evidence.report.splines.find(s=>s.uuid==='a').contentHash);
+A.knots[0].tangentOut.x=savedTangent;
+assert.deepEqual(sceneApi.captureJoinQaScene().report,evidence.report);
 const names=p=>p.chain.map(x=>x.splineId);
 let worldEvaluations=0;
 const originalEvaluate=A.evaluateWorldPositionAtT;

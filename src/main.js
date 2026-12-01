@@ -556,6 +556,22 @@ const methods={
         }catch(error){return alertError('check-scene-pbr-lod-health',error);}
         finally{lodGroupBusy=false;}
     },
+    async captureJoinQa(){
+        if(knotEditBusy)return alertError('capture-join-qa',Error('Another spline edit is in progress.'));
+        knotEditBusy=true;
+        try{
+            const project=Editor.Project?.path;
+            const result=await invokeScene('captureJoinQaScene');
+            const current=await invokeScene('queryPbrLodGroupScene');
+            if(!result?.ok||!result.report)throw Error(result?.error||'Join QA capture unavailable.');
+            if(Editor.Project?.path!==project||!current?.ok||current.sceneUuid!==result.report.sceneUuid)
+                throw Error('Scene or project changed during Join QA capture.');
+            const report={...result.report,pluginVersion:require('../package.json').version,capturedAt:new Date().toISOString()};
+            console.log('[CocosSplinesJoinQa] '+JSON.stringify(report));
+            return {ok:true,report};
+        }catch(error){return alertError('capture-join-qa',error);}
+        finally{knotEditBusy=false;}
+    },
     async capturePbrLodCreationLifecycle(){
         if(lodGroupBusy||meshBakeBusy)return {ok:false,error:'Another LOD setup or Bake is pending.'};
         lodGroupBusy=true;
