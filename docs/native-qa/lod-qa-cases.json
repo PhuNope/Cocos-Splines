@@ -1,0 +1,581 @@
+{
+  "schema": "cocos-splines-lod-qa-cases-v1",
+  "cases": [
+    {
+      "id": "lod-glb/LP01",
+      "group": "lod-glb",
+      "action": "Export LOD0/1/2 of supported packed spline graph",
+      "expected": "Separate GLBs, matching group order, level-specific UV/tangents/atlas, reduced sampled segments subject to minimum"
+    },
+    {
+      "id": "lod-glb/LP02",
+      "group": "lod-glb",
+      "action": "Open each GLB in Creator/external viewer, compare at intended viewing distances",
+      "expected": "Correct texture binding, no cross-level atlas reuse, record visual differences"
+    },
+    {
+      "id": "lod-glb/LP03",
+      "group": "lod-glb",
+      "action": "Multi-output, chunk and optimize on, unsupported node rejection",
+      "expected": "Correct material refs and independent atlases; no Scene changes or partial files"
+    },
+    {
+      "id": "all-level-package/LPK01",
+      "group": "all-level-package",
+      "action": "Select All LODs and save Road_LOD0.glb",
+      "expected": "Three independent GLBs; per-level reports; no PNG/MTL sidecars"
+    },
+    {
+      "id": "all-level-package/LPK02",
+      "group": "all-level-package",
+      "action": "Multi-output and chunk/optimize enabled",
+      "expected": "Each level matches individual export geometry/material/texture binding"
+    },
+    {
+      "id": "all-level-package/LPK03",
+      "group": "all-level-package",
+      "action": "Existing sibling/meta, invalid reduced graph, cancellation or budget limit",
+      "expected": "No overwrite or partial successful set; ordinary write failure rollback"
+    },
+    {
+      "id": "all-level-package/LPK04",
+      "group": "all-level-package",
+      "action": "Import all three GLBs and manually configure LODGroup",
+      "expected": "Correct per-level textures; record switching/visual differences"
+    },
+    {
+      "id": "automatic-group/LG01",
+      "group": "automatic-group",
+      "action": "Import three package GLBs, select _LOD0.glb from menu",
+      "expected": "New hierarchy at origin, three native LOD entries, actual imported mesh renderer references"
+    },
+    {
+      "id": "automatic-group/LG02",
+      "group": "automatic-group",
+      "action": "Move camera through screen ratio thresholds 60%, 25%, 0%",
+      "expected": "Correct model switching, no simultaneous LODs, independent PBR textures retained"
+    },
+    {
+      "id": "automatic-group/LG03",
+      "group": "automatic-group",
+      "action": "Save/reopen Scene, Undo/Redo creation",
+      "expected": "Native serialized references and bounds persist; source assets unchanged"
+    },
+    {
+      "id": "automatic-group/LG04",
+      "group": "automatic-group",
+      "action": "Missing sibling/prefab, stale scene, malformed package, cancel",
+      "expected": "No successful partial hierarchy, no file mutations"
+    },
+    {
+      "id": "advanced-fixture/AP01",
+      "group": "advanced-fixture",
+      "action": "Install AdvancedPbrLodGraph/Setup; create exact two-spline fixture",
+      "expected": "Four physical material groups; 520 LOD0 triangles; imported source maps"
+    },
+    {
+      "id": "advanced-fixture/AP02",
+      "group": "advanced-fixture",
+      "action": "Export full and chunked optimized LOD0",
+      "expected": "Eight shared-per-output textures; identical geometry attributes and PNGs"
+    },
+    {
+      "id": "advanced-fixture/AP03",
+      "group": "advanced-fixture",
+      "action": "Export All LODs",
+      "expected": "520/264/136 triangles, correct atlas and material bindings in three sibling GLBs"
+    },
+    {
+      "id": "advanced-fixture/AP04",
+      "group": "advanced-fixture",
+      "action": "Import and Create PBR LOD Group",
+      "expected": "Three levels, correct counts and bounds, native camera switching"
+    },
+    {
+      "id": "advanced-fixture/AP05",
+      "group": "advanced-fixture",
+      "action": "Bake + Assign road then pipe; save/reopen",
+      "expected": "Independent source material records and correct physical slots"
+    },
+    {
+      "id": "advanced-fixture/AP06",
+      "group": "advanced-fixture",
+      "action": "Restore/reapply both outputs; Undo/Redo",
+      "expected": "Correct original and baked refs, unrelated output preserved"
+    },
+    {
+      "id": "advanced-fixture/AP07",
+      "group": "advanced-fixture",
+      "action": "Geometry/layout change, manual ref edit, cancel, missing sibling",
+      "expected": "Stale atlas/conflict rejected, no overwrite or partial Scene mutation"
+    },
+    {
+      "id": "advanced-fixture/AP08",
+      "group": "advanced-fixture",
+      "action": "Forget one record and reinstall Examples after editing fixture",
+      "expected": "Only selected record removed; user edits and .meta preserved"
+    },
+    {
+      "id": "alignment/LT01",
+      "group": "alignment",
+      "action": "Select renderer with nonzero position, rotation, positive nonuniform scale; use matching LOD package",
+      "expected": "New Scene root world matrix matches source; bounds recalculate"
+    },
+    {
+      "id": "alignment/LT02",
+      "group": "alignment",
+      "action": "Parent with translation/rotation/uniform scale",
+      "expected": "Same world alignment, no source/prefab hierarchy modification"
+    },
+    {
+      "id": "alignment/LT03",
+      "group": "alignment",
+      "action": "Parent-induced shear, negative/zero scale, stale source/selection",
+      "expected": "Match unavailable or rejected, no partial hierarchy; origin remains available"
+    },
+    {
+      "id": "alignment/LT04",
+      "group": "alignment",
+      "action": "Save/reopen, Undo/Redo, camera movement at aligned placement",
+      "expected": "Persisted TRS, correct LOD switching and source unchanged"
+    },
+    {
+      "id": "package-provenance/PP01",
+      "group": "package-provenance",
+      "action": "Export All LODs, validate unchanged snapshot",
+      "expected": "All siblings share package SHA-256; dry-run ID and byte count match"
+    },
+    {
+      "id": "package-provenance/PP02",
+      "group": "package-provenance",
+      "action": "Mix same-layout files from another package or alter BIN/JSON",
+      "expected": "Integrity/provenance error before scene creation"
+    },
+    {
+      "id": "package-provenance/PP03",
+      "group": "package-provenance",
+      "action": "Three legacy siblings, then one legacy + two new",
+      "expected": "Explicit default-cancel legacy warning; mixed set rejected"
+    },
+    {
+      "id": "package-provenance/PP04",
+      "group": "package-provenance",
+      "action": "Import verified package and create aligned LODGroup",
+      "expected": "Native importer accepts extras; source unchanged"
+    },
+    {
+      "id": "source-provenance/SP01",
+      "group": "source-provenance",
+      "action": "Validate and Bake All LODs from same renderer",
+      "expected": "Shared ID, source identity and geometry/content proof match"
+    },
+    {
+      "id": "source-provenance/SP02",
+      "group": "source-provenance",
+      "action": "Select original, duplicate or another renderer",
+      "expected": "Match only available for original unchanged source"
+    },
+    {
+      "id": "source-provenance/SP03",
+      "group": "source-provenance",
+      "action": "Change source spline, output order, material or PNG",
+      "expected": "Alignment blocked; Scene Origin remains available"
+    },
+    {
+      "id": "source-provenance/SP04",
+      "group": "source-provenance",
+      "action": "Change placement during import or use old source-less package",
+      "expected": "Stale guards reject or rollback; old package origin only"
+    },
+    {
+      "id": "assetdb/LR01",
+      "group": "assetdb",
+      "action": "Import all three LOD GLBs; create group with stable AssetDB mapping",
+      "expected": "Correct prefab UUIDs, one history snapshot"
+    },
+    {
+      "id": "assetdb/LR02",
+      "group": "assetdb",
+      "action": "Reimport or replace a GLB so its prefab subasset UUID changes during setup",
+      "expected": "Refuse changed mapping; no new committed hierarchy"
+    },
+    {
+      "id": "assetdb/LR03",
+      "group": "assetdb",
+      "action": "Import becomes unavailable after hierarchy creation but before snapshot",
+      "expected": "Abort snapshot, remove new hierarchy if original Scene remains current; source unchanged"
+    },
+    {
+      "id": "positions/LP01",
+      "group": "positions",
+      "action": "Import unchanged package with Allow Data Access and Float32 positions; select Verify Positions",
+      "expected": "All three levels match, one snapshot"
+    },
+    {
+      "id": "positions/LP02",
+      "group": "positions",
+      "action": "Change imported geometry positions without changing counts",
+      "expected": "Position proof mismatch, no hierarchy attached"
+    },
+    {
+      "id": "positions/LP03",
+      "group": "positions",
+      "action": "Disable Allow Data Access or use unsupported compressed positions",
+      "expected": "Strict mode refuses; Counts Only remains explicit"
+    },
+    {
+      "id": "positions/LP04",
+      "group": "positions",
+      "action": "Import optimized/chunked package; reorder index/vertex streams without changing triangles",
+      "expected": "Exact local position multiset matches"
+    },
+    {
+      "id": "uv-normal/LA01",
+      "group": "uv-normal",
+      "action": "Import an asymmetric UV atlas with CPU-readable Float32 attributes; select Positions + UV / Normals",
+      "expected": "All levels match a common raw or V-flipped convention"
+    },
+    {
+      "id": "uv-normal/LA02",
+      "group": "uv-normal",
+      "action": "Modify UV0 or normal values while preserving triangle positions and counts",
+      "expected": "Refuse before attaching new hierarchy"
+    },
+    {
+      "id": "uv-normal/LA03",
+      "group": "uv-normal",
+      "action": "Reorder vertices/triangles while retaining per-corner values",
+      "expected": "Proof unchanged"
+    },
+    {
+      "id": "uv-normal/LA04",
+      "group": "uv-normal",
+      "action": "Use inconsistent UV V conventions across LODs, missing or compressed attributes",
+      "expected": "Refuse strict mode; explicit position/counts modes remain available"
+    },
+    {
+      "id": "tangent-winding/LF01",
+      "group": "tangent-winding",
+      "action": "Import unchanged GLB with CPU-readable Float32 tangents; select Tangent Frame + Winding",
+      "expected": "All levels match and report UV convention"
+    },
+    {
+      "id": "tangent-winding/LF02",
+      "group": "tangent-winding",
+      "action": "Reflect UV V and tangent W together, preserve XYZ and winding",
+      "expected": "Match flippedV convention"
+    },
+    {
+      "id": "tangent-winding/LF03",
+      "group": "tangent-winding",
+      "action": "Change tangent XYZ, flip W alone, flip V alone or reverse one triangle",
+      "expected": "Refuse before hierarchy attachment"
+    },
+    {
+      "id": "tangent-winding/LF04",
+      "group": "tangent-winding",
+      "action": "Cyclically rotate triangle corners and reorder vertices/triangles",
+      "expected": "Proof unchanged"
+    },
+    {
+      "id": "tangent-winding/LF05",
+      "group": "tangent-winding",
+      "action": "Missing/compressed tangents or invalid W; exceed 65536 triangles/level",
+      "expected": "Refuse strict mode; explicit lower verification modes available"
+    },
+    {
+      "id": "material-references/LM01",
+      "group": "material-references",
+      "action": "Import GLB preserving names and native texture references; opt in after Tangent Frame",
+      "expected": "Material references and per-triangle bindings match"
+    },
+    {
+      "id": "material-references/LM02",
+      "group": "material-references",
+      "action": "Swap material groups or assign foreign material/texture",
+      "expected": "Refuse strict mode before attaching hierarchy"
+    },
+    {
+      "id": "material-references/LM03",
+      "group": "material-references",
+      "action": "Swap Albedo/Normal or bind unrelated occlusion texture",
+      "expected": "Refuse channel/reference mismatch"
+    },
+    {
+      "id": "material-references/LM04",
+      "group": "material-references",
+      "action": "Importer renames assets or uses split/converted ORM",
+      "expected": "Strict mode refuses unsupported mapping; Tangent Frame Only remains available"
+    },
+    {
+      "id": "pixels-sampler/LX01",
+      "group": "pixels-sampler",
+      "action": "Import unchanged package with CPU-readable RGBA8 ImageAssets and linear/clamp/no-mip sampler; opt into Pixels + Sampler",
+      "expected": "Exact decoded bytes and dimensions match every channel in all levels"
+    },
+    {
+      "id": "pixels-sampler/LX02",
+      "group": "pixels-sampler",
+      "action": "Modify one texel without changing texture UUID/name/dimensions",
+      "expected": "Reject before hierarchy attachment"
+    },
+    {
+      "id": "pixels-sampler/LX03",
+      "group": "pixels-sampler",
+      "action": "Change dimensions, wrap/filter, anisotropy or mip levels",
+      "expected": "Reject strict mode"
+    },
+    {
+      "id": "pixels-sampler/LX04",
+      "group": "pixels-sampler",
+      "action": "DOM-backed, compressed or unavailable CPU image bytes",
+      "expected": "Refuse strict mode; reference-only remains explicit"
+    },
+    {
+      "id": "pixels-sampler/LX05",
+      "group": "pixels-sampler",
+      "action": "Inspect asymmetric texture orientation and color-space behavior on native Creator",
+      "expected": "Record actual CPU layout and GPU output; do not infer GPU parity from CPU hash"
+    },
+    {
+      "id": "diagnostics/LD01",
+      "group": "diagnostics",
+      "action": "Complete a strict LOD creation",
+      "expected": "Console and returned report list completed LOD0–2, counts and selected checks"
+    },
+    {
+      "id": "diagnostics/LD02",
+      "group": "diagnostics",
+      "action": "Change a Normal Map pixel or sampler",
+      "expected": "First failure identifies LOD, submesh, material, channel, texture and check stage"
+    },
+    {
+      "id": "diagnostics/LD03",
+      "group": "diagnostics",
+      "action": "Reject native history snapshot",
+      "expected": "Report history-snapshot and cleanup outcome; no committed hierarchy"
+    },
+    {
+      "id": "diagnostics/LD04",
+      "group": "diagnostics",
+      "action": "Fail after LOD0 passes",
+      "expected": "Completed LOD0 retained in diagnostic report; failed level not reported as matched"
+    },
+    {
+      "id": "validate-only/LV01",
+      "group": "validate-only",
+      "action": "Run Validate PBR LOD Package with unchanged imported package",
+      "expected": "Report selected checks for LOD0–2; no new Scene root or LODGroup"
+    },
+    {
+      "id": "validate-only/LV02",
+      "group": "validate-only",
+      "action": "Run strict mode with changed imported texture or geometry",
+      "expected": "Contextual failure and detached instance cleanup"
+    },
+    {
+      "id": "validate-only/LV03",
+      "group": "validate-only",
+      "action": "Cancel file/verification dialogs or change Scene during import load",
+      "expected": "No committed edits, selection unchanged"
+    },
+    {
+      "id": "validate-only/LV04",
+      "group": "validate-only",
+      "action": "Compare Scene dirty flag, Undo stack, hierarchy and assets before/after validation",
+      "expected": "No authored edits; inspect deferred native destruction and asset cache behavior"
+    },
+    {
+      "id": "hierarchy/LH01",
+      "group": "hierarchy",
+      "action": "Create unchanged imported LOD package",
+      "expected": "Exact renderer membership, finite bounds, stable pre-snapshot fingerprint"
+    },
+    {
+      "id": "hierarchy/LH02",
+      "group": "hierarchy",
+      "action": "Introduce imported local transform with strict geometry verification",
+      "expected": "Refuse before Scene attachment; Counts Only remains explicit"
+    },
+    {
+      "id": "hierarchy/LH03",
+      "group": "hierarchy",
+      "action": "Swap equal-count renderer membership or modify node/mesh/material reference during setup",
+      "expected": "Refuse history snapshot; guarded rollback"
+    },
+    {
+      "id": "hierarchy/LH04",
+      "group": "hierarchy",
+      "action": "Change bounds or root transform before snapshot",
+      "expected": "Fingerprint mismatch; no committed new hierarchy"
+    },
+    {
+      "id": "audit/LAU01",
+      "group": "audit",
+      "action": "Select generated LOD root, audit before and after save/reopen",
+      "expected": "Valid current structure; level statistics and stored bounds, no scene/history writes"
+    },
+    {
+      "id": "audit/LAU02",
+      "group": "audit",
+      "action": "Change one imported node transform or leave a material slot empty",
+      "expected": "Explicit warnings; no auto-repair"
+    },
+    {
+      "id": "audit/LAU03",
+      "group": "audit",
+      "action": "Swap renderer membership between levels or invalidate stored bounds",
+      "expected": "Contextual structural failure, completed levels retained"
+    },
+    {
+      "id": "audit/LAU04",
+      "group": "audit",
+      "action": "Select child/non-LOD node or change Scene/selection while requesting audit",
+      "expected": "Reject; selection and hierarchy unchanged"
+    },
+    {
+      "id": "baseline/LB01",
+      "group": "baseline",
+      "action": "Create a group, save/reopen Scene, audit",
+      "expected": "Baseline matched; package and original verification tier recorded"
+    },
+    {
+      "id": "baseline/LB02",
+      "group": "baseline",
+      "action": "Edit root placement, bounds, imported transform or mesh/material reference",
+      "expected": "Changed placement/bounds/LOD categories without auto-repair"
+    },
+    {
+      "id": "baseline/LB03",
+      "group": "baseline",
+      "action": "Audit a pre-baseline group or corrupt metadata",
+      "expected": "Unrecorded or invalid, current structure still reported"
+    },
+    {
+      "id": "baseline/LB04",
+      "group": "baseline",
+      "action": "Undo/Redo creation and inspect prefab/Scene serialization",
+      "expected": "Passive metadata persists with root; no runtime behavior"
+    },
+    {
+      "id": "baseline/LB05",
+      "group": "baseline",
+      "action": "Baseline class not registered",
+      "expected": "Creation fails and new hierarchy is removed"
+    },
+    {
+      "id": "revalidate/LO01",
+      "group": "revalidate",
+      "action": "Select recorded root and exact original GLB package; choose supported strict tier",
+      "expected": "Current scene renderer content matches selected checks; original package matched"
+    },
+    {
+      "id": "revalidate/LO02",
+      "group": "revalidate",
+      "action": "Choose different GLB package or root without baseline",
+      "expected": "Refuse original identity check"
+    },
+    {
+      "id": "revalidate/LO03",
+      "group": "revalidate",
+      "action": "Modify mesh positions or CPU texture pixels under unchanged asset UUID",
+      "expected": "Strict content proof fails even if structural baseline matches"
+    },
+    {
+      "id": "revalidate/LO04",
+      "group": "revalidate",
+      "action": "Move root, retain same geometry",
+      "expected": "Content checks may match; placement baseline reported changed separately"
+    },
+    {
+      "id": "revalidate/LO05",
+      "group": "revalidate",
+      "action": "Cancel or change scene/selection/package during verification",
+      "expected": "No authored scene or baseline edits; no Undo snapshot"
+    },
+    {
+      "id": "refresh/LR01",
+      "group": "refresh",
+      "action": "Move recorded root, reverify original package at same/higher tier, confirm refresh",
+      "expected": "Baseline matched; only metadata changes, one history snapshot"
+    },
+    {
+      "id": "refresh/LR02",
+      "group": "refresh",
+      "action": "Choose lower tier, different package or invalid baseline",
+      "expected": "Refuse refresh"
+    },
+    {
+      "id": "refresh/LR03",
+      "group": "refresh",
+      "action": "Initialize unrecorded group with sealed matching package",
+      "expected": "Passive baseline added after strict checks and confirmation"
+    },
+    {
+      "id": "refresh/LR04",
+      "group": "refresh",
+      "action": "Cancel or change hierarchy after plan",
+      "expected": "No write"
+    },
+    {
+      "id": "refresh/LR05",
+      "group": "refresh",
+      "action": "Reject snapshot after update or initialization",
+      "expected": "Restore prior metadata or request removal of new marker; report rollback failure if externally changed"
+    },
+    {
+      "id": "health/LHC01",
+      "group": "health",
+      "action": "Audit Scene with multiple recorded and older generated LOD roots",
+      "expected": "Per-group health and baseline counts, level totals"
+    },
+    {
+      "id": "health/LHC02",
+      "group": "health",
+      "action": "Mix malformed marked group and custom native LOD",
+      "expected": "Marked group fails; unrelated native group skipped"
+    },
+    {
+      "id": "health/LHC03",
+      "group": "health",
+      "action": "Change placement or material slot",
+      "expected": "Changed baseline or warning without authored edits"
+    },
+    {
+      "id": "health/LHC04",
+      "group": "health",
+      "action": "Reach 20000 node/128 group scan limits",
+      "expected": "Explicit incomplete result, partial totals only"
+    },
+    {
+      "id": "health/LHC05",
+      "group": "health",
+      "action": "Compare hierarchy, selection, dirty state and history before/after",
+      "expected": "No authored changes; verify native dialog and Console"
+    },
+    {
+      "id": "health-export/LHE01",
+      "group": "health-export",
+      "action": "Export health JSON before and after save/reopen",
+      "expected": "Valid reports; unchanged comparison for unchanged reported groups"
+    },
+    {
+      "id": "health-export/LHE02",
+      "group": "health-export",
+      "action": "Edit one group, reimport assets, export again",
+      "expected": "Comparator reports changed group or explicitly unchanged reported structure; inspect content separately"
+    },
+    {
+      "id": "health-export/LHE03",
+      "group": "health-export",
+      "action": "Cancel export, select existing filename, change Scene before write",
+      "expected": "No overwritten or stale report"
+    },
+    {
+      "id": "health-export/LHE04",
+      "group": "health-export",
+      "action": "Compare different Scene or incomplete reports",
+      "expected": "Comparator refuses comparison"
+    }
+  ]
+}

@@ -499,3 +499,24 @@ Generated-layout detection is heuristic for groups without a marker. Totals excl
 Run Check Scene PBR LOD Health, choose **Export NEW JSON Report**, save outside assets if no import is desired. After save/reopen or reimport, export a second report. The file includes Scene UUID, capture time, plugin version, scan limits and structural report. Names and UUIDs are included; review before sharing.
 
 Run `node docs/native-qa/compare-lod-health.cjs before.json after.json` from extension root. Exit 0 = unchanged reported groups/counts, 1 = changed, 2 = invalid/incomparable report. Reports must be complete, without scan limitations, same Scene UUID and scan limits. UUID changes count as removal/addition. This compares reported structure/statistics, not complete Scene bytes, GPU cost, pixel parity, or native acceptance. Store build SHA and Creator version separately with evidence.
+
+### Native LOD health report export acceptance
+
+| ID | Action | Expected | Status |
+|---|---|---|---|
+| LHE01 | Export health JSON before and after save/reopen | Valid reports; unchanged comparison for unchanged reported groups | NOT RUN |
+| LHE02 | Edit one group, reimport assets, export again | Comparator reports changed group or explicitly unchanged reported structure; inspect content separately | NOT RUN |
+| LHE03 | Cancel export, select existing filename, change Scene before write | No overwritten or stale report | NOT RUN |
+| LHE04 | Compare different Scene or incomplete reports | Comparator refuses comparison | NOT RUN |
+
+## PBR LOD native QA acceptance toolkit
+
+Use a dedicated evidence folder outside the extension and project assets. The toolkit is offline and never launches Creator or certifies acceptance. It covers the selected PBR/LOD checklist sections, not all plugin QA or performance profiling.
+
+    node docs/native-qa/lod-qa-acceptance.cjs init /absolute/path/to/qa.json /absolute/path/to/PREVIEW_BUILD.txt 3.8.8 3.0.3 editor-windows workstation-A
+
+The generated manifest includes a full preview build SHA, plugin version, Creator and Gizmos versions, target and device label. Case IDs are section-qualified because historical checklist IDs may repeat. All cases begin NOT RUN. Edit observations, statuses (PASS, FAIL, BLOCKED, NOT RUN), and evidence paths relative to qa.json. Keep evidence in the same directory tree; no symlinks, absolute paths or traversal. Record actual steps/results, including failures. PASS and FAIL require evidence and observations; BLOCKED requires a reason. Do not mark unsupported native behavior PASS merely because strict mode rejects it unless that is the expected result for that case.
+
+    node docs/native-qa/lod-qa-acceptance.cjs review /absolute/path/to/qa.json
+
+Review reads evidence, calculates SHA-256, and emits a JSON summary of group coverage, failures and blockers. Exit 0 = all scoped cases reported PASS with readable evidence (human review still required), 1 = incomplete or failed cases, 2 = invalid manifest/evidence. Redirect stdout to a new review JSON if needed. The report never claims native certification, evidence authenticity, or performance acceptance. Retain raw evidence and the exact preview ZIP. For health comparisons use compare-lod-health.cjs separately. Never use a review report alone to authorize release.

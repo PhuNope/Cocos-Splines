@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added offline PBR LOD native QA acceptance toolkit: scoped section-qualified checklist, preview SHA/environment manifest, manual case statuses, bounded evidence SHA-256 and coverage review. Actual native acceptance remains unverified.
+
 - Added Scene LOD Health JSON export and offline comparison CLI: versioned bounded report, no overwrite, fresh-scan guard, validated same-Scene group changes and per-level count deltas. Not native acceptance certification.
 
 - Added read-only Check Scene PBR LOD Health menu: bounded whole-scene discovery, structural/baseline health counts, per-level totals for valid groups, other native LODs skipped, incomplete-scan limits and failure-first Console/dialog summaries. Native acceptance pending.
