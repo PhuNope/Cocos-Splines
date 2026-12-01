@@ -33,6 +33,8 @@ try {
  assert(fs.existsSync(path.join(first.folder,'Performance/NativeFrameWindow.ts')));
  assert(fs.existsSync(path.join(first.folder,'Performance/NATIVE_QA.md')));
  assert(fs.existsSync(path.join(first.folder,'GeometryGraph/NativeLodQaFixture.md')));
+ assert(fs.existsSync(path.join(first.folder,'GeometryGraph/NativeLodCameraProbe.ts')));
+ assert(fs.existsSync(path.join(first.folder,'GeometryGraph/NativeLodProbeMath.ts')));
  const demo=JSON.parse(fs.readFileSync(
    path.join(first.folder,'GeometryGraph/BasicRibbonGraph.json'),'utf8'));
  assert.equal(demo.version,1);

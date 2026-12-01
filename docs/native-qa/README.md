@@ -524,3 +524,7 @@ Review reads evidence, calculates SHA-256, and emits a JSON summary of group cov
 ### Synthetic PBR LOD QA fixture
 
 Install Examples, then follow `GeometryGraph/NativeLodQaFixture.md`. The explicit generator creates deterministic 8/4/2 triangle reference and alternate packages without editing Scene or overwriting assets. Use the simple strip for import, provenance, audit and transaction cases; use the advanced fixture for source alignment and asymmetric PBR texture acceptance. Actual native evidence is pending.
+
+### Native LOD camera switching evidence
+
+Use the installed NativeLodCameraProbe on a dedicated disposable camera. Record Console JSON and visual evidence for existing AP04/LT04. Report matched/mismatch/blocked and camera restoration; do not replace native visual checks with cache readback. NOT RUN on Creator.

@@ -54,6 +54,7 @@ declare module 'cc' {
         inverseTransformPoint(out:Vec3,world:Vec3):Vec3;
         setPosition(v:Vec3):void;setRotation(v:Quat):void;setWorldPosition(v:Vec3):void;setWorldRotation(v:Quat):void;setParent(n:Node|null):void;removeFromParent():void;setScale(v:Vec3):void;
         emit(event:string,payload?:any):void;
+        lookAt(target:Vec3,up?:Vec3):void;
         destroy():void;
     }
     export class Component {
@@ -88,7 +89,10 @@ declare module 'cc' {
     export class CapsuleCollider extends Collider {center:Vec3;radius:number;cylinderHeight:number;direction:number;}
     export class MeshCollider extends Collider {mesh:Mesh|null;center:Vec3;convex:boolean;}
     export class RigidBody extends Component {}
-    export class Camera extends Component {}
+    export class Camera extends Component {static ProjectionType:{PERSPECTIVE:number};projection:number;near:number;far:number;camera:unknown;}
+    export class LODGroup extends Component {LODs:readonly {screenUsagePercentage:number;renderers:readonly MeshRenderer[]}[];localBoundaryCenter:Vec3;objectSize:number;lodGroup:unknown;}
+    export class Director {static EVENT_AFTER_DRAW:string;}
+    export const director:{on(event:string,cb:()=>void,target?:unknown):void;off(event:string,cb:()=>void,target?:unknown):void};
     export class DirectionalLight extends Component {}
     export const primitives:{box(options?:{width?:number;height?:number;length?:number}):any};
     export class EventHandler { static emitEvents(events:EventHandler[],...args:any[]):void; }
@@ -126,7 +130,7 @@ declare module 'cc' {
     export class Texture2D {image:{uuid:string;width:number;height:number}|null;width:number;height:number;isCompressed:boolean;isAlphaAtlas:boolean;getSamplerInfo():{addressU:number;addressV:number;minFilter:number;magFilter:number;mipFilter:number;maxAnisotropy:number};}
     export class Material {readonly isValid:boolean;getProperty(name:string,passIdx?:number):unknown;uuid:string;effectName:string;technique:number;passes:Array<{passIndex:number;defines:Record<string,string|number|boolean>;blendState:{targets:Array<{blend:boolean}>;isA2C:boolean};getHandle(name:string):number;getUniform<T>(handle:number,out:T):T}>;initialize(options:any):void;setProperty(key:string,value:any):void;destroy():void;}
     export class MeshRenderer extends Component {
-        mesh:Mesh|null;
+        mesh:Mesh|null;model:unknown;
         setMaterial(m:Material,index:number):void;
         getSharedMaterial(index:number):Material|null;
         setSharedMaterial(m:Material|null,index:number):void;

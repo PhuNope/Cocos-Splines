@@ -239,3 +239,5 @@ Object Controller supports opt-in pooling in 5.7c for ordinary and Population Gr
 ### Native PBR LOD QA fixture
 
 Use **Create PBR LOD QA Fixture** from the extension menu to generate reference/alternate sealed GLB packages. See `GeometryGraph/NativeLodQaFixture.md` for the disposable Scene workflow, native audit and evidence steps. Install Examples installs the instructions; package generation is explicit.
+
+The Native LOD fixture also includes NativeLodCameraProbe.ts and NativeLodProbeMath.ts for opt-in Play-mode camera switching evidence. See NativeLodQaFixture.md.
