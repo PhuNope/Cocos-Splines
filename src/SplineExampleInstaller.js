@@ -65,6 +65,8 @@ const FILES=Object.freeze([
  ['Population/PoolLifecycleSetup.ts','examples/installable/Population/PoolLifecycleSetup.ts'],
  ['Population/BatchControllerSetup.md','examples/installable/Population/BatchControllerSetup.md'],
  ['Performance/NativeFrameWindow.ts','examples/installable/Performance/NativeFrameWindow.ts'],
+ ['Performance/NativeGeometryProbeMath.ts','examples/installable/Performance/NativeGeometryProbeMath.ts'],
+ ['Performance/NativeGeometryRebuildProbe.ts','examples/installable/Performance/NativeGeometryRebuildProbe.ts'],
  ['Performance/NativeProfilingSetup.ts','examples/installable/Performance/NativeProfilingSetup.ts'],
  ['Performance/NATIVE_QA.md','examples/installable/Performance/NATIVE_QA.md'],
  ['Road/RoadUvSetup.ts','docs/examples/RoadUvSetup.ts'],

@@ -125,6 +125,8 @@ checkRel('examples/installable/Performance/NativeProfilingSetup.ts');
 checkRel('examples/installable/Performance/NATIVE_QA.md');
 checkRel('docs/native-qa/compare-native-profiles.cjs');
 checkRel('docs/native-qa/review-native-performance.cjs');
+checkRel('examples/installable/Performance/NativeGeometryRebuildProbe.ts');
+checkRel('examples/installable/Performance/NativeGeometryProbeMath.ts');
 checkRel('docs/native-qa/performance-review-template.json');
 checkRel('docs/native-qa/compare-lod-health.cjs');
 checkRel('docs/native-qa/lod-qa-acceptance.cjs');
