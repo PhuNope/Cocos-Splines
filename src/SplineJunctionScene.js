@@ -537,10 +537,12 @@ function createJunctionScene({resolve,classOf,queryKnotEditFrame,sceneId,sceneRo
          if(![0,1,2].includes(s.dimension)||!Number.isInteger(s.samplesPerCurve))
            throw Error('Invalid spline settings.');
          const contentHash=hash(content);
-         const placementHash=hash([vec(node.position),vec(node.rotation,true),vec(node.scale)]);
+         const placement=[vec(node.position),vec(node.rotation,true),vec(node.scale)];
+         const topologyHash=hash([node.parent.uuid,[...knotIds],componentTypes]);
+         const placementHash=hash(placement);
          const identityHash=hash([node.parent.uuid,[...knotIds],componentTypes,contentHash,placementHash]);
          splines.push({uuid:node.uuid,parentUuid:node.parent.uuid,knots:knots.length,
-           closed:!!s.closed,reversed:!!s.reversed,contentHash,placementHash,identityHash,
+           closed:!!s.closed,reversed:!!s.reversed,contentHash,placementHash,identityHash,placement,topologyHash,
            independentBroken:components.length===1&&authored.every(k=>k.mode===4&&!k.inHandle&&!k.outHandle)});
        }
        for(const child of node.children||[])stack.push(child);

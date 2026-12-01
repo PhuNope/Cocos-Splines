@@ -1,0 +1,21 @@
+{
+  "schema": "cocos-splines-join-prefab-position-override-v1",
+  "buildSha": "",
+  "creatorVersion": "3.8.8",
+  "prefabAssetUuid": "",
+  "originalUuid": "",
+  "instanceUuid": "",
+  "controlUuid": "",
+  "overridePosition": [
+    null,
+    null,
+    null
+  ],
+  "snapshots": {
+    "baseline": "baseline.json",
+    "overridden": "overridden.json",
+    "reopened": "reopened.json",
+    "reverted": "reverted.json",
+    "reopened-reverted": "reopened-reverted.json"
+  }
+}

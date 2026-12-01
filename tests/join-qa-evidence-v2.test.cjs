@@ -30,3 +30,38 @@ parity=report();parity.actual.knots.reverse();assert.equal(reviewJoinGeometry(pa
 parity=report();parity.actual.independent=false;assert(reviewJoinGeometry(parity).issues.includes('independent'));
 parity=report();parity.actual.knots[0].position[0]=NaN;assert.throws(()=>reviewJoinGeometry(parity),/vector/);
 assert.deepEqual(parseReport('[CocosSplinesJoinGeometryParity] '+JSON.stringify(report())),report());
+
+const {reviewPrefabOverride}=require('../docs/native-qa/validate-join-prefab-override.cjs');
+const crypto=require('node:crypto'),digest=x=>crypto.createHash('sha256').update(JSON.stringify(x)).digest('hex');
+const extended=(uuid,x=0)=>{
+ const placement=[[x,0,0],[0,0,0,1],[1,1,1]];
+ const topologyHash=digest([uuid,'topology']);
+ return {...row(uuid),placement,placementHash:digest(placement),topologyHash,identityHash:digest([uuid,placement])};
+};
+const manifest={schema:'cocos-splines-join-prefab-position-override-v1',buildSha:'a'.repeat(40),creatorVersion:'3.8.8',prefabAssetUuid:'asset',originalUuid:'original',instanceUuid:'target',controlUuid:'control',overridePosition:[5,0,0]};
+const overrideSequence=()=>[0,5,5,0,0].map((x,i)=>capture(i+1,[extended('original'),extended('target',x),extended('control')]));
+assert.equal(reviewPrefabOverride(manifest,overrideSequence()).status,'matched-reported-override-sequence');
+let o=overrideSequence();o[2].splines[1]=extended('target',0);assert(reviewPrefabOverride(manifest,o).issues.some(x=>x.kind==='target-position-mismatch'));
+o=overrideSequence();o[1].splines[2]=extended('control',5);assert(reviewPrefabOverride(manifest,o).issues.some(x=>x.kind==='collateral-drift'));
+o=overrideSequence();o[3].splines[1].contentHash='e'.repeat(64);assert(reviewPrefabOverride(manifest,o).issues.some(x=>x.kind==='content-or-topology-drift'));
+o=overrideSequence();o[4].splines[1].topologyHash='f'.repeat(64);assert(reviewPrefabOverride(manifest,o).issues.some(x=>x.kind==='content-or-topology-drift'));
+o=overrideSequence();o[1].splines[1].placement[0][0]=6;assert.throws(()=>reviewPrefabOverride(manifest,o),/placement evidence/);
+assert.throws(()=>reviewPrefabOverride({...manifest,overridePosition:[0,0,0]},overrideSequence()),/differ from baseline/);
+assert.throws(()=>reviewPrefabOverride(manifest,sequence()),/extended placement/);
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),cp=require('node:child_process');
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'join-prefab-override-'));
+try{
+ const names=['baseline','overridden','reopened','reverted','reopened-reverted'];
+ const snapshots=Object.fromEntries(names.map(n=>[n,n+'.json']));
+ const m={...manifest,snapshots},file=path.join(dir,'manifest.json');
+ for(const [i,r] of overrideSequence().entries())fs.writeFileSync(path.join(dir,snapshots[names[i]]),JSON.stringify(r));
+ fs.writeFileSync(file,JSON.stringify(m));
+ const cli=path.resolve(__dirname,'../docs/native-qa/validate-join-prefab-override.cjs');
+ const run=()=>cp.spawnSync(process.execPath,[cli,file],{encoding:'utf8'});
+ let result=run();assert.equal(result.status,0,result.stderr);assert.equal(JSON.parse(result.stdout).inputs.length,5);
+ fs.writeFileSync(path.join(dir,snapshots.reopened),JSON.stringify(overrideSequence()[2])); 
+ const bad=overrideSequence()[2];bad.splines[1]=extended('target',0);fs.writeFileSync(path.join(dir,snapshots.reopened),JSON.stringify(bad));
+ assert.equal(run().status,1);
+ m.snapshots.reopened='../outside.json';fs.writeFileSync(file,JSON.stringify(m));assert.equal(run().status,2);
+}finally{fs.rmSync(dir,{recursive:true,force:true});}
+console.log('JOIN PREFAB OVERRIDE PASS: scoped synthetic position persistence evidence.');
