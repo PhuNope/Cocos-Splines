@@ -42,6 +42,8 @@ class LODGroup{get lodCount(){return this.LODs.length;}recalculateBounds(){this.
   assert(strictRead.files.every(f=>/^[0-9a-f]{64}$/.test(f.positionProof)));
   assert(read.files.every(f=>f.positionProof===undefined));
   const attrRead=readLodPackage(file,dir,{verifyAttributes:true});
+  const frameRead=readLodPackage(file,dir,{verifyTangentFrame:true});
+  assert(frameRead.files.every((f,i)=>f.positionProof===attrRead.files[i].positionProof&&f.attributeProof.raw===attrRead.files[i].attributeProof.raw&&/^[0-9a-f]{64}$/.test(f.tangentFrameProof.raw)));
   assert(attrRead.files.every((f,i)=>f.positionProof===strictRead.files[i].positionProof&&/^[0-9a-f]{64}$/.test(f.attributeProof.raw)&&/^[0-9a-f]{64}$/.test(f.attributeProof.flippedV)));
   assert.equal(read.provenance.status,'verified');assert.equal(read.provenance.packageId,pack.report.packageId);
   assert.equal(read.provenance.source,undefined);
@@ -135,27 +137,39 @@ class LODGroup{get lodCount(){return this.LODs.length;}recalculateBounds(){this.
   await assert.rejects(createLodHierarchy(strictSpec,cc),/Allow Data Access/);
   assert.equal(scene.children.length,1);cc.instantiate=plainInstantiate;
   const attrSpec={...spec,prefabs:prefabs.map((p,i)=>({...p,positionProof:attrRead.files[i].positionProof,attributeProof:attrRead.files[i].attributeProof}))};
-  cc.gfx.AttributeName.ATTR_NORMAL='a_normal';cc.gfx.AttributeName.ATTR_TEX_COORD='a_texCoord';cc.gfx.Format.RG32F=2;
+  const frameSpec={...attrSpec,prefabs:attrSpec.prefabs.map((p,i)=>({...p,tangentFrameProof:frameRead.files[i].tangentFrameProof}))};
+  cc.gfx.AttributeName.ATTR_NORMAL='a_normal';cc.gfx.AttributeName.ATTR_TEX_COORD='a_texCoord';cc.gfx.AttributeName.ATTR_TANGENT='a_tangent';cc.gfx.Format.RG32F=2;cc.gfx.Format.RGBA32F=3;
   // Independent accessor reader for the exported atlas UVs (not the pre-atlas fixture).
   function exportedStreams(bytes){
    const end=20+bytes.readUInt32LE(12),m=JSON.parse(bytes.subarray(20,end).toString()),bin=bytes.subarray(end+8),p=m.meshes[0].primitives[0];
    const read=(id,width,float)=>{const a=m.accessors[id],v=m.bufferViews[a.bufferView],size=float?4:2;return Array.from({length:a.count*width},(_,i)=>float?bin.readFloatLE(v.byteOffset+i*size):bin.readUInt16LE(v.byteOffset+i*size));};
-   return {pos:read(p.attributes.POSITION,3,true),normal:read(p.attributes.NORMAL,3,true),uv:read(p.attributes.TEXCOORD_0,2,true),indices:read(p.indices,1,false)};
+   return {pos:read(p.attributes.POSITION,3,true),normal:read(p.attributes.NORMAL,3,true),uv:read(p.attributes.TEXCOORD_0,2,true),tangent:read(p.attributes.TANGENT,4,true),indices:read(p.indices,1,false)};
   }
   let attrCase='raw',level=0;
   cc.instantiate=()=>{
    const i=level++%3,n=plainInstantiate(),m=n.components[0].mesh,s=exportedStreams(pack.files[i].content);
    const order=Array.from({length:s.pos.length/3},(_,k)=>s.pos.length/3-1-k);
    const reorder=(stream,width)=>Float32Array.from(order.flatMap(k=>stream.slice(k*width,k*width+width)));
-   const pos=reorder(s.pos,3),normal=reorder(s.normal,3),uv=reorder(s.uv,2);
+   const pos=reorder(s.pos,3),normal=reorder(s.normal,3),uv=reorder(s.uv,2),tangent=reorder(s.tangent,4);
    if(attrCase==='flip'||attrCase==='mixed'&&i===1)for(let k=1;k<uv.length;k+=2)uv[k]=1-uv[k];
+   if(attrCase==='frame-flip'||attrCase==='frame-uv-only')for(let k=1;k<uv.length;k+=2)uv[k]=1-uv[k];
+   if(attrCase==='frame-flip'||attrCase==='frame-wrong-w')for(let k=3;k<tangent.length;k+=4)tangent[k]=-tangent[k];
+   if(attrCase==='frame-xyz')tangent[0]+=.125;
+   if(attrCase==='frame-invalid-w')tangent[3]=0;
    if(attrCase==='uv')uv[0]+=.125;
    if(attrCase==='normal')normal[0]=.25;
    if(attrCase==='swap'){const a=uv.slice(0,2);uv.set(uv.slice(2,4),0);uv.set(a,2);}
    m.allowDataAccess=true;m.struct.primitives[0].primitiveMode=4;
-   m.readAttributeFormat=(_index,name)=>name==='a_texCoord'?2:1;
-   m.readAttribute=(_index,name)=>name==='a_position'?pos:name==='a_normal'?normal:attrCase==='missing'?null:uv;
-   m.readIndices=()=>Uint16Array.from(s.indices.map(k=>order.length-1-k).reverse());
+   m.readAttributeFormat=(_index,name)=>name==='a_texCoord'?2:name==='a_tangent'?3:1;
+   m.readAttribute=(_index,name)=>name==='a_position'?pos:name==='a_normal'?normal:name==='a_tangent'?(attrCase==='frame-missing'?null:tangent):attrCase==='missing'?null:uv;
+   m.readIndices=()=>{
+    const list=s.indices.map(k=>order.length-1-k);
+    if(!attrCase.startsWith('frame-'))return Uint16Array.from(list.reverse());
+    const reordered=[];
+    for(let j=list.length-3;j>=0;j-=3)reordered.push(list[j+1],list[j+2],list[j]);
+    if(attrCase==='frame-winding')[reordered[0],reordered[1]]=[reordered[1],reordered[0]];
+    return Uint16Array.from(reordered);
+   };
    return n;
   };
   for(const [mode,convention] of [['raw','raw'],['flip','flippedV']]){
@@ -165,6 +179,14 @@ class LODGroup{get lodCount(){return this.LODs.length;}recalculateBounds(){this.
   }
   for(const [mode,error] of [['uv',/UV\/normal content differs/],['normal',/UV\/normal content differs/],['swap',/UV\/normal content differs/],['mixed',/inconsistent UV/],['missing',/Cannot read/]]){
    attrCase=mode;level=0;await assert.rejects(createLodHierarchy(attrSpec,cc),error);assert.equal(scene.children.length,1);
+  }
+  for(const [mode,convention] of [['frame-raw','raw'],['frame-flip','flippedV']]){
+   attrCase=mode;level=0;const r=await createLodHierarchy(frameSpec,cc);
+   assert.equal(r.tangentFrameVerification,'matched');assert.equal(r.uvConvention,convention);
+   scene.children.find(n=>n.uuid===r.uuid).destroy();
+  }
+  for(const [mode,error] of [['frame-xyz',/tangent\/winding/],['frame-wrong-w',/tangent\/winding/],['frame-uv-only',/tangent\/winding/],['frame-winding',/tangent\/winding/],['frame-invalid-w',/handedness/],['frame-missing',/Cannot read imported LOD tangent/]]){
+   attrCase=mode;level=0;await assert.rejects(createLodHierarchy(frameSpec,cc),error);assert.equal(scene.children.length,1);
   }
   cc.instantiate=plainInstantiate;
   assert.deepEqual(root.children.map(n=>n.name),['LOD0','LOD1','LOD2']);

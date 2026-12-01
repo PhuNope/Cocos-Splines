@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added experimental Tangent Frame + Winding verification: exact per-corner tangent XYZW, oriented triangle multiset, paired UV V/tangent W reflection and consistent convention across LODs. Previous modes retained; native acceptance pending.
+
 - Added experimental Positions + UV / Normals verification: exact per-corner Float32 association and consistent glTF raw or V-flipped UV across LOD levels. Reject missing/changed attributes; preserve counts-only and position-only options. Native acceptance pending.
 
 - Added experimental opt-in PBR LOD imported mesh position verification against exact Float32 GLB triangle multisets. Counts-only mode remains available; CPU-readable RGB32F required, no shading or transform equivalence claim. Native acceptance pending.

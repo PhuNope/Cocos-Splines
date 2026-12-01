@@ -29,20 +29,22 @@ function inspectGlb(bytes,level){
 // Float32 values (normalize signed zero); ignores vertex/triangle ordering,
 // chunk boundaries and unused vertices. Deliberately not a shading proof.
 const MAX_PROOF_TRIANGLES=524288,MAX_PROOF_VERTICES=1048576,HEX=/^[0-9a-f]{64}$/;
-function positionProofBuilder({attributes=false,flipV=false}={}){
- const records=[],scratch=Buffer.alloc(attributes?32:12),maxTriangles=attributes?131072:MAX_PROOF_TRIANGLES;
+function positionProofBuilder({attributes=false,flipV=false,tangentFrame=false}={}){
+ if(tangentFrame&&!attributes)throw Error('Tangent frame proof requires UV/normal attributes.');
+ const records=[],scratch=Buffer.alloc(tangentFrame?48:attributes?32:12),maxTriangles=tangentFrame?65536:attributes?131072:MAX_PROOF_TRIANGLES;
  const write=(v,k)=>{
   if(!Number.isFinite(v)||!Number.isFinite(Math.fround(v)))throw Error('Invalid LOD proof attribute value.');
   const rounded=Math.fround(v);scratch.writeFloatLE(rounded===0?0:rounded,k*4);
  };
  let vertices=0;
  return {
-  add(positions,indices,normals,uvs){
+  add(positions,indices,normals,uvs,tangents){
    const n=positions?.length/3;
    if(!Number.isInteger(n)||n<3||n>65536||!Number.isInteger(indices?.length)||indices.length<3||indices.length%3||
       vertices+n>MAX_PROOF_VERTICES||records.length+indices.length/3>maxTriangles)
     throw Error('LOD position proof exceeds geometry budget or has invalid streams.');
    if(attributes&&(normals?.length!==n*3||uvs?.length!==n*2))throw Error('Invalid LOD UV/normal stream length.');
+   if(tangentFrame&&tangents?.length!==n*4)throw Error('Invalid LOD tangent stream length.');
    vertices+=n;
    const keys=new Array(n);
    for(let i=0;i<n;i++){
@@ -50,6 +52,12 @@ function positionProofBuilder({attributes=false,flipV=false}={}){
     if(attributes){
      for(let k=0;k<3;k++)write(normals[3*i+k],3+k);
      write(uvs[2*i],6);write(flipV?1-uvs[2*i+1]:uvs[2*i+1],7);
+    }
+    if(tangentFrame){
+     for(let k=0;k<3;k++)write(tangents[4*i+k],8+k);
+     const w=tangents[4*i+3];
+     if(w!==1&&w!==-1)throw Error('Invalid LOD tangent handedness; expected +1 or -1.');
+     write(flipV?-w:w,11);
     }
     keys[i]=scratch.toString('hex');
    }
@@ -60,22 +68,28 @@ function positionProofBuilder({attributes=false,flipV=false}={}){
      if(!Number.isInteger(index)||index<0||index>=n)throw Error('Invalid LOD position proof index.');
      corners.push(keys[index]);
     }
-    records.push(corners.sort().join(''));
+    if(tangentFrame){
+     // Canonicalize cyclic rotations only: reversed winding stays distinct.
+     const [a,b,c]=corners,r0=a+b+c,r1=b+c+a,r2=c+a+b;
+     records.push(r0<=r1&&r0<=r2?r0:r1<=r2?r1:r2);
+    }else records.push(corners.sort().join(''));
    }
   },
   finish(){
    if(!records.length)throw Error('Empty LOD position proof.');
-   const h=crypto.createHash('sha256').update(attributes?'CocosSplines/LOD-local-triangle-position-normal-uv/v1\0':'CocosSplines/LOD-local-triangle-positions/v1\0');
+   const h=crypto.createHash('sha256').update(tangentFrame?'CocosSplines/LOD-oriented-tangent-frame/v1\0':attributes?'CocosSplines/LOD-local-triangle-position-normal-uv/v1\0':'CocosSplines/LOD-local-triangle-positions/v1\0');
    for(const record of records.sort())h.update(record,'hex');
    return h.digest('hex');
   }
  };
 }
-function glbPositionProof(bytes,expectedTriangles,verifyAttributes=false){
+function glbPositionProof(bytes,expectedTriangles,verifyAttributes=false,verifyTangentFrame=false){
  // Called only after inspectGlb and provenance checks; restrict to the
  // tightly packed, uncompressed accessor layout emitted by our exporter.
  const end=20+bytes.readUInt32LE(12),model=JSON.parse(bytes.subarray(20,end).toString('utf8')),bin=bytes.subarray(end+8);
  const proof=positionProofBuilder(),raw=verifyAttributes?positionProofBuilder({attributes:true}):null,flipped=verifyAttributes?positionProofBuilder({attributes:true,flipV:true}):null;
+ const frameRaw=verifyTangentFrame?positionProofBuilder({attributes:true,tangentFrame:true}):null,frameFlipped=verifyTangentFrame?positionProofBuilder({attributes:true,tangentFrame:true,flipV:true}):null;
+ if(verifyTangentFrame&&expectedTriangles>65536)throw Error('LOD tangent frame proof exceeds 65536 triangles per level.');
  function read(id,type,componentType,width,limit){
   const a=Number.isInteger(id)?model.accessors?.[id]:null,v=a&&model.bufferViews?.[a.bufferView];
   const size=componentType===5126?4:2,offset=(v?.byteOffset??0)+(a?.byteOffset??0);
@@ -102,13 +116,18 @@ function glbPositionProof(bytes,expectedTriangles,verifyAttributes=false){
     const normals=read(p.attributes?.NORMAL,'VEC3',5126,3,65536);
     const uv=read(p.attributes?.TEXCOORD_0,'VEC2',5126,2,65536);
     raw.add(positions,indices,normals,uv);flipped.add(positions,indices,normals,uv);
+    if(frameRaw){
+     const tangent=read(p.attributes?.TANGENT,'VEC4',5126,4,65536);
+     frameRaw.add(positions,indices,normals,uv,tangent);frameFlipped.add(positions,indices,normals,uv,tangent);
+    }
    }
   }
  }
  if(triangles!==expectedTriangles)throw Error('GLB position proof triangle count disagrees with export.');
- return {positionProof:proof.finish(),...(raw?{attributeProof:{raw:raw.finish(),flippedV:flipped.finish()}}:{})};
+ return {positionProof:proof.finish(),...(raw?{attributeProof:{raw:raw.finish(),flippedV:flipped.finish()}}:{}),
+  ...(frameRaw?{tangentFrameProof:{raw:frameRaw.finish(),flippedV:frameFlipped.finish()}}:{})};
 }
-function addImportedPositions(proof,mesh,index,cc,attributes){
+function addImportedPositions(proof,mesh,index,cc,attributes,frame){
  const name=cc.gfx?.AttributeName?.ATTR_POSITION,format=cc.gfx?.Format?.RGB32F;
  if(mesh.allowDataAccess!==true||name===undefined||format===undefined||typeof mesh.readAttribute!=='function'||
     typeof mesh.readAttributeFormat!=='function'||typeof mesh.readIndices!=='function'||
@@ -120,19 +139,20 @@ function addImportedPositions(proof,mesh,index,cc,attributes){
  if(indices.length!==mesh.struct.primitives[index].indexView.count)throw Error('Imported LOD index stream count changed.');
  proof.add(positions,indices);
  if(attributes){
-  function read(name,format){
+  function read(name,format,label='UV/normal'){
    if(name===undefined||format===undefined||mesh.readAttributeFormat(index,name)!==format)
-    throw Error('LOD UV/normal verification requires RGB32F normals and RG32F UV0.');
+    throw Error('LOD '+label+' verification requires uncompressed Float32 attributes.');
    const data=mesh.readAttribute(index,name);
-   if(!(data instanceof Float32Array))throw Error('Cannot read imported LOD UV/normal stream.');
+   if(!(data instanceof Float32Array))throw Error('Cannot read imported LOD '+label+' stream.');
    return data;
   }
   const normals=read(cc.gfx?.AttributeName?.ATTR_NORMAL,cc.gfx?.Format?.RGB32F);
   const uv=read(cc.gfx?.AttributeName?.ATTR_TEX_COORD,cc.gfx?.Format?.RG32F);
   attributes.add(positions,indices,normals,uv);
+  if(frame){const tangent=read(cc.gfx?.AttributeName?.ATTR_TANGENT,cc.gfx?.Format?.RGBA32F,'tangent');frame.add(positions,indices,normals,uv,tangent);}
  }
 }
-function readLodPackage(lod0Path,assetsRoot,{filesystem=fs,verifyPositions=false,verifyAttributes=false}={}){
+function readLodPackage(lod0Path,assetsRoot,{filesystem=fs,verifyPositions=false,verifyAttributes=false,verifyTangentFrame=false}={}){
  if(typeof lod0Path!=='string'||!path.isAbsolute(lod0Path)||!lod0Path.endsWith('_LOD0.glb')||
     typeof assetsRoot!=='string'||!path.isAbsolute(assetsRoot))throw Error('Choose a project Assets file ending _LOD0.glb.');
  const root=path.resolve(assetsRoot),stem=path.resolve(lod0Path).slice(0,-'_LOD0.glb'.length),rel=path.relative(root,stem);
@@ -152,7 +172,7 @@ function readLodPackage(lod0Path,assetsRoot,{filesystem=fs,verifyPositions=false
   const info=inspectGlb(bytes,lodLevel),provenance=inspectLodProvenance(bytes,lodLevel);
   return {lodLevel,assetUrl:'db://assets/'+path.relative(root,file).split(path.sep).join('/'),
    digest:crypto.createHash('sha256').update(bytes).digest('hex'),...info,provenance,
-   ...((verifyPositions||verifyAttributes)?glbPositionProof(bytes,info.triangles,verifyAttributes):{})};
+   ...((verifyPositions||verifyAttributes||verifyTangentFrame)?glbPositionProof(bytes,info.triangles,verifyAttributes||verifyTangentFrame,verifyTangentFrame):{})};
  });
  const a=files[0],layout=f=>JSON.stringify([f.outputIds,f.materialNames]);
  if(files.some((f,i)=>layout(f)!==layout(a)||(i&&f.triangles>files[i-1].triangles)))throw Error('LOD package layout or triangle counts disagree.');
@@ -235,6 +255,7 @@ function validSpec(spec){
    Number.isInteger(p.triangles)&&p.triangles>0&&(p.positionProof===undefined||typeof p.positionProof==='string'&&HEX.test(p.positionProof)))&&new Set(spec.prefabs.map(p=>p.uuid)).size===3&&
   (spec.prefabs.every(p=>p.positionProof===undefined)||spec.prefabs.every(p=>typeof p.positionProof==='string'))&&
   (spec.prefabs.every(p=>p.attributeProof===undefined)||spec.prefabs.every(p=>typeof p.positionProof==='string'&&validAttributeProof(p.attributeProof)))&&
+  (spec.prefabs.every(p=>p.tangentFrameProof===undefined)||spec.prefabs.every(p=>validAttributeProof(p.attributeProof)&&validAttributeProof(p.tangentFrameProof)))&&
   (spec.alignment===undefined||validAlignment(spec.alignment));
 }
 /** Native LOD APIs verified against Creator 3.8.8 lodgroup-component.ts.
@@ -266,7 +287,8 @@ async function createLodHierarchy(spec,cc){
    const instance=cc.instantiate(assets[i]);if(!(instance instanceof cc.Node))throw Error('Cannot instantiate LOD prefab.');
    instance.parent=holder;
    const renderers=[],stack=[instance],proof=spec.prefabs[i].positionProof?positionProofBuilder():null;
-   const expected=spec.prefabs[i].attributeProof,attributes=expected?positionProofBuilder({attributes:true}):null;let count=0,triangles=0;
+   const expected=spec.prefabs[i].attributeProof,attributes=expected?positionProofBuilder({attributes:true}):null;
+   const expectedFrame=spec.prefabs[i].tangentFrameProof,frame=expectedFrame?positionProofBuilder({attributes:true,tangentFrame:true}):null;let count=0,triangles=0;
    while(stack.length){
     const node=stack.pop();if(++count>512||node.active===false)throw Error('LOD prefab contains inactive or excessive nodes.');
     for(const c of node.components){
@@ -279,7 +301,7 @@ async function createLodHierarchy(spec,cc){
       triangles+=n/3;
       if(proof){
        if(cc.gfx?.PrimitiveMode?.TRIANGLE_LIST===undefined||primitive.primitiveMode!==cc.gfx.PrimitiveMode.TRIANGLE_LIST)throw Error('LOD position proof requires TRIANGLE_LIST.');
-       addImportedPositions(proof,c.mesh,index,cc,attributes);
+       addImportedPositions(proof,c.mesh,index,cc,attributes,frame);
       }
      }
      renderers.push(c);
@@ -293,6 +315,11 @@ async function createLodHierarchy(spec,cc){
     if(!matches.length)throw Error('LOD'+i+' imported UV/normal content differs from GLB.');
     uvConventions=uvConventions.filter(k=>matches.includes(k));
     if(!uvConventions.length)throw Error('Imported LOD levels use inconsistent UV V conventions.');
+   }
+   if(frame){
+    const digest=frame.finish();
+    uvConventions=uvConventions.filter(k=>expectedFrame[k]===digest);
+    if(!uvConventions.length)throw Error('LOD'+i+' imported tangent/winding content differs from GLB or UV handedness convention.');
    }
    const lod=new cc.LOD();lod.screenUsagePercentage=RATIOS[i];lod.renderers=renderers;
    levels.push(lod);rendererCounts.push(renderers.length);
@@ -311,6 +338,7 @@ async function createLodHierarchy(spec,cc){
   return {ok:true,uuid:root.uuid,sceneUuid:scene.uuid,rendererCounts,ratios:[...RATIOS],objectSize:group.objectSize,
    placement:spec.alignment?'source-transform':'scene-origin',positionVerification:spec.prefabs[0].positionProof?'matched':'not-requested',
    attributeVerification:spec.prefabs[0].attributeProof?'matched':'not-requested',
+   tangentFrameVerification:spec.prefabs[0].tangentFrameProof?'matched':'not-requested',
    ...(spec.prefabs[0].attributeProof?{uvConvention:uvConventions.length===2?'ambiguous':uvConventions[0]}:{})};
  }catch(error){
   if(root){if(attached&&root.parent===scene)root.removeFromParent();root.destroy();}

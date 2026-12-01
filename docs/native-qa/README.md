@@ -366,3 +366,15 @@ Position proof excludes winding, node transforms, UVs, normals, tangents and mat
 | LA04 | Use inconsistent UV V conventions across LODs, missing or compressed attributes | Refuse strict mode; explicit position/counts modes remain available | NOT RUN |
 
 Exact comparison can reject importer rounding/normal renormalization; the 131072 triangle/level limit bounds memory. It does not verify winding, tangents, material assignment, textures or node transforms.
+
+### Imported LOD tangent frame and winding verification
+
+| Case | Action | Expected | Status |
+|---|---|---|---|
+| LF01 | Import unchanged GLB with CPU-readable Float32 tangents; select Tangent Frame + Winding | All levels match and report UV convention | NOT RUN |
+| LF02 | Reflect UV V and tangent W together, preserve XYZ and winding | Match flippedV convention | NOT RUN |
+| LF03 | Change tangent XYZ, flip W alone, flip V alone or reverse one triangle | Refuse before hierarchy attachment | NOT RUN |
+| LF04 | Cyclically rotate triangle corners and reorder vertices/triangles | Proof unchanged | NOT RUN |
+| LF05 | Missing/compressed tangents or invalid W; exceed 65536 triangles/level | Refuse strict mode; explicit lower verification modes available | NOT RUN |
+
+Exact local tangent frames are not a guarantee of shader, texture, material or hierarchy transform parity. Degenerate triangles with identical complete corners may not have distinguishable winding.
