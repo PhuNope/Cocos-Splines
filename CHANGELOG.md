@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added offline native performance budget review for isolated C1 fixtures: explicit P95/P99 and optional work budgets, hashed evidence, duplicate/traversal guards and bounded reads. No default hardware threshold or native/release certification.
+
 - Integrated optional creation lifecycle evidence links into native QA review: Before/Created/Undo/Redo snapshots, SHA-256 inputs, version checks, cached bounded issue summaries and PASS blockers. Actual native history acceptance remains pending.
 
 - Added Capture PBR LOD Creation Lifecycle and offline Before/Created/Undo/Redo comparator: bounded Scene inventory, root absence/restoration, generated LOD serialization fingerprints and unrelated inventory drift. No automated native history actions or certification.

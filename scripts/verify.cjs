@@ -124,6 +124,8 @@ checkRel('examples/installable/Performance/NativeFrameWindow.ts');
 checkRel('examples/installable/Performance/NativeProfilingSetup.ts');
 checkRel('examples/installable/Performance/NATIVE_QA.md');
 checkRel('docs/native-qa/compare-native-profiles.cjs');
+checkRel('docs/native-qa/review-native-performance.cjs');
+checkRel('docs/native-qa/performance-review-template.json');
 checkRel('docs/native-qa/compare-lod-health.cjs');
 checkRel('docs/native-qa/lod-qa-acceptance.cjs');
 checkRel('docs/native-qa/validate-lod-camera-probe.cjs');

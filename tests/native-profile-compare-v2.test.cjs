@@ -2,6 +2,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),cp=require('node:child_process');
 const tool=path.resolve(__dirname,'../docs/native-qa/compare-native-profiles.cjs');
 const {compare,parseReport,inspectReport}=require(tool);
+const {reviewPerformance,validatePolicy}=require('../docs/native-qa/review-native-performance.cjs');
 const env={creator:'3.8.8',gizmos:'3.0.3',target:'synthetic',os:'test',cpu:'test',gpu:'test',resolution:'test',fpsCap:'60',vsync:'on',powerMode:'test',scene:'isolated',workload:'100'};
 const sample=ms=>({samples:600,totalMs:600*ms,meanMs:ms,minMs:ms,p50Ms:ms,p95Ms:ms,p99Ms:ms,maxMs:ms,fps:1000/ms,over16_67ms:ms>1000/60?600:0,over33_33ms:ms>1000/30?600:0});
 const occ=n=>({headway:{occupants:n},proximity:{occupants:n}});
@@ -38,6 +39,30 @@ try{
  for(const [k,r] of Object.entries(rows))fs.writeFileSync(path.join(dir,k),JSON.stringify(r));
  const file=path.join(dir,'manifest.json');fs.writeFileSync(file,JSON.stringify(manifest));
  let run=cp.spawnSync(process.execPath,[tool,file],{encoding:'utf8'});assert.equal(run.status,0,run.stderr);assert.equal(JSON.parse(run.stdout).status,'COMPARABLE');
+ {
+  const budgetManifest={schema:'cocos-splines-native-performance-review-v1',comparison:clone(manifest),
+   budgets:[{metric:'wall.p95Ms',maxIncreaseAbsolute:1,maxIncreasePercent:5},{metric:'wall.p99Ms',maxIncreaseAbsolute:1,maxIncreasePercent:5,maxCandidateMedian:20}]};
+  const review=()=>reviewPerformance(budgetManifest,dir);
+  let report=review();assert.equal(report.status,'WITHIN_REPORTED_BUDGET');assert.equal(report.nativeAcceptance,'NOT_CERTIFIED');
+  assert.equal(report.checks[0].allowedIncrease,1.1);assert.equal(report.evidence.length,6);
+  assert.equal(report.checks[0].candidateMedian,18);
+  const cli=path.resolve(__dirname,'../docs/native-qa/review-native-performance.cjs'),budgetFile=path.join(dir,'budget.json');
+  fs.writeFileSync(budgetFile,JSON.stringify(budgetManifest));assert.equal(cp.spawnSync(process.execPath,[cli,budgetFile]).status,0);
+  budgetManifest.budgets[1].maxCandidateMedian=17;
+  assert.equal(review().status,'OVER_BUDGET');
+  fs.writeFileSync(budgetFile,JSON.stringify(budgetManifest));assert.equal(cp.spawnSync(process.execPath,[cli,budgetFile]).status,1);
+  budgetManifest.budgets[1].maxCandidateMedian=20;
+  fs.copyFileSync(path.join(dir,'c1'),path.join(dir,'c2'));
+  assert(review().blockers.some(b=>b.includes('Duplicate report bytes')));
+  fs.writeFileSync(path.join(dir,'c2'),JSON.stringify(rows.c2));
+  budgetManifest.comparison.candidate.environment.gpu='other';assert.equal(review().status,'NOT_COMPARABLE');
+  budgetManifest.comparison.candidate.environment.gpu=env.gpu;
+  budgetManifest.comparison.candidate.reports[0]='../c1';assert.throws(review,/without traversal/);
+  budgetManifest.comparison.candidate.reports[0]='c1';
+  assert.throws(()=>validatePolicy([{metric:'wall.p95Ms',maxIncreaseAbsolute:0,maxIncreasePercent:0}]),/explicit performance budgets/);
+  assert.throws(()=>validatePolicy([{metric:'wall.p95Ms',maxIncreaseAbsolute:null,maxIncreasePercent:0},{metric:'wall.p99Ms',maxIncreaseAbsolute:0,maxIncreasePercent:0}]),/finite nonnegative/);
+  budgetManifest.budgets[0].maxIncreaseAbsolute=null;fs.writeFileSync(budgetFile,JSON.stringify(budgetManifest));assert.equal(cp.spawnSync(process.execPath,[cli,budgetFile]).status,2);
+ }
  rows.c1.cleanup.remainingProximity=1;fs.writeFileSync(path.join(dir,'c1'),JSON.stringify(rows.c1));
  run=cp.spawnSync(process.execPath,[tool,file],{encoding:'utf8'});assert.equal(run.status,2);assert.equal(JSON.parse(run.stdout).delta,null);
  run=cp.spawnSync(process.execPath,[tool,path.join(dir,'missing.json')],{encoding:'utf8'});assert.equal(run.status,1);
