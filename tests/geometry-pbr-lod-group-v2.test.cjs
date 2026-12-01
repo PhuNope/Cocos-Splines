@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
-const {readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarchy,validateLodHierarchy,createLodGroupWorkflow,captureLodAlignment,formatLodDiagnostics,assertCreatedLodIntegrity,auditExistingLodGroup,formatLodAudit,revalidateExistingLodGroup,RATIOS}=require('../dist/SplinePbrLodGroup');
+const {readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarchy,validateLodHierarchy,createLodGroupWorkflow,captureLodAlignment,formatLodDiagnostics,assertCreatedLodIntegrity,auditExistingLodGroup,formatLodAudit,revalidateExistingLodGroup,planLodBaselineRefresh,commitLodBaselineRefresh,rollbackLodBaselineRefresh,refreshLodBaselineWorkflow,RATIOS}=require('../dist/SplinePbrLodGroup');
 const {buildPbrLodPackage}=require('../dist/SplineGeometryMeshBake');
 const {decodeSourcePng}=require('../dist/SplineGeometryTexturePngDecode');
 const {unsealLodGlb,inspectLodProvenance,createLodSourceProof,compareLodSourceProof}=require('../dist/SplinePbrLodProvenance');
@@ -199,8 +199,8 @@ class LODGroup{get lodCount(){return this.LODs.length;}recalculateBounds(){this.
   };
   const liveCc={...cc,js:baselineCc.js},liveSpec={...strictSpec,packageRecord};
   const liveResult=await createLodHierarchy(liveSpec,liveCc),liveRoot=scene.children.find(n=>n.uuid===liveResult.uuid);
-  const before=revalidateExistingLodGroup(liveRoot,scene,liveSpec,liveCc);
-  assert.equal(before.ok,true);assert.equal(before.diagnostics.levels.length,3);
+  const liveBefore=revalidateExistingLodGroup(liveRoot,scene,liveSpec,liveCc);
+  assert.equal(liveBefore.ok,true);assert.equal(liveBefore.diagnostics.levels.length,3);
   const wrong={...liveSpec,packageRecord:{...packageRecord,fileDigests:['a'.repeat(64),...packageRecord.fileDigests.slice(1)]}};
   assert.equal(revalidateExistingLodGroup(liveRoot,scene,wrong,liveCc).diagnostics.failure.stage,'recorded-package');
   positionOffset=.125;
@@ -210,6 +210,25 @@ class LODGroup{get lodCount(){return this.LODs.length;}recalculateBounds(){this.
   positionOffset=0;liveRoot.setPosition(2,0,0);
   const moved=revalidateExistingLodGroup(liveRoot,scene,liveSpec,liveCc);
   assert.equal(moved.ok,true);assert.deepEqual(moved.diagnostics.structuralAudit.baseline.changed,['placement']);
+  const liveMarker=liveRoot.components.find(c=>c instanceof Baseline),originalRecord=liveMarker.record;
+  const prepared=planLodBaselineRefresh(liveRoot,scene,liveSpec,liveCc);
+  assert.equal(prepared.ok,true);assert.equal(prepared.plan.changed,true);assert.equal(liveMarker.record,originalRecord);
+  liveRoot.setPosition(3,0,0);assert.throws(()=>commitLodBaselineRefresh(liveRoot,scene,liveSpec,prepared.plan,liveCc),/plan changed/);
+  liveRoot.setPosition(2,0,0);
+  const applied=commitLodBaselineRefresh(liveRoot,scene,liveSpec,prepared.plan,liveCc);
+  assert.equal(applied.changed,true);assert.equal(auditExistingLodGroup(liveRoot,scene,liveCc).baseline.status,'matched');
+  assert.equal(planLodBaselineRefresh(liveRoot,scene,liveSpec,liveCc).plan.changed,false);
+  assert.equal(rollbackLodBaselineRefresh(liveRoot,scene,applied.receipt,liveCc),true);assert.equal(liveMarker.record,originalRecord);
+  positionOffset=.125;assert.equal(planLodBaselineRefresh(liveRoot,scene,liveSpec,liveCc).ok,false);positionOffset=0;
+  const stronger=JSON.parse(originalRecord);stronger.verification='pixels-sampler';liveMarker.record=JSON.stringify(stronger);
+  assert.match(planLodBaselineRefresh(liveRoot,scene,liveSpec,liveCc).error,/downgrade/);liveMarker.record=originalRecord;
+  let writes=0,history=0,rollbacks=0;
+  const refreshAdapter={check:async()=>{},prepare:async()=>prepared,confirm:async()=>true,
+   commit:async()=>{writes++;return {ok:true,changed:true,receipt:applied.receipt};},
+   snapshot:async()=>{history++;return false;},rollback:async()=>{rollbacks++;return true;}};
+  assert.equal((await refreshLodBaselineWorkflow({...refreshAdapter,confirm:async()=>false})).canceled,true);
+  assert.deepEqual([writes,history,rollbacks],[0,0,0]);
+  await assert.rejects(refreshLodBaselineWorkflow(refreshAdapter),/snapshot/);assert.deepEqual([writes,history,rollbacks],[1,1,1]);
   assert.equal(scene.children.length,2);liveRoot.destroy();
   assert.equal(revalidateExistingLodGroup(root,scene,liveSpec,liveCc).diagnostics.failure.stage,'recorded-package');
   const verified=await createLodHierarchy(strictSpec,cc);

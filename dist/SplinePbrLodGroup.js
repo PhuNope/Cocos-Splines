@@ -507,10 +507,14 @@ function baselineState(root,cc,levels){
  return {placement:persistentHash({name:root.name,trs:stableTrs(nodeLocalTrs(root)),world:matrixArray(root.worldMatrix).map(rounded)}),
   bounds:persistentHash([center.x,center.y,center.z,group.objectSize].map(rounded)),levels};
 }
+const VERIFICATION_TIERS=['counts','positions','uv-normal','tangent-winding','material-references','pixels-sampler'];
+function verificationTier(spec){
+ const p=spec.prefabs[0];return p.textureProof?'pixels-sampler':p.materialProof?'material-references':p.tangentFrameProof?'tangent-winding':p.attributeProof?'uv-normal':p.positionProof?'positions':'counts';
+}
 function makeBaseline(root,cc,spec){
  const levels=[];
  captureHierarchyIntegrity(root,cc,undefined,{onLevel:(i,nodes,_count,ratio)=>{levels[i]=baselineLevel(nodes,ratio);}});
- const p=spec.prefabs[0],verification=p.textureProof?'pixels-sampler':p.materialProof?'material-references':p.tangentFrameProof?'tangent-winding':p.attributeProof?'uv-normal':p.positionProof?'positions':'counts';
+ const verification=verificationTier(spec);
  return JSON.stringify({version:1,package:spec.packageRecord,verification,state:baselineState(root,cc,levels)});
 }
 function compareBaseline(record,state){
@@ -684,7 +688,7 @@ function inspectLodLevel(instance,prefab,i,cc,stage,uvConventions){
 }
 /** Compare the selected live hierarchy, not a fresh prefab instance.
  * Original file identity must match the recorded baseline before content checks. */
-function revalidateExistingLodGroup(root,scene,spec,cc){
+function revalidateExistingLodGroup(root,scene,spec,cc,{refresh=false}={}){
  const report={version:1,status:'pending',mode:'original-package-revalidation',levels:[]};
  let current=lodDiagnosticContext('request');
  const stage=(name,context)=>{current=lodDiagnosticContext(name,context);};
@@ -699,11 +703,19 @@ function revalidateExistingLodGroup(root,scene,spec,cc){
    throw Error(audit.failure?.message||'Existing LOD hierarchy is invalid.');
   }
   stage('recorded-package');
-  if(!['matched','changed'].includes(audit.baseline?.status))throw Error('Original package baseline is missing or invalid.');
-  const {baseline}=rootParts(root,cc),record=JSON.parse(baseline.record).package,requested=spec.packageRecord;
-  if(record.status!==requested.status||record.packageId!==requested.packageId||
-     record.fileDigests.some((h,i)=>h!==requested.fileDigests[i]))throw Error('Selected GLB package does not match original recorded file digests.');
-  report.packageMatch='matched';
+  const {baseline}=rootParts(root,cc),requested=spec.packageRecord;
+  if(refresh&&audit.baseline?.status==='unrecorded'){
+   if(baseline||requested.status!=='verified')throw Error('Initial baseline requires a sealed verified GLB package.');
+   report.packageMatch='initial-candidate';
+  }else{
+   if(!['matched','changed'].includes(audit.baseline?.status))throw Error('Original package baseline is missing or invalid.');
+   const recorded=JSON.parse(baseline.record),record=recorded.package;
+   if(record.status!==requested.status||record.packageId!==requested.packageId||
+      record.fileDigests.some((h,i)=>h!==requested.fileDigests[i]))throw Error('Selected GLB package does not match original recorded file digests.');
+   if(refresh&&VERIFICATION_TIERS.indexOf(verificationTier(spec))<VERIFICATION_TIERS.indexOf(recorded.verification))
+    throw Error('Baseline refresh cannot downgrade the recorded verification tier.');
+   report.packageMatch='matched';
+  }
   let uvConventions=['raw','flippedV'];
   for(let i=0;i<3;i++){
    const checked=inspectLodLevel(root.children[i].children[0],spec.prefabs[i],i,cc,stage,uvConventions);
@@ -713,6 +725,65 @@ function revalidateExistingLodGroup(root,scene,spec,cc){
   if(spec.prefabs[0].attributeProof)report.uvConvention=uvConventions.length===2?'ambiguous':uvConventions[0];
   return {ok:true,diagnostics:report};
  }catch(error){return {ok:false,error:String(error?.message||error),diagnostics:{...report,status:'failed',failure:{...current,message:String(error?.message||error).slice(0,512)}}};}
+}
+/** Read-only plan, followed by an explicit compare-and-swap commit.
+ * No node changes except the passive baseline component/record. */
+function planLodBaselineRefresh(root,scene,spec,cc){
+ const result=revalidateExistingLodGroup(root,scene,spec,cc,{refresh:true});
+ if(!result.ok)return result;
+ try{
+  const C=baselineClass(cc);if(typeof C!=='function')throw Error('LOD baseline component is not registered.');
+  const {baseline}=rootParts(root,cc);
+  const previous=baseline?baseline.record:null,next=makeBaseline(root,cc,spec);
+  return {...result,plan:{rootUuid:root.uuid,sceneUuid:scene.uuid,expected:captureHierarchyIntegrity(root,cc),previous,next,verification:verificationTier(spec),changed:previous!==next}};
+ }catch(error){return {ok:false,error:String(error?.message||error)};}
+}
+function commitLodBaselineRefresh(root,scene,spec,expected,cc){
+ const prepared=planLodBaselineRefresh(root,scene,spec,cc);
+ if(!prepared.ok)return prepared;
+ const plan=prepared.plan;
+ if(!expected||plan.rootUuid!==expected.rootUuid||plan.sceneUuid!==expected.sceneUuid||plan.expected!==expected.expected||
+    plan.previous!==expected.previous||plan.next!==expected.next)throw Error('LOD baseline refresh plan changed; repeat verification.');
+ if(!plan.changed)return {ok:true,changed:false};
+ const {baseline}=rootParts(root,cc);let marker=baseline;
+ try{
+  if(!marker)marker=root.addComponent(baselineClass(cc));
+  marker.record=plan.next;
+  if(marker.record!==plan.next)throw Error('LOD baseline write failed.');
+  return {ok:true,changed:true,receipt:{rootUuid:root.uuid,sceneUuid:scene.uuid,markerUuid:assetIdentity(marker),previous:plan.previous,next:plan.next}};
+ }catch(error){
+  if(marker){if(baseline)marker.record=plan.previous;else marker.destroy();}
+  throw error;
+ }
+}
+function rollbackLodBaselineRefresh(root,scene,receipt,cc){
+ if(!root||root.uuid!==receipt?.rootUuid||scene?.uuid!==receipt?.sceneUuid)throw Error('LOD baseline rollback target changed.');
+ const {baseline}=rootParts(root,cc);
+ if(!baseline||baseline.uuid!==receipt.markerUuid||baseline.record!==receipt.next)throw Error('LOD baseline changed externally; rollback refused.');
+ if(receipt.previous===null)baseline.destroy();
+ else baseline.record=receipt.previous;
+ return true;
+}
+async function refreshLodBaselineWorkflow({check,prepare,confirm,commit,snapshot,rollback}){
+ await check();const prepared=await prepare();
+ if(!prepared?.ok||!prepared.plan)throw Error(prepared?.error||'LOD baseline verification failed.');
+ if(!prepared.plan.changed)return {...prepared,changed:false};
+ if(!await confirm(prepared))return {ok:false,canceled:true};
+ await check();
+ const applied=await commit(prepared.plan);
+ if(!applied?.ok)throw Error(applied?.error||'LOD baseline write failed.');
+ if(!applied.changed)return {...prepared,changed:false};
+ if(!applied.receipt)throw Error('LOD baseline write receipt unavailable; inspect Scene before saving.');
+ try{
+  await check();
+  const result=await snapshot();if(result===false||result?.ok===false)throw Error('Scene snapshot rejected.');
+  return {...prepared,changed:true};
+ }catch(error){
+  let cleanup='';
+  try{if(await rollback(applied.receipt)!==true)throw Error('Rollback not confirmed.');}
+  catch(e){cleanup='; baseline rollback not confirmed: '+String(e?.message||e);}
+  throw Error(String(error?.message||error)+cleanup);
+ }
 }
 async function createLodHierarchy(spec,cc,{validateOnly=false}={}){
  const report={version:1,status:'pending',levels:[],mode:validateOnly?'validate-only':'create'};
@@ -825,4 +896,4 @@ async function createLodGroupWorkflow(spec,{assertCurrent,create,verifyHierarchy
   throw diagnosticError(Error(String(error?.message||error)+cleanup),report,current,created&&!recorded?(cleanup?'not-confirmed':'removed'):undefined);
  }
 }
-module.exports={readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarchy,validateLodHierarchy,createLodGroupWorkflow,captureLodAlignment,assertLodAlignment,positionProofBuilder,formatLodDiagnostics,assertCreatedLodIntegrity,auditExistingLodGroup,formatLodAudit,revalidateExistingLodGroup,RATIOS};
+module.exports={readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarchy,validateLodHierarchy,createLodGroupWorkflow,captureLodAlignment,assertLodAlignment,positionProofBuilder,formatLodDiagnostics,assertCreatedLodIntegrity,auditExistingLodGroup,formatLodAudit,revalidateExistingLodGroup,planLodBaselineRefresh,commitLodBaselineRefresh,rollbackLodBaselineRefresh,refreshLodBaselineWorkflow,RATIOS};

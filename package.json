@@ -115,6 +115,11 @@
         "path": "i18n:menu.extension/Cocos Splines",
         "label": "Revalidate Original PBR LOD Package",
         "message": "revalidate-pbr-lod-original-package"
+      },
+      {
+        "path": "i18n:menu.extension/Cocos Splines",
+        "label": "Refresh PBR LOD Baseline",
+        "message": "refresh-pbr-lod-baseline"
       }
     ],
     "messages": {
@@ -485,6 +490,9 @@
       },
       "revalidate-pbr-lod-original-package": {
         "methods": ["revalidatePbrLodOriginalPackage"]
+      },
+      "refresh-pbr-lod-baseline": {
+        "methods": ["refreshPbrLodBaseline"]
       },
       "create-example-gallery": {
         "methods": [

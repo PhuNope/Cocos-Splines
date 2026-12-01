@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added explicit Refresh PBR LOD Baseline menu: strict live verification, original package identity and non-downgrade checks, sealed-package initialization, confirmation, compare-and-swap write and snapshot rollback. Fixed duplicate regression test variable in j14b. Native acceptance pending.
+
 - Added read-only Revalidate Original PBR LOD Package menu: match recorded original file digests and inspect current scene renderer content at selected strict tier, separate structural baseline status; no prefab instantiation or baseline mutation. Native acceptance pending.
 
 - Added passive serialized PBR LOD provenance baseline on newly created groups. Audit reports matched/changed/unrecorded/invalid baseline and changed placement, bounds or LOD level. Records package identity and verification tier at creation, not live GLB/pixel equivalence. Native serialization acceptance pending.

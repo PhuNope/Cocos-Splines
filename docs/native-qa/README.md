@@ -469,3 +469,15 @@ Baseline is an editable local record, not tamper-proof or a live asset-content p
 | LO05 | Cancel or change scene/selection/package during verification | No authored scene or baseline edits; no Undo snapshot | NOT RUN |
 
 Requires original exact file bytes and supported CPU-readable streams. No automatic baseline refresh, independent bounds or GPU parity proof. Native acceptance pending.
+
+### PBR LOD baseline refresh
+
+| Case | Action | Expected | Status |
+|---|---|---|---|
+| LR01 | Move recorded root, reverify original package at same/higher tier, confirm refresh | Baseline matched; only metadata changes, one history snapshot | NOT RUN |
+| LR02 | Choose lower tier, different package or invalid baseline | Refuse refresh | NOT RUN |
+| LR03 | Initialize unrecorded group with sealed matching package | Passive baseline added after strict checks and confirmation | NOT RUN |
+| LR04 | Cancel or change hierarchy after plan | No write | NOT RUN |
+| LR05 | Reject snapshot after update or initialization | Restore prior metadata or request removal of new marker; report rollback failure if externally changed | NOT RUN |
+
+Initial baseline establishes current association only, not historical origin. Native deferred component destruction, dirty flag and Undo/Redo must be verified. No automatic geometry/material repair.
