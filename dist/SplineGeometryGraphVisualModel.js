@@ -652,6 +652,47 @@ function parseLayout(layoutJson,graphJson){
   // Unknown layout IDs are ignored; stable key order simplifies undo/redo.
   return Object.fromEntries(view.ordered.map(n=>[n.id,positions[n.id]]));
 }
+/** Read-only diagnostics for the displayed positions (including manual layout).
+ * Count actual rectangle overlap, not merely reduced inter-card padding.
+ * Backward means the destination input socket is left of the source output.
+ * Examples are bounded and deterministic regardless of serialized node order.
+ */
+function diagnoseGraphLayout(view,positions){
+  const nodes=view.ordered.slice().sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
+  const overlapExamples=[],backwardExamples=[],consumerCounts=new Map();
+  let overlapPairs=0,backwardWires=0,wireCount=0;
+  for(let i=0;i<nodes.length;i++)for(let j=i+1;j<nodes.length;j++){
+    const a=positions[nodes[i].id],b=positions[nodes[j].id];
+    if(a.x<b.x+STAGE.cardWidth&&a.x+STAGE.cardWidth>b.x&&
+       a.y<b.y+STAGE.cardHeight&&a.y+STAGE.cardHeight>b.y){
+      overlapPairs++;
+      if(overlapExamples.length<4)overlapExamples.push([nodes[i].id,nodes[j].id]);
+    }
+  }
+  for(const node of nodes)for(const link of inputLinks(node)){
+    wireCount++;
+    consumerCounts.set(link.sourceId,(consumerCounts.get(link.sourceId)||0)+1);
+    if(positions[node.id].x<positions[link.sourceId].x+STAGE.cardWidth){
+      backwardWires++;
+      if(backwardExamples.length<4)backwardExamples.push({source:link.sourceId,target:node.id,port:link.port.key});
+    }
+  }
+  return {nodeCount:nodes.length,wireCount,outputCount:view.outputs.length,
+    fanOutNodes:[...consumerCounts.values()].filter(n=>n>1).length,
+    fanInNodes:nodes.filter(n=>inputLinks(n).length>1).length,
+    straightWireCrossings:graphLayoutCrossings(view,positions),overlapPairs,backwardWires,
+    overlapExamples,backwardExamples,canvas:graphCanvasSize(positions)};
+}
+function formatGraphLayoutDiagnostics(d){
+  return [
+    'Layout · '+d.nodeCount+' nodes · '+d.wireCount+' wires · '+d.outputCount+' outputs',
+    'Straight-wire crossings: '+d.straightWireCrossings+' · Overlapping card pairs: '+d.overlapPairs+' · Backward wires: '+d.backwardWires,
+    'Fan-out: '+d.fanOutNodes+' · Fan-in: '+d.fanInNodes+' · Canvas: '+d.canvas.width+' × '+d.canvas.height+' px',
+    ...(d.overlapExamples.length?['Overlaps: '+d.overlapExamples.map(p=>p.join(' / ')).join(', ')+(d.overlapPairs>d.overlapExamples.length?' …':'')]:[]),
+    ...(d.backwardExamples.length?['Backward: '+d.backwardExamples.map(e=>e.source+' → '+e.target+'.'+e.port).join(', ')+(d.backwardWires>d.backwardExamples.length?' …':'')]:[]),
+    'Read-only · straight-line crossing proxy, not rendered Bézier intersections.',
+  ].join('\n');
+}
 function graphCanvasSize(positions){
   const values=Object.values(positions);
   return {
@@ -838,5 +879,5 @@ function renderNodeParameters(graphJson,id){
     (n.type==='width'?renderWidthKeyControls(n):n.type==='extrude'?renderProfileKeyControls(n)+renderProfileMaterialControls(n):'');
 }
 module.exports={TYPES,LIMITS,STAGE,inputPorts,inputLinks,parseGraph,validateGraph,applyGraphEdit,
-  autoGraphLayout,graphLayoutCrossings,graphCanvasSize,graphOutputIdsForNode,activeGraphOutputId,
+  autoGraphLayout,graphLayoutCrossings,diagnoseGraphLayout,formatGraphLayoutDiagnostics,graphCanvasSize,graphOutputIdsForNode,activeGraphOutputId,
   parseLayout,moveGraphNode,cleanGraphLayout,renderGraphCanvas,renderNodeParameters};

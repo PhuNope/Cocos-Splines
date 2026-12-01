@@ -60,3 +60,8 @@ Mọi commit vẫn nằm ở **branch `v2`**. Không tạo tag hay GitHub Releas
 ## Phase 4.2c-layout1 — Socket-aware Auto Layout
 
 Graph hiện hỗ trợ named multi-input (Merge Path/Merge Mesh/Mesh Asset), nhiều nhánh và tối đa bốn output ở V2. Auto Layout giữ phân tầng theo dependency và bố trí barycenter hiện có, rồi thử hoán đổi hai hàng liền kề trong cùng tầng (tối đa sáu sweep) khi giảm số giao điểm nội bộ của đoạn thẳng nối các socket thực tế. Không tăng metric giao nhau so với baseline, không đổi x/depth, spacing, giới hạn stage hoặc graphJson. Đây là proxy đoạn thẳng, không phải bảo đảm mọi dây Bezier không giao nhau hoặc tối ưu toàn cục. Vị trí lưu thủ công được giữ khi đọc layout; Auto Layout chủ động reset vẫn theo hành vi hiện có. Native Creator visual/Undo acceptance pending. Các giới hạn V1/Phase 4.2a ở trên là ghi chú lịch sử.
+
+
+## Phase 4.2c-layout2 — Layout Diagnostics
+
+Inspector hiển thị số node/wire/output, straight-wire crossings (proxy), card overlap pairs (giao diện tích dương, không tính chạm biên), backward wires (input socket nằm bên trái output socket), fan-in/fan-out, canvas dimensions và tối đa bốn ví dụ mỗi nhóm overlap/backward. Áp dụng cho layout đang hiển thị, kể cả vị trí manual/shared read-only. Cập nhật khi graph/layout thay đổi hoặc kết thúc drag, không tính diagnostics từng pointermove. Không ghi graph/layout dump, không rebuild geometry hoặc tạo Undo entry. Invalid JSON hiển thị unavailable. Native acceptance pending.

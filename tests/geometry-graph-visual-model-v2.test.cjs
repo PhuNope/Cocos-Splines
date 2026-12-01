@@ -228,6 +228,20 @@ try{
   assert(m.graphLayoutCrossings(view,after)<=m.graphLayoutCrossings(view,before));
   for(const n of view.ordered)assert.equal(after[n.id].x,before[n.id].x);
  }
+ const clean=m.diagnoseGraphLayout(crossingView,optimizedLayout);
+ assert.equal(clean.straightWireCrossings,0);assert.equal(clean.overlapPairs,0);
+ assert.equal(clean.backwardWires,0);assert.equal(clean.fanInNodes,1);
+ assert.equal(clean.nodeCount,5);assert.equal(clean.wireCount,4);
+ const dirty=JSON.parse(JSON.stringify(optimizedLayout));dirty.a={...dirty.b};
+ dirty.r={...dirty.merge};
+ const diag=m.diagnoseGraphLayout(crossingView,dirty);
+ assert.equal(diag.overlapPairs,2);assert.equal(diag.backwardWires,1);
+ assert.deepEqual(diag.overlapExamples,[['a','b'],['merge','r']]);
+ assert.deepEqual(diag.backwardExamples,[{source:'merge',target:'r',port:'input'}]);
+ assert.match(m.formatGraphLayoutDiagnostics(diag),/Overlapping card pairs: 2/);
+ assert.deepEqual(m.diagnoseGraphLayout(m.parseGraph(JSON.stringify({...crossingView.graph,nodes:crossingView.graph.nodes.slice().reverse()})),dirty),diag);
+ const touching={...optimizedLayout,a:{x:optimizedLayout.b.x,y:optimizedLayout.b.y+m.STAGE.cardHeight}};
+ assert.equal(m.diagnoseGraphLayout(crossingView,touching).overlapPairs,0);
  const layoutPositions=checkAutoLayout(layoutMerged);
  assert.notEqual(layoutPositions.ribbon.y,layoutPositions.ribbonBranch.y);
  const partial=m.parseLayout(JSON.stringify({source:layoutPositions.ribbon}),layoutMerged);

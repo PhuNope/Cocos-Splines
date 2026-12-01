@@ -101,6 +101,7 @@ const template=base.template+[
  '<div class="spl-vg-viewport" tabindex="0" aria-label="Scrollable typed node graph">',
  '<div class="spl-vg-stage" role="group" aria-label="Geometry graph nodes"></div>',
  '</div>',
+ '<div class="spl-vg-layout-diagnostics" role="status" aria-live="polite"></div>',
  '<div class="spl-vg-properties" aria-live="polite">Select a node to edit its parameters.</div>',
  '<div class="spl-vg-toolbar">',
  '<button type="button" class="spl-btn spl-vg-profile">Profile CPU · Cold / Warm</button>',
@@ -158,6 +159,7 @@ const style=base.style+[
 '.spl-vg-width-row button:disabled,.spl-vg-width-keys>button:disabled{opacity:.4;cursor:default}',
 '.spl-vg-params input:not([type=checkbox]),.spl-vg-params select{min-width:0;width:100%;box-sizing:border-box;border:1px solid #546b78;border-radius:4px;background:rgba(22,37,51,.9);color:inherit;padding:4px}',
 '.spl-vg-params input[type=checkbox]{align-self:flex-start}',
+'.spl-vg-layout-diagnostics{white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px;line-height:1.5;margin:6px 0;opacity:.9}',
 '.spl-vg-status{font-size:11px;white-space:pre-wrap;color:#9ad6c9;min-height:15px}',
 '.spl-vg-status.error{color:#f7b2a9}',
 '.spl-vg-conflict{font-size:11px;white-space:pre-wrap;color:#eacb97;margin:6px 0}',
@@ -184,7 +186,7 @@ const $={...base.$,
   vgOrderSection:'.spl-vg-order-section',
   vgOrderList:'.spl-vg-order-list',vgOrderReset:'.spl-vg-order-reset',
   vgStage:'.spl-vg-stage',vgViewport:'.spl-vg-viewport',
-  vgProperties:'.spl-vg-properties',vgStatus:'.spl-vg-status',
+  vgProperties:'.spl-vg-properties',vgStatus:'.spl-vg-status',vgLayoutDiagnostics:'.spl-vg-layout-diagnostics',
   vgAddOffset:'.spl-vg-add-offset',vgAddWidth:'.spl-vg-add-width',vgAddTransform:'.spl-vg-add-transform',vgAddNoise:'.spl-vg-add-noise',
   vgAddReverse:'.spl-vg-add-reverse',vgAddClip:'.spl-vg-add-clip',vgAddResample:'.spl-vg-add-resample',vgAddMergePath:'.spl-vg-add-merge-path',vgAddMergeMesh:'.spl-vg-add-merge-mesh',vgAddConform:'.spl-vg-add-conform',
   vgSwitchGenerator:'.spl-vg-switch-generator',vgUseExtrude:'.spl-vg-use-extrude',
@@ -550,6 +552,9 @@ function render(panel){
       panel._vgSelected=null;
     const layout=panel._vgPreviewLayout||panel._vgLayoutJson;
     const positions=graph.parseLayout(layout,panel._vgGraphJson),size=graph.graphCanvasSize(positions);
+    if(panel.$?.vgLayoutDiagnostics&&!panel._vgDrag){
+      panel.$.vgLayoutDiagnostics.textContent=graph.formatGraphLayoutDiagnostics(graph.diagnoseGraphLayout(view,positions));
+    }
     if(stage.style){stage.style.width=size.width+'px';stage.style.height=size.height+'px';}
     stage.innerHTML=graph.renderGraphCanvas(panel._vgGraphJson,layout,panel._vgSelected,panel._vgPending);
     if(panel.$?.vgJump){
@@ -569,6 +574,7 @@ function render(panel){
         ' nodes · '+view.outputs.length+' output(s) · default: '+view.graph.output+
         ' · editing: '+activeOutput+' · drag headers to arrange.');
   }catch(error){
+    if(panel.$?.vgLayoutDiagnostics)panel.$.vgLayoutDiagnostics.textContent='Layout diagnostics unavailable.';
     stage.textContent='Graph unavailable. Fix graphJson/layout JSON in the property Inspector.';
     properties.textContent='';
     if(panel.$?.vgJump){panel.$.vgJump.innerHTML='<option value="">Find node…</option>';panel.$.vgJump.disabled=true;}
@@ -1683,6 +1689,7 @@ const inspector={
   close(){
     invalidatePbrHistory(this);invalidatePbrValidation(this);
     base.close.call(this);
+    if(this.$?.vgLayoutDiagnostics)this.$.vgLayoutDiagnostics.textContent='';
     this._vgGraphJson=null;this._vgLayoutJson=null;
     this._vgPreviewLayout=null;this._vgSelected=null;
     this._vgPending=null;this._vgDrag=null;this._vgWidthDrag=null;this._vgRendered=false;
