@@ -93,11 +93,13 @@ function measureAdaptiveSplineWorldArc(spline,options={}){
     !Number.isInteger(maxEvaluations)||maxEvaluations<257||maxEvaluations>65537||
     !Number.isInteger(maxDepth)||maxDepth<0||maxDepth>16)
    throw Error('Invalid adaptive world arc sampling options.');
- let evaluations=0,total=0;
+ let evaluations=0,total=0,acceptedIntervals=0,subdivisions=0,deepestLevel=0,
+     maxAcceptedLengthRatio=0,maxAcceptedLookupRatio=0,acceptedChordDefect=0;
  const table=[{t:0,distance:0}];
  function sample(t){
-   if(++evaluations>maxEvaluations)
-     throw Error('Adaptive world arc evaluation budget exhausted.');
+   if(evaluations>=maxEvaluations)
+     throw Error('Adaptive world arc evaluation budget exhausted ('+evaluations+'/'+maxEvaluations+', t='+t.toFixed(8)+').');
+   evaluations++;
    const p=spline.evaluateWorldPositionAtT(t);
    if(!finite(p))throw Error('World route cost sampled invalid position.');
    return {x:p.x,y:p.y,z:p.z}; // evaluators may reuse output scratch
@@ -119,11 +121,17 @@ function measureAdaptiveSplineWorldArc(spline,options={}){
    const deviation=Math.max(Math.abs(d1-poly*.25),Math.abs(d1+d2-poly*.5),Math.abs(d1+d2+d3-poly*.75));
    const lengthTolerance=absoluteTolerance*(b-a)+relativeTolerance*poly;
    const lookupTolerance=absoluteTolerance+relativeTolerance*poly;
+   deepestLevel=Math.max(deepestLevel,depth);
    if(defect>lengthTolerance||deviation>lookupTolerance){
-     if(depth>=maxDepth)throw Error('Adaptive world arc refinement depth exhausted.');
+     if(depth>=maxDepth)throw Error('Adaptive world arc refinement depth exhausted (depth '+depth+', interval '+a.toFixed(8)+'–'+b.toFixed(8)+').');
+     subdivisions++;
      refine(a,mid,pa,p1,pm,depth+1);
      refine(mid,b,pm,p3,pb,depth+1);
    }else{
+     acceptedIntervals++;
+     maxAcceptedLengthRatio=Math.max(maxAcceptedLengthRatio,defect/lengthTolerance);
+     maxAcceptedLookupRatio=Math.max(maxAcceptedLookupRatio,deviation/lookupTolerance);
+     acceptedChordDefect+=defect;
      append(q1,d1);append(mid,d2);append(q3,d3);append(b,d4);
    }
  }
@@ -150,7 +158,26 @@ function measureAdaptiveSplineWorldArc(spline,options={}){
    const a=table[lo],b=table[hi];
    return a.distance+(b.distance-a.distance)*(t-a.t)/(b.t-a.t);
  }
- return {total,at,samples:table.length-1,evaluations};
+ return {total,at,samples:table.length-1,evaluations,diagnostics:{
+   seedIntervals:seeds,acceptedIntervals,subdivisions,deepestLevel,
+   maxAcceptedLengthRatio,maxAcceptedLookupRatio,acceptedChordDefect,
+   absoluteTolerance,relativeTolerance,maxEvaluations,maxDepth,
+ }};
+}
+/** Summarize all measured candidates, not just the selected route.
+ * Ratios describe accepted sampled intervals, never a certified error bound.
+ */
+function summarizeAdaptiveWorldArcs(metrics,route){
+ const selected=new Set(route.map(p=>p.splineId));
+ const splines=[...metrics.entries()].map(([splineId,arc])=>({
+   splineId,selected:selected.has(splineId),total:arc.total,
+   samples:arc.samples,evaluations:arc.evaluations,...arc.diagnostics,
+ })).sort((a,b)=>a.splineId.localeCompare(b.splineId));
+ return {method:'adaptive-quarter-chord-v1',scope:'all-measured-candidates',
+   measuredSplines:splines.length,selectedSplines:splines.filter(s=>s.selected).length,
+   totalEvaluations:splines.reduce((n,s)=>n+s.evaluations,0),
+   totalSamples:splines.reduce((n,s)=>n+s.samples,0),
+   maxDepthUsed:splines.reduce((n,s)=>Math.max(n,s.deepestLevel),0),splines};
 }
 function score(mode,penalty,distanceWorld,switches){
  return mode==='switches'?switches:
@@ -315,4 +342,4 @@ function costRoute(links,anchor,goalSplineId,options={}){
  throw Error('No cost-aware Junction route found. Check snapped links, open splines and destination.');
 }
 module.exports={validateRouteCost,validateRoutePolicy,
-  exitPermits,measureSplineWorldArc,measureAdaptiveSplineWorldArc,costRoute};
+  exitPermits,measureSplineWorldArc,measureAdaptiveSplineWorldArc,summarizeAdaptiveWorldArcs,costRoute};

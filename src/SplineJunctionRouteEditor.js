@@ -145,6 +145,7 @@ async function commitMultiJunctionRoute(plan,actions){
      requiredFollowers:plan.requiredFollowers??1,
      estimatedWorldDistance:plan.estimatedWorldDistance??null,
      estimatedRouteCost:plan.estimatedRouteCost??null,
+     worldArcDiagnostics:plan.worldArcDiagnostics??null,
      message:'Joined '+plan.sourceCount+' source splines across '+
        plan.switchCount+' Junction switches into one independent '+
        plan.count+'-Knot spline. Sources unchanged. Seam mode: '+plan.seamMode+
@@ -153,7 +154,9 @@ async function commitMultiJunctionRoute(plan,actions){
        '. Exit policy: '+(plan.routePolicy||'ignore')+
        '. Admission: '+(plan.admissionMode||'ignore')+
        (Number.isFinite(plan.estimatedWorldDistance)?
-        ', sampled world distance: '+plan.estimatedWorldDistance.toFixed(3):'')+'.'};
+        ', sampled world distance: '+plan.estimatedWorldDistance.toFixed(3):'')+
+       (plan.worldArcDiagnostics?', adaptive samples: '+plan.worldArcDiagnostics.totalSamples+
+        ' across '+plan.worldArcDiagnostics.measuredSplines+' candidate splines':'')+'.'};
  }catch(error){
    let warning='';
    if(root&&!committed){

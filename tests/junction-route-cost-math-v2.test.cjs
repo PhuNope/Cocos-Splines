@@ -50,6 +50,17 @@ const dense=(s,end=1)=>{
 const ellipse=measureAdaptiveSplineWorldArc(ring);
 near(ellipse.total,dense(ring),.002);near(ellipse.at(.317),dense(ring,.317),.002);
 assert(ellipse.evaluations<=16385);
+for(const arc of [adaptive,ellipse]){
+ const d=arc.diagnostics;
+ assert.equal(d.acceptedIntervals,d.seedIntervals+d.subdivisions);
+ assert.equal(arc.samples,4*d.acceptedIntervals);
+ assert.equal(arc.evaluations,arc.samples+1);
+ assert(d.maxAcceptedLengthRatio>=0&&d.maxAcceptedLengthRatio<=1);
+ assert(d.maxAcceptedLookupRatio>=0&&d.maxAcceptedLookupRatio<=1);
+ assert(d.acceptedChordDefect>=0);
+ assert(d.deepestLevel<=d.maxDepth);
+}
+assert(ellipse.diagnostics.subdivisions>0);
 const scratch=v();
 const reuse={knots:[{},{}],tAtProgress:p=>p,evaluateWorldPositionAtT:t=>{scratch.x=10*t;scratch.y=0;return scratch;}};
 near(measureAdaptiveSplineWorldArc(reuse).total,10);

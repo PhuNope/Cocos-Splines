@@ -199,3 +199,8 @@ Mỗi follower cần serviceSeconds giây Green tích lũy; Red/Yellow dừng ti
 ### Adaptive World-Arc cho Editor Join
 
 Cost-aware Multi-Junction Join dùng metric World-Arc adaptive: seed theo từng cubic segment, kiểm tra chord length và sai lệch nội suy cumulative distance tại 1/4, 1/2, 3/4, chia đôi khi cần. Tolerance mặc định 0.001 world units tuyệt đối và 0.0001 tương đối; đây là tiêu chí mẫu, không phải chứng nhận sai số liên tục. Tối đa 16385 evaluation/spline và depth 10; nếu vượt budget/depth thì từ chối plan, không sửa Scene. Lookup vẫn qua tAtProgress, hỗ trợ reversed và world transform. Legacy Fewest Switches + Ignore policy/admission giữ nguyên BFS. Runtime world-distance planner và serialized fields không đổi. Native acceptance pending.
+
+
+### Adaptive World-Arc Diagnostics
+
+Cost-aware Join plan và kết quả commit trả `worldArcDiagnostics` (null với legacy BFS). Bao gồm tổng spline đã đo, số spline thuộc route, tổng evaluation/sample, depth tối đa và danh sách từng spline với seedIntervals, acceptedIntervals, subdivisions, deepestLevel, acceptedChordDefect, maxAcceptedLengthRatio, maxAcceptedLookupRatio. Ratio là defect/tolerance trên khoảng mẫu đã chấp nhận, không phải sai số liên tục được chứng nhận; acceptedChordDefect là tổng chênh lệch chord quan sát được, không phải cận sai số. Tổng counter bao gồm cả candidate không được chọn. Lỗi sampling ghi rõ spline ID, budget hoặc khoảng t vượt depth nếu áp dụng. Kết quả chỉ đọc, không ghi vào Scene, không thay đổi lựa chọn route hay serialized properties. Native acceptance pending.

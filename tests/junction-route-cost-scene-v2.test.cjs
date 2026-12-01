@@ -72,6 +72,7 @@ assert.deepEqual(names(plan),['a','b','d']);
 assert.equal(plan.routeCostMode,'switches');
 assert.equal(plan.estimatedWorldDistance,null);
 assert.equal(worldEvaluations,0,'Legacy BFS does not invoke world metric sampling.');
+assert.equal(plan.worldArcDiagnostics,null);
 const baseline=JSON.stringify([A.getNaturalResolvedKnots(),
  B.getNaturalResolvedKnots(),C.getNaturalResolvedKnots(),
  D.getNaturalResolvedKnots(),E.getNaturalResolvedKnots()]);
@@ -81,6 +82,19 @@ assert(plan.ok,plan.error);
 assert.deepEqual(names(plan),['a','c','e','d']);
 assert.equal(plan.routeCostMode,'distance');
 assert(worldEvaluations>=257,'Cost-aware Join uses adaptive quarter-chord sampling.');
+const diagnostics=plan.worldArcDiagnostics;
+assert.equal(diagnostics.method,'adaptive-quarter-chord-v1');
+assert.equal(diagnostics.measuredSplines,5);
+assert.equal(diagnostics.selectedSplines,4);
+assert.deepEqual(diagnostics.splines.filter(s=>s.selected).map(s=>s.splineId),['a','c','d','e']);
+assert.equal(diagnostics.totalEvaluations,diagnostics.splines.reduce((n,s)=>n+s.evaluations,0));
+assert.equal(diagnostics.totalSamples,diagnostics.splines.reduce((n,s)=>n+s.samples,0));
+assert.equal(diagnostics.splines.find(s=>s.splineId==='a').evaluations,worldEvaluations);
+const goodEvaluator=B.evaluateWorldPositionAtT;
+B.evaluateWorldPositionAtT=()=>v(NaN);
+const badArc=sceneApi.queryMultiJunctionJoinPlan('j1',0,'d','preserve','full',0,1,'distance',10);
+assert.equal(badArc.ok,false);assert.match(badArc.error,/World arc for spline b:.*invalid position/);
+B.evaluateWorldPositionAtT=goodEvaluator;
 assert.equal(plan.count,9);
 near(plan.estimatedWorldDistance,20);
 near(plan.estimatedRouteCost,20);

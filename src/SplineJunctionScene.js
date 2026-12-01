@@ -14,7 +14,7 @@ const {planEndpointJunctionChain,planMultiJunctionGeometry,
 const {captureContainerAppearance}=require('./SplineTopologyCopyPolicy');
 const {validateRouteAdmission,compileControllerEligibility}=
   require('./SplineRouteAdmission');
-const {validateRouteCost,validateRoutePolicy,measureAdaptiveSplineWorldArc,costRoute}=
+const {validateRouteCost,validateRoutePolicy,measureAdaptiveSplineWorldArc,summarizeAdaptiveWorldArcs,costRoute}=
   require('./SplineJunctionRouteCost');
 function createJunctionScene({resolve,classOf,queryKnotEditFrame,sceneId,sceneRoot}){
  function junctionAt(uuid){
@@ -356,7 +356,7 @@ function createJunctionScene({resolve,classOf,queryKnotEditFrame,sceneId,sceneRo
      }
      if(links.length>1024)
        throw Error('More than 1024 Junction links in Scene.');
-     let chain;
+     let chain,worldArcDiagnostics=null;
      if(costMode==='switches'&&routePolicy==='ignore'&&
         admissionMode==='ignore'){
        // Preserve original BFS exactly for all existing projects.
@@ -372,7 +372,8 @@ function createJunctionScene({resolve,classOf,queryKnotEditFrame,sceneId,sceneRo
          if(!source||source.closed)continue;
          let arc=metrics.get(link.splineId);
          if(!arc){
-           arc=measureAdaptiveSplineWorldArc(source);
+           try{arc=measureAdaptiveSplineWorldArc(source);}
+           catch(error){throw Error('World arc for spline '+link.splineId+': '+String(error?.message||error));}
            metrics.set(link.splineId,arc);
          }
          costLinks.push({...link,worldArc:arc.at(link.progress),
@@ -382,6 +383,7 @@ function createJunctionScene({resolve,classOf,queryKnotEditFrame,sceneId,sceneRo
          goalSplineUuid,{mode:costMode,penalty:switchPenalty,
            routeMode,startSide,goalSide,policy:routePolicy,
            admissionMode,requiredFollowers});
+       worldArcDiagnostics=summarizeAdaptiveWorldArcs(metrics,chain.path);
      }
      const descriptors=chain.path.map(entry=>{
        const spline=bySpline.get(entry.splineId);
@@ -444,6 +446,7 @@ function createJunctionScene({resolve,classOf,queryKnotEditFrame,sceneId,sceneRo
        admissionMode,requiredFollowers,capacitySource:'scene-configuration',
        estimatedWorldDistance:chain.estimatedWorldDistance??null,
        estimatedRouteCost:chain.estimatedRouteCost??null,
+       worldArcDiagnostics,
        junctionUuid:uuid,anchorIndex,goalSplineUuid,
        parentUuid:node.parent.uuid,rootTransform,
        sourceName:String(node.name||'Spline').slice(0,60),
