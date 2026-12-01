@@ -1,0 +1,131 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const MAX=262144,PREFIX='[CocosSplinesNativeLodChunk] ';
+const SCHEDULE=[[0,1,35],[1,2,90],[2,1,35],[1,0,5],[0,0,5]];
+const SCOPE='synchronous runtime graph update/rebuild; rendering disabled; deferred cleanup not measured';
+const check=(ok,msg)=>{if(!ok)throw Error(msg);};
+const int=(n,a,b)=>Number.isSafeInteger(n)&&n>=a&&n<=b;
+const finite=n=>typeof n==='number'&&Number.isFinite(n)&&n>=0;
+const sha=s=>typeof s==='string'&&/^[a-f0-9]{40}$/i.test(s);
+const bool=b=>typeof b==='boolean';
+const str=(s,n)=>typeof s==='string'&&s.length<=n;
+function parseReport(raw){
+ check(typeof raw==='string'&&Buffer.byteLength(raw)<=MAX,'Report exceeds 256 KiB.');
+ raw=raw.trim();if(raw.startsWith('{'))return JSON.parse(raw);
+ const lines=raw.split(/\r?\n/).filter(l=>l.includes(PREFIX));
+ check(lines.length===1,'Expected exactly one probe Console line.');
+ return JSON.parse(lines[0].slice(lines[0].indexOf(PREFIX)+PREFIX.length));
+}
+function timing(values){
+ const sorted=values.slice().sort((a,b)=>a-b),samples=values.length,totalMs=values.reduce((a,b)=>a+b,0);
+ const p=q=>sorted[Math.ceil(samples*q)-1];
+ const stats={samples,totalMs,meanMs:totalMs/samples,minMs:sorted[0],p50Ms:p(.5),p95Ms:p(.95),p99Ms:p(.99),maxMs:sorted[samples-1],
+ over16_67ms:values.filter(v=>v>1000/60).length,over33_33ms:values.filter(v=>v>1000/30).length,fps:totalMs>0?samples*1000/totalMs:0};
+ check(Object.values(stats).every(finite),'Timing aggregate overflow.');
+ return stats;
+}
+function validateReport(r,expectedSha){
+ check(r?.schema==='cocos-splines-native-lod-chunk-v1'&&r.nativeAcceptance==='NOT_CERTIFIED','Unsupported report schema or acceptance.');
+ check(['matched','mismatch','blocked','canceled'].includes(r.status)&&str(r.reason,512),'Invalid status/reason.');
+ if(expectedSha!==undefined)check(sha(expectedSha),'Invalid expected build SHA.');
+ const done=['matched','mismatch'].includes(r.status),issues=[];
+ check(done?r.reason==='':r.reason.trim().length>0,'Invalid completion reason.');
+ const base={schema:'cocos-splines-lod-chunk-review-v1',reportedStatus:r.status,nativeAcceptance:'NOT_CERTIFIED'};
+ if(r.config===undefined&&r.status==='blocked'){
+  check(r.steps===undefined,'Startup failure cannot contain samples.');
+  return {...base,status:'review-required',issues:['Probe startup blocked: '+r.reason],steps:[],buildSha:null};
+ }
+ const c=r.config;
+ check(c&&bool(c.chunked)&&bool(c.collider)&&int(c.warmupCycles,1,10)&&int(c.sampleCycles,3,60)&&c.samplesPerCurve===64&&c.chunkTriangles===256&&str(c.buildSha,64)&&str(c.runLabel,256),'Invalid fixture configuration.');
+ check(['performance.now','Date.now'].includes(r.clock)&&r.scope===SCOPE&&r.fullTriangles===512&&bool(r.cleanupRequested)&&bool(r.bindingsReleased)&&Array.isArray(r.steps)&&r.steps.length===5,'Invalid fixture metadata.');
+ if(!sha(c.buildSha)||expectedSha&&c.buildSha.toLowerCase()!==expectedSha.toLowerCase())issues.push('Missing or different full build SHA.');
+ if(!done)issues.push('Incomplete probe: '+r.status);
+ if(!r.cleanupRequested||!r.bindingsReleased)issues.push('Cleanup request or binding release not confirmed.');
+ let count=0,mismatches=0;const steps=[];
+ for(const [i,s] of r.steps.entries()){
+  const [from,to,distance]=SCHEDULE[i];
+  check(s?.from===from&&s.to===to&&s.distance===distance&&Array.isArray(s.samples)&&s.samples.length<=c.sampleCycles,'Invalid schedule at step '+i);
+  const same=from===to,expected=512/(2**to),priorExpected=512/(2**from);
+  let failures=0;
+  for(const row of s.samples){
+   check(row&&row.expectedFrom===from&&row.expectedTo===to&&int(row.from,-1,2)&&int(row.to,-1,2)&&bool(row.matched)&&bool(row.colliderReused)&&finite(row.durationMs),'Invalid row at step '+i);
+   const fields=['meshCount','triangles','vertices','reusedMeshes','priorMeshCount','maxMeshTriangles','colliderTriangles','frameBuilds','frameReuses','planParses'];
+   check(fields.every(k=>int(row[k],0,Number.MAX_SAFE_INTEGER)),'Invalid counters at step '+i);
+   const matched=row.from===from&&row.to===to&&row.triangles===expected&&row.vertices>0&&row.meshCount>0&&row.priorMeshCount>0&&row.maxMeshTriangles>0&&row.maxMeshTriangles<=row.triangles&&row.reusedMeshes<=Math.min(row.meshCount,row.priorMeshCount)&&row.frameBuilds===0&&row.frameReuses===1&&row.planParses===0&&
+    (c.chunked?row.maxMeshTriangles<=256&&(!same||row.reusedMeshes===row.meshCount&&row.meshCount===row.priorMeshCount):row.meshCount===1&&row.reusedMeshes===0&&row.maxMeshTriangles===row.triangles)&&
+    (c.collider?row.colliderTriangles===512&&row.colliderReused===!same:row.colliderTriangles===0&&!row.colliderReused);
+   check(row.matched===matched,'Reported matched flag disagrees at step '+i);
+   if(!matched)failures++;
+   // Independent structural checks beyond the producer predicate.
+   if(row.meshCount>row.triangles||row.triangles>row.meshCount*row.maxMeshTriangles||row.priorMeshCount>priorExpected||(!c.chunked&&row.priorMeshCount!==1))issues.push('Impossible mesh counts at step '+i+'.');
+  }
+  const stats=s.samples.length?timing(s.samples.map(x=>x.durationMs)):null;
+  check(stats===null?s.timing===null:s.timing&&Object.keys(stats).every(k=>s.timing[k]===stats[k]),'Timing summary disagrees at step '+i);
+  count+=s.samples.length;mismatches+=failures;
+  steps.push({from,to,distance,samples:s.samples.length,mismatches:failures,timing:stats,geometry:s.samples.map(x=>[x.meshCount,x.triangles,x.vertices,x.priorMeshCount,x.reusedMeshes,x.maxMeshTriangles,x.colliderTriangles])});
+ }
+ // Reports group samples by step, but acquisition is round-robin.
+ check(steps.every((s,i)=>s.samples===Math.floor(count/5)+(i<count%5?1:0)),'Invalid partial cycle ordering.');
+ if(done)check(count===5*c.sampleCycles&&(r.status==='matched')===(mismatches===0),'Completion status disagrees with samples.');
+ if(mismatches)issues.push('Observed mismatches: '+mismatches);
+ for(let cycle=0;cycle<Math.floor(count/5);cycle++)for(let i=0;i<5;i++){
+  const row=r.steps[i].samples[cycle],prior=i?r.steps[i-1].samples[cycle]:cycle?r.steps[4].samples[cycle-1]:null;
+  if(prior&&row.priorMeshCount!==prior.meshCount)issues.push('Mesh count discontinuity at cycle '+cycle+', step '+i+'.');
+ }
+ return {...base,status:issues.length?'review-required':'matched-reported-evidence',buildSha:c.buildSha,clock:r.clock,workload:{chunked:c.chunked,collider:c.collider,warmupCycles:c.warmupCycles,sampleCycles:c.sampleCycles,samplesPerCurve:c.samplesPerCurve,chunkTriangles:c.chunkTriangles},steps,issues:[...new Set(issues)]};
+}
+function median(values){const s=values.slice().sort((a,b)=>a-b),i=Math.floor(s.length/2);return s.length%2?s[i]:s[i-1]/2+s[i]/2;}
+function compareReports(m,load){
+ check(m?.schema==='cocos-splines-lod-chunk-comparison-v1','Unsupported comparison manifest.');
+ const seen=new Set(),issues=[],groups=[];
+ const envKeys=['creatorVersion','target','device','os','physicsBackend','settings'];
+ for(const side of ['baseline','candidate']){
+  const g=m[side];check(g&&sha(g.buildSha)&&g.environment&&envKeys.every(k=>str(g.environment[k],512)&&g.environment[k].trim())&&Array.isArray(g.reports)&&int(g.reports.length,3,30),'Invalid '+side+' metadata (3–30 runs required).');
+  const runs=[];
+  for(const file of g.reports){
+   check(str(file,512)&&file.trim(),'Invalid report filename.');
+   const raw=load(file),hash=crypto.createHash('sha256').update(raw).digest('hex');
+   if(seen.has(hash))issues.push('Duplicate report bytes: '+file);seen.add(hash);
+   const review=validateReport(parseReport(raw),g.buildSha);
+   if(review.status!=='matched-reported-evidence')issues.push(side+' '+file+': '+review.issues.join('; '));
+   runs.push({file,hash,review});
+  }
+  groups.push({side,buildSha:g.buildSha,environment:Object.fromEntries(envKeys.map(k=>[k,g.environment[k]])),runs});
+ }
+ const first=groups[0].runs[0].review;
+ if(groups[0].buildSha.toLowerCase()===groups[1].buildSha.toLowerCase())issues.push('Build SHAs must differ.');
+ if(JSON.stringify(groups[0].environment)!==JSON.stringify(groups[1].environment))issues.push('Environment differs.');
+ for(const g of groups)for(const {file,review:r} of g.runs){
+  if(JSON.stringify(r.workload)!==JSON.stringify(first.workload)||r.clock!==first.clock)issues.push('Workload or clock differs: '+file);
+  if(r.steps.length===5&&r.steps.some(s=>!s.timing||s.timing.p95Ms===0||s.timing.p99Ms===0))issues.push('Insufficient timing resolution: '+file);
+  if(r.steps.length===5&&first.steps.length===5&&r.steps.some((s,i)=>JSON.stringify(s.geometry)!==JSON.stringify(first.steps[i].geometry)))issues.push('Geometry/reuse counts differ: '+file);
+ }
+ const metrics=['meanMs','p50Ms','p95Ms','p99Ms','maxMs'];
+ const summary=issues.length?null:SCHEDULE.map(([from,to],i)=>({from,to,metrics:Object.fromEntries(metrics.map(k=>{
+  const [a,b]=groups.map(g=>g.runs.map(x=>x.review.steps[i].timing[k]));
+  const baseline=median(a),candidate=median(b);
+  return [k,{baseline,candidate,baselineRange:[Math.min(...a),Math.max(...a)],candidateRange:[Math.min(...b),Math.max(...b)],deltaMs:candidate-baseline}];
+ }))}));
+ return {schema:'cocos-splines-lod-chunk-comparison-result-v1',status:issues.length?'NOT_COMPARABLE':'COMPARABLE',issues,summary,groups,nativeAcceptance:'NOT_CERTIFIED'};
+}
+function readBounded(file){
+ const s=fs.lstatSync(file);check(s.isFile()&&s.size<=MAX,'Expected bounded regular file: '+file);
+ return fs.readFileSync(file,'utf8');
+}
+function main(args){
+ if(args[0]==='compare'){
+  check(args.length===2,'Usage: review-native-lod-chunk.cjs compare manifest.json');
+  const file=path.resolve(args[1]),root=fs.realpathSync(path.dirname(file)),m=JSON.parse(readBounded(file));
+  const result=compareReports(m,name=>{
+   check(!path.isAbsolute(name)&&!name.includes('\\')&&name.split('/').every(x=>x&&x!=='.'&&x!=='..'),'Use relative report paths without traversal.');
+   const p=path.resolve(root,name);check(fs.realpathSync(p)===p,'Symlink evidence path rejected.');
+   return readBounded(p);
+  });
+  console.log(JSON.stringify(result,null,2));return result.status==='COMPARABLE'?0:1;
+ }
+ check(args[0]==='validate'&&(args.length===2||args.length===3),'Usage: review-native-lod-chunk.cjs validate report.json [expected-build-sha]');
+ const result=validateReport(parseReport(readBounded(args[1])),args[2]);
+ console.log(JSON.stringify(result,null,2));return result.status==='matched-reported-evidence'?0:1;
+}
+if(require.main===module)try{process.exitCode=main(process.argv.slice(2));}catch(e){console.error(e.message);process.exitCode=2;}
+module.exports={parseReport,validateReport,compareReports,timing};

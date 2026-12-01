@@ -1,0 +1,35 @@
+{
+  "schema": "cocos-splines-lod-chunk-comparison-v1",
+  "baseline": {
+    "buildSha": "",
+    "environment": {
+      "creatorVersion": "3.8.8",
+      "target": "",
+      "device": "",
+      "os": "",
+      "physicsBackend": "",
+      "settings": ""
+    },
+    "reports": [
+      "baseline-1.json",
+      "baseline-2.json",
+      "baseline-3.json"
+    ]
+  },
+  "candidate": {
+    "buildSha": "",
+    "environment": {
+      "creatorVersion": "3.8.8",
+      "target": "",
+      "device": "",
+      "os": "",
+      "physicsBackend": "",
+      "settings": ""
+    },
+    "reports": [
+      "candidate-1.json",
+      "candidate-2.json",
+      "candidate-3.json"
+    ]
+  }
+}

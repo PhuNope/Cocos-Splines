@@ -1,0 +1,31 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {parseReport,validateReport,compareReports,timing}=require('../docs/native-qa/review-native-lod-chunk.cjs');
+const A='a'.repeat(40),B='b'.repeat(40),schedule=[[0,1,35],[1,2,90],[2,1,35],[1,0,5],[0,0,5]];
+function fixture(buildSha,runLabel,chunked=true,collider=true,ms=1){
+ const config={buildSha,runLabel,chunked,collider,warmupCycles:1,sampleCycles:3,samplesPerCurve:64,chunkTriangles:256};
+ const steps=schedule.map(([from,to,distance])=>{
+  const triangles=512/2**to,meshCount=chunked?Math.ceil(triangles/256):1,priorMeshCount=chunked?Math.ceil((512/2**from)/256):1;
+  const row={from,to,expectedFrom:from,expectedTo:to,meshCount,priorMeshCount,triangles,vertices:triangles+2*meshCount,reusedMeshes:chunked&&from===to?meshCount:0,maxMeshTriangles:triangles/meshCount,colliderTriangles:collider?512:0,colliderReused:collider&&from!==to,frameBuilds:0,frameReuses:1,planParses:0,durationMs:ms,matched:true};
+  return {from,to,distance,samples:Array.from({length:3},()=>({...row})),timing:timing([ms,ms,ms])};
+ });
+ return {schema:'cocos-splines-native-lod-chunk-v1',status:'matched',reason:'',config,clock:'performance.now',fullTriangles:512,steps,cleanupRequested:true,bindingsReleased:true,nativeAcceptance:'NOT_CERTIFIED',scope:'synchronous runtime graph update/rebuild; rendering disabled; deferred cleanup not measured'};
+}
+for(const chunked of [true,false])for(const collider of [true,false])assert.equal(validateReport(fixture(A,'r',chunked,collider),A).status,'matched-reported-evidence');
+const fresh=()=>fixture(A,'r');
+let r=fresh();assert.deepEqual(parseReport('prefix [CocosSplinesNativeLodChunk] '+JSON.stringify(r)),r);
+assert.throws(()=>parseReport('x'.repeat(262145)));
+r.steps[0].samples[0].triangles--;assert.throws(()=>validateReport(r),/matched flag/);
+r=fresh();r.steps[0].timing.p95Ms=99;assert.throws(()=>validateReport(r),/Timing summary/);
+r=fresh();r.bindingsReleased=false;assert.equal(validateReport(r).status,'review-required');
+assert.equal(validateReport(fresh(),B).status,'review-required');
+r=fresh();r.steps[2].samples.pop();r.steps[2].timing=timing([1,1]);assert.throws(()=>validateReport(r),/partial cycle/);
+r=fresh();r.steps[0].samples[0].priorMeshCount=3;assert.equal(validateReport(r).status,'review-required');
+const environment={creatorVersion:'3.8.8',target:'Web',device:'test',os:'test',physicsBackend:'none',settings:'same'};
+const manifest={schema:'cocos-splines-lod-chunk-comparison-v1',baseline:{buildSha:A,environment,reports:['a1','a2','a3']},candidate:{buildSha:B,environment:{...environment},reports:['b1','b2','b3']}};
+const load=file=>JSON.stringify(fixture(file[0]==='a'?A:B,file,true,true,file[0]==='a'?2:3));
+let result=compareReports(manifest,load);assert.equal(result.status,'COMPARABLE');assert.equal(result.summary[0].metrics.p95Ms.deltaMs,1);
+result=compareReports(manifest,f=>load(f[0]+'1'));assert.equal(result.status,'NOT_COMPARABLE');
+result=compareReports(manifest,f=>JSON.stringify(fixture(f[0]==='a'?A:B,f,true,true,0)));assert.equal(result.status,'NOT_COMPARABLE');
+manifest.candidate.environment.device='different';assert.equal(compareReports(manifest,load).summary,null);
+console.log('NATIVE LOD CHUNK REVIEW PASS: synthetic evidence only.');
