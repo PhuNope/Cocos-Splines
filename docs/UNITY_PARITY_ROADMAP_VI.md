@@ -248,7 +248,8 @@ Deterministic sampling/cache, nearest point, spline data, noise layers, connecto
 - [x] Phase 4.2c-layout2: read-only displayed-layout diagnostics (socket crossing proxy, card overlap pairs, backward wires, fan-in/out, canvas extent and bounded examples), Inspector refresh after commits/reload, no writes during drag, offline model/Inspector regression.
 - [x] Phase 4.2c-layout3: read-only Geometry Graph minimap, socket wire/node/selection and viewport rendering, letterbox-aware click navigation and keyboard panning, scroll synchronization, invalid state cleanup and model/Inspector regressions.
 - [x] Phase 4.2c-layout4: named-port upstream/downstream/dependency and active-output branch focus, canvas/minimap highlighting, bounded focus centering and read-only Inspector tests.
-- [ ] Phase 4.2c: remaining native shared visual editing/asset-db UX acceptance and graph zoom/fit navigation.
+- [x] Phase 4.2c-layout5: transient zoom camera, bounded Fit Graph/Fit Focus, scroll and minimap conversion, zoom-aware single-commit drag, model/Inspector regression coverage.
+- [ ] Phase 4.2c: native shared visual editing/asset-db UX and graph zoom/fit/drag acceptance in Creator 3.8.8.
 - [x] Phase 4.3a: `tube` generator (path→mesh), bounded radius/radialSegments, UV seam/caps, anisotropic and mirrored frame winding, native Inspector Ribbon↔Tube switching, regression tests.
 - [x] Phase 4.3b: bounded Profile Extrude generator (Rectangle/Beveled/U Channel preset), concave cap triangulation, hard-edge normals, mirrored/nonuniform winding, UV, typed Inspector selection and installable example JSON; headless regression tests.
 - [x] Phase 4.3c: bounded `meshDeform` generator uses standalone CPU deformation kernel with generated Strip/Box Shell presets, arc-distance frame lookup, mirrored winding, typed Inspector and installable example. Imported source Mesh assets remain future work.

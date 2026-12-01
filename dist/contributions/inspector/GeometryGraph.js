@@ -99,9 +99,14 @@ const template=base.template+[
  '<select class="spl-vg-jump" aria-label="Find graph node"><option value="">Find node…</option></select>',
  '<select class="spl-vg-focus-mode" aria-label="Highlight graph dependencies"><option value="all">All nodes</option><option value="upstream">Upstream</option><option value="downstream">Downstream</option><option value="dependencies">Dependencies</option><option value="output">Output branch</option></select>',
  '<button type="button" class="spl-btn spl-vg-focus-center" disabled>Center focus</button>',
+ '<button type="button" class="spl-btn spl-vg-zoom-out" aria-label="Zoom out" disabled>−</button>',
+ '<button type="button" class="spl-btn spl-vg-zoom-reset" aria-label="Reset zoom" disabled>100%</button>',
+ '<button type="button" class="spl-btn spl-vg-zoom-in" aria-label="Zoom in" disabled>＋</button>',
+ '<button type="button" class="spl-btn spl-vg-fit-graph" disabled>Fit graph</button>',
+ '<button type="button" class="spl-btn spl-vg-fit-focus" disabled>Fit focus</button>',
  '</div>',
  '<div class="spl-vg-viewport" tabindex="0" aria-label="Scrollable typed node graph">',
- '<div class="spl-vg-stage" role="group" aria-label="Geometry graph nodes"></div>',
+ '<div class="spl-vg-camera"><div class="spl-vg-stage" role="group" aria-label="Geometry graph nodes"></div></div>',
  '</div>',
  '<div class="spl-vg-minimap-label">Graph overview · click to navigate, arrow keys to pan</div>',
  '<button type="button" class="spl-vg-minimap" aria-label="Graph minimap, click to navigate or use arrow keys" disabled></button>',
@@ -146,7 +151,8 @@ const style=base.style+[
 '.spl-vg-wire.focus-active{stroke-width:3.5}',
 '.spl-vg-mini-viewport{fill:#74cce6;fill-opacity:.10;stroke:#98e3f6;stroke-width:1}',
 '.spl-vg-viewport{overflow:auto;max-width:100%;height:360px;border:1px solid #3c6172;border-radius:6px;background:rgba(18,26,36,.65);touch-action:pan-x pan-y}',
-'.spl-vg-stage{position:relative;min-width:860px;min-height:410px}',
+'.spl-vg-camera{position:relative;overflow:hidden}',
+'.spl-vg-stage{position:absolute;left:0;top:0;transform-origin:0 0;min-width:860px;min-height:410px}',
 '.spl-vg-jump{max-width:100%;min-width:120px;color:inherit;background:#263746;border:1px solid #53728a;border-radius:4px;padding:3px}',
 '.spl-vg-wire-meshSource{stroke:#8fb18c}',
 '.spl-vg-wires{position:absolute;inset:0;pointer-events:none}',
@@ -215,7 +221,7 @@ const $={...base.$,
   vgAddOutput:'.spl-vg-add-output',vgAddSplineOutput:'.spl-vg-add-spline-output',
   vgDefaultOutput:'.spl-vg-default-output',
   vgRemoveOutput:'.spl-vg-remove-output',
-  vgRemove:'.spl-vg-remove',vgAuto:'.spl-vg-auto-layout',vgJump:'.spl-vg-jump',vgFocusMode:'.spl-vg-focus-mode',vgFocusCenter:'.spl-vg-focus-center',vgFocusSummary:'.spl-vg-focus-summary'};
+  vgRemove:'.spl-vg-remove',vgAuto:'.spl-vg-auto-layout',vgJump:'.spl-vg-jump',vgFocusMode:'.spl-vg-focus-mode',vgFocusCenter:'.spl-vg-focus-center',vgFocusSummary:'.spl-vg-focus-summary',vgCamera:'.spl-vg-camera',vgZoomOut:'.spl-vg-zoom-out',vgZoomReset:'.spl-vg-zoom-reset',vgZoomIn:'.spl-vg-zoom-in',vgFitGraph:'.spl-vg-fit-graph',vgFitFocus:'.spl-vg-fit-focus'};
 function status(panel,message,isError=false){
   panel._vgStatusError=!!isError;
   if(!panel.$?.vgStatus)return;
@@ -449,9 +455,68 @@ function invalidatePbrValidation(panel){
   panel._vgPbrValidationToken=(panel._vgPbrValidationToken||0)+1;
   if(panel.$?.vgPbrValidation)panel.$.vgPbrValidation.textContent='';
 }
-function graphViewportState(panel){
+function graphScreenViewport(panel){
   const v=panel.$?.vgViewport;
   return {x:v?.scrollLeft||0,y:v?.scrollTop||0,width:v?.clientWidth||0,height:v?.clientHeight||0};
+}
+function graphViewportState(panel){
+  return graph.graphCameraViewport(graphScreenViewport(panel),panel._vgZoom||1);
+}
+function renderCameraControls(panel){
+  const z=panel._vgZoom||1,valid=!!panel._vgMinimapState&&!panel._vgDrag;
+  const state=panel._vgMinimapState;
+  const focus=state?graph.graphFocus(state.view,panel._vgSelected,panel._vgFocusMode||'all'):null;
+  if(panel.$?.vgZoomReset){
+    panel.$.vgZoomReset.textContent=Number((z*100).toFixed(1))+'%';
+    panel.$.vgZoomReset.disabled=!valid||z===1;
+  }
+  if(panel.$?.vgZoomOut)panel.$.vgZoomOut.disabled=!valid||z<=graph.GRAPH_ZOOM.min;
+  if(panel.$?.vgZoomIn)panel.$.vgZoomIn.disabled=!valid||z>=graph.GRAPH_ZOOM.max;
+  if(panel.$?.vgFitGraph)panel.$.vgFitGraph.disabled=!valid;
+  if(panel.$?.vgFitFocus)panel.$.vgFitFocus.disabled=!valid||!focus;
+}
+function applyGraphCamera(panel){
+  const state=panel._vgMinimapState,stage=panel.$?.vgStage,camera=panel.$?.vgCamera;
+  if(!state){
+    if(camera?.style){camera.style.width='860px';camera.style.height='410px';}
+    if(stage?.style)stage.style.transform='scale(1)';
+    renderCameraControls(panel);return;
+  }
+  const z=panel._vgZoom||1;
+  if(stage?.style){
+    stage.style.width=state.size.width+'px';stage.style.height=state.size.height+'px';
+    stage.style.transform='scale('+z+')';
+  }
+  if(camera?.style){
+    camera.style.width=Math.ceil(state.size.width*z)+'px';
+    camera.style.height=Math.ceil(state.size.height*z)+'px';
+  }
+  renderCameraControls(panel);
+}
+function scrollGraphCenter(panel,center){
+  const state=panel._vgMinimapState,v=panel.$?.vgViewport;
+  if(!state||!v)return;
+  const p=graph.graphCameraScroll(state.size,graphScreenViewport(panel),panel._vgZoom||1,center);
+  v.scrollLeft=p.x;v.scrollTop=p.y;refreshGraphMinimap(panel);
+}
+function changeGraphZoom(panel,value,center){
+  if(!panel._vgMinimapState||panel._vgDrag)return;
+  const before=graphViewportState(panel);
+  const anchor=center||{x:before.x+before.width/2,y:before.y+before.height/2};
+  panel._vgZoom=graph.clampGraphZoom(value);
+  applyGraphCamera(panel);
+  scrollGraphCenter(panel,anchor);
+}
+function fitGraphView(panel,focused){
+  const state=panel._vgMinimapState;
+  if(!state||panel._vgDrag)return;
+  const focus=focused?graph.graphFocus(state.view,panel._vgSelected,panel._vgFocusMode||'all'):null;
+  if(focused&&!focus)return;
+  const bounds=graph.graphFocusBounds(state.positions,focus);
+  const fit=graph.fitGraphCamera(bounds,graphScreenViewport(panel));
+  if(!fit)return;
+  changeGraphZoom(panel,fit.zoom,fit.center);
+  if(fit.limited)status(panel,'Fit reached minimum zoom; some nodes may remain outside the viewport.');
 }
 function refreshGraphMinimap(panel){
   const el=panel.$?.vgMinimap,state=panel._vgMinimapState;
@@ -464,7 +529,8 @@ function panGraphMinimap(panel,x,y){
   const v=panel.$?.vgViewport,state=panel._vgMinimapState;
   if(!v||!state)return;
   const next=graph.graphMinimapNavigate(state.size,graphViewportState(panel),x,y);
-  v.scrollLeft=next.x;v.scrollTop=next.y;
+  const z=panel._vgZoom||1;
+  v.scrollLeft=next.x*z;v.scrollTop=next.y*z;
   refreshGraphMinimap(panel);
 }
 function renderFocusControls(panel,view){
@@ -614,7 +680,7 @@ function render(panel){
     if(stage.style){stage.style.width=size.width+'px';stage.style.height=size.height+'px';}
     stage.innerHTML=graph.renderGraphCanvas(panel._vgGraphJson,layout,panel._vgSelected,panel._vgPending,panel._vgFocusMode||'all');
     renderFocusControls(panel,view);
-    panel._vgMinimapState={view,positions,size};refreshGraphMinimap(panel);
+    panel._vgMinimapState={view,positions,size};applyGraphCamera(panel);refreshGraphMinimap(panel);
     if(panel.$?.vgJump){
       const jump=panel.$.vgJump;
       jump.innerHTML='<option value="">Find node…</option>'+view.ordered.map(n=>
@@ -632,7 +698,7 @@ function render(panel){
         ' nodes · '+view.outputs.length+' output(s) · default: '+view.graph.output+
         ' · editing: '+activeOutput+' · drag headers to arrange.');
   }catch(error){
-    panel._vgMinimapState=null;refreshGraphMinimap(panel);renderFocusControls(panel,null);
+    panel._vgMinimapState=null;applyGraphCamera(panel);refreshGraphMinimap(panel);renderFocusControls(panel,null);
     if(panel.$?.vgLayoutDiagnostics)panel.$.vgLayoutDiagnostics.textContent='Layout diagnostics unavailable.';
     stage.textContent='Graph unavailable. Fix graphJson/layout JSON in the property Inspector.';
     properties.textContent='';
@@ -702,9 +768,7 @@ function focusGraphNode(panel,id){
   panel._vgPending=null;panel._vgSelected=id;render(panel);
   const viewport=panel.$?.vgViewport,p=positions[id];
   if(viewport){
-    viewport.scrollLeft=Math.max(0,p.x+graph.STAGE.cardWidth/2-(viewport.clientWidth||0)/2);
-    viewport.scrollTop=Math.max(0,p.y+graph.STAGE.cardHeight/2-(viewport.clientHeight||0)/2);
-    refreshGraphMinimap(panel);
+    scrollGraphCenter(panel,{x:p.x+graph.STAGE.cardWidth/2,y:p.y+graph.STAGE.cardHeight/2});
   }
 }
 function editGraph(panel,action,details){
@@ -827,7 +891,7 @@ const inspector={
   ready(){
     base.ready.call(this);
     this._vgSelected=null;this._vgPending=null;this._vgDrag=null;
-    this._vgRendered=false;this._vgPreviewLayout=null;this._vgMinimapState=null;this._vgFocusMode='all';
+    this._vgRendered=false;this._vgPreviewLayout=null;this._vgMinimapState=null;this._vgFocusMode='all';this._vgZoom=1;
     this._vgShared=false;this._vgAssetIdentity=null;this._vgRequestToken=0;
     this._vgSharedDraft=null;this._vgSharedReview=null;this._vgSharedBusy=false;
     this._vgProfile=null;this._vgProfileBusy=false;
@@ -1566,7 +1630,7 @@ const inspector={
       const v=this.$?.vgViewport,state=this._vgMinimapState;
       if(!v||!state||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key))return;
       event.preventDefault?.();
-      const p=graphViewportState(this),step=event.shiftKey?240:80,t=graph.graphMinimapTransform(state.size);
+      const p=graphViewportState(this),step=(event.shiftKey?240:80)/(this._vgZoom||1),t=graph.graphMinimapTransform(state.size);
       const x=p.x+p.width/2+(event.key==='ArrowLeft'?-step:event.key==='ArrowRight'?step:0);
       const y=p.y+p.height/2+(event.key==='ArrowUp'?-step:event.key==='ArrowDown'?step:0);
       panGraphMinimap(this,t.x+x*t.scale,t.y+y*t.scale);
@@ -1577,6 +1641,11 @@ const inspector={
       this._vgFocusMode=mode;render(this);
     });
     this.$?.vgFocusCenter?.addEventListener('click',()=>centerGraphFocus(this));
+    this.$?.vgZoomOut?.addEventListener('click',()=>changeGraphZoom(this,(this._vgZoom||1)/graph.GRAPH_ZOOM.step));
+    this.$?.vgZoomIn?.addEventListener('click',()=>changeGraphZoom(this,(this._vgZoom||1)*graph.GRAPH_ZOOM.step));
+    this.$?.vgZoomReset?.addEventListener('click',()=>changeGraphZoom(this,1));
+    this.$?.vgFitGraph?.addEventListener('click',()=>fitGraphView(this,false));
+    this.$?.vgFitFocus?.addEventListener('click',()=>fitGraphView(this,true));
     this.$?.vgJump?.addEventListener('change',event=>{
       try{focusGraphNode(this,event?.target?.value??this.$.vgJump.value);}
       catch(error){status(this,String(error?.message||error),true);}
@@ -1726,7 +1795,8 @@ const inspector={
         this._vgDrag={id,startX:event.clientX,startY:event.clientY,
           x:positions[id].x,y:positions[id].y,preview:null,moved:false,
           scrollX:this.$?.vgViewport?.scrollLeft||0,scrollY:this.$?.vgViewport?.scrollTop||0,
-          pointerId:event.pointerId};
+          zoom:this._vgZoom||1,pointerId:event.pointerId};
+        renderCameraControls(this);
         this.$.vgStage.setPointerCapture?.(event.pointerId);
         event.preventDefault?.();
       }catch(error){status(this,String(error?.message||error),true);}
@@ -1734,8 +1804,8 @@ const inspector={
     this.$.vgStage.addEventListener('pointermove',event=>{
       const drag=this._vgDrag;
       if(!drag||drag.pointerId!==event.pointerId)return;
-      const x=drag.x+event.clientX-drag.startX+(this.$?.vgViewport?.scrollLeft||0)-drag.scrollX,
-        y=drag.y+event.clientY-drag.startY+(this.$?.vgViewport?.scrollTop||0)-drag.scrollY;
+      const x=drag.x+graph.graphDragDelta(event.clientX-drag.startX,(this.$?.vgViewport?.scrollLeft||0)-drag.scrollX,drag.zoom),
+        y=drag.y+graph.graphDragDelta(event.clientY-drag.startY,(this.$?.vgViewport?.scrollTop||0)-drag.scrollY,drag.zoom);
       if(Math.abs(x-drag.x)>2||Math.abs(y-drag.y)>2)drag.moved=true;
       try{
         drag.preview=graph.moveGraphNode(this._vgLayoutJson,
@@ -1772,7 +1842,7 @@ const inspector={
   close(){
     invalidatePbrHistory(this);invalidatePbrValidation(this);
     base.close.call(this);
-    this._vgMinimapState=null;this._vgFocusMode='all';refreshGraphMinimap(this);renderFocusControls(this,null);
+    this._vgMinimapState=null;this._vgFocusMode='all';this._vgZoom=1;applyGraphCamera(this);refreshGraphMinimap(this);renderFocusControls(this,null);
     if(this.$?.vgLayoutDiagnostics)this.$.vgLayoutDiagnostics.textContent='';
     this._vgGraphJson=null;this._vgLayoutJson=null;
     this._vgPreviewLayout=null;this._vgSelected=null;

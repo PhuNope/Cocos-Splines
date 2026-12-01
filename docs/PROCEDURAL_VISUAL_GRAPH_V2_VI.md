@@ -75,3 +75,8 @@ Graph overview nằm dưới canvas, hiển thị toàn bộ extent theo tỷ l�
 ## Phase 4.2c-layout4 — Branch Focus & Dependency Highlighting
 
 Chọn node hoặc Find Node, chọn All nodes / Upstream / Downstream / Dependencies / Output branch. Dependencies là hợp ancestors và descendants qua tất cả named input ports, không tự thêm sibling/co-parent. Output branch gồm toàn bộ upstream của active output (ưu tiên default nếu node dùng chung, hoặc output đang chọn). Node/wire ngoài focus được làm mờ trên canvas và minimap, không ẩn/xóa, vẫn giữ layout. Center focus cuộn đến tâm bounding box, không zoom. Chỉ là trạng thái Inspector tạm thời, không serialize, không đổi output runtime, graphJson/layout hoặc Undo. Shared read-only dùng Find Node để chọn. Native acceptance pending.
+
+
+## Phase 4.2c-layout5 — Canvas Zoom & Fit
+
+Dùng − / % / + để zoom theo bước 1.25, reset về 100%, Fit graph hoặc Fit focus (bounding box node của nhánh đang highlight). Camera tạm thời 2.5–200%, fit tối đa 100%, 16 px padding khi có thể; nếu chạm min zoom thì báo chưa fit hết. Cuộn, minimap, Find Node, Center Focus chuyển đổi giữa screen pixels và graph units; drag node chia cả pointer delta và scroll delta cho zoom tại lúc bắt đầu kéo. Zoom bị khóa trong khi kéo, commit layout một lần khi thả. Không serialize camera, không đổi graphJson/layout khi zoom/fit, không rebuild geometry hoặc tạo Undo. Tỷ lệ rất nhỏ dùng để overview, reset để sửa socket/parameter. Native Creator 3.8.8 CSS transform, clipping, scrollbar, hit testing và undo acceptance pending.

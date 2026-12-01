@@ -805,6 +805,38 @@ function graphFocusBounds(positions,focus){
   return {x,y,width:Math.max(...values.map(p=>p.x+STAGE.cardWidth))-x,
     height:Math.max(...values.map(p=>p.y+STAGE.cardHeight))-y};
 }
+// Camera state lives in the Inspector, never in serialized graph layout.
+const GRAPH_ZOOM=Object.freeze({min:.025,max:2,step:1.25,fitPadding:16});
+function clampGraphZoom(value){
+  if(!Number.isFinite(value)||value<=0)throw Error('Invalid graph zoom.');
+  return Math.min(GRAPH_ZOOM.max,Math.max(GRAPH_ZOOM.min,value));
+}
+function graphCameraViewport(viewport,zoom){
+  const z=clampGraphZoom(zoom),finiteOrZero=v=>Number.isFinite(v)?Math.max(0,v):0;
+  return {x:finiteOrZero(viewport?.x)/z,y:finiteOrZero(viewport?.y)/z,
+    width:finiteOrZero(viewport?.width)/z,height:finiteOrZero(viewport?.height)/z};
+}
+function graphCameraScroll(size,viewport,zoom,center){
+  const z=clampGraphZoom(zoom);
+  if(!Number.isFinite(center?.x)||!Number.isFinite(center?.y))throw Error('Invalid camera center.');
+  const width=Math.max(0,viewport.width||0),height=Math.max(0,viewport.height||0);
+  return {x:Math.min(Math.max(0,Math.ceil(size.width*z)-width),Math.max(0,center.x*z-width/2)),
+    y:Math.min(Math.max(0,Math.ceil(size.height*z)-height),Math.max(0,center.y*z-height/2))};
+}
+function fitGraphCamera(bounds,viewport){
+  if(!bounds||![bounds.x,bounds.y,bounds.width,bounds.height,viewport?.width,viewport?.height].every(Number.isFinite)||
+     bounds.width<=0||bounds.height<=0||viewport.width<=0||viewport.height<=0)return null;
+  const padding=GRAPH_ZOOM.fitPadding;
+  const desired=Math.min(1,Math.max(1,viewport.width-2*padding)/bounds.width,
+    Math.max(1,viewport.height-2*padding)/bounds.height);
+  const zoom=clampGraphZoom(desired);
+  return {zoom,center:{x:bounds.x+bounds.width/2,y:bounds.y+bounds.height/2},
+    limited:zoom>desired};
+}
+function graphDragDelta(pointerDelta,scrollDelta,zoom){
+  if(!Number.isFinite(pointerDelta)||!Number.isFinite(scrollDelta))throw Error('Invalid graph drag delta.');
+  return (pointerDelta+scrollDelta)/clampGraphZoom(zoom);
+}
 const focusClass=(focus,active)=>focus?(active?' focus-active':' focus-muted'):'';
 function moveGraphNode(layoutJson,graphJson,id,x,y){
   if(!safeId(id)||!finite(x)||!finite(y))throw Error('Invalid Graph node move.');
@@ -968,4 +1000,5 @@ function renderNodeParameters(graphJson,id){
 module.exports={TYPES,LIMITS,STAGE,inputPorts,inputLinks,parseGraph,validateGraph,applyGraphEdit,
   autoGraphLayout,graphLayoutCrossings,diagnoseGraphLayout,formatGraphLayoutDiagnostics,graphCanvasSize,graphOutputIdsForNode,activeGraphOutputId,
   MINIMAP,graphMinimapTransform,graphMinimapNavigate,renderGraphMinimap,FOCUS_MODES,graphFocus,graphFocusBounds,
+  GRAPH_ZOOM,clampGraphZoom,graphCameraViewport,graphCameraScroll,fitGraphCamera,graphDragDelta,
   parseLayout,moveGraphNode,cleanGraphLayout,renderGraphCanvas,renderNodeParameters};
