@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added experimental opt-in PBR LOD imported mesh position verification against exact Float32 GLB triangle multisets. Counts-only mode remains available; CPU-readable RGB32F required, no shading or transform equivalence claim. Native acceptance pending.
+
 - Revalidate the confirmed AssetDB LOD prefab identities before scene hierarchy creation and snapshot; reject remapped or incomplete imports and remove an unrecorded hierarchy on failure. Native acceptance pending.
 
 - Added source renderer proof for editor LOD packages and dry-run, with source identity/all-level geometry/material/pixel checks before aligned LODGroup creation. Older source-less packages retain Scene Origin mode. Fixed offline Material.isValid typing; native acceptance pending.

@@ -360,6 +360,12 @@ const methods={
                 buttons:canAlign?['Match Selected Renderer','Scene Origin','Cancel']:['Scene Origin','Cancel'],default:canAlign?2:1,cancel:canAlign?2:1});
             if(!(canAlign?[0,1]:[0]).includes(answer?.response))return {ok:false,canceled:true};
             const alignment=canAlign&&answer.response===0?source.alignment:undefined;
+            const verification=await Editor.Dialog.info('Verify imported mesh position content?',{
+                title:'LOD Position Verification (Experimental)',detail:'Exact Float32 mesh-local triangle positions, independent of index order and chunking. Requires Allow Data Access and RGB32F. Does not verify transforms, winding, UV, normals or materials. Native import settings may cause a mismatch.',
+                buttons:['Verify Positions','Counts Only','Cancel'],default:2,cancel:2});
+            if(![0,1].includes(verification?.response))return {ok:false,canceled:true};
+            const strictPositions=verification.response===0;
+            await assertCurrent();
             const assertPlacement=async()=>{
                 await assertCurrent();
                 if(alignment){
@@ -371,7 +377,12 @@ const methods={
             };
             await assertCurrent();
             const prefabAdapter={request:(...args)=>Editor.Message.request(...args),assertCurrent:assertPlacement};
-            const prefabs=await resolveLodPrefabs(pack,prefabAdapter);
+            let prefabs=await resolveLodPrefabs(pack,prefabAdapter);
+            if(strictPositions){
+                const proofPack=readLodPackage(file,assets,{verifyPositions:true});
+                if(proofPack.files.some((f,i)=>f.digest!==pack.files[i].digest))throw Error('LOD package files changed before position verification.');
+                prefabs=prefabs.map((p,i)=>({...p,positionProof:proofPack.files[i].positionProof}));
+            }
             await assertPlacement();
             const current=readLodPackage(file,assets);
             if(current.files.some((f,i)=>f.digest!==pack.files[i].digest))throw Error('LOD package files changed during import resolution.');

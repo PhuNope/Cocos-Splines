@@ -25,7 +25,92 @@ function inspectGlb(bytes,level){
   throw Error('Invalid PBR LOD output layout.');
  return {triangles:r.triangles,outputIds,materialNames:model.materials.map(m=>m.name),meshCount:r.meshCount};
 }
-function readLodPackage(lod0Path,assetsRoot,{filesystem=fs}={}){
+// Compare a multiset of mesh-local, unoriented triangle positions. Exact
+// Float32 values (normalize signed zero); ignores vertex/triangle ordering,
+// chunk boundaries and unused vertices. Deliberately not a shading proof.
+const MAX_PROOF_TRIANGLES=524288,MAX_PROOF_VERTICES=1048576,HEX=/^[0-9a-f]{64}$/;
+function positionProofBuilder(){
+ const records=[],scratch=Buffer.alloc(12);
+ let vertices=0;
+ return {
+  add(positions,indices){
+   const n=positions?.length/3;
+   if(!Number.isInteger(n)||n<3||n>65536||!Number.isInteger(indices?.length)||indices.length<3||indices.length%3||
+      vertices+n>MAX_PROOF_VERTICES||records.length+indices.length/3>MAX_PROOF_TRIANGLES)
+    throw Error('LOD position proof exceeds geometry budget or has invalid streams.');
+   vertices+=n;
+   const keys=new Array(n);
+   for(let i=0;i<n;i++){
+    for(let k=0;k<3;k++){
+     const v=positions[3*i+k];
+     if(!Number.isFinite(v)||!Number.isFinite(Math.fround(v)))throw Error('Invalid LOD position value.');
+     scratch.writeFloatLE(v===0?0:v,k*4);
+    }
+    keys[i]=scratch.toString('hex');
+   }
+   for(let i=0;i<indices.length;i+=3){
+    const corners=[];
+    for(let k=0;k<3;k++){
+     const index=indices[i+k];
+     if(!Number.isInteger(index)||index<0||index>=n)throw Error('Invalid LOD position proof index.');
+     corners.push(keys[index]);
+    }
+    records.push(corners.sort().join(''));
+   }
+  },
+  finish(){
+   if(!records.length)throw Error('Empty LOD position proof.');
+   const h=crypto.createHash('sha256').update('CocosSplines/LOD-local-triangle-positions/v1\0');
+   for(const record of records.sort())h.update(record,'hex');
+   return h.digest('hex');
+  }
+ };
+}
+function glbPositionProof(bytes,expectedTriangles){
+ // Called only after inspectGlb and provenance checks; restrict to the
+ // tightly packed, uncompressed accessor layout emitted by our exporter.
+ const end=20+bytes.readUInt32LE(12),model=JSON.parse(bytes.subarray(20,end).toString('utf8')),bin=bytes.subarray(end+8);
+ const proof=positionProofBuilder();
+ function read(id,type,componentType,width,limit){
+  const a=Number.isInteger(id)?model.accessors?.[id]:null,v=a&&model.bufferViews?.[a.bufferView];
+  const size=componentType===5126?4:2,offset=(v?.byteOffset??0)+(a?.byteOffset??0);
+  if(!a||!v||a.type!==type||a.componentType!==componentType||a.sparse!==undefined||a.normalized===true||
+     v.buffer!==0||v.byteStride!==undefined||!Number.isInteger(a.count)||a.count<1||a.count>limit||
+     !Number.isInteger(v.byteOffset??0)||(v.byteOffset??0)<0||!Number.isInteger(v.byteLength)||v.byteLength<0||
+     !Number.isInteger(a.byteOffset??0)||(a.byteOffset??0)<0||offset%size||
+     (a.byteOffset??0)+a.count*width*size>v.byteLength||(v.byteOffset??0)+v.byteLength>bin.length)
+   throw Error('Unsupported LOD position proof accessor.');
+  const result=componentType===5126?new Float32Array(a.count*width):new Uint16Array(a.count*width);
+  for(let i=0;i<result.length;i++)result[i]=componentType===5126?bin.readFloatLE(offset+i*size):bin.readUInt16LE(offset+i*size);
+  return result;
+ }
+ let triangles=0;
+ if(!Array.isArray(model.meshes)||!model.meshes.length||model.meshes.length>128)throw Error('Invalid LOD proof mesh layout.');
+ for(const m of model.meshes){
+  if(!Array.isArray(m.primitives)||!m.primitives.length||m.primitives.length>4)throw Error('Invalid LOD proof primitive layout.');
+  for(const p of m.primitives){
+   if(p.mode!==4)throw Error('LOD position proof requires indexed triangles.');
+   const positions=read(p.attributes?.POSITION,'VEC3',5126,3,65536);
+   const indices=read(p.indices,'SCALAR',5123,1,MAX_PROOF_TRIANGLES*3);
+   proof.add(positions,indices);triangles+=indices.length/3;
+  }
+ }
+ if(triangles!==expectedTriangles)throw Error('GLB position proof triangle count disagrees with export.');
+ return proof.finish();
+}
+function addImportedPositions(proof,mesh,index,cc){
+ const name=cc.gfx?.AttributeName?.ATTR_POSITION,format=cc.gfx?.Format?.RGB32F;
+ if(mesh.allowDataAccess!==true||name===undefined||format===undefined||typeof mesh.readAttribute!=='function'||
+    typeof mesh.readAttributeFormat!=='function'||typeof mesh.readIndices!=='function'||
+    mesh.readAttributeFormat(index,name)!==format)
+  throw Error('LOD position verification requires CPU-readable RGB32F positions (Allow Data Access).');
+ const positions=mesh.readAttribute(index,name),indices=mesh.readIndices(index);
+ if(!(positions instanceof Float32Array)||!(indices instanceof Uint8Array||indices instanceof Uint16Array||indices instanceof Uint32Array))
+  throw Error('Cannot read imported LOD position/index streams.');
+ if(indices.length!==mesh.struct.primitives[index].indexView.count)throw Error('Imported LOD index stream count changed.');
+ proof.add(positions,indices);
+}
+function readLodPackage(lod0Path,assetsRoot,{filesystem=fs,verifyPositions=false}={}){
  if(typeof lod0Path!=='string'||!path.isAbsolute(lod0Path)||!lod0Path.endsWith('_LOD0.glb')||
     typeof assetsRoot!=='string'||!path.isAbsolute(assetsRoot))throw Error('Choose a project Assets file ending _LOD0.glb.');
  const root=path.resolve(assetsRoot),stem=path.resolve(lod0Path).slice(0,-'_LOD0.glb'.length),rel=path.relative(root,stem);
@@ -42,8 +127,10 @@ function readLodPackage(lod0Path,assetsRoot,{filesystem=fs}={}){
   total+=stat.size;if(total>MAX_TOTAL)throw Error('LOD package exceeds 48 MiB.');
   const bytes=filesystem.readFileSync(file);
   if(bytes.length!==stat.size)throw Error('LOD file changed during read.');
+  const info=inspectGlb(bytes,lodLevel),provenance=inspectLodProvenance(bytes,lodLevel);
   return {lodLevel,assetUrl:'db://assets/'+path.relative(root,file).split(path.sep).join('/'),
-   digest:crypto.createHash('sha256').update(bytes).digest('hex'),...inspectGlb(bytes,lodLevel),provenance:inspectLodProvenance(bytes,lodLevel)};
+   digest:crypto.createHash('sha256').update(bytes).digest('hex'),...info,provenance,
+   ...(verifyPositions?{positionProof:glbPositionProof(bytes,info.triangles)}:{})};
  });
  const a=files[0],layout=f=>JSON.stringify([f.outputIds,f.materialNames]);
  if(files.some((f,i)=>layout(f)!==layout(a)||(i&&f.triangles>files[i-1].triangles)))throw Error('LOD package layout or triangle counts disagree.');
@@ -122,7 +209,8 @@ function assertLodAlignment(scene,a,cc){
 function validSpec(spec){
  return typeof spec?.sceneUuid==='string'&&spec.sceneUuid.length>0&&typeof spec.name==='string'&&spec.name.length>0&&spec.name.length<=180&&
   Array.isArray(spec.prefabs)&&spec.prefabs.length===3&&Array.from(spec.prefabs).every((p,i)=>p?.lodLevel===i&&PREFAB.test(p.uuid||'')&&
-   Number.isInteger(p.triangles)&&p.triangles>0)&&new Set(spec.prefabs.map(p=>p.uuid)).size===3&&
+   Number.isInteger(p.triangles)&&p.triangles>0&&(p.positionProof===undefined||typeof p.positionProof==='string'&&HEX.test(p.positionProof)))&&new Set(spec.prefabs.map(p=>p.uuid)).size===3&&
+  (spec.prefabs.every(p=>p.positionProof===undefined)||spec.prefabs.every(p=>typeof p.positionProof==='string'))&&
   (spec.alignment===undefined||validAlignment(spec.alignment));
 }
 /** Native LOD APIs verified against Creator 3.8.8 lodgroup-component.ts.
@@ -152,23 +240,28 @@ async function createLodHierarchy(spec,cc){
    const holder=new cc.Node('LOD'+i);holder.parent=root;
    const instance=cc.instantiate(assets[i]);if(!(instance instanceof cc.Node))throw Error('Cannot instantiate LOD prefab.');
    instance.parent=holder;
-   const renderers=[],stack=[instance];let count=0,triangles=0;
+   const renderers=[],stack=[instance],proof=spec.prefabs[i].positionProof?positionProofBuilder():null;let count=0,triangles=0;
    while(stack.length){
     const node=stack.pop();if(++count>512||node.active===false)throw Error('LOD prefab contains inactive or excessive nodes.');
     for(const c of node.components){
      if(!(c instanceof cc.MeshRenderer)||c.enabled===false||!c.mesh)throw Error('LOD prefab must contain only active static MeshRenderers.');
      const primitives=c.mesh.struct?.primitives;
      if(!Array.isArray(primitives)||!primitives.length)throw Error('Imported mesh has no primitives.');
-     for(const primitive of primitives){
+     for(const [index,primitive] of primitives.entries()){
       const n=primitive.indexView?.count;
       if(!Number.isInteger(n)||n<3||n%3)throw Error('Expected indexed imported triangles.');
       triangles+=n/3;
+      if(proof){
+       if(cc.gfx?.PrimitiveMode?.TRIANGLE_LIST===undefined||primitive.primitiveMode!==cc.gfx.PrimitiveMode.TRIANGLE_LIST)throw Error('LOD position proof requires TRIANGLE_LIST.');
+       addImportedPositions(proof,c.mesh,index,cc);
+      }
      }
      renderers.push(c);
     }
     for(const child of node.children)stack.push(child);
    }
    if(!renderers.length||renderers.length>128||triangles!==spec.prefabs[i].triangles)throw Error('Imported LOD renderer/triangle counts do not match export.');
+   if(proof&&proof.finish()!==spec.prefabs[i].positionProof)throw Error('LOD'+i+' imported mesh position content differs from GLB. Reimport and retry.');
    const lod=new cc.LOD();lod.screenUsagePercentage=RATIOS[i];lod.renderers=renderers;
    levels.push(lod);rendererCounts.push(renderers.length);
   }
@@ -184,7 +277,7 @@ async function createLodHierarchy(spec,cc){
    throw Error('Native LODGroup verification failed.');
   assertSource();
   return {ok:true,uuid:root.uuid,sceneUuid:scene.uuid,rendererCounts,ratios:[...RATIOS],objectSize:group.objectSize,
-   placement:spec.alignment?'source-transform':'scene-origin'};
+   placement:spec.alignment?'source-transform':'scene-origin',positionVerification:spec.prefabs[0].positionProof?'matched':'not-requested'};
  }catch(error){
   if(root){if(attached&&root.parent===scene)root.removeFromParent();root.destroy();}
   throw error;
@@ -213,4 +306,4 @@ async function createLodGroupWorkflow(spec,{assertCurrent,create,snapshot,remove
   throw Error(String(error?.message||error)+cleanup);
  }
 }
-module.exports={readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarchy,createLodGroupWorkflow,captureLodAlignment,assertLodAlignment,RATIOS};
+module.exports={readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarchy,createLodGroupWorkflow,captureLodAlignment,assertLodAlignment,positionProofBuilder,RATIOS};

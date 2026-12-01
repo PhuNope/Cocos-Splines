@@ -344,3 +344,14 @@ Record preview SHA, source UUIDs, GLBs and Scene. Source proof is not authentica
 | LR03 | Import becomes unavailable after hierarchy creation but before snapshot | Abort snapshot, remove new hierarchy if original Scene remains current; source unchanged | NOT RUN |
 
 This validates imported identity/readiness, not the native importer's actual cached mesh or texture content when the UUID remains unchanged.
+
+### Imported LOD position content verification (experimental)
+
+| Case | Action | Expected | Status |
+|---|---|---|---|
+| LP01 | Import unchanged package with Allow Data Access and Float32 positions; select Verify Positions | All three levels match, one snapshot | NOT RUN |
+| LP02 | Change imported geometry positions without changing counts | Position proof mismatch, no hierarchy attached | NOT RUN |
+| LP03 | Disable Allow Data Access or use unsupported compressed positions | Strict mode refuses; Counts Only remains explicit | NOT RUN |
+| LP04 | Import optimized/chunked package; reorder index/vertex streams without changing triangles | Exact local position multiset matches | NOT RUN |
+
+Position proof excludes winding, node transforms, UVs, normals, tangents and material/texture content. Importer precision changes may cause an exact mismatch; do not report shading equivalence.

@@ -38,6 +38,9 @@ class LODGroup{get lodCount(){return this.LODs.length;}recalculateBounds(){this.
   for(const f of pack.files)fs.writeFileSync(path.join(dir,'road_LOD'+f.lodLevel+'.glb'),f.content);
   const file=path.join(dir,'road_LOD0.glb'),read=readLodPackage(file,dir);
   assert.deepEqual(read.files.map(f=>f.triangles),[2,2,2]);
+  const strictRead=readLodPackage(file,dir,{verifyPositions:true});
+  assert(strictRead.files.every(f=>/^[0-9a-f]{64}$/.test(f.positionProof)));
+  assert(read.files.every(f=>f.positionProof===undefined));
   assert.equal(read.provenance.status,'verified');assert.equal(read.provenance.packageId,pack.report.packageId);
   assert.equal(read.provenance.source,undefined);
   const captured={sourceIdentity:{sceneUuid:'scene',nodeUuid:'source',componentUuid:'renderer'},
@@ -109,6 +112,26 @@ class LODGroup{get lodCount(){return this.LODs.length;}recalculateBounds(){this.
   const result=await createLodHierarchy(spec,cc);
   assert.deepEqual(result.rendererCounts,[1,1,1]);assert.deepEqual(result.ratios,RATIOS);
   const root=scene.children[0],group=root.components[0];
+  const strictSpec={...spec,prefabs:prefabs.map((p,i)=>({...p,positionProof:strictRead.files[i].positionProof}))};
+  cc.gfx={AttributeName:{ATTR_POSITION:'a_position'},Format:{RGB32F:1},PrimitiveMode:{TRIANGLE_LIST:4}};
+  const plainInstantiate=cc.instantiate;
+  let positionOffset=0,allowData=true;
+  cc.instantiate=()=>{
+   const n=plainInstantiate(),m=n.components[0].mesh;
+   m.allowDataAccess=allowData;m.struct.primitives[0].primitiveMode=4;
+   // Reordered vertices and reversed triangle order/winding are intentional.
+   m.readAttributeFormat=()=>1;
+   m.readAttribute=()=>new Float32Array([1+positionOffset,1,0,0,1,0,1,0,0,0,0,-0]);
+   m.readIndices=()=>new Uint16Array([0,2,1,1,2,3]);return n;
+  };
+  const verified=await createLodHierarchy(strictSpec,cc);
+  assert.equal(verified.positionVerification,'matched');
+  scene.children.find(n=>n.uuid===verified.uuid).destroy();
+  positionOffset=.125;
+  await assert.rejects(createLodHierarchy(strictSpec,cc),/position content differs/);
+  assert.equal(scene.children.length,1);positionOffset=0;allowData=false;
+  await assert.rejects(createLodHierarchy(strictSpec,cc),/Allow Data Access/);
+  assert.equal(scene.children.length,1);cc.instantiate=plainInstantiate;
   assert.deepEqual(root.children.map(n=>n.name),['LOD0','LOD1','LOD2']);
   assert.equal(group.LODs[2].renderers[0],root.children[2].children[0].components[0]);
   fail=true;await assert.rejects(createLodHierarchy(spec,cc),/static MeshRenderers/);assert.equal(scene.children.length,1);fail=false;
