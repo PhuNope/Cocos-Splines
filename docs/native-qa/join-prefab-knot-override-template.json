@@ -19,5 +19,6 @@
     "reopened": "reopened.json",
     "reverted": "reverted.json",
     "reopened-reverted": "reopened-reverted.json"
-  }
+  },
+  "requirePrefabAssociation": true
 }

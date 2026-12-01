@@ -78,6 +78,17 @@ const detailed=sceneApi.captureJoinQaScene('a').report;
 assert.equal(detailed.splines.filter(s=>s.contentDetail).length,1);
 assert.equal(detailed.splines.find(s=>s.uuid==='a').contentHash,crypto.createHash('sha256').update(JSON.stringify(detailed.splines.find(s=>s.uuid==='a').contentDetail)).digest('hex'));
 assert.equal(evidence.report.splines.some(s=>s.contentDetail),false);
+assert.equal(capturedA.prefabAssociation.status,'unavailable');
+A.node.prefab=null;
+assert.equal(sceneApi.captureJoinQaScene().report.splines.find(s=>s.uuid==='a').prefabAssociation.status,'unlinked');
+const asset={_uuid:'prefab-asset'};
+A.node.prefab={root:A.node,asset,fileId:'root-id'};
+for(const [i,k] of A.knots.entries())k.node.prefab={root:A.node,asset,fileId:'knot-'+i};
+assert.deepEqual(sceneApi.captureJoinQaScene().report.splines.find(s=>s.uuid==='a').prefabAssociation,
+ {status:'linked-root',assetUuid:'prefab-asset',rootFileId:'root-id',knotFileIds:['knot-0','knot-1','knot-2']});
+A.knots[1].node.prefab.fileId='knot-0';
+assert.equal(sceneApi.captureJoinQaScene().report.splines.find(s=>s.uuid==='a').prefabAssociation.status,'unavailable');
+delete A.node.prefab;for(const k of A.knots)delete k.node.prefab;
 assert.equal(evidence.report.nativeAcceptance,'NOT_CERTIFIED');
 assert.equal(sceneApi.captureJoinQaScene().report.junctionHash,evidence.report.junctionHash);
 const savedTangent=A.knots[0].tangentOut.x;

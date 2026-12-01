@@ -95,3 +95,23 @@ assert(reviewPrefabOverride(knotManifest,krows).issues.some(x=>x.kind==='unexpec
 krows=knotSequence();delete krows[0].splines[1].contentDetail;assert.throws(()=>reviewPrefabOverride(knotManifest,krows),/knot detail/);
 assert.throws(()=>reviewPrefabOverride({...knotManifest,overrideValue:[1,0,7]},knotSequence('tangentOut',[1,0,7],1)),/effective geometry/);
 console.log('JOIN PREFAB KNOT OVERRIDE PASS: synthetic isolated authored/resolved field persistence.');
+
+const associationManifest={...manifest,requirePrefabAssociation:true};
+const link={status:'linked-root',assetUuid:'asset',rootFileId:'root-file',knotFileIds:['k0','k1','k2','k3']};
+function linkedSequence(factory=overrideSequence){
+ return factory().map(r=>({...r,splines:r.splines.map(s=>({...s,prefabAssociation:s.uuid==='original'?{status:'unlinked'}:structuredClone(link)}))}));
+}
+let arows=linkedSequence();
+assert.equal(reviewPrefabOverride(associationManifest,arows).prefabAssociation.status,'matched-reported-association');
+assert.equal(reviewPrefabOverride({...knotManifest,requirePrefabAssociation:true},linkedSequence(knotSequence)).status,'matched-reported-override-sequence');
+assert.equal(reviewPrefabOverride(manifest,overrideSequence()).prefabAssociation.status,'not-requested');
+assert.equal(reviewPrefabOverride(associationManifest,overrideSequence()).status,'review-required');
+arows=linkedSequence();arows[2].splines[1].prefabAssociation={status:'unlinked'};
+assert(reviewPrefabOverride(associationManifest,arows).issues.some(x=>x.kind==='prefab-association-drift'&&x.step==='reopened'));
+arows=linkedSequence();arows[0].splines[2].prefabAssociation.assetUuid='foreign';
+assert(reviewPrefabOverride(associationManifest,arows).issues.some(x=>x.kind==='control-asset-association-missing-or-mismatch'));
+arows=linkedSequence();arows[0].splines[2].prefabAssociation.knotFileIds.reverse();
+assert(reviewPrefabOverride(associationManifest,arows).issues.some(x=>x.kind==='instance-file-id-mismatch'));
+arows=linkedSequence();arows[1].splines[1].prefabAssociation.knotFileIds[1]='k0';
+assert.throws(()=>reviewPrefabOverride(associationManifest,arows),/identifiers/);
+console.log('JOIN PREFAB ASSOCIATION PASS: reported root asset and ordered knot file IDs.');

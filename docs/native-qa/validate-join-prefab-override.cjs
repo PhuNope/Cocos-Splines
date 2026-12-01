@@ -33,6 +33,16 @@ function knotDetail(s){
 function project(v,dimension){
  const p=v.slice();if(dimension===1)p[2]=0;if(dimension===2)p[1]=0;return p;
 }
+function association(s){
+ const a=s.prefabAssociation;
+ if(!a)return {status:'unavailable'};
+ check(a&&['unavailable','unlinked','linked-root'].includes(a.status),'Invalid Prefab association evidence.');
+ if(a.status==='linked-root'){
+  check(id(a.assetUuid)&&id(a.rootFileId)&&Array.isArray(a.knotFileIds)&&a.knotFileIds.length===s.knots&&a.knotFileIds.every(id)&&new Set([a.rootFileId,...a.knotFileIds]).size===s.knots+1,'Invalid Prefab association identifiers.');
+  return {status:a.status,assetUuid:a.assetUuid,rootFileId:a.rootFileId,knotFileIds:a.knotFileIds};
+ }
+ return {status:a.status};
+}
 function reviewPrefabOverride(m,captures){
  validateManifest(m);
  check(Array.isArray(captures)&&captures.length===5,'Expected five ordered override captures.');
@@ -55,6 +65,25 @@ function reviewPrefabOverride(m,captures){
  }else check(!sameVector(target.placement[0],m.overridePosition),'Override position must differ from baseline beyond tolerance.');
  for(const s of [original,target,control])if(s.knots<4||s.closed||s.reversed||!s.independentBroken||s.contentHash!==original.contentHash||s.knots!==original.knots)
   issues.push({step:'baseline',kind:'instance-content-or-shape',uuid:s.uuid});
+ const associationRequired=m.requirePrefabAssociation===true;
+ check(m.requirePrefabAssociation===undefined||typeof m.requirePrefabAssociation==='boolean','Invalid association requirement.');
+ const associationIssues=[];
+ if(associationRequired){
+  const expected=association(target),controlLink=association(control),originalLink=association(original);
+  const report=(step,kind,uuid)=>associationIssues.push({step,kind,uuid});
+  if(expected.status!=='linked-root'||expected.assetUuid!==m.prefabAssetUuid)report('baseline','target-asset-association-missing-or-mismatch',target.uuid);
+  if(controlLink.status!=='linked-root'||controlLink.assetUuid!==m.prefabAssetUuid)report('baseline','control-asset-association-missing-or-mismatch',control.uuid);
+  if(originalLink.status==='unavailable')report('baseline','original-association-unavailable',original.uuid);
+  if(expected.status==='linked-root'&&controlLink.status==='linked-root'&&hash(expected)!==hash(controlLink))report('baseline','instance-file-id-mismatch',control.uuid);
+  if(originalLink.status==='linked-root'&&(originalLink.assetUuid!==m.prefabAssetUuid||hash(originalLink)!==hash(expected)))report('baseline','original-association-mismatch',original.uuid);
+  for(let i=1;i<rows.length;i++){
+   for(const s of [original,target,control]){
+    const live=rows[i].splines.find(x=>x.uuid===s.uuid);
+    if(!live||hash(association(live))!==hash(association(s)))report(STEPS[i],'prefab-association-drift',s.uuid);
+   }
+  }
+  issues.push(...associationIssues);
+ }
  const fields=['parentUuid','knots','closed','reversed','independentBroken','contentHash','topologyHash'];
  for(let i=1;i<rows.length;i++){
   const r=rows[i],step=STEPS[i],live=new Map(r.splines.map(s=>[s.uuid,s]));
@@ -95,7 +124,7 @@ function reviewPrefabOverride(m,captures){
   }
   for(const uuid of live.keys())if(!base.has(uuid))issues.push({step,kind:'unexpected-spline',uuid});
  }
- return {schema:knotMode?'cocos-splines-join-prefab-knot-override-review-v1':'cocos-splines-join-prefab-position-override-review-v1',status:issues.length?'review-required':'matched-reported-override-sequence',buildSha:m.buildSha,creatorVersion:m.creatorVersion,prefabAssetUuid:m.prefabAssetUuid,sceneUuid:baseline.sceneUuid,pluginVersion:baseline.pluginVersion,originalUuid:m.originalUuid,instanceUuid:m.instanceUuid,controlUuid:m.controlUuid,captures:rows.map((r,i)=>({step:STEPS[i],capturedAt:r.capturedAt})),issues,nativeAcceptance:'NOT_CERTIFIED',...(knotMode?{knotIndex:m.knotIndex,knotField:m.knotField}:{}),scope:(knotMode?'single Broken knot field override':'root local position override')+' and scoped spline/Junction snapshot persistence; asset identity and native actions are operator assertions'};
+ return {schema:knotMode?'cocos-splines-join-prefab-knot-override-review-v1':'cocos-splines-join-prefab-position-override-review-v1',status:issues.length?'review-required':'matched-reported-override-sequence',buildSha:m.buildSha,creatorVersion:m.creatorVersion,prefabAssetUuid:m.prefabAssetUuid,sceneUuid:baseline.sceneUuid,pluginVersion:baseline.pluginVersion,originalUuid:m.originalUuid,instanceUuid:m.instanceUuid,controlUuid:m.controlUuid,captures:rows.map((r,i)=>({step:STEPS[i],capturedAt:r.capturedAt})),issues,nativeAcceptance:'NOT_CERTIFIED',...(knotMode?{knotIndex:m.knotIndex,knotField:m.knotField}:{}),prefabAssociation:{status:associationRequired?(associationIssues.length?'review-required':'matched-reported-association'):'not-requested',issues:associationIssues},scope:(knotMode?'single Broken knot field override':'root local position override')+' and scoped spline/Junction snapshot persistence; '+(associationRequired?'reported engine-internal asset association only; native actions and asset file contents are not verified':'asset identity and native actions are operator assertions')};
 }
 function read(file){
  const st=fs.lstatSync(file);check(st.isFile()&&st.size>0&&st.size<=MAX,'Expected bounded regular evidence file.');

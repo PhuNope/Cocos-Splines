@@ -502,6 +502,27 @@ function createJunctionScene({resolve,classOf,queryKnotEditFrame,sceneId,sceneRo
      };
      const validId=v=>typeof v==='string'&&v.length>0&&v.length<=160;
      const handle=h=>h?[vec(h.position),vec(h.rotation,true)]:null;
+     // Creator 3.8.8 Node.prefab is engine-internal; read only bounded
+     // identifiers, never retain or serialize engine objects/override values.
+     const prefabAssociation=(node,knots)=>{
+       const unknown={status:'unavailable'};
+       try{
+         if(!('prefab' in node))return unknown;
+         const info=node.prefab;
+         if(info===null)return {status:'unlinked'};
+         if(!info||info.root!==node||!validId(info.asset?._uuid)||
+            !validId(info.fileId))return unknown;
+         const knotFileIds=[];
+         for(const k of knots){
+           const p=k.node.prefab;
+           if(!p||p.root!==node||p.asset?._uuid!==info.asset._uuid||!validId(p.fileId))
+             return unknown;
+           knotFileIds.push(p.fileId);
+         }
+         if(new Set([info.fileId,...knotFileIds]).size!==knots.length+1)return unknown;
+         return {status:'linked-root',assetUuid:info.asset._uuid,rootFileId:info.fileId,knotFileIds};
+       }catch{return unknown;}
+     };
      while(stack.length){
        const node=stack.pop();
        if(!node||node.isValid===false||seen.has(node)||!validId(node.uuid)||ids.has(node.uuid))
@@ -544,6 +565,7 @@ function createJunctionScene({resolve,classOf,queryKnotEditFrame,sceneId,sceneRo
          splines.push({uuid:node.uuid,parentUuid:node.parent.uuid,knots:knots.length,
            closed:!!s.closed,reversed:!!s.reversed,contentHash,placementHash,identityHash,placement,topologyHash,
            independentBroken:components.length===1&&authored.every(k=>k.mode===4&&!k.inHandle&&!k.outHandle),
+           prefabAssociation:prefabAssociation(node,knots),
            ...(node.uuid===detailUuid?{contentDetail:content}:{} )});
        }
        for(const child of node.children||[])stack.push(child);
