@@ -28,4 +28,29 @@ let result=compareReports(manifest,load);assert.equal(result.status,'COMPARABLE'
 result=compareReports(manifest,f=>load(f[0]+'1'));assert.equal(result.status,'NOT_COMPARABLE');
 result=compareReports(manifest,f=>JSON.stringify(fixture(f[0]==='a'?A:B,f,true,true,0)));assert.equal(result.status,'NOT_COMPARABLE');
 manifest.candidate.environment.device='different';assert.equal(compareReports(manifest,load).summary,null);
+// Verify optional manifest matrix without changing legacy checklist IDs.
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {createManifest,review}=require('../docs/native-qa/lod-qa-acceptance.cjs');
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'lod-chunk-matrix-'));
+try{
+ const env={buildSha:A,pluginVersion:'0.9.12',creator:'3.8.8',gizmos:'3.0.3',target:'editor',device:'synthetic'};
+ const m=createManifest(env);
+ assert.equal(review(m,dir).runtimeLodChunkMatrix,undefined);
+ m.runtimeLodChunkEvidence=[];
+ for(const chunked of [false,true])for(const collider of [false,true]){
+  const file=Number(chunked)+'-'+Number(collider)+'.json';
+  fs.writeFileSync(path.join(dir,file),JSON.stringify(fixture(A,file,chunked,collider)));
+  m.runtimeLodChunkEvidence.push({path:file,chunked,collider});
+ }
+ assert.equal(review(m,dir).runtimeLodChunkMatrix.status,'matched-reported-matrix');
+ const last=m.runtimeLodChunkEvidence.pop();
+ assert.equal(review(m,dir).runtimeLodChunkMatrix.status,'review-required');
+ m.runtimeLodChunkEvidence.push(last);
+ fs.writeFileSync(path.join(dir,last.path),JSON.stringify(fixture(B,'wrong-build')));
+ assert(review(m,dir).evidenceBlockers.some(x=>x.kind==='runtime-lod-chunk-matrix'));
+ fs.writeFileSync(path.join(dir,last.path),JSON.stringify(fixture(A,'wrong-config',false,false)));
+ assert(review(m,dir).runtimeLodChunkMatrix.issues.some(x=>x.includes('Configuration differs')));
+ m.runtimeLodChunkEvidence[3]={...m.runtimeLodChunkEvidence[0]};
+ assert.throws(()=>review(m,dir),/Duplicate runtime LOD/);
+}finally{fs.rmSync(dir,{recursive:true,force:true});}
 console.log('NATIVE LOD CHUNK REVIEW PASS: synthetic evidence only.');

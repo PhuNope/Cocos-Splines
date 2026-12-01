@@ -68,8 +68,11 @@ function validateReport(r,expectedSha){
  check(steps.every((s,i)=>s.samples===Math.floor(count/5)+(i<count%5?1:0)),'Invalid partial cycle ordering.');
  if(done)check(count===5*c.sampleCycles&&(r.status==='matched')===(mismatches===0),'Completion status disagrees with samples.');
  if(mismatches)issues.push('Observed mismatches: '+mismatches);
- for(let cycle=0;cycle<Math.floor(count/5);cycle++)for(let i=0;i<5;i++){
-  const row=r.steps[i].samples[cycle],prior=i?r.steps[i-1].samples[cycle]:cycle?r.steps[4].samples[cycle-1]:null;
+ // Warmup ends with the same fixed LOD0 rebuild as each recorded cycle.
+ // Compare the initial recorded prior count to the first observed cycle end.
+ for(let cycle=0;cycle<Math.ceil(count/5);cycle++)for(let i=0;i<5;i++){
+  const row=r.steps[i].samples[cycle];if(!row)continue;
+  const prior=i?r.steps[i-1].samples[cycle]:cycle?r.steps[4].samples[cycle-1]:r.steps[4].samples[0];
   if(prior&&row.priorMeshCount!==prior.meshCount)issues.push('Mesh count discontinuity at cycle '+cycle+', step '+i+'.');
  }
  return {...base,status:issues.length?'review-required':'matched-reported-evidence',buildSha:c.buildSha,clock:r.clock,workload:{chunked:c.chunked,collider:c.collider,warmupCycles:c.warmupCycles,sampleCycles:c.sampleCycles,samplesPerCurve:c.samplesPerCurve,chunkTriangles:c.chunkTriangles},steps,issues:[...new Set(issues)]};

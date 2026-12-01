@@ -7,6 +7,7 @@ const {parseSnapshot,validateSnapshot}=require('./compare-lod-serialization.cjs'
 const {validateSequence,sequenceSteps}=require('./validate-lod-serialization-sequence.cjs');
 const {parseLifecycle,validateLifecycle,validateCreationLifecycle}=require('./validate-lod-creation-lifecycle.cjs');
 const {readLodPackage}=require('../../dist/SplinePbrLodGroup');
+const {parseReport:parseChunkReport,validateReport:validateChunkReport}=require('./review-native-lod-chunk.cjs');
 const SCHEMA='cocos-splines-lod-qa-manifest-v1',MAX_MANIFEST=2*1024*1024,MAX_FILE=32*1024*1024,MAX_TOTAL=256*1024*1024;
 const statuses=['NOT RUN','PASS','FAIL','BLOCKED'];
 const check=(ok,message)=>{if(!ok)throw Error(message);};
@@ -64,6 +65,33 @@ function snapshotPackage(base,lod0,buffers){
   readFileSync(file){check(files.has(file),'Undeclared GLB snapshot read.');return files.get(file);}
  };
  return readLodPackage(path.resolve(base,lod0),base,{filesystem,verifyTextures:true,diagnoseOrientation:true});
+}
+// Optional independent four-configuration matrix; existing PBR manifests remain valid.
+const chunkKey=(chunked,collider)=>Number(chunked)+':'+Number(collider);
+function reviewChunkMatrix(entries,base,buildSha,cache,totalBytes){
+ check(Array.isArray(entries)&&entries.length<=4,'Runtime LOD chunk matrix requires at most four entries.');
+ const keys=new Set(),paths=new Set(),digests=new Set(),issues=[],reports=[];
+ for(const entry of entries){
+  check(entry&&Object.keys(entry).length===3&&typeof entry.chunked==='boolean'&&typeof entry.collider==='boolean'&&str(entry.path,1024),'Invalid runtime LOD chunk matrix entry.');
+  const key=chunkKey(entry.chunked,entry.collider);
+  check(!keys.has(key)&&!paths.has(entry.path),'Duplicate runtime LOD configuration or path.');
+  keys.add(key);paths.add(entry.path);
+  const bytes=readBounded(evidencePath(base,entry.path),262144),digest=crypto.createHash('sha256').update(bytes).digest('hex');
+  check(bytes.length>0,'Empty runtime LOD evidence.');
+  if(cache.has(entry.path))check(cache.get(entry.path).sha256===digest,'Evidence changed during review: '+entry.path);
+  else{
+   check(totalBytes+bytes.length<=MAX_TOTAL,'Excessive evidence bytes.');
+   totalBytes+=bytes.length;cache.set(entry.path,{path:entry.path,bytes:bytes.length,sha256:digest});
+  }
+  if(digests.has(digest))issues.push('Duplicate runtime LOD report bytes: '+entry.path);
+  digests.add(digest);
+  const result=validateChunkReport(parseChunkReport(bytes.toString('utf8')),buildSha);
+  if(result.workload&&(result.workload.chunked!==entry.chunked||result.workload.collider!==entry.collider))issues.push('Configuration differs from report: '+entry.path);
+  if(result.status!=='matched-reported-evidence')issues.push('Runtime LOD report requires review: '+entry.path);
+  reports.push({chunked:entry.chunked,collider:entry.collider,path:entry.path,sha256:digest,status:result.status,buildSha:result.buildSha,clock:result.clock||null,issues:result.issues,steps:result.steps.map(s=>({from:s.from,to:s.to,samples:s.samples,mismatches:s.mismatches,timing:s.timing}))});
+ }
+ for(const chunked of [false,true])for(const collider of [false,true])if(!keys.has(chunkKey(chunked,collider)))issues.push('Missing configuration: chunked='+chunked+', collider='+collider);
+ return {matrix:{status:issues.length?'review-required':'matched-reported-matrix',reports,issues,nativeAcceptance:'NOT_CERTIFIED'},totalBytes};
 }
 function review(manifest,folder){
  check(manifest?.schema===SCHEMA,'Invalid manifest schema.');validateEnvironment(manifest.environment);
@@ -202,9 +230,15 @@ function review(manifest,folder){
  for(const c of cases)if(c.status==='PASS')for(const t of c.textureComparisons||[])if(t.status!=='matched-reported-fields')evidenceBlockers.push({id:c.id,path:t.inspection,lod0:t.lod0,issues:t.issues,issueCount:t.issueCount});
  for(const c of cases)if(c.status==='PASS')for(const s of c.serializationSequences||[])if(s.status!=='matched-reported-sequence')evidenceBlockers.push({id:c.id,profile:s.profile,paths:s.inputs.map(i=>i.path),issues:s.issues});
  for(const c of cases)if(c.status==='PASS')for(const l of c.creationLifecycles||[])if(l.status!=='matched-reported-lifecycle')evidenceBlockers.push({id:c.id,kind:'creation-lifecycle',paths:l.inputs.map(i=>i.path),issues:l.issues,issueCount:l.issueCount});
+ let runtimeLodChunkMatrix;
+ if(manifest.runtimeLodChunkEvidence!==undefined){
+  const reviewed=reviewChunkMatrix(manifest.runtimeLodChunkEvidence,base,manifest.environment.buildSha,cache,totalBytes);
+  runtimeLodChunkMatrix=reviewed.matrix;totalBytes=reviewed.totalBytes;
+  if(runtimeLodChunkMatrix.issues.length)evidenceBlockers.push({kind:'runtime-lod-chunk-matrix',issues:runtimeLodChunkMatrix.issues});
+ }
  const complete=totals.PASS===catalog.cases.length&&!evidenceBlockers.length;
  return {schema:'cocos-splines-lod-qa-review-v1',environment:manifest.environment,scope:'PBR LOD checklist only',status:complete?'reported-pass-review-required':'incomplete-or-failed',
-  totals,groups,uniqueEvidenceFiles:cache.size,evidenceBytes:totalBytes,cases,evidenceBlockers,
+  totals,groups,uniqueEvidenceFiles:cache.size,evidenceBytes:totalBytes,cases,evidenceBlockers,...(runtimeLodChunkMatrix?{runtimeLodChunkMatrix}:{}),
   outstanding:cases.filter(c=>c.status!=='PASS').map(c=>({id:c.id,status:c.status})),nativeAcceptance:'NOT_CERTIFIED'};
 }
 function main(args){
