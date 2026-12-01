@@ -14,7 +14,7 @@ const {planEndpointJunctionChain,planMultiJunctionGeometry,
 const {captureContainerAppearance}=require('./SplineTopologyCopyPolicy');
 const {validateRouteAdmission,compileControllerEligibility}=
   require('./SplineRouteAdmission');
-const {validateRouteCost,validateRoutePolicy,measureSplineWorldArc,costRoute}=
+const {validateRouteCost,validateRoutePolicy,measureAdaptiveSplineWorldArc,costRoute}=
   require('./SplineJunctionRouteCost');
 function createJunctionScene({resolve,classOf,queryKnotEditFrame,sceneId,sceneRoot}){
  function junctionAt(uuid){
@@ -372,7 +372,7 @@ function createJunctionScene({resolve,classOf,queryKnotEditFrame,sceneId,sceneRo
          if(!source||source.closed)continue;
          let arc=metrics.get(link.splineId);
          if(!arc){
-           arc=measureSplineWorldArc(source);
+           arc=measureAdaptiveSplineWorldArc(source);
            metrics.set(link.splineId,arc);
          }
          costLinks.push({...link,worldArc:arc.at(link.progress),

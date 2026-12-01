@@ -194,3 +194,8 @@ const forecast = trafficController.forecastQueueDischarge(2, {
 ```
 
 Mỗi follower cần serviceSeconds giây Green tích lũy; Red/Yellow dừng tiến độ, không có burst tại đầu Green. `current-free-slots` chỉ sử dụng capacity trống hiện tại (0 = unlimited), không giả định release; `assume-replenished` giả định capacity luôn đủ cho tốc độ phục vụ, kể cả đang đầy. Kết quả estimatedServed, estimatedRemaining, availableGreenSeconds và estimatedClearanceSeconds (null nếu chưa thể hết hàng trong horizon). Trạng thái empty, cleared-within-horizon, capacity-limited, beyond-horizon, unscheduled. Adaptive/paused/invalid/stale schedule hoặc capacity không hợp lệ trả null. Không có arrival mới, priority thay đổi hoặc eligibility blocking trong mô hình; hoàn thành tại ranh giới Green là service work, không phải lệnh admission. Không đổi Gate, serialized settings, không chạy theo frame. serviceSeconds 0.01–3600, horizonSeconds >0–86400. Native acceptance pending.
+
+
+### Adaptive World-Arc cho Editor Join
+
+Cost-aware Multi-Junction Join dùng metric World-Arc adaptive: seed theo từng cubic segment, kiểm tra chord length và sai lệch nội suy cumulative distance tại 1/4, 1/2, 3/4, chia đôi khi cần. Tolerance mặc định 0.001 world units tuyệt đối và 0.0001 tương đối; đây là tiêu chí mẫu, không phải chứng nhận sai số liên tục. Tối đa 16385 evaluation/spline và depth 10; nếu vượt budget/depth thì từ chối plan, không sửa Scene. Lookup vẫn qua tAtProgress, hỗ trợ reversed và world transform. Legacy Fewest Switches + Ignore policy/admission giữ nguyên BFS. Runtime world-distance planner và serialized fields không đổi. Native acceptance pending.

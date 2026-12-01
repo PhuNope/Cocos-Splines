@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict');
-const {validateRouteCost,measureSplineWorldArc,costRoute}=
+const {validateRouteCost,measureSplineWorldArc,measureAdaptiveSplineWorldArc,costRoute}=
   require('../dist/SplineJunctionRouteCost');
 const v=(x=0,y=0,z=0)=>({x,y,z});
 const near=(x,y,eps=1e-6)=>assert(Math.abs(x-y)<=eps,
@@ -37,6 +37,30 @@ const scaled={knots:[{},{}],
  tAtProgress:p=>p};
 near(measureSplineWorldArc(scaled).total,30);
 
+// Adaptive quarter-chord refinement covers curvature and nonuniform t speed.
+const adaptive=measureAdaptiveSplineWorldArc(quadratic);
+near(adaptive.total,10);near(adaptive.at(.25),2.5,1e-5);near(adaptive.at(.81),8.1,.001);
+const ring={knots:[{},{},{},{}],tAtProgress:p=>p,
+ evaluateWorldPositionAtT:t=>v(3*Math.cos(2*Math.PI*t),2*Math.sin(2*Math.PI*t))};
+const dense=(s,end=1)=>{
+ let last=s.evaluateWorldPositionAtT(0),sum=0;
+ for(let i=1;i<=20000;i++){const p=s.evaluateWorldPositionAtT(end*i/20000);sum+=Math.hypot(p.x-last.x,p.y-last.y,p.z-last.z);last=p;}
+ return sum;
+};
+const ellipse=measureAdaptiveSplineWorldArc(ring);
+near(ellipse.total,dense(ring),.002);near(ellipse.at(.317),dense(ring,.317),.002);
+assert(ellipse.evaluations<=16385);
+const scratch=v();
+const reuse={knots:[{},{}],tAtProgress:p=>p,evaluateWorldPositionAtT:t=>{scratch.x=10*t;scratch.y=0;return scratch;}};
+near(measureAdaptiveSplineWorldArc(reuse).total,10);
+const nonlinear={knots:[{},{}],tAtProgress:p=>p,evaluateWorldPositionAtT:t=>v(1000*(4*t*t*t-6*t*t+3*t))};
+const n=measureAdaptiveSplineWorldArc(nonlinear);
+near(n.at(.317),nonlinear.evaluateWorldPositionAtT(.317).x,.002);
+assert(n.evaluations>257);
+assert.throws(()=>measureAdaptiveSplineWorldArc(nonlinear,{maxEvaluations:257}),/budget exhausted/);
+assert.throws(()=>measureAdaptiveSplineWorldArc(nonlinear,{maxDepth:0}),/depth exhausted/);
+assert.throws(()=>measureAdaptiveSplineWorldArc({...reuse,evaluateWorldPositionAtT:()=>v(NaN)}),/invalid position/);
+assert.throws(()=>measureAdaptiveSplineWorldArc({...reuse,evaluateWorldPositionAtT:()=>v()}),/positive length/);
 const L=(junctionId,linkIndex,splineId,progress,x,worldArc,worldTotal)=>({
  junctionId,linkIndex,splineId,progress,world:v(x),worldArc,worldTotal,
 });

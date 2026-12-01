@@ -63,11 +63,15 @@ const sceneApi=createJunctionScene({
  queryKnotEditFrame:id=>({ok:true,matrix:registry.get(id).worldMatrix}),
 });
 const names=p=>p.chain.map(x=>x.splineId);
+let worldEvaluations=0;
+const originalEvaluate=A.evaluateWorldPositionAtT;
+A.evaluateWorldPositionAtT=function(t){worldEvaluations++;return originalEvaluate.call(this,t);};
 let plan=sceneApi.queryMultiJunctionJoinPlan('j1',0,'d');
 assert(plan.ok,plan.error);
 assert.deepEqual(names(plan),['a','b','d']);
 assert.equal(plan.routeCostMode,'switches');
 assert.equal(plan.estimatedWorldDistance,null);
+assert.equal(worldEvaluations,0,'Legacy BFS does not invoke world metric sampling.');
 const baseline=JSON.stringify([A.getNaturalResolvedKnots(),
  B.getNaturalResolvedKnots(),C.getNaturalResolvedKnots(),
  D.getNaturalResolvedKnots(),E.getNaturalResolvedKnots()]);
@@ -76,6 +80,7 @@ plan=sceneApi.queryMultiJunctionJoinPlan('j1',0,'d',
 assert(plan.ok,plan.error);
 assert.deepEqual(names(plan),['a','c','e','d']);
 assert.equal(plan.routeCostMode,'distance');
+assert(worldEvaluations>=257,'Cost-aware Join uses adaptive quarter-chord sampling.');
 assert.equal(plan.count,9);
 near(plan.estimatedWorldDistance,20);
 near(plan.estimatedRouteCost,20);

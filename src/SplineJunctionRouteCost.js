@@ -75,6 +75,83 @@ function measureSplineWorldArc(spline){
  }
  return {total,at,samples};
 }
+/** Bounded adaptive sampled metric for Editor cost-aware Join.
+ * Seed each cubic segment independently, inspect quarter chords and refine
+ * both arc curvature and nonlinear t-to-distance interpolation.
+ * This is a sampled approximation, NOT a continuous error certificate.
+ * Fail closed rather than silently return an under-resolved metric.
+ */
+function measureAdaptiveSplineWorldArc(spline,options={}){
+ const count=spline?.knots?.length;
+ if(!Number.isInteger(count)||count<2||count>128||
+    typeof spline?.evaluateWorldPositionAtT!=='function'||
+    typeof spline?.tAtProgress!=='function')
+   throw Error('World route cost requires an open sampled SplineContainer.');
+ const {absoluteTolerance=.001,relativeTolerance=.0001,maxEvaluations=16385,maxDepth=10}=options;
+ if(!Number.isFinite(absoluteTolerance)||absoluteTolerance<=0||absoluteTolerance>1||
+    !Number.isFinite(relativeTolerance)||relativeTolerance<0||relativeTolerance>.01||
+    !Number.isInteger(maxEvaluations)||maxEvaluations<257||maxEvaluations>65537||
+    !Number.isInteger(maxDepth)||maxDepth<0||maxDepth>16)
+   throw Error('Invalid adaptive world arc sampling options.');
+ let evaluations=0,total=0;
+ const table=[{t:0,distance:0}];
+ function sample(t){
+   if(++evaluations>maxEvaluations)
+     throw Error('Adaptive world arc evaluation budget exhausted.');
+   const p=spline.evaluateWorldPositionAtT(t);
+   if(!finite(p))throw Error('World route cost sampled invalid position.');
+   return {x:p.x,y:p.y,z:p.z}; // evaluators may reuse output scratch
+ }
+ function append(t,step){
+   total+=step;
+   if(!Number.isFinite(total)||total>1e9)
+     throw Error('World route distance overflow.');
+   table.push({t,distance:total});
+ }
+ function refine(a,b,pa,pm,pb,depth){
+   const mid=(a+b)/2,q1=(a+mid)/2,q3=(mid+b)/2;
+   const p1=sample(q1),p3=sample(q3);
+   const d1=distance(pa,p1),d2=distance(p1,pm),d3=distance(pm,p3),d4=distance(p3,pb);
+   const poly=d1+d2+d3+d4,chord=distance(pa,pb);
+   if(!Number.isFinite(poly)||!Number.isFinite(chord))
+     throw Error('World route distance overflow.');
+   const defect=Math.max(0,poly-chord);
+   const deviation=Math.max(Math.abs(d1-poly*.25),Math.abs(d1+d2-poly*.5),Math.abs(d1+d2+d3-poly*.75));
+   const lengthTolerance=absoluteTolerance*(b-a)+relativeTolerance*poly;
+   const lookupTolerance=absoluteTolerance+relativeTolerance*poly;
+   if(defect>lengthTolerance||deviation>lookupTolerance){
+     if(depth>=maxDepth)throw Error('Adaptive world arc refinement depth exhausted.');
+     refine(a,mid,pa,p1,pm,depth+1);
+     refine(mid,b,pm,p3,pb,depth+1);
+   }else{
+     append(q1,d1);append(mid,d2);append(q3,d3);append(b,d4);
+   }
+ }
+ const segments=count-1,seeds=segments*Math.max(8,Math.ceil(64/segments));
+ let previous=sample(0);
+ for(let i=0;i<seeds;i++){
+   const a=i/seeds,b=(i+1)/seeds,pm=sample((a+b)/2),pb=sample(b);
+   refine(a,b,previous,pm,pb,0);previous=pb;
+ }
+ if(total<=1e-6)throw Error('World route cost requires a finite positive length.');
+ function at(progress){
+   if(!Number.isFinite(progress)||progress<0||progress>1)
+     throw Error('Invalid Junction normalized arc progress for route cost.');
+   if(progress===0)return 0;
+   if(progress===1)return total;
+   const t=spline.tAtProgress(progress);
+   if(!Number.isFinite(t)||t<0||t>1)
+     throw Error('Spline tAtProgress returned invalid geometric t.');
+   let lo=0,hi=table.length-1;
+   while(lo+1<hi){
+     const mid=(lo+hi)>>1;
+     if(table[mid].t<t)lo=mid;else hi=mid;
+   }
+   const a=table[lo],b=table[hi];
+   return a.distance+(b.distance-a.distance)*(t-a.t)/(b.t-a.t);
+ }
+ return {total,at,samples:table.length-1,evaluations};
+}
 function score(mode,penalty,distanceWorld,switches){
  return mode==='switches'?switches:
    mode==='distance'?distanceWorld:distanceWorld+switches*penalty;
@@ -238,4 +315,4 @@ function costRoute(links,anchor,goalSplineId,options={}){
  throw Error('No cost-aware Junction route found. Check snapped links, open splines and destination.');
 }
 module.exports={validateRouteCost,validateRoutePolicy,
-  exitPermits,measureSplineWorldArc,costRoute};
+  exitPermits,measureSplineWorldArc,measureAdaptiveSplineWorldArc,costRoute};
