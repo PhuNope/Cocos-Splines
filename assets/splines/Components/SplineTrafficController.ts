@@ -4,6 +4,8 @@ import { EDITOR_NOT_IN_PREVIEW } from 'cc/env';
 import {SplineJunction,JunctionTrafficSignal,type SplineJunctionLink}
     from './SplineJunction';
 import {compileTrafficCycle,sampleTrafficCycle,nextTrafficGreenSeconds,
+    forecastTrafficQueue,validateTrafficQueueForecastOptions,
+    type TrafficQueueForecast,type TrafficQueueForecastOptions,
     type TrafficCycleProgram,type TrafficCycleStage} from '../Core/SplineTrafficCycle';
 import {SplineAdaptiveTraffic,validateAdaptiveTraffic}
     from '../Core/SplineAdaptiveTraffic';
@@ -140,6 +142,32 @@ export class SplineTrafficController extends Component {
             totalOccupied+=occupied;totalWaiting+=waiting;
         }
         return {mode,stage:this._state,phaseIndex:this._phaseIndex,remainingSeconds:this._remainingSeconds,exits,totalOccupied,totalWaiting};
+    }
+    /** Conditional fixed-cycle discharge estimate. Null for unavailable/stale
+     * schedule or capacity, including adaptive, paused and disabled controllers.
+     */
+    public forecastQueueDischarge(exitIndex:number,options:TrafficQueueForecastOptions):TrafficQueueForecast|null{
+        validateTrafficQueueForecastOptions(options);
+        if(!Number.isInteger(exitIndex)||exitIndex<0||exitIndex>=1024)
+            throw Error('Invalid traffic exit index.');
+        const junction=this._owned,program=this._program;
+        if(!junction||!program||this._paused||this._adaptive||this.enabled===false||
+           this.targetJunction()!==junction||this.configurationSignature()!==this._signature)
+            return null;
+        if(program.phases.some(p=>p.greenExits.some(i=>!junction.connections[i])))return null;
+        const link=junction.connections[exitIndex];
+        if(!link||!Number.isInteger(link.maxFollowers)||link.maxFollowers<0||
+           link.maxFollowers>4096)return null;
+        const state=sampleTrafficCycle(program,this._elapsed);
+        for(let i=0;i<junction.connections.length;i++){
+            if(!junction.connections[i])continue;
+            const expected=state.greenExits.includes(i)&&state.stage==='green'?JunctionTrafficSignal.Green:
+                state.greenExits.includes(i)&&state.stage==='yellow'?JunctionTrafficSignal.Yellow:JunctionTrafficSignal.Red;
+            if(junction.getTrafficSignal(i)!==expected)return null;
+        }
+        return forecastTrafficQueue(program,this._elapsed,exitIndex,
+            splineTrafficGate.waiting(junction,exitIndex),splineTrafficGate.count(junction,exitIndex),
+            link.maxFollowers,options);
     }
     /** Explicit, read-only probe. Does not modify conflicts, phases or lights.
      * Can run in Scene Editor without enabling the gameplay signal scheduler.

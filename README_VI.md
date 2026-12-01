@@ -181,3 +181,16 @@ Trong Visual Population Graph chọn Texture Density Mask, chọn PNG và kênh 
 ### Runtime Traffic Congestion Snapshot
 
 Gọi `trafficController.getCongestionSnapshot()` khi cần HUD/AI diagnostics. Kết quả chỉ đọc, gồm mode, stage, phase, remainingSeconds, tổng số reservation/waiting và từng exit: signal, capacity (0 = unlimited; null = invalid), occupied, waiting, freeSlots, immediateAdmissionSlots, nextGreenSeconds. Free slots là khả năng theo capacity và tín hiệu tại thời điểm đọc, không phải reservation hoặc cam kết FIFO. `null` cho số slot nghĩa là unlimited/unknown; Red/Yellow/paused không có slot admission tức thời. Fixed cycle dự báo cơ hội Green kế tiếp theo lịch, bao gồm Yellow/All-Red và wrap; adaptive chỉ trả 0 nếu đang Green, còn lại null. Không dự đoán thời gian hết hàng chờ khi chưa biết tốc độ release, priority và nhu cầu tương lai. Chỉ theo dõi Junction do controller sở hữu; không tạo history, không đổi logic điều phối, không yêu cầu thêm component. Native Creator acceptance pending.
+
+
+### Queue Discharge Forecasting (Fixed Cycle)
+
+```ts
+const forecast = trafficController.forecastQueueDischarge(2, {
+    serviceSeconds: 1,
+    horizonSeconds: 60,
+    capacityPolicy: 'current-free-slots',
+});
+```
+
+Mỗi follower cần serviceSeconds giây Green tích lũy; Red/Yellow dừng tiến độ, không có burst tại đầu Green. `current-free-slots` chỉ sử dụng capacity trống hiện tại (0 = unlimited), không giả định release; `assume-replenished` giả định capacity luôn đủ cho tốc độ phục vụ, kể cả đang đầy. Kết quả estimatedServed, estimatedRemaining, availableGreenSeconds và estimatedClearanceSeconds (null nếu chưa thể hết hàng trong horizon). Trạng thái empty, cleared-within-horizon, capacity-limited, beyond-horizon, unscheduled. Adaptive/paused/invalid/stale schedule hoặc capacity không hợp lệ trả null. Không có arrival mới, priority thay đổi hoặc eligibility blocking trong mô hình; hoàn thành tại ranh giới Green là service work, không phải lệnh admission. Không đổi Gate, serialized settings, không chạy theo frame. serviceSeconds 0.01–3600, horizonSeconds >0–86400. Native acceptance pending.

@@ -5,7 +5,7 @@ const root=path.resolve(__dirname,'..'),out=fs.mkdtempSync(path.join(os.tmpdir()
 try{
  cp.execFileSync('tsc',['-p',path.join(root,'tsconfig.runtime.json'),
    '--noEmit','false','--outDir',out],{stdio:'pipe'});
- const {compileTrafficCycle,nextTrafficGreenSeconds}=require(path.join(out,'Core','SplineTrafficCycle.js'));
+ const {compileTrafficCycle,nextTrafficGreenSeconds,forecastTrafficQueue,sampleTrafficCycle}=require(path.join(out,'Core','SplineTrafficCycle.js'));
  const {SplineAdaptiveTraffic,validateAdaptiveTraffic}=
      require(path.join(out,'Core','SplineAdaptiveTraffic.js'));
  const program=compileTrafficCycle([
@@ -23,6 +23,27 @@ try{
  assert.equal(nextTrafficGreenSeconds(program,19,0),0);
  assert.equal(nextTrafficGreenSeconds(program,1,99),null);
  assert.throws(()=>nextTrafficGreenSeconds(program,0,-1),/Invalid traffic exit/);
+ const options={serviceSeconds:1,horizonSeconds:30,capacityPolicy:'current-free-slots'};
+ const estimate=(elapsed,exit,waiting,occupied,capacity,o=options)=>forecastTrafficQueue(program,elapsed,exit,waiting,occupied,capacity,o);
+ const near=(a,b)=>assert(Math.abs(a-b)<1e-6,JSON.stringify({a,b}));
+ let q=estimate(0,0,5,0,0);assert.equal(q.status,'cleared-within-horizon');near(q.estimatedClearanceSeconds,20);near(q.availableGreenSeconds,8);
+ q=estimate(3,0,3,0,0);near(q.estimatedClearanceSeconds,17);
+ q=estimate(5,0,1,0,0);near(q.estimatedClearanceSeconds,15);
+ q=estimate(0,0,5,2,3);assert.equal(q.status,'capacity-limited');assert.equal(q.estimatedServed,1);assert.equal(q.estimatedRemaining,4);assert.equal(q.estimatedClearanceSeconds,null);
+ q=estimate(0,0,5,5,3,{...options,capacityPolicy:'assume-replenished'});near(q.estimatedClearanceSeconds,20);
+ q=estimate(0,0,2,0,0,{...options,horizonSeconds:2});assert.equal(q.status,'beyond-horizon');assert.equal(q.estimatedServed,1);
+ assert.equal(estimate(0,99,1,0,0).status,'unscheduled');
+ assert.equal(estimate(0,99,0,0,0).estimatedClearanceSeconds,0);
+ assert.throws(()=>estimate(0,0,1,0,0,{...options,serviceSeconds:0}),/Invalid/);
+ assert.throws(()=>estimate(0,0,1,0,0,{...options,horizonSeconds:86401}),/Invalid/);
+ const fast=compileTrafficCycle([{greenExits:[0],greenSeconds:.05,yellowSeconds:0}],[],2,.05);
+ q=forecastTrafficQueue(fast,0,0,1000000,0,0,{serviceSeconds:.01,horizonSeconds:86400,capacityPolicy:'current-free-slots'});
+ assert.equal(q.status,'cleared-within-horizon');near(q.estimatedClearanceSeconds,20000);
+ for(let elapsed=0;elapsed<20;elapsed+=.25)for(let exit=0;exit<3;exit++){
+  let expected=0;for(let t=0;t<25;t+=.25){const p=sampleTrafficCycle(program,elapsed+t+.125);if(p.stage==='green'&&p.greenExits.includes(exit))expected+=.25;}
+  q=estimate(elapsed,exit,100,0,0,{...options,horizonSeconds:25});
+  near(q.availableGreenSeconds,expected);assert.equal(q.estimatedServed,Math.floor(expected));
+ }
  const config={minGreenSeconds:2,maxGreenSeconds:6,maxDemandWaitSeconds:3};
  const sample=(scheduler,dt,counts)=>scheduler.tick(dt,counts);
  let s=new SplineAdaptiveTraffic(program,config);
@@ -123,6 +144,7 @@ try{
    j.connections[2].maxFollowers=2;
    let snapshot=ctrl.getCongestionSnapshot();
    assert.equal(snapshot.mode,'adaptive');assert.equal(snapshot.totalWaiting,2);
+   assert.equal(ctrl.forecastQueueDischarge(2,options),null);
    assert.equal(snapshot.exits[2].freeSlots,2);assert.equal(snapshot.exits[2].immediateAdmissionSlots,0);
    assert.equal(snapshot.exits[2].nextGreenSeconds,null);
    snapshot.exits[2].waiting=99;assert.equal(ctrl.getCongestionSnapshot().exits[2].waiting,2);
@@ -149,6 +171,9 @@ try{
    snapshot=ctrl.getCongestionSnapshot();assert.equal(snapshot.mode,'fixed');
    assert(Math.abs(snapshot.exits[0].nextGreenSeconds-.9)<1e-9);
    assert(Math.abs(snapshot.exits[1].nextGreenSeconds-6.9)<1e-9);
+   q=ctrl.forecastQueueDischarge(2,options);assert.equal(q.estimatedServed,2);near(q.estimatedClearanceSeconds,14.9);
+   assert.equal(ctrl.getCongestionSnapshot().totalWaiting,2);
+   j.setTrafficSignal(2,Signal.Green);assert.equal(ctrl.forecastQueueDischarge(2,options),null);j.setTrafficSignal(2,Signal.Red);
    ctrl.update(.9);assert.equal(ctrl.phaseIndex,0,
      'Fixed-mode still preserves original authoring order');
    ctrl.adaptiveTraffic=true;ctrl.minGreenSeconds=7;ctrl.maxGreenSeconds=6;
@@ -160,6 +185,7 @@ try{
    assert.equal(ctrl.stage,'all-red');
    ctrl.pauseCycle();ctrl.update(50);assert.equal(ctrl.isCycling,false);
    snapshot=ctrl.getCongestionSnapshot();assert.equal(snapshot.mode,'paused');assert(snapshot.exits.every(e=>e.nextGreenSeconds===null&&e.immediateAdmissionSlots===0));
+   assert.equal(ctrl.forecastQueueDischarge(2,options),null);
    ctrl.resumeCycle();assert.equal(ctrl.stage,'all-red');
    ctrl.onDisable();assert.equal(ctrl.getCongestionSnapshot().mode,'inactive');assert.deepEqual(ctrl.getCongestionSnapshot().exits,[]);
    assert.deepEqual(j.connections.map(x=>x.trafficSignal),manual,

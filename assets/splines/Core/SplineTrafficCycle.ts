@@ -121,3 +121,83 @@ export function nextTrafficGreenSeconds(program:TrafficCycleProgram,elapsed:numb
     }
     return Number.isFinite(best)?best:null;
 }
+
+export interface TrafficQueueForecastOptions {
+    /** Green seconds of service per follower, not wall-clock headway. */
+    serviceSeconds:number;
+    horizonSeconds:number;
+    /** Replenished assumes capacity never limits service; does not predict releases. */
+    capacityPolicy:'current-free-slots'|'assume-replenished';
+}
+export interface TrafficQueueForecast {
+    status:'empty'|'cleared-within-horizon'|'capacity-limited'|'beyond-horizon'|'unscheduled';
+    exitIndex:number;waiting:number;occupied:number;capacity:number;
+    options:TrafficQueueForecastOptions;
+    availableGreenSeconds:number;estimatedServed:number;estimatedRemaining:number;
+    estimatedClearanceSeconds:number|null;
+}
+export function validateTrafficQueueForecastOptions(o:TrafficQueueForecastOptions):void{
+    if(!o||!finite(o.serviceSeconds)||o.serviceSeconds<.01||o.serviceSeconds>3600||
+       !finite(o.horizonSeconds)||o.horizonSeconds<=0||o.horizonSeconds>86400||
+       (o.capacityPolicy!=='current-free-slots'&&o.capacityPolicy!=='assume-replenished'))
+        throw Error('Invalid traffic queue forecast options.');
+}
+/** Conditional estimate for a compiled fixed program. No arrivals, priority
+ * changes or eligibility blocking. Service work pauses across Red/Yellow;
+ * no initial burst. Completion at a Green boundary is not admission.
+ * O(phases * 48), independent of cycle count. No scene or gate writes.
+ */
+export function forecastTrafficQueue(program:TrafficCycleProgram,elapsed:number,
+    exitIndex:number,waiting:number,occupied:number,capacity:number,
+    options:TrafficQueueForecastOptions):TrafficQueueForecast{
+    validateTrafficQueueForecastOptions(options);
+    if(!Number.isInteger(exitIndex)||exitIndex<0||exitIndex>=1024||
+       !Number.isSafeInteger(waiting)||waiting<0||waiting>1000000||
+       !Number.isSafeInteger(occupied)||occupied<0||occupied>1000000||
+       !Number.isInteger(capacity)||capacity<0||capacity>4096)
+        throw Error('Invalid traffic queue forecast inputs.');
+    sampleTrafficCycle(program,elapsed);
+    const windows:{start:number;end:number}[]=[];
+    let cursor=0,greenPerLoop=0;
+    for(const p of program.phases){
+        if(p.greenExits.includes(exitIndex)){
+            windows.push({start:cursor,end:cursor+p.greenSeconds});
+            greenPerLoop+=p.greenSeconds;
+        }
+        cursor+=p.greenSeconds+p.yellowSeconds+program.clearanceSeconds;
+    }
+    const initialWait=Math.max(0,program.initialAllRedSeconds-elapsed);
+    const offset=elapsed<program.initialAllRedSeconds?0:
+        (elapsed-program.initialAllRedSeconds)%program.loopSeconds;
+    const prefix=(end:number)=>windows.reduce((sum,w)=>
+        sum+Math.max(0,Math.min(end,w.end)-w.start),0);
+    const greenTime=(duration:number):number=>{
+        const active=Math.max(0,duration-initialWait);
+        const first=Math.min(active,program.loopSeconds-offset);
+        const remainder=active-first,loops=Math.floor(remainder/program.loopSeconds);
+        return Math.max(0,prefix(offset+first)-prefix(offset)+
+            loops*greenPerLoop+prefix(remainder-loops*program.loopSeconds));
+    };
+    const availableGreenSeconds=greenTime(options.horizonSeconds);
+    const limit=capacity===0||options.capacityPolicy==='assume-replenished'?
+        waiting:Math.min(waiting,Math.max(0,capacity-occupied));
+    const serviceCount=(seconds:number)=>Math.floor(seconds/options.serviceSeconds+1e-9);
+    const estimatedServed=Math.min(limit,serviceCount(availableGreenSeconds));
+    let status:TrafficQueueForecast['status'],estimatedClearanceSeconds:number|null=null;
+    if(waiting===0){status='empty';estimatedClearanceSeconds=0;}
+    else if(!windows.length)status='unscheduled';
+    else if(limit<waiting)status='capacity-limited';
+    else if(estimatedServed<waiting)status='beyond-horizon';
+    else{
+        status='cleared-within-horizon';
+        let low=0,high=options.horizonSeconds;
+        for(let i=0;i<48;i++){
+            const mid=(low+high)/2;
+            if(serviceCount(greenTime(mid))>=waiting)high=mid;else low=mid;
+        }
+        estimatedClearanceSeconds=high;
+    }
+    return {status,exitIndex,waiting,occupied,capacity,options:{...options},
+        availableGreenSeconds,estimatedServed,estimatedRemaining:waiting-estimatedServed,
+        estimatedClearanceSeconds};
+}
