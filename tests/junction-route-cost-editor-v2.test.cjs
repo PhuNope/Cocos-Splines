@@ -127,6 +127,7 @@ const {methods}=require('../dist/main.js');
  let result=await methods.joinMultiJunctionRoute(0,'d','preserve',
  'full',0,1,'distance',10);
  assert(result.ok,result.error);
+ assert.equal(result.geometryParity.status,'unavailable','Evidence failure must not undo a committed Join.');
  assert.equal(result.routeCostMode,'distance');
  assert.equal(result.sourceCount,4);
  assert.equal(result.count,9);

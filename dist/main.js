@@ -28,7 +28,7 @@ const {commitKnotEdits}=require('./SplineBatchEditTransaction');
 const {commitJunctionTangent}=require('./SplineJunctionTangentTransaction');
 const {commitJunctionBrokenConversion}=require('./SplineJunctionConversionTransaction');
 const {parseFanoutTargets,validateFanoutPlan,commitJunctionFanout}=require('./SplineJunctionFanoutEditor');
-const {validateMultiJunctionPlan,commitMultiJunctionRoute}=require('./SplineJunctionRouteEditor');
+const {validateMultiJunctionPlan,commitMultiJunctionRoute,joinGeometryExpectation,reviewJoinGeometry}=require('./SplineJunctionRouteEditor');
 const {validateRouteCost,validateRoutePolicy}=require('./SplineJunctionRouteCost');
 const {validateRouteAdmission}=require('./SplineRouteAdmission');
 const {validateSeamMode}=require('./SplineJunctionSeamMath');
@@ -1007,7 +1007,8 @@ const methods={
                 if(!live?.ok)throw Error(live?.error||
                     'Multi-Junction route or Scene changed during Join.');
             };
-            return await commitMultiJunctionRoute(plan,{
+            const expected=joinGeometryExpectation(plan);
+            const result=await commitMultiJunctionRoute(plan,{
                 check,createNode:makeNode,component,
                 nodeProperty:setNodeSerialized,containerProperty:property,
                 appearanceWrites,position,setKnot:setKnotValue,snapshot,
@@ -1016,6 +1017,24 @@ const methods={
                 select:selectOnly,
                 refresh:uuid=>invokeScene('refreshPreview',uuid),
             });
+            // Post-commit evidence must never turn a successful edit into a
+            // failed transaction or trigger rollback of committed geometry.
+            try{
+                await check();
+                const live=await invokeScene('captureJoinedGeometry',result.root);
+                if(!live?.ok||live.rootUuid!==result.root)throw Error(live?.error||'Joined geometry readback unavailable.');
+                await check();
+                const report={schema:'cocos-splines-join-geometry-parity-v1',nativeAcceptance:'NOT_CERTIFIED',
+                    rootUuid:result.root,sceneUuid:live.sceneUuid,pluginVersion:require('../package.json').version,
+                    capturedAt:new Date().toISOString(),expected,actual:live.actual};
+                const review=reviewJoinGeometry(report);
+                console.log('[CocosSplinesJoinGeometryParity] '+JSON.stringify(report));
+                return {...result,geometryParity:review};
+            }catch(error){
+                const reason=String(error?.message||error);
+                console.warn('[Cocos Splines] Join geometry evidence unavailable: '+reason);
+                return {...result,geometryParity:{status:'unavailable',reason,nativeAcceptance:'NOT_CERTIFIED'}};
+            }
         }catch(e){return alertError('join-multi-junction-route',e);}
         finally{knotEditBusy=false;}
     },

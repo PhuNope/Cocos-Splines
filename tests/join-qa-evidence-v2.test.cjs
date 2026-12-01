@@ -16,3 +16,17 @@ rows=sequence();rows[2].capturedAt=rows[1].capturedAt;assert.throws(()=>reviewSe
 assert.deepEqual(parseSnapshot('Console [CocosSplinesJoinQa] '+JSON.stringify(rows[0])),rows[0]);
 assert.throws(()=>parseSnapshot('x'.repeat(262145)),/exceeds/);
 console.log('JOIN QA EVIDENCE PASS: synthetic reported lifecycle and instance parity only.');
+
+const {joinGeometryExpectation,reviewJoinGeometry}=require('../dist/SplineJunctionRouteEditor');
+const {parseReport}=require('../docs/native-qa/validate-join-geometry.cjs');
+const v=(x=0)=>({x,y:0,z:0});
+const expected=joinGeometryExpectation({parentUuid:'scene',dimension:0,samplesPerCurve:32,rootTransform:{position:v(),rotation:{...v(),w:1},scale:{x:1,y:1,z:1}},knots:[0,1,2,3].map(x=>({mode:4,position:v(x),tangentIn:v(-1),tangentOut:v(1)}))});
+const report=()=>({schema:'cocos-splines-join-geometry-parity-v1',nativeAcceptance:'NOT_CERTIFIED',rootUuid:'joined',expected:structuredClone(expected),actual:{...structuredClone(expected),independent:true,resolved:structuredClone(expected.knots)}});
+let parity=report();assert.equal(reviewJoinGeometry(parity).status,'matched-reported-geometry');
+parity.actual.rootTransform.rotation=[0,0,0,-1];assert.equal(reviewJoinGeometry(parity).status,'matched-reported-geometry');
+parity.actual.knots[1].tangentIn[0]+=.01;assert(reviewJoinGeometry(parity).issues.includes('authored[1].tangentIn[0]'));
+parity=report();parity.actual.resolved[2].position[0]+=.01;assert(reviewJoinGeometry(parity).issues.includes('resolved[2].position[0]'));
+parity=report();parity.actual.knots.reverse();assert.equal(reviewJoinGeometry(parity).status,'review-required');
+parity=report();parity.actual.independent=false;assert(reviewJoinGeometry(parity).issues.includes('independent'));
+parity=report();parity.actual.knots[0].position[0]=NaN;assert.throws(()=>reviewJoinGeometry(parity),/vector/);
+assert.deepEqual(parseReport('[CocosSplinesJoinGeometryParity] '+JSON.stringify(report())),report());

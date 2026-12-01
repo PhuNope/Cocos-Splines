@@ -170,4 +170,48 @@ async function commitMultiJunctionRoute(plan,actions){
    throw Error(String(error?.message||error)+warning);
  }
 }
-module.exports={validateMultiJunctionPlan,commitMultiJunctionRoute};
+const parityVector=(v,n=3)=>{
+ const a=Array.isArray(v)?v:[v?.x,v?.y,v?.z,...(n===4?[v?.w]:[])];
+ if(a.length!==n||!a.every(Number.isFinite))throw Error('Invalid Join parity vector.');
+ return [...a];
+};
+function joinGeometryExpectation(plan){
+ return {parentUuid:plan.parentUuid,dimension:plan.dimension,samplesPerCurve:plan.samplesPerCurve,
+   closed:false,reversed:false,enabled:true,
+   rootTransform:{position:parityVector(plan.rootTransform.position),rotation:parityVector(plan.rootTransform.rotation,4),scale:parityVector(plan.rootTransform.scale)},
+   knots:plan.knots.map(k=>({mode:k.mode,position:parityVector(k.position),tangentIn:parityVector(k.tangentIn),tangentOut:parityVector(k.tangentOut)}))};
+}
+/** Compare serialized writes and natural resolved controls, not sampled pixels.
+ * Absolute + relative component tolerance accommodates float32 readback.
+ */
+function reviewJoinGeometry(report){
+ const check=(ok,msg)=>{if(!ok)throw Error(msg);};
+ check(report?.schema==='cocos-splines-join-geometry-parity-v1'&&report.nativeAcceptance==='NOT_CERTIFIED'&&typeof report.rootUuid==='string'&&report.rootUuid.length>0&&report.rootUuid.length<=160,'Invalid Join geometry parity report.');
+ const {expected:e,actual:a}=report;
+ const validHeader=x=>x&&typeof x.parentUuid==='string'&&x.parentUuid.length>0&&x.parentUuid.length<=160&&[0,1,2].includes(x.dimension)&&Number.isInteger(x.samplesPerCurve)&&x.samplesPerCurve>=4&&x.samplesPerCurve<=256&&['closed','reversed','enabled'].every(k=>typeof x[k]==='boolean')&&Array.isArray(x.knots)&&x.knots.length<=128;
+ check(validHeader(e)&&validHeader(a)&&e.knots.length>=4&&!e.closed&&!e.reversed&&e.enabled&&typeof a.independent==='boolean'&&Array.isArray(a.resolved)&&a.resolved.length===a.knots.length,'Invalid Join geometry payload.');
+ const issues=[];let maxAbsoluteDelta=0,comparedScalars=0;
+ const equal=(x,y,field)=>{if(x!==y)issues.push(field);};
+ function vector(x,y,field,n=3,quaternion=false){
+   x=parityVector(x,n);y=parityVector(y,n);
+   if(quaternion&&x.reduce((sum,v,i)=>sum+v*y[i],0)<0)y=y.map(v=>-v);
+   for(let i=0;i<n;i++){
+     const delta=Math.abs(x[i]-y[i]);check(Number.isFinite(delta),'Join parity delta overflow.');
+     maxAbsoluteDelta=Math.max(maxAbsoluteDelta,delta);comparedScalars++;
+     if(delta>1e-5+1e-7*Math.max(Math.abs(x[i]),Math.abs(y[i])))issues.push(field+'['+i+']');
+   }
+ }
+ for(const key of ['parentUuid','dimension','samplesPerCurve','closed','reversed','enabled'])equal(e[key],a[key],key);
+ equal(true,a.independent,'independent');equal(e.knots.length,a.knots.length,'knotCount');
+ for(const key of ['position','rotation','scale'])vector(e.rootTransform?.[key],a.rootTransform?.[key],'root.'+key,key==='rotation'?4:3,key==='rotation');
+ function knot(k){check(k&&Number.isInteger(k.mode),'Invalid Join parity knot.');for(const key of ['position','tangentIn','tangentOut'])parityVector(k[key]);}
+ for(const k of [...e.knots,...a.knots,...a.resolved])knot(k);
+ check(e.knots.every(k=>k.mode===4),'Expected Broken Join knots.');
+ for(let i=0;i<Math.min(e.knots.length,a.knots.length);i++)for(const [kind,k] of [['authored',a.knots[i]],['resolved',a.resolved[i]]]){
+   const prefix=kind+'['+i+']';
+   equal(e.knots[i].mode,k.mode,prefix+'.mode');
+   for(const key of ['position','tangentIn','tangentOut'])vector(e.knots[i][key],k[key],prefix+'.'+key);
+ }
+ return {status:issues.length?'review-required':'matched-reported-geometry',issues,comparedScalars,maxAbsoluteDelta,nativeAcceptance:'NOT_CERTIFIED'};
+}
+module.exports={validateMultiJunctionPlan,commitMultiJunctionRoute,joinGeometryExpectation,reviewJoinGeometry};

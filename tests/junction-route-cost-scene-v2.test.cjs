@@ -62,6 +62,10 @@ const sceneApi=createJunctionScene({
  sceneRoot:()=>scene,sceneId:()=>scene.uuid,
  queryKnotEditFrame:id=>({ok:true,matrix:registry.get(id).worldMatrix}),
 });
+const readback=sceneApi.captureJoinedGeometry('a');
+assert(readback.ok,readback.error);assert.equal(readback.actual.knots.length,3);
+assert.deepEqual(readback.actual.knots[0].position,[0,0,0]);
+assert.equal(sceneApi.captureJoinedGeometry('missing').ok,false);
 const evidence=sceneApi.captureJoinQaScene();
 assert(evidence.ok,evidence.error);
 assert.equal(evidence.report.splines.length,5);

@@ -458,6 +458,37 @@ function createJunctionScene({resolve,classOf,queryKnotEditFrame,sceneId,sceneRo
   * separate so a prefab instance can be compared without UUID equality.
   * No native history API or serialized asset inspection.
   */
+ function captureJoinedGeometry(rootUuid){
+   try{
+     const root=sceneRoot(),id=sceneId(),node=resolve(rootUuid);
+     if(!root||root.uuid!==id||!node||node.isValid===false||node.uuid!==rootUuid||!node.parent)
+       throw Error('Joined root unavailable.');
+     let ancestor=node,depth=0;
+     while(ancestor&&ancestor!==root&&depth++<20000)ancestor=ancestor.parent;
+     if(ancestor!==root)throw Error('Joined root outside active Scene.');
+     const comps=(node.components||[]).filter(c=>c&&c.isValid!==false);
+     const containers=comps.filter(c=>classOf(c)==='Splines.SplineContainer');
+     if(containers.length!==1)throw Error('Expected one joined SplineContainer.');
+     const s=containers[0],knots=s.knots;
+     if(!Array.isArray(knots)||knots.length>128||typeof s.getNaturalResolvedKnots!=='function')
+       throw Error('Invalid joined knot inventory.');
+     const vec=(p,n=3)=>{
+       const a=[p?.x,p?.y,p?.z,...(n===4?[p?.w]:[])];
+       if(!a.every(Number.isFinite))throw Error('Invalid joined geometry vector.');return a;
+     };
+     const row=(k,p)=>({mode:k.mode,position:vec(p),tangentIn:vec(k.tangentIn),tangentOut:vec(k.tangentOut)});
+     const actual={parentUuid:node.parent.uuid,dimension:s.dimension,samplesPerCurve:s.samplesPerCurve,
+       closed:!!s.closed,reversed:!!s.reversed,enabled:s.enabled!==false,
+       rootTransform:{position:vec(node.position),rotation:vec(node.rotation,4),scale:vec(node.scale)},
+       independent:comps.length===1&&(node.children||[]).length===knots.length&&knots.every(k=>
+         k.node?.parent===node&&k.enabled!==false&&k.mode===4&&!k.tangentInHandle&&!k.tangentOutHandle&&
+         !k.tangentsInKnotSpace&&(k.node.components||[]).length===1&&(k.node.children||[]).length===0),
+       knots:knots.map(k=>row(k,k.node.position)),
+       resolved:s.getNaturalResolvedKnots().map(k=>row(k,k.position))};
+     if(sceneRoot()!==root||sceneId()!==id)throw Error('Scene changed during geometry readback.');
+     return {ok:true,sceneUuid:id,rootUuid,actual};
+   }catch(error){return {ok:false,error:String(error?.message||error)};}
+ }
  function captureJoinQaScene(){
    try{
      const crypto=require('node:crypto'),hash=v=>crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
@@ -756,6 +787,6 @@ function createJunctionScene({resolve,classOf,queryKnotEditFrame,sceneId,sceneRo
     queryJunctionConversionPlan,queryJunctionConversionState,
     queryJunctionJoinPlan,queryJunctionJoinValid,
     queryJunctionFanoutPlan,
-    queryMultiJunctionJoinPlan,queryMultiJunctionJoinValid,captureJoinQaScene};
+    queryMultiJunctionJoinPlan,queryMultiJunctionJoinValid,captureJoinQaScene,captureJoinedGeometry};
 }
 module.exports={createJunctionScene};
