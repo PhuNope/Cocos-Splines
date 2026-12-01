@@ -355,3 +355,14 @@ This validates imported identity/readiness, not the native importer's actual cac
 | LP04 | Import optimized/chunked package; reorder index/vertex streams without changing triangles | Exact local position multiset matches | NOT RUN |
 
 Position proof excludes winding, node transforms, UVs, normals, tangents and material/texture content. Importer precision changes may cause an exact mismatch; do not report shading equivalence.
+
+### Imported LOD UV and normal content verification
+
+| Case | Action | Expected | Status |
+|---|---|---|---|
+| LA01 | Import an asymmetric UV atlas with CPU-readable Float32 attributes; select Positions + UV / Normals | All levels match a common raw or V-flipped convention | NOT RUN |
+| LA02 | Modify UV0 or normal values while preserving triangle positions and counts | Refuse before attaching new hierarchy | NOT RUN |
+| LA03 | Reorder vertices/triangles while retaining per-corner values | Proof unchanged | NOT RUN |
+| LA04 | Use inconsistent UV V conventions across LODs, missing or compressed attributes | Refuse strict mode; explicit position/counts modes remain available | NOT RUN |
+
+Exact comparison can reject importer rounding/normal renormalization; the 131072 triangle/level limit bounds memory. It does not verify winding, tangents, material assignment, textures or node transforms.

@@ -360,11 +360,11 @@ const methods={
                 buttons:canAlign?['Match Selected Renderer','Scene Origin','Cancel']:['Scene Origin','Cancel'],default:canAlign?2:1,cancel:canAlign?2:1});
             if(!(canAlign?[0,1]:[0]).includes(answer?.response))return {ok:false,canceled:true};
             const alignment=canAlign&&answer.response===0?source.alignment:undefined;
-            const verification=await Editor.Dialog.info('Verify imported mesh position content?',{
-                title:'LOD Position Verification (Experimental)',detail:'Exact Float32 mesh-local triangle positions, independent of index order and chunking. Requires Allow Data Access and RGB32F. Does not verify transforms, winding, UV, normals or materials. Native import settings may cause a mismatch.',
-                buttons:['Verify Positions','Counts Only','Cancel'],default:2,cancel:2});
-            if(![0,1].includes(verification?.response))return {ok:false,canceled:true};
-            const strictPositions=verification.response===0;
+            const verification=await Editor.Dialog.info('Verify imported mesh content?',{
+                title:'LOD Mesh Verification (Experimental)',detail:'Exact Float32 local triangle positions; UV0 + normals also checks their per-corner association and a consistent raw or V-flipped convention. Requires Allow Data Access and uncompressed streams. UV/normal mode supports up to 131072 triangles per level. Does not verify transforms, winding, tangents or materials.',
+                buttons:['Positions + UV / Normals','Verify Positions','Counts Only','Cancel'],default:3,cancel:3});
+            if(![0,1,2].includes(verification?.response))return {ok:false,canceled:true};
+            const strictPositions=verification.response!==2,strictAttributes=verification.response===0;
             await assertCurrent();
             const assertPlacement=async()=>{
                 await assertCurrent();
@@ -379,9 +379,9 @@ const methods={
             const prefabAdapter={request:(...args)=>Editor.Message.request(...args),assertCurrent:assertPlacement};
             let prefabs=await resolveLodPrefabs(pack,prefabAdapter);
             if(strictPositions){
-                const proofPack=readLodPackage(file,assets,{verifyPositions:true});
+                const proofPack=readLodPackage(file,assets,{verifyPositions:true,verifyAttributes:strictAttributes});
                 if(proofPack.files.some((f,i)=>f.digest!==pack.files[i].digest))throw Error('LOD package files changed before position verification.');
-                prefabs=prefabs.map((p,i)=>({...p,positionProof:proofPack.files[i].positionProof}));
+                prefabs=prefabs.map((p,i)=>({...p,positionProof:proofPack.files[i].positionProof,...(strictAttributes?{attributeProof:proofPack.files[i].attributeProof}:{})}));
             }
             await assertPlacement();
             const current=readLodPackage(file,assets);
