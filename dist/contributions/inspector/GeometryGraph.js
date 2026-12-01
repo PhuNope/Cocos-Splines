@@ -101,6 +101,8 @@ const template=base.template+[
  '<div class="spl-vg-viewport" tabindex="0" aria-label="Scrollable typed node graph">',
  '<div class="spl-vg-stage" role="group" aria-label="Geometry graph nodes"></div>',
  '</div>',
+ '<div class="spl-vg-minimap-label">Graph overview · click to navigate, arrow keys to pan</div>',
+ '<button type="button" class="spl-vg-minimap" aria-label="Graph minimap, click to navigate or use arrow keys" disabled></button>',
  '<div class="spl-vg-layout-diagnostics" role="status" aria-live="polite"></div>',
  '<div class="spl-vg-properties" aria-live="polite">Select a node to edit its parameters.</div>',
  '<div class="spl-vg-toolbar">',
@@ -125,6 +127,16 @@ const style=base.style+[
 '.spl-profile-uv-controls{margin:8px 0;padding:7px;border:1px solid #42667b;border-radius:5px}',
 '.spl-profile-uv-info{font-size:11px;color:#b5d3e1;line-height:1.6}',
 '.spl-profile-uv-controls input{width:80px;color:inherit;background:#1b3544;border:1px solid #53728a;padding:3px}',
+'.spl-vg-minimap-label{font-size:10px;margin-top:5px;opacity:.8}',
+'.spl-vg-minimap{display:block;width:280px;max-width:100%;padding:0;border:1px solid #456479;border-radius:4px;background:#172531;cursor:crosshair}',
+'.spl-vg-minimap:disabled{opacity:.4;cursor:default}',
+'.spl-vg-mini-svg{display:block;width:100%;height:auto;pointer-events:none}',
+'.spl-vg-mini-canvas{fill:#24394a}',
+'.spl-vg-mini-wire{stroke:#92adbd;stroke-width:.65;opacity:.75}',
+'.spl-vg-mini-node{fill:#7299b0}',
+'.spl-vg-mini-node.output{fill:#dfaf69}',
+'.spl-vg-mini-node.selected{fill:#b9efff;stroke:#fff;stroke-width:.7}',
+'.spl-vg-mini-viewport{fill:#74cce6;fill-opacity:.10;stroke:#98e3f6;stroke-width:1}',
 '.spl-vg-viewport{overflow:auto;max-width:100%;height:360px;border:1px solid #3c6172;border-radius:6px;background:rgba(18,26,36,.65);touch-action:pan-x pan-y}',
 '.spl-vg-stage{position:relative;min-width:860px;min-height:410px}',
 '.spl-vg-jump{max-width:100%;min-width:120px;color:inherit;background:#263746;border:1px solid #53728a;border-radius:4px;padding:3px}',
@@ -186,7 +198,7 @@ const $={...base.$,
   vgOrderSection:'.spl-vg-order-section',
   vgOrderList:'.spl-vg-order-list',vgOrderReset:'.spl-vg-order-reset',
   vgStage:'.spl-vg-stage',vgViewport:'.spl-vg-viewport',
-  vgProperties:'.spl-vg-properties',vgStatus:'.spl-vg-status',vgLayoutDiagnostics:'.spl-vg-layout-diagnostics',
+  vgProperties:'.spl-vg-properties',vgStatus:'.spl-vg-status',vgLayoutDiagnostics:'.spl-vg-layout-diagnostics',vgMinimap:'.spl-vg-minimap',
   vgAddOffset:'.spl-vg-add-offset',vgAddWidth:'.spl-vg-add-width',vgAddTransform:'.spl-vg-add-transform',vgAddNoise:'.spl-vg-add-noise',
   vgAddReverse:'.spl-vg-add-reverse',vgAddClip:'.spl-vg-add-clip',vgAddResample:'.spl-vg-add-resample',vgAddMergePath:'.spl-vg-add-merge-path',vgAddMergeMesh:'.spl-vg-add-merge-mesh',vgAddConform:'.spl-vg-add-conform',
   vgSwitchGenerator:'.spl-vg-switch-generator',vgUseExtrude:'.spl-vg-use-extrude',
@@ -429,6 +441,24 @@ function invalidatePbrValidation(panel){
   panel._vgPbrValidationToken=(panel._vgPbrValidationToken||0)+1;
   if(panel.$?.vgPbrValidation)panel.$.vgPbrValidation.textContent='';
 }
+function graphViewportState(panel){
+  const v=panel.$?.vgViewport;
+  return {x:v?.scrollLeft||0,y:v?.scrollTop||0,width:v?.clientWidth||0,height:v?.clientHeight||0};
+}
+function refreshGraphMinimap(panel){
+  const el=panel.$?.vgMinimap,state=panel._vgMinimapState;
+  if(!el)return;
+  if(!state){el.innerHTML='';el.disabled=true;return;}
+  el.innerHTML=graph.renderGraphMinimap(state.view,state.positions,panel._vgSelected,graphViewportState(panel));
+  el.disabled=false;
+}
+function panGraphMinimap(panel,x,y){
+  const v=panel.$?.vgViewport,state=panel._vgMinimapState;
+  if(!v||!state)return;
+  const next=graph.graphMinimapNavigate(state.size,graphViewportState(panel),x,y);
+  v.scrollLeft=next.x;v.scrollTop=next.y;
+  refreshGraphMinimap(panel);
+}
 function render(panel){
   invalidatePbrHistory(panel);
   renderAuthoredProfile(panel);
@@ -557,6 +587,7 @@ function render(panel){
     }
     if(stage.style){stage.style.width=size.width+'px';stage.style.height=size.height+'px';}
     stage.innerHTML=graph.renderGraphCanvas(panel._vgGraphJson,layout,panel._vgSelected,panel._vgPending);
+    panel._vgMinimapState={view,positions,size};refreshGraphMinimap(panel);
     if(panel.$?.vgJump){
       const jump=panel.$.vgJump;
       jump.innerHTML='<option value="">Find node…</option>'+view.ordered.map(n=>
@@ -574,6 +605,7 @@ function render(panel){
         ' nodes · '+view.outputs.length+' output(s) · default: '+view.graph.output+
         ' · editing: '+activeOutput+' · drag headers to arrange.');
   }catch(error){
+    panel._vgMinimapState=null;refreshGraphMinimap(panel);
     if(panel.$?.vgLayoutDiagnostics)panel.$.vgLayoutDiagnostics.textContent='Layout diagnostics unavailable.';
     stage.textContent='Graph unavailable. Fix graphJson/layout JSON in the property Inspector.';
     properties.textContent='';
@@ -645,6 +677,7 @@ function focusGraphNode(panel,id){
   if(viewport){
     viewport.scrollLeft=Math.max(0,p.x+graph.STAGE.cardWidth/2-(viewport.clientWidth||0)/2);
     viewport.scrollTop=Math.max(0,p.y+graph.STAGE.cardHeight/2-(viewport.clientHeight||0)/2);
+    refreshGraphMinimap(panel);
   }
 }
 function editGraph(panel,action,details){
@@ -767,7 +800,7 @@ const inspector={
   ready(){
     base.ready.call(this);
     this._vgSelected=null;this._vgPending=null;this._vgDrag=null;
-    this._vgRendered=false;this._vgPreviewLayout=null;
+    this._vgRendered=false;this._vgPreviewLayout=null;this._vgMinimapState=null;
     this._vgShared=false;this._vgAssetIdentity=null;this._vgRequestToken=0;
     this._vgSharedDraft=null;this._vgSharedReview=null;this._vgSharedBusy=false;
     this._vgProfile=null;this._vgProfileBusy=false;
@@ -1492,7 +1525,24 @@ const inspector={
     this.$.vgAuto.addEventListener('click',()=>{
       if(this._vgShared||this._vgSharedBusy)return;
       commitLayout(this,'{}');
-      if(this.$?.vgViewport){this.$.vgViewport.scrollLeft=0;this.$.vgViewport.scrollTop=0;}
+      if(this.$?.vgViewport){this.$.vgViewport.scrollLeft=0;this.$.vgViewport.scrollTop=0;refreshGraphMinimap(this);}
+    });
+    this.$?.vgViewport?.addEventListener('scroll',()=>refreshGraphMinimap(this));
+    this.$?.vgMinimap?.addEventListener('click',event=>{
+      // Use the actual SVG bounds, not the bordered button or nominal size.
+      const svg=this.$.vgMinimap.querySelector?.('.spl-vg-mini-svg'),rect=svg?.getBoundingClientRect?.();
+      if(!rect||rect.width<=0||rect.height<=0||!Number.isFinite(event.clientX)||!Number.isFinite(event.clientY))return;
+      panGraphMinimap(this,(event.clientX-rect.left)*graph.MINIMAP.width/rect.width,
+        (event.clientY-rect.top)*graph.MINIMAP.height/rect.height);
+    });
+    this.$?.vgMinimap?.addEventListener('keydown',event=>{
+      const v=this.$?.vgViewport,state=this._vgMinimapState;
+      if(!v||!state||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key))return;
+      event.preventDefault?.();
+      const p=graphViewportState(this),step=event.shiftKey?240:80,t=graph.graphMinimapTransform(state.size);
+      const x=p.x+p.width/2+(event.key==='ArrowLeft'?-step:event.key==='ArrowRight'?step:0);
+      const y=p.y+p.height/2+(event.key==='ArrowUp'?-step:event.key==='ArrowDown'?step:0);
+      panGraphMinimap(this,t.x+x*t.scale,t.y+y*t.scale);
     });
     this.$?.vgJump?.addEventListener('change',event=>{
       try{focusGraphNode(this,event?.target?.value??this.$.vgJump.value);}
@@ -1689,6 +1739,7 @@ const inspector={
   close(){
     invalidatePbrHistory(this);invalidatePbrValidation(this);
     base.close.call(this);
+    this._vgMinimapState=null;refreshGraphMinimap(this);
     if(this.$?.vgLayoutDiagnostics)this.$.vgLayoutDiagnostics.textContent='';
     this._vgGraphJson=null;this._vgLayoutJson=null;
     this._vgPreviewLayout=null;this._vgSelected=null;

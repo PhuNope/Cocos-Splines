@@ -65,3 +65,8 @@ Graph hiện hỗ trợ named multi-input (Merge Path/Merge Mesh/Mesh Asset), nh
 ## Phase 4.2c-layout2 — Layout Diagnostics
 
 Inspector hiển thị số node/wire/output, straight-wire crossings (proxy), card overlap pairs (giao diện tích dương, không tính chạm biên), backward wires (input socket nằm bên trái output socket), fan-in/fan-out, canvas dimensions và tối đa bốn ví dụ mỗi nhóm overlap/backward. Áp dụng cho layout đang hiển thị, kể cả vị trí manual/shared read-only. Cập nhật khi graph/layout thay đổi hoặc kết thúc drag, không tính diagnostics từng pointermove. Không ghi graph/layout dump, không rebuild geometry hoặc tạo Undo entry. Invalid JSON hiển thị unavailable. Native acceptance pending.
+
+
+## Phase 4.2c-layout3 — Graph Minimap
+
+Graph overview nằm dưới canvas, hiển thị toàn bộ extent theo tỷ lệ giữ nguyên aspect, dây socket dạng đoạn thẳng, node, output, node đang chọn và vùng viewport. Click trên minimap để đưa vùng đó về giữa viewport (clamp ở biên); phím mũi tên pan 80 px, Shift+mũi tên 240 px. Đồng bộ khi cuộn, Find node, Auto Layout, drag preview và graph/layout reload. Hoạt động cả shared read-only mode, không đổi selection, graphJson, graphLayoutJson, geometry hoặc Undo history. Minimap không phải zoom editor; wire preview là sơ đồ đoạn thẳng. Native Creator 3.8.8 acceptance pending.

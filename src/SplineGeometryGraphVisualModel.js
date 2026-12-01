@@ -693,6 +693,54 @@ function formatGraphLayoutDiagnostics(d){
     'Read-only · straight-line crossing proxy, not rendered Bézier intersections.',
   ].join('\n');
 }
+/** Minimap uses the same canvas coordinates and letterbox transform for
+ * rendering and hit testing. No DOM, graph mutations or persisted camera.
+ */
+const MINIMAP=Object.freeze({width:280,height:112,padding:5});
+function graphMinimapTransform(size){
+  if(!size||!Number.isFinite(size.width)||!Number.isFinite(size.height)||size.width<=0||size.height<=0)
+    throw Error('Invalid minimap canvas extent.');
+  const scale=Math.min((MINIMAP.width-2*MINIMAP.padding)/size.width,
+    (MINIMAP.height-2*MINIMAP.padding)/size.height);
+  return {scale,x:(MINIMAP.width-size.width*scale)/2,y:(MINIMAP.height-size.height*scale)/2};
+}
+function minimapViewport(size,viewport={}){
+  const finiteOr=(v,f)=>Number.isFinite(v)?v:f;
+  const width=Math.min(size.width,Math.max(0,finiteOr(viewport.width,0)));
+  const height=Math.min(size.height,Math.max(0,finiteOr(viewport.height,0)));
+  return {width,height,x:Math.min(size.width-width,Math.max(0,finiteOr(viewport.x,0))),
+    y:Math.min(size.height-height,Math.max(0,finiteOr(viewport.y,0)))};
+}
+function graphMinimapNavigate(size,viewport,x,y){
+  if(!Number.isFinite(x)||!Number.isFinite(y))throw Error('Invalid minimap pointer.');
+  const t=graphMinimapTransform(size),v=minimapViewport(size,viewport);
+  const next=minimapViewport(size,{width:v.width,height:v.height,
+    x:(x-t.x)/t.scale-v.width/2,y:(y-t.y)/t.scale-v.height/2});
+  return {x:next.x,y:next.y};
+}
+function renderGraphMinimap(view,positions,selectedId,viewport){
+  const size=graphCanvasSize(positions),t=graphMinimapTransform(size),v=minimapViewport(size,viewport);
+  const x=value=>(t.x+value*t.scale).toFixed(3);
+  const y=value=>(t.y+value*t.scale).toFixed(3);
+  const w=value=>(value*t.scale).toFixed(3);
+  const edges=view.ordered.flatMap(node=>inputLinks(node).map(link=>{
+    const a=positions[link.sourceId],b=positions[node.id];
+    return '<line class="spl-vg-mini-wire" x1="'+x(a.x+STAGE.cardWidth)+'" y1="'+y(a.y+75)+
+      '" x2="'+x(b.x)+'" y2="'+y(b.y+link.port.offset)+'"/>';
+  })).join('');
+  const nodes=view.ordered.map(node=>{
+    const p=positions[node.id];
+    return '<rect class="spl-vg-mini-node'+(node.id===selectedId?' selected':'')+
+      (node.type==='output'?' output':'')+'" x="'+x(p.x)+'" y="'+y(p.y)+
+      '" width="'+w(STAGE.cardWidth)+'" height="'+w(STAGE.cardHeight)+'"><title>'+
+      escapeHtml(node.id)+'</title></rect>';
+  }).join('');
+  return '<svg class="spl-vg-mini-svg" viewBox="0 0 '+MINIMAP.width+' '+MINIMAP.height+
+    '" aria-hidden="true"><rect class="spl-vg-mini-canvas" x="'+x(0)+'" y="'+y(0)+
+    '" width="'+w(size.width)+'" height="'+w(size.height)+'"/>'+edges+nodes+
+    '<rect class="spl-vg-mini-viewport" x="'+x(v.x)+'" y="'+y(v.y)+'" width="'+w(v.width)+
+    '" height="'+w(v.height)+'"/></svg>';
+}
 function graphCanvasSize(positions){
   const values=Object.values(positions);
   return {
@@ -880,4 +928,5 @@ function renderNodeParameters(graphJson,id){
 }
 module.exports={TYPES,LIMITS,STAGE,inputPorts,inputLinks,parseGraph,validateGraph,applyGraphEdit,
   autoGraphLayout,graphLayoutCrossings,diagnoseGraphLayout,formatGraphLayoutDiagnostics,graphCanvasSize,graphOutputIdsForNode,activeGraphOutputId,
+  MINIMAP,graphMinimapTransform,graphMinimapNavigate,renderGraphMinimap,
   parseLayout,moveGraphNode,cleanGraphLayout,renderGraphCanvas,renderNodeParameters};
