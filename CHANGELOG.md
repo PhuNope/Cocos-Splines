@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added optional linked texture evidence review using the exact hashed inspection and three GLB buffers, bounded cached comparator summaries and PASS blockers. Fixed duplicate regression variable in j17c and added actual flipped PNG hash regression. Native acceptance pending.
+
 - Added offline native LOD texture report comparator with original GLB strict texture proofs, recorded package ID association, channel binding and sampler checks, exact flip/180 diagnostic hashes. No alternative orientation accepted by strict verification; native acceptance pending.
 
 - Added Inspect PBR LOD Textures menu for read-only native material/texture metadata, CPU byte availability, bounded hashes/quadrant samples and sampler diagnostics. Does not relax strict verification or certify GPU/color-space parity.

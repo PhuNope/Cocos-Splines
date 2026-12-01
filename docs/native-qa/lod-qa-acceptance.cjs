@@ -2,6 +2,8 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const catalog=require('./lod-qa-cases.json');
 const {parseProbe,validateProbe}=require('./validate-lod-camera-probe.cjs');
+const {parseInspection,compareInspection}=require('./compare-lod-textures.cjs');
+const {readLodPackage}=require('../../dist/SplinePbrLodGroup');
 const SCHEMA='cocos-splines-lod-qa-manifest-v1',MAX_MANIFEST=2*1024*1024,MAX_FILE=32*1024*1024,MAX_TOTAL=256*1024*1024;
 const statuses=['NOT RUN','PASS','FAIL','BLOCKED'];
 const check=(ok,message)=>{if(!ok)throw Error(message);};
@@ -32,6 +34,33 @@ function evidencePath(base,relative){
  }
  return current;
 }
+// Compare the exact buffers hashed by review, never reopen mutable evidence.
+// The virtual filesystem admits only the declared sibling files and their
+// directory ancestors, all previously validated by evidencePath.
+function texturePackagePaths(lod0){
+ check(str(lod0,1024)&&lod0.endsWith('_LOD0.glb'),'Texture evidence needs a _LOD0.glb path.');
+ return [0,1,2].map(i=>lod0.slice(0,-'_LOD0.glb'.length)+'_LOD'+i+'.glb');
+}
+function textureEvidenceKey(e){return JSON.stringify([e.inspection,e.lod0]);}
+function snapshotPackage(base,lod0,buffers){
+ const paths=texturePackagePaths(lod0),files=new Map(),directories=new Set([base]);
+ for(const relative of paths){
+  const absolute=path.resolve(base,relative),bytes=buffers.get(relative);
+  check(Buffer.isBuffer(bytes),'Missing captured GLB bytes: '+relative);
+  check(absolute.startsWith(base+path.sep),'Captured GLB escapes evidence directory.');
+  files.set(absolute,bytes);
+  for(let dir=path.dirname(absolute);dir!==base;dir=path.dirname(dir))directories.add(dir);
+ }
+ const filesystem={
+  lstatSync(file){
+   if(files.has(file))return {isFile:()=>true,isDirectory:()=>false,isSymbolicLink:()=>false,size:files.get(file).length};
+   if(directories.has(file))return {isFile:()=>false,isDirectory:()=>true,isSymbolicLink:()=>false,size:0};
+   throw Error('Undeclared evidence snapshot path: '+file);
+  },
+  readFileSync(file){check(files.has(file),'Undeclared GLB snapshot read.');return files.get(file);}
+ };
+ return readLodPackage(path.resolve(base,lod0),base,{filesystem,verifyTextures:true,diagnoseOrientation:true});
+}
 function review(manifest,folder){
  check(manifest?.schema===SCHEMA,'Invalid manifest schema.');validateEnvironment(manifest.environment);
  check(Array.isArray(manifest.cases)&&manifest.cases.length===catalog.cases.length,'Manifest must contain exactly the scoped checklist cases.');
@@ -42,9 +71,25 @@ function review(manifest,folder){
   if(r.status==='BLOCKED')check(str(r.observations,8192),'BLOCKED requires reason: '+r.id);
   if(r.status==='NOT RUN')check(r.evidence.length===0,'NOT RUN cannot have evidence: '+r.id);
   if(r.cameraProbeEvidence!==undefined)check(Array.isArray(r.cameraProbeEvidence)&&r.cameraProbeEvidence.length<=8&&new Set(r.cameraProbeEvidence).size===r.cameraProbeEvidence.length&&r.cameraProbeEvidence.every(e=>r.evidence.includes(e)),'Camera probe evidence must reference listed evidence files: '+r.id);
+  if(r.textureEvidence!==undefined){
+   check(Array.isArray(r.textureEvidence)&&r.textureEvidence.length<=2,'At most two texture comparisons per case: '+r.id);
+   const seen=new Set();
+   for(const e of r.textureEvidence){
+    check(e&&Object.keys(e).length===2&&str(e.inspection,1024)&&str(e.lod0,1024),'Invalid texture evidence link: '+r.id);
+    const required=[e.inspection,...texturePackagePaths(e.lod0)];
+    check(new Set(required).size===4&&required.every(v=>r.evidence.includes(v)),'Texture evidence requires inspection and all three listed GLBs: '+r.id);
+    const key=textureEvidenceKey(e);check(!seen.has(key),'Duplicate texture evidence link.');seen.add(key);
+   }
+  }
   rows.set(r.id,r);
  }
  const base=fs.realpathSync(folder),cache=new Map(),probeCache=new Map(),probePaths=new Set(manifest.cases.flatMap(r=>r.cameraProbeEvidence||[])),groups={},totals=Object.fromEntries(statuses.map(s=>[s,0])),cases=[];
+ const textureLinks=new Map(),texturePaths=new Set(),inspectionPaths=new Set(),snapshots=new Map(),packageCache=new Map(),textureCache=new Map();
+ for(const row of rows.values())for(const e of row.textureEvidence||[]){
+  textureLinks.set(textureEvidenceKey(e),e);inspectionPaths.add(e.inspection);
+  for(const relative of [e.inspection,...texturePackagePaths(e.lod0)])texturePaths.add(relative);
+ }
+ check(textureLinks.size<=16,'At most sixteen unique texture comparisons per review.');
  let totalBytes=0;
  for(const c of catalog.cases){
   const row=rows.get(c.id),files=[];
@@ -55,6 +100,10 @@ function review(manifest,folder){
     const bytes=readBounded(absolute,Math.min(MAX_FILE,MAX_TOTAL-totalBytes));
     check(bytes.length>0,'Empty evidence: '+relative);totalBytes+=bytes.length;
     cache.set(relative,{path:relative,bytes:bytes.length,sha256:crypto.createHash('sha256').update(bytes).digest('hex')});
+    if(texturePaths.has(relative)){
+     if(inspectionPaths.has(relative))check(bytes.length<=4*1024*1024,'Texture inspection evidence exceeds 4 MiB: '+relative);
+     snapshots.set(relative,bytes);
+    }
     if(probePaths.has(relative)){
      check(bytes.length<=262144,'Camera probe evidence exceeds 256 KiB: '+relative);
      probeCache.set(relative,validateProbe(parseProbe(bytes.toString('utf8')),{expectedBuildSha:manifest.environment.buildSha}));
@@ -65,9 +114,27 @@ function review(manifest,folder){
   if(!groups[c.group])groups[c.group]=Object.fromEntries(statuses.map(s=>[s,0]));
   groups[c.group][row.status]++;totals[row.status]++;
   const cameraProbes=(row.cameraProbeEvidence||[]).map(relative=>({path:relative,...probeCache.get(relative)}));
-  cases.push({...c,status:row.status,observations:row.observations,evidence:files,...(cameraProbes.length?{cameraProbes}:{})});
+  const textureComparisons=(row.textureEvidence||[]).map(e=>{
+   const key=textureEvidenceKey(e);
+   if(!textureCache.has(key)){
+    if(!packageCache.has(e.lod0))packageCache.set(e.lod0,snapshotPackage(base,e.lod0,snapshots));
+    const pack=packageCache.get(e.lod0),result=compareInspection(parseInspection(snapshots.get(e.inspection).toString('utf8')),pack);
+    const glbs=texturePackagePaths(e.lod0).map((relative,i)=>{
+     const file=cache.get(relative);check(file.sha256===pack.files[i].digest,'Texture proof input digest mismatch.');
+     return {path:relative,sha256:file.sha256};
+    });
+    // Keep bounded summaries; detailed comparator CLI remains available.
+    const issueCounts={};for(const issue of result.issues)issueCounts[issue.kind]=(issueCounts[issue.kind]||0)+1;
+    textureCache.set(key,{inspection:e.inspection,lod0:e.lod0,inspectionSha256:cache.get(e.inspection).sha256,glbs,
+      status:result.status,association:result.association,packageId:result.packageId,checks:result.checks.length,
+      issueCount:result.issues.length,issueCounts,issues:result.issues.slice(0,16),nativeAcceptance:'NOT_CERTIFIED'});
+   }
+   return textureCache.get(key);
+  });
+  cases.push({...c,status:row.status,observations:row.observations,evidence:files,...(cameraProbes.length?{cameraProbes}:{}),...(textureComparisons.length?{textureComparisons}:{})});
  }
  const evidenceBlockers=cases.flatMap(c=>c.status==='PASS'?(c.cameraProbes||[]).filter(p=>p.status!=='matched-reported-evidence').map(p=>({id:c.id,path:p.path,issues:p.issues})):[]);
+ for(const c of cases)if(c.status==='PASS')for(const t of c.textureComparisons||[])if(t.status!=='matched-reported-fields')evidenceBlockers.push({id:c.id,path:t.inspection,lod0:t.lod0,issues:t.issues,issueCount:t.issueCount});
  const complete=totals.PASS===catalog.cases.length&&!evidenceBlockers.length;
  return {schema:'cocos-splines-lod-qa-review-v1',environment:manifest.environment,scope:'PBR LOD checklist only',status:complete?'reported-pass-review-required':'incomplete-or-failed',
   totals,groups,uniqueEvidenceFiles:cache.size,evidenceBytes:totalBytes,cases,evidenceBlockers,

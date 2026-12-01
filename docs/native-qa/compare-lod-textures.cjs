@@ -53,6 +53,7 @@ function compareInspection(report,pack){
  const add=(kind,context)=>issues.push({kind,...context});
  if(association!=='recorded-package-id-matched')add('package-association',{status:association});
  if(!['inspected','warning'].includes(r.status))add('incomplete-inspection',{status:r.status});
+ if(r.issues.length)add('inspection-read-issue',{count:r.issues.length});
  for(const [i,expected] of pack.files.entries()){
   const materials=new Map(expected.materialProof.map(m=>[m.name,m])),textures=new Map(expected.textureProof.map(t=>[t.name,t])),seen=new Set(),materialIds=new Map(),textureIds=new Map(),textureNamesById=new Map();
   const level=r.levels[i];

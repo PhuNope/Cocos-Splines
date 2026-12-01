@@ -376,6 +376,7 @@ class LODGroup{get lodCount(){return this.LODs.length;}recalculateBounds(){this.
   for(const [i,l] of textureReport.levels.entries())for(const b of l.slots[0].channels.filter(b=>b.channel!=='occlusion')){
    const t=textureReport.textures[b.texture];assert.equal(t.bytes.digest,pixelRead.files[i].textureProof.find(p=>p.name===t.name).digest);
   }
+  {
   const comparisonPack=readLodPackage(file,dir,{verifyTextures:true,diagnoseOrientation:true});
   const cloneReport=()=>JSON.parse(JSON.stringify(textureReport));
   const linked=cloneReport();linked.baseline={packageStatus:'verified',packageId:comparisonPack.provenance.packageId};
@@ -388,6 +389,7 @@ class LODGroup{get lodCount(){return this.LODs.length;}recalculateBounds(){this.
   assert(compareInspection(mismatch,comparisonPack).issues.some(x=>x.kind==='sampler-or-mipmap'));
   mismatch.levels[0].slots[0].channels[0].texture=999;
   assert.throws(()=>compareInspection(mismatch,comparisonPack),/reference index/);
+  }
   const mat=probeRoot.children[0].children[0].components[0].getSharedMaterial(0),normal=mat.getProperty('normalMap');
   normal.image.data={width:64,height:64};
   const unsupported=inspectLodTextures(probeRoot,scene,cc);
