@@ -434,3 +434,14 @@ Read-only refers to authored Scene/assets, not asset cache loading or temporary 
 | LH04 | Change bounds or root transform before snapshot | Fingerprint mismatch; no committed new hierarchy | NOT RUN |
 
 Fingerprint is a transient reference/layout guard, not a second pixel or mesh byte proof. Native bounds are checked for finiteness and readback stability, not analytically recomputed independently. There remains a small IPC gap between readback and history snapshot.
+
+### Existing PBR LOD Group structural audit
+
+| Case | Action | Expected | Status |
+|---|---|---|---|
+| LAU01 | Select generated LOD root, audit before and after save/reopen | Valid current structure; level statistics and stored bounds, no scene/history writes | NOT RUN |
+| LAU02 | Change one imported node transform or leave a material slot empty | Explicit warnings; no auto-repair | NOT RUN |
+| LAU03 | Swap renderer membership between levels or invalidate stored bounds | Contextual structural failure, completed levels retained | NOT RUN |
+| LAU04 | Select child/non-LOD node or change Scene/selection while requesting audit | Reject; selection and hierarchy unchanged | NOT RUN |
+
+Audit is limited to the generated three-level structure and fixed screen ratios. No persistent baseline, original GLB content proof, independent bounds calculation or GPU checks. Native save/reopen and dirty flag acceptance remain pending.

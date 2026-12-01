@@ -12,7 +12,7 @@ const {readProfileSnapshot,saveProfileIfUnchanged}=require('./SplineGeometryProf
 const {createProfilePreset}=require('./SplineGeometryProfileLibrary');
 const {writeNewProfileAsset}=require('./SplineGeometryProfileExport');
 const {buildBakedModel,buildPbrGlb,buildAllPbrGlb,buildPbrLodPackage,preflightPbrLodPackage,writeNewPbrLodPackage,writeNewBakedMesh}=require('./SplineGeometryMeshBake');
-const {readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodGroupWorkflow,formatLodDiagnostics}=require('./SplinePbrLodGroup');
+const {readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodGroupWorkflow,formatLodDiagnostics,formatLodAudit}=require('./SplinePbrLodGroup');
 let lodGroupBusy=false;
 const {validateTextureOptions,buildBakedTexture,writeNewBakedTexture,buildPbrTextureSet,writeNewPbrTextureSet}=require('./SplineGeometryTexturePng');
 const {validatePbrExport}=require('./SplinePbrExportValidation');
@@ -437,6 +437,27 @@ const methods={
     /** Create the gallery in the CURRENT open Scene through native Scene
      * messages; the user saves the .scene using Creator. */
     /** Create a new hierarchy from an existing imported package, not the source spline. */
+    async auditPbrLodGroup(){
+        if(lodGroupBusy||meshBakeBusy)return {ok:false,error:'Another LOD setup or Bake is pending.'};
+        lodGroupBusy=true;
+        try{
+            const ids=selected(),project=Editor.Project?.path;
+            if(ids.length!==1||!ids[0])throw Error('Select exactly one PBR LOD Group root.');
+            const initial=await invokeScene('queryPbrLodGroupScene');
+            if(!initial?.ok)throw Error(initial?.error||'Open an editable Scene.');
+            const result=await invokeScene('auditPbrLodGroupHierarchy',initial.sceneUuid,ids[0]);
+            const current=await invokeScene('queryPbrLodGroupScene'),live=selected();
+            if(Editor.Project?.path!==project||!current?.ok||current.sceneUuid!==initial.sceneUuid||live.length!==1||live[0]!==ids[0])
+                throw Error('Scene, project or selection changed during LOD audit.');
+            if(!result?.report)throw Error(result?.error||'LOD audit report unavailable.');
+            const detail=formatLodAudit(result.report);
+            if(result.ok)console.log('[Cocos Splines] '+detail);else console.error('[Cocos Splines] '+detail);
+            await Editor.Dialog.info(result.ok?'LOD structural audit completed':'LOD structural audit failed',{
+                title:'Audit Existing PBR LOD Group',detail,buttons:['OK'],default:0,cancel:0});
+            return result;
+        }catch(error){return alertError('audit-pbr-lod-group',error);}
+        finally{lodGroupBusy=false;}
+    },
     async validatePbrLodPackage(){return runPbrLodSetup(true);},
     async createPbrLodGroup(){return runPbrLodSetup(false);},
     async createExampleGallery(){

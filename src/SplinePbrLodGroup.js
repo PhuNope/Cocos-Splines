@@ -419,9 +419,11 @@ function assetIdentity(a){
 }
 /** Read back the exact native membership and bounded hierarchy state. The
  * digest is a transient transaction guard, not a persisted asset proof. */
-function captureHierarchyIntegrity(root,cc,expectedRenderers){
+function captureHierarchyIntegrity(root,cc,expectedRenderers,{stage=()=>{},onLevel=()=>{}}={}){
+ stage('root-layout',{node:root?.name});
  if(!root||root.isValid===false||root.active===false||root.children.length!==3||root.components.length!==1||
     !(root.components[0] instanceof cc.LODGroup))throw Error('Invalid created LOD root layout.');
+ stage('native-bounds',{node:root.name});
  const group=root.components[0],levels=group.LODs,center=group.localBoundaryCenter;
  if(group.enabled===false||group.lodCount!==3||!Array.isArray(levels)||levels.length!==3||
     !Number.isFinite(group.objectSize)||group.objectSize<=0||![center?.x,center?.y,center?.z].every(Number.isFinite))
@@ -429,18 +431,20 @@ function captureHierarchyIntegrity(root,cc,expectedRenderers){
  const records=[],all=new Set(),ids=new Set();
  for(let i=0;i<3;i++){
   const holder=root.children[i],lod=levels[i];
+  const levelContext={lodLevel:i,node:holder?.name};stage('holder-layout',levelContext);
   if(holder.parent!==root||holder.name!=='LOD'+i||holder.components.length!==0||holder.children.length!==1||
      lod?.screenUsagePercentage!==RATIOS[i]||!Array.isArray(lod.renderers)||lod.rendererCount!==lod.renderers.length)
    throw Error('Invalid LOD'+i+' holder or membership.');
   assertIdentityNode(holder);
   const stack=[{node:holder,parent:root}],nodes=[],renderers=[];
   while(stack.length){
-   const {node,parent}=stack.pop();
+   const {node,parent}=stack.pop();stage('node-layout',{lodLevel:i,node:node.name});
    if(nodes.length>=513||node.parent!==parent||node.isValid===false||node.active===false||ids.has(node.uuid))
     throw Error('Invalid LOD hierarchy node or duplicate identity.');
    ids.add(assetIdentity(node));
    const components=[];
    for(const c of node.components){
+    stage('renderer-layout',{lodLevel:i,node:node.name});
     if(!(c instanceof cc.MeshRenderer)||c.enabled===false||c.isValid===false||!c.mesh||all.has(c))
      throw Error('Invalid or duplicate LOD renderer.');
     all.add(c);renderers.push(c);
@@ -451,20 +455,78 @@ function captureHierarchyIntegrity(root,cc,expectedRenderers){
     components.push({uuid:assetIdentity(c),mesh:assetIdentity(c.mesh),indices:primitives.map(p=>p.indexView.count),
      materials:Array.isArray(c.sharedMaterials)?c.sharedMaterials.map(m=>m?assetIdentity(m):null):null});
    }
+   stage('node-transform',{lodLevel:i,node:node.name});
    nodes.push({uuid:node.uuid,parent:parent.uuid,name:node.name,trs:nodeLocalTrs(node),components});
    for(let j=node.children.length-1;j>=0;j--)stack.push({node:node.children[j],parent:node});
   }
+  stage('renderer-membership',levelContext);
   const members=lod.renderers,memberSet=new Set(members);
   if(!renderers.length||renderers.length>128||members.length!==renderers.length||memberSet.size!==members.length||
      renderers.some(r=>!memberSet.has(r))||(expectedRenderers&&
       (expectedRenderers[i].length!==members.length||expectedRenderers[i].some(r=>!memberSet.has(r)))))
    throw Error('LOD'+i+' renderer membership does not match its hierarchy.');
   records.push({nodes,members:members.map(assetIdentity),ratio:lod.screenUsagePercentage});
+  onLevel(i,nodes,renderers.length,lod.screenUsagePercentage);
  }
+ stage('root-transform',{node:root.name});
  const matrix=matrixArray(root.worldMatrix);
  if(!finiteArray(matrix,16))throw Error('Invalid LOD root world matrix.');
  return crypto.createHash('sha256').update(JSON.stringify({root:assetIdentity(root),name:root.name,trs:nodeLocalTrs(root),matrix,
   group:assetIdentity(group),bounds:[center.x,center.y,center.z,group.objectSize],records})).digest('hex');
+}
+/** Audit only a selected existing root with the generated three-level
+ * layout. No baseline is persisted, and no native bounds recalculation,
+ * material instantiation, asset loading or scene mutation is performed. */
+function auditExistingLodGroup(root,scene,cc){
+ const report={version:1,mode:'existing-audit',status:'pending',levels:[],warnings:[],scope:'current-structure-only'};
+ let current=lodDiagnosticContext('selection');
+ const stage=(name,context)=>{current=lodDiagnosticContext(name,context);};
+ try{
+  if(!cc?.LODGroup||!cc.MeshRenderer||!root||root===scene||!scene||scene.isValid===false||
+     root.isValid===false||root.activeInHierarchy===false)throw Error('Select one active Cocos Splines PBR LOD Group root in the current Scene.');
+  let ancestor=root,depth=0;
+  while(ancestor!==scene&&ancestor&&depth++<512)ancestor=ancestor.parent;
+  if(ancestor!==scene)throw Error('Selected LOD root is not in the current Scene.');
+  report.root={uuid:assetIdentity(root),name:diagnosticLabel(root.name)};
+  captureHierarchyIntegrity(root,cc,undefined,{stage,onLevel:(i,nodes,renderers,ratio)=>{
+   const components=nodes.flatMap(n=>n.components),triangles=components.reduce((s,c)=>s+c.indices.reduce((a,n)=>a+n/3,0),0);
+   const submeshes=components.reduce((s,c)=>s+c.indices.length,0);
+   const known=components.every(c=>Array.isArray(c.materials));
+   const materials=new Set(),meshes=new Set();
+   let missing=0,slots=0,nonIdentity=0;
+   for(const n of nodes.slice(1)){
+    const v=n.trs;
+    if(v.slice(0,6).some(x=>Math.abs(x)>1e-6)||Math.abs(Math.abs(v[6])-1)>1e-6||v.slice(7).some(x=>Math.abs(x-1)>1e-6))nonIdentity++;
+   }
+   for(const c of components){
+    meshes.add(c.mesh);
+    if(known){slots+=c.materials.length;for(const m of c.materials)if(m)materials.add(m);else missing++;
+     if(c.materials.length<c.indices.length)missing+=c.indices.length-c.materials.length;
+    }
+   }
+   report.levels.push({lodLevel:i,ratio,nodes:nodes.length-1,renderers,submeshes,triangles,meshAssets:meshes.size,
+    materialSlots:known?slots:null,materialAssets:known?materials.size:null,missingMaterialSlots:known?missing:null,nonIdentityNodes:nonIdentity});
+   if(nonIdentity)report.warnings.push('LOD'+i+' has '+nonIdentity+' non-identity imported node transform(s); local mesh proof alone would not establish placement.');
+   if(!known)report.warnings.push('LOD'+i+' shared material slot references are unavailable.');
+   else if(missing)report.warnings.push('LOD'+i+' has '+missing+' missing or unassigned material slot(s).');
+   if(i&&triangles>report.levels[i-1].triangles)report.warnings.push('LOD'+i+' triangle count exceeds the previous level.');
+  }});
+  const group=root.components[0],center=group.localBoundaryCenter;
+  report.bounds={center:[center.x,center.y,center.z],objectSize:group.objectSize};
+  report.root.localTRS=nodeLocalTrs(root);
+  report.status='structurally-valid';
+  return report;
+ }catch(error){return {...report,status:'failed',failure:{...current,message:String(error?.message||error).slice(0,512)}};}
+}
+function formatLodAudit(report){
+ if(report?.version!==1||report.mode!=='existing-audit')return 'Invalid LOD audit report.';
+ const lines=['Existing LOD audit: '+report.status+(report.root?' — '+report.root.name:'')];
+ for(const l of report.levels)lines.push('LOD'+l.lodLevel+' ('+Math.round(l.ratio*100)+'%): '+l.nodes+' nodes, '+l.renderers+' renderers, '+l.submeshes+' submeshes, '+l.triangles+' triangles; '+l.meshAssets+' mesh assets; material slots: '+(l.materialSlots??'unknown')+', missing: '+(l.missingMaterialSlots??'unknown'));
+ if(report.bounds)lines.push('Stored local bounds center: '+report.bounds.center.join(', ')+'; objectSize: '+report.bounds.objectSize);
+ if(report.failure){const f=report.failure;lines.push('Failed: '+f.stage+(Number.isInteger(f.lodLevel)?' / LOD'+f.lodLevel:'')+(f.node?' / '+f.node:'')+' — '+f.message);}
+ for(const warning of report.warnings)lines.push('Warning: '+warning);
+ lines.push('Current structure only. No original GLB, mesh/pixel content, shader, or independently recalculated bounds proof.');
+ return lines.join('\n');
 }
 function assertCreatedLodIntegrity(scene,uuid,expected,cc){
  if(typeof uuid!=='string'||!HEX.test(expected||'')||!scene||scene.isValid===false)throw Error('Invalid LOD hierarchy integrity request.');
@@ -659,4 +721,4 @@ async function createLodGroupWorkflow(spec,{assertCurrent,create,verifyHierarchy
   throw diagnosticError(Error(String(error?.message||error)+cleanup),report,current,created&&!recorded?(cleanup?'not-confirmed':'removed'):undefined);
  }
 }
-module.exports={readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarchy,validateLodHierarchy,createLodGroupWorkflow,captureLodAlignment,assertLodAlignment,positionProofBuilder,formatLodDiagnostics,assertCreatedLodIntegrity,RATIOS};
+module.exports={readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarchy,validateLodHierarchy,createLodGroupWorkflow,captureLodAlignment,assertLodAlignment,positionProofBuilder,formatLodDiagnostics,assertCreatedLodIntegrity,auditExistingLodGroup,formatLodAudit,RATIOS};

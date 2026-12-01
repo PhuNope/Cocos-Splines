@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added Audit Existing PBR LOD Group menu: read-only current-structure audit, exact renderer membership, finite stored bounds, per-level node/mesh/submesh/triangle and material reference counts, warnings and contextual failure. No historical or GLB content equivalence claim; native acceptance pending.
+
 - Added PBR LOD hierarchy integrity guards: identity imported node transforms in strict geometry modes, exact native renderer membership, finite bounds, transient node/mesh/material reference and TRS fingerprint rechecked before history snapshot. Counts-only retains nonidentity imported transforms. Native acceptance pending.
 
 - Added Validate PBR LOD Package menu with shared strict verification options, detached prefab instances destroyed after checks, no Scene attachment or native LODGroup, no Undo snapshot or selection change. Dialog/Console diagnostics; native lifecycle acceptance pending.
