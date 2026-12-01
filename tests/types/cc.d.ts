@@ -40,7 +40,7 @@ declare module 'cc' {
         static fromEuler(out:Quat,x:number,y:number,z:number):Quat;
     }
     export class Mat4 {
-        m00:number;m01:number;m02:number;m04:number;m05:number;m06:number;m08:number;m09:number;m10:number;m12:number;m13:number;m14:number;
+        m00:number;m01:number;m02:number;m03:number;m04:number;m05:number;m06:number;m07:number;m08:number;m09:number;m10:number;m11:number;m12:number;m13:number;m14:number;m15:number;
         static invert(out:Mat4,a:Mat4):Mat4;
     }
     export class Node {
