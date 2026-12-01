@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict');
-const {parseReport,validateReport,compareReports,reviewBudgets,validateBudgets,timing}=require('../docs/native-qa/review-native-lod-chunk.cjs');
+const {parseReport,validateReport,compareReports,reviewBudgets,reviewBudgetMatrix,validateBudgets,timing}=require('../docs/native-qa/review-native-lod-chunk.cjs');
 const A='a'.repeat(40),B='b'.repeat(40),schedule=[[0,1,35],[1,2,90],[2,1,35],[1,0,5],[0,0,5]];
 function fixture(buildSha,runLabel,chunked=true,collider=true,ms=1){
  const config={buildSha,runLabel,chunked,collider,warmupCycles:1,sampleCycles:3,samplesPerCurve:64,chunkTriangles:256};
@@ -42,6 +42,34 @@ assert.throws(()=>validateBudgets([...rules,rules[0]]),/Duplicate/);
 assert.throws(()=>validateBudgets([{...rules[0],maxIncreaseAbsolute:null},...rules.slice(1)]),/tolerance/);
 assert.throws(()=>validateBudgets([{...rules[0],step:5},...rules.slice(1)]),/metric or step/);
 gate=reviewBudgets(budget,f=>load(f[0]+'1'));assert.equal(gate.status,'NOT_COMPARABLE');assert.deepEqual(gate.checks,[]);
+// Matrix requires all four workloads and independent evidence.
+const matrix={schema:'cocos-splines-lod-chunk-budget-matrix-v1',baselineBuildSha:A,candidateBuildSha:B,environment,
+ configurations:[false,true].flatMap(chunked=>[false,true].map(collider=>{
+  const prefix=Number(chunked)+'-'+Number(collider);
+  return {chunked,collider,baselineReports:[1,2,3].map(i=>prefix+'-a'+i),candidateReports:[1,2,3].map(i=>prefix+'-b'+i),budgets:rules.map(r=>({...r,maxIncreaseAbsolute:1,maxIncreasePercent:0}))};
+ }))};
+const matrixLoad=file=>{
+ const [chunk,collider,run]=file.split('-');
+ return JSON.stringify(fixture(run[0]==='a'?A:B,file,chunk==='1',collider==='1',run[0]==='a'?2:3));
+};
+let matrixResult=reviewBudgetMatrix(matrix,matrixLoad);
+assert.equal(matrixResult.status,'WITHIN_REPORTED_BUDGET');
+assert.equal(matrixResult.configurations.reduce((n,c)=>n+c.checks.length,0),40);
+matrix.configurations[3].budgets[9].maxCandidateMedian=2;
+matrixResult=reviewBudgetMatrix(matrix,matrixLoad);
+assert.equal(matrixResult.status,'OVER_BUDGET');assert.equal(matrixResult.totals.OVER_BUDGET,1);
+delete matrix.configurations[3].budgets[9].maxCandidateMedian;
+matrixResult=reviewBudgetMatrix(matrix,file=>matrixLoad(file.startsWith('1-1-')?file.replace('1-1-','0-0-'):file));
+assert.equal(matrixResult.status,'NOT_COMPARABLE');assert(matrixResult.issues.some(s=>s.includes('Declared configuration differs')));
+assert(matrixResult.issues.some(s=>s.includes('Duplicate matrix report bytes')));
+assert.throws(()=>reviewBudgetMatrix({...matrix,configurations:matrix.configurations.slice(1)},matrixLoad),/four configurations/);
+assert.throws(()=>reviewBudgetMatrix({...matrix,configurations:[...matrix.configurations.slice(0,3),matrix.configurations[0]]},matrixLoad),/Duplicate LOD budget matrix/);
+const reused=JSON.parse(JSON.stringify(matrix));reused.configurations[3].baselineReports[0]=reused.configurations[0].baselineReports[0];
+assert.throws(()=>reviewBudgetMatrix(reused,matrixLoad),/reused matrix evidence path/);
+matrixResult=reviewBudgetMatrix(matrix,file=>{
+ const r=JSON.parse(matrixLoad(file));if(file.startsWith('1-1-'))r.clock='Date.now';return JSON.stringify(r);
+});
+assert.equal(matrixResult.status,'NOT_COMPARABLE');assert(matrixResult.issues.some(s=>s.includes('Matrix workload or clock differs')));
 // Verify optional manifest matrix without changing legacy checklist IDs.
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {createManifest,review}=require('../docs/native-qa/lod-qa-acceptance.cjs');
@@ -54,6 +82,11 @@ try{
  fs.writeFileSync(budgetPath,JSON.stringify(budget));let run=runBudget();assert.equal(run.status,0,run.stderr);assert.equal(JSON.parse(run.stdout).status,'WITHIN_REPORTED_BUDGET');
  rules[0].maxCandidateMedian=2;fs.writeFileSync(budgetPath,JSON.stringify(budget));run=runBudget();assert.equal(run.status,1);assert.equal(JSON.parse(run.stdout).status,'OVER_BUDGET');
  rules[0].maxCandidateMedian=null;fs.writeFileSync(budgetPath,JSON.stringify(budget));assert.equal(runBudget().status,2);
+ const matrixPath=path.join(dir,'budget-matrix.json');
+ for(const c of matrix.configurations)for(const file of [...c.baselineReports,...c.candidateReports])fs.writeFileSync(path.join(dir,file),matrixLoad(file));
+ fs.writeFileSync(matrixPath,JSON.stringify(matrix));
+ const matrixRun=cp.spawnSync(process.execPath,[cli,'budget-matrix',matrixPath],{encoding:'utf8'});
+ assert.equal(matrixRun.status,0,matrixRun.stderr);assert.equal(JSON.parse(matrixRun.stdout).status,'WITHIN_REPORTED_BUDGET');
  const env={buildSha:A,pluginVersion:'0.9.12',creator:'3.8.8',gizmos:'3.0.3',target:'editor',device:'synthetic'};
  const m=createManifest(env);
  assert.equal(review(m,dir).runtimeLodChunkMatrix,undefined);

@@ -142,20 +142,70 @@ function reviewBudgets(manifest,load){
  }
  return {schema:'cocos-splines-lod-chunk-budget-result-v1',status:comparison.status!=='COMPARABLE'?'NOT_COMPARABLE':checks.some(c=>c.status==='over-budget')?'OVER_BUDGET':'WITHIN_REPORTED_BUDGET',checks,comparison,nativeAcceptance:'NOT_CERTIFIED',scope:'synchronous graph call timing; not frame, GPU, physics cook or native acceptance evidence'};
 }
+// Evaluate each fixture separately against the same pair of builds.
+function reviewBudgetMatrix(m,load){
+ check(m?.schema==='cocos-splines-lod-chunk-budget-matrix-v1','Unsupported LOD budget matrix manifest.');
+ check(sha(m.baselineBuildSha)&&sha(m.candidateBuildSha)&&m.environment&&Array.isArray(m.configurations)&&m.configurations.length===4,'Matrix requires build metadata and all four configurations.');
+ const keys=new Set(),paths=new Set(),hashes=new Set(),issues=[],configurations=[];
+ let evidenceBytes=0,reference=null;
+ for(const c of m.configurations){
+  check(c&&Object.keys(c).every(k=>['chunked','collider','baselineReports','candidateReports','budgets'].includes(k))&&bool(c.chunked)&&bool(c.collider),'Invalid LOD budget matrix configuration.');
+  const key=Number(c.chunked)+':'+Number(c.collider);
+  check(!keys.has(key),'Duplicate LOD budget matrix configuration: '+key);keys.add(key);
+  validateBudgets(c.budgets);
+  check(Array.isArray(c.baselineReports)&&int(c.baselineReports.length,3,30)&&Array.isArray(c.candidateReports)&&int(c.candidateReports.length,3,30),'Each configuration requires 3–30 reports per build.');
+  for(const file of [...c.baselineReports,...c.candidateReports]){
+   check(str(file,512)&&file.trim()&&!paths.has(file),'Invalid or reused matrix evidence path: '+file);paths.add(file);
+  }
+ }
+ for(const c of m.configurations){
+  const key=Number(c.chunked)+':'+Number(c.collider),local=[];
+  const result=reviewBudgets({schema:'cocos-splines-lod-chunk-budget-v1',
+   baseline:{buildSha:m.baselineBuildSha,environment:m.environment,reports:c.baselineReports},
+   candidate:{buildSha:m.candidateBuildSha,environment:m.environment,reports:c.candidateReports},budgets:c.budgets},file=>{
+    const raw=load(file);
+    check(typeof raw==='string'||Buffer.isBuffer(raw),'Invalid matrix evidence bytes.');
+    const size=Buffer.byteLength(raw);check(size<=MAX,'Matrix report exceeds 256 KiB.');
+    evidenceBytes+=size;check(evidenceBytes<=60*1024*1024,'Matrix evidence exceeds 60 MiB.');
+    return raw;
+   });
+  const inputs=[];
+  for(const g of result.comparison.groups)for(const run of g.runs){
+   if(hashes.has(run.hash))local.push('Duplicate matrix report bytes: '+run.file);
+   hashes.add(run.hash);
+   const r=run.review,w=r.workload;
+   inputs.push({side:g.side,path:run.file,sha256:run.hash,status:r.status});
+   if(!w||w.chunked!==c.chunked||w.collider!==c.collider)local.push('Declared configuration differs from report: '+run.file);
+   if(w){
+    const fingerprint=JSON.stringify([w.warmupCycles,w.sampleCycles,w.samplesPerCurve,w.chunkTriangles,r.clock]);
+    if(reference===null)reference=fingerprint;
+    else if(fingerprint!==reference)local.push('Matrix workload or clock differs: '+run.file);
+   }
+  }
+  const status=local.length?'NOT_COMPARABLE':result.status;
+  issues.push(...local.map(s=>key+': '+s),...result.comparison.issues.map(s=>key+': '+s));
+  configurations.push({chunked:c.chunked,collider:c.collider,status,checks:status==='NOT_COMPARABLE'?[]:result.checks,inputs,issues:[...local,...result.comparison.issues]});
+ }
+ const totals={WITHIN_REPORTED_BUDGET:0,OVER_BUDGET:0,NOT_COMPARABLE:0};
+ for(const c of configurations)totals[c.status]++;
+ return {schema:'cocos-splines-lod-chunk-budget-matrix-result-v1',status:totals.NOT_COMPARABLE?'NOT_COMPARABLE':totals.OVER_BUDGET?'OVER_BUDGET':'WITHIN_REPORTED_BUDGET',
+  baselineBuildSha:m.baselineBuildSha,candidateBuildSha:m.candidateBuildSha,environment:m.environment,totals,configurations,issues,evidenceBytes,nativeAcceptance:'NOT_CERTIFIED',
+  scope:'four independent synchronous graph-call workloads; no native acceptance, frame, GPU or physics cook certification'};
+}
 function readBounded(file){
  const s=fs.lstatSync(file);check(s.isFile()&&s.size<=MAX,'Expected bounded regular file: '+file);
  const bytes=fs.readFileSync(file);check(bytes.length===s.size&&bytes.length<=MAX,'Evidence changed during read: '+file);return bytes;
 }
 function main(args){
- if(args[0]==='compare'||args[0]==='budget'){
-  check(args.length===2,'Usage: review-native-lod-chunk.cjs compare|budget manifest.json');
+ if(['compare','budget','budget-matrix'].includes(args[0])){
+  check(args.length===2,'Usage: review-native-lod-chunk.cjs compare|budget|budget-matrix manifest.json');
   const file=path.resolve(args[1]),root=fs.realpathSync(path.dirname(file)),m=JSON.parse(readBounded(file));
   const load=name=>{
    check(!path.isAbsolute(name)&&!name.includes('\\')&&name.split('/').every(x=>x&&x!=='.'&&x!=='..'),'Use relative report paths without traversal.');
    const p=path.resolve(root,name);check(fs.realpathSync(p)===p,'Symlink evidence path rejected.');
    return readBounded(p);
   };
-  const result=args[0]==='budget'?reviewBudgets(m,load):compareReports(m,load);
+  const result=args[0]==='budget-matrix'?reviewBudgetMatrix(m,load):args[0]==='budget'?reviewBudgets(m,load):compareReports(m,load);
   console.log(JSON.stringify(result,null,2));return ['COMPARABLE','WITHIN_REPORTED_BUDGET'].includes(result.status)?0:1;
  }
  check(args[0]==='validate'&&(args.length===2||args.length===3),'Usage: review-native-lod-chunk.cjs validate report.json [expected-build-sha]');
@@ -163,4 +213,4 @@ function main(args){
  console.log(JSON.stringify(result,null,2));return result.status==='matched-reported-evidence'?0:1;
 }
 if(require.main===module)try{process.exitCode=main(process.argv.slice(2));}catch(e){console.error(e.message);process.exitCode=2;}
-module.exports={parseReport,validateReport,compareReports,validateBudgets,reviewBudgets,timing};
+module.exports={parseReport,validateReport,compareReports,validateBudgets,reviewBudgets,reviewBudgetMatrix,timing};

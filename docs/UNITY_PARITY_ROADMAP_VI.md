@@ -351,6 +351,7 @@ Deterministic sampling/cache, nearest point, spline data, noise layers, connecto
 - [x] Phase 4.3g2b2b2c2b2n3b2b2b4e2j19c2 — independent offline runtime LOD/chunk evidence review, raw timing and geometry/cache/collider checks, same-workload multi-run comparison and regression coverage.
 - [x] Phase 4.3g2b2b2c2b2n3b2b2b4e2j19c2a — optional four-configuration runtime LOD matrix in scoped acceptance manifest; hashed evidence, build/config checks, completion blockers, legacy manifest compatibility, initial/partial-cycle mesh continuity regression.
 - [x] Phase 4.3g2b2b2c2b2n3b2b2b4e2j19c2b — explicit per-transition runtime LOD performance budget gate, mandatory P95/P99 and optional median caps, raw byte hashes, CLI/template and synthetic regression coverage.
+- [x] Phase 4.3g2b2b2c2b2n3b2b2b4e2j19c2c — four-configuration runtime LOD performance budget matrix, shared build/environment/workload guards, global evidence deduplication, per-configuration results and CLI/template regression coverage.
 - [ ] Phase 4.3g2b2b2c2b2n3b2b2b4e2j19c3 — collect all four native chunk/collider configurations on Creator 3.8.8; review timing and binding cleanup; native acceptance pending.
 - [ ] Phase 4.3g2b2b2c2b2n3b2b2b4e2j15d — actual Creator save/reopen/reimport evidence capture and human acceptance review.
 - [ ] Phase 4.3g2b2b2c2b2n3b2b2b4e2j13c — native hierarchy bounds/transform, baseline serialization after save/reopen, Undo/Redo and deferred lifecycle acceptance; no original package equivalence claim.
