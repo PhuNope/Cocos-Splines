@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added read-only Check Scene PBR LOD Health menu: bounded whole-scene discovery, structural/baseline health counts, per-level totals for valid groups, other native LODs skipped, incomplete-scan limits and failure-first Console/dialog summaries. Native acceptance pending.
+
 - Added explicit Refresh PBR LOD Baseline menu: strict live verification, original package identity and non-downgrade checks, sealed-package initialization, confirmation, compare-and-swap write and snapshot rollback. Fixed duplicate regression test variable in j14b. Native acceptance pending.
 
 - Added read-only Revalidate Original PBR LOD Package menu: match recorded original file digests and inspect current scene renderer content at selected strict tier, separate structural baseline status; no prefab instantiation or baseline mutation. Native acceptance pending.

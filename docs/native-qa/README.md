@@ -481,3 +481,15 @@ Requires original exact file bytes and supported CPU-readable streams. No automa
 | LR05 | Reject snapshot after update or initialization | Restore prior metadata or request removal of new marker; report rollback failure if externally changed | NOT RUN |
 
 Initial baseline establishes current association only, not historical origin. Native deferred component destruction, dirty flag and Undo/Redo must be verified. No automatic geometry/material repair.
+
+### Scene-wide PBR LOD health check
+
+| Case | Action | Expected | Status |
+|---|---|---|---|
+| LHC01 | Audit Scene with multiple recorded and older generated LOD roots | Per-group health and baseline counts, level totals | NOT RUN |
+| LHC02 | Mix malformed marked group and custom native LOD | Marked group fails; unrelated native group skipped | NOT RUN |
+| LHC03 | Change placement or material slot | Changed baseline or warning without authored edits | NOT RUN |
+| LHC04 | Reach 20000 node/128 group scan limits | Explicit incomplete result, partial totals only | NOT RUN |
+| LHC05 | Compare hierarchy, selection, dirty state and history before/after | No authored changes; verify native dialog and Console | NOT RUN |
+
+Generated-layout detection is heuristic for groups without a marker. Totals exclude failed groups and are not live GPU workload. No GLB or GPU content verification. Native acceptance pending.

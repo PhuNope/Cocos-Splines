@@ -592,6 +592,71 @@ function formatLodAudit(report){
  lines.push('Current structure and recorded baseline only. No original GLB, mesh/pixel content, shader, or independently recalculated bounds proof.');
  return lines.join('\n');
 }
+// Bounded, read-only scene-wide audit. Only marked roots or native groups
+// with the generated three-holder signature are candidates. Other native
+// LODGroups are counted separately, never reported as spline failures.
+const HEALTH_LIMITS=Object.freeze({nodes:20000,groups:128});
+function auditSceneLodHealth(scene,cc,{maxNodes=HEALTH_LIMITS.nodes,maxGroups=HEALTH_LIMITS.groups}={}){
+ if(!scene||scene.isValid===false||!cc?.LODGroup||!cc.MeshRenderer||
+    !Number.isInteger(maxNodes)||maxNodes<1||maxNodes>HEALTH_LIMITS.nodes||
+    !Number.isInteger(maxGroups)||maxGroups<1||maxGroups>HEALTH_LIMITS.groups)throw Error('Invalid LOD health check request.');
+ const C=baselineClass(cc),report={version:1,mode:'scene-lod-health',sceneUuid:assetIdentity(scene),
+  scope:'current-structure-and-baseline',complete:true,visitedNodes:0,otherNativeGroups:0,groups:[],
+  totals:{healthy:0,warning:0,failed:0},baselines:{matched:0,changed:0,unrecorded:0,invalid:0,unknown:0},
+  levels:[0,1,2].map(lodLevel=>({lodLevel,groups:0,triangles:0,renderers:0,submeshes:0})),limits:{maxNodes,maxGroups},limitations:[]};
+ if(!C)report.limitations.push('Baseline class unavailable; marked-only damaged groups may not be discovered.');
+ const visited=new Set(),stack=[{node:scene,next:0,entered:false}];
+ while(stack.length){
+  const frame=stack[stack.length-1],node=frame.node;
+  if(!frame.entered){
+   if(visited.has(node)||report.visitedNodes>=maxNodes){report.complete=false;report.limitations.push(visited.has(node)?'Repeated Scene node encountered.':'Scene node scan limit reached.');break;}
+   visited.add(node);frame.entered=true;report.visitedNodes++;
+   if(node!==scene){
+    const components=node.components||[],native=components.filter(c=>c instanceof cc.LODGroup);
+    const marked=!!C&&components.some(c=>c instanceof C);
+    const signature=native.length>0&&[0,1,2].every(i=>node.children.some(n=>n.name==='LOD'+i));
+    if(marked||signature){
+     if(report.groups.length>=maxGroups){report.complete=false;report.limitations.push('LOD group audit limit reached.');break;}
+     const audit=auditExistingLodGroup(node,scene,cc);
+     const baseline=audit.baseline?.status||'unknown';
+     const status=audit.status!=='structurally-valid'?'failed':(audit.warnings.length||baseline!=='matched')?'warning':'healthy';
+     const entry={uuid:diagnosticLabel(node.uuid),name:diagnosticLabel(node.name),discovery:marked?'baseline-marker':'generated-layout-candidate',
+      status,baseline,changed:audit.baseline?.changed||[],warnings:audit.warnings.slice(),levels:audit.levels,
+      ...(audit.failure?{failure:audit.failure}:{})};
+     report.groups.push(entry);report.totals[status]++;report.baselines[baseline]++;
+     // Only fully validated structural groups contribute to totals.
+     if(status!=='failed')for(const l of audit.levels){
+      const target=report.levels[l.lodLevel];target.groups++;target.triangles+=l.triangles;target.renderers+=l.renderers;target.submeshes+=l.submeshes;
+     }
+    }else report.otherNativeGroups+=native.length;
+   }
+  }
+  if(frame.next>=node.children.length)stack.pop();
+  else stack.push({node:node.children[frame.next++],next:0,entered:false});
+ }
+ report.status=!report.complete?'incomplete':report.totals.failed?'failed':report.totals.warning||report.limitations.length?'warning':report.groups.length?'healthy':'empty';
+ return report;
+}
+function formatSceneLodHealth(report,{maxDetails=128}={}){
+ if(report?.version!==1||report.mode!=='scene-lod-health')return 'Invalid Scene LOD health report.';
+ const t=report.totals,b=report.baselines;
+ const lines=['Scene LOD health: '+report.status+(report.complete?'':' (partial scan)'),
+  'Audited '+report.groups.length+' candidate groups; '+t.healthy+' healthy, '+t.warning+' warning, '+t.failed+' failed.',
+  'Baseline: '+b.matched+' matched, '+b.changed+' changed, '+b.unrecorded+' unrecorded, '+b.invalid+' invalid, '+b.unknown+' unknown.',
+  'Visited '+report.visitedNodes+' nodes; '+report.otherNativeGroups+' other native LOD components skipped.',
+  'Stored geometry counts (structurally valid groups only; not simultaneous GPU workload):'];
+ for(const l of report.levels)lines.push('LOD'+l.lodLevel+': '+l.groups+' groups / '+l.triangles+' triangles / '+l.renderers+' renderers / '+l.submeshes+' submeshes');
+ const ordered=report.groups.slice().sort((a,b)=>['failed','warning','healthy'].indexOf(a.status)-['failed','warning','healthy'].indexOf(b.status));
+ for(const g of ordered.slice(0,maxDetails)){
+  lines.push(g.status.toUpperCase()+' '+g.name+' ['+g.uuid+'] — baseline '+g.baseline+(g.changed.length?' ('+g.changed.join(', ')+')':''));
+  if(g.failure)lines.push('  '+g.failure.stage+(Number.isInteger(g.failure.lodLevel)?' / LOD'+g.failure.lodLevel:'')+': '+g.failure.message);
+  for(const w of g.warnings)lines.push('  '+w);
+ }
+ if(ordered.length>maxDetails)lines.push((ordered.length-maxDetails)+' more group(s); full report in Console.');
+ for(const l of report.limitations)lines.push('Limit: '+l);
+ lines.push('Read-only structural check. Not original GLB, live pixel/mesh content, GPU cost or independent bounds proof.');
+ return lines.join('\n');
+}
 function assertCreatedLodIntegrity(scene,uuid,expected,cc){
  if(typeof uuid!=='string'||!HEX.test(expected||'')||!scene||scene.isValid===false)throw Error('Invalid LOD hierarchy integrity request.');
  const root=scene.children.find(n=>n.uuid===uuid);
@@ -896,4 +961,4 @@ async function createLodGroupWorkflow(spec,{assertCurrent,create,verifyHierarchy
   throw diagnosticError(Error(String(error?.message||error)+cleanup),report,current,created&&!recorded?(cleanup?'not-confirmed':'removed'):undefined);
  }
 }
-module.exports={readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarchy,validateLodHierarchy,createLodGroupWorkflow,captureLodAlignment,assertLodAlignment,positionProofBuilder,formatLodDiagnostics,assertCreatedLodIntegrity,auditExistingLodGroup,formatLodAudit,revalidateExistingLodGroup,planLodBaselineRefresh,commitLodBaselineRefresh,rollbackLodBaselineRefresh,refreshLodBaselineWorkflow,RATIOS};
+module.exports={readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarchy,validateLodHierarchy,createLodGroupWorkflow,captureLodAlignment,assertLodAlignment,positionProofBuilder,formatLodDiagnostics,assertCreatedLodIntegrity,auditExistingLodGroup,formatLodAudit,revalidateExistingLodGroup,planLodBaselineRefresh,commitLodBaselineRefresh,rollbackLodBaselineRefresh,refreshLodBaselineWorkflow,auditSceneLodHealth,formatSceneLodHealth,RATIOS};

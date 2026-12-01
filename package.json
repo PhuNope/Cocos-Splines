@@ -120,6 +120,11 @@
         "path": "i18n:menu.extension/Cocos Splines",
         "label": "Refresh PBR LOD Baseline",
         "message": "refresh-pbr-lod-baseline"
+      },
+      {
+        "path": "i18n:menu.extension/Cocos Splines",
+        "label": "Check Scene PBR LOD Health",
+        "message": "check-scene-pbr-lod-health"
       }
     ],
     "messages": {
@@ -493,6 +498,9 @@
       },
       "refresh-pbr-lod-baseline": {
         "methods": ["refreshPbrLodBaseline"]
+      },
+      "check-scene-pbr-lod-health": {
+        "methods": ["checkScenePbrLodHealth"]
       },
       "create-example-gallery": {
         "methods": [

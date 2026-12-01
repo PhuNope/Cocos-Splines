@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
-const {readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarchy,validateLodHierarchy,createLodGroupWorkflow,captureLodAlignment,formatLodDiagnostics,assertCreatedLodIntegrity,auditExistingLodGroup,formatLodAudit,revalidateExistingLodGroup,planLodBaselineRefresh,commitLodBaselineRefresh,rollbackLodBaselineRefresh,refreshLodBaselineWorkflow,RATIOS}=require('../dist/SplinePbrLodGroup');
+const {readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarchy,validateLodHierarchy,createLodGroupWorkflow,captureLodAlignment,formatLodDiagnostics,assertCreatedLodIntegrity,auditExistingLodGroup,formatLodAudit,revalidateExistingLodGroup,planLodBaselineRefresh,commitLodBaselineRefresh,rollbackLodBaselineRefresh,refreshLodBaselineWorkflow,auditSceneLodHealth,formatSceneLodHealth,RATIOS}=require('../dist/SplinePbrLodGroup');
 const {buildPbrLodPackage}=require('../dist/SplineGeometryMeshBake');
 const {decodeSourcePng}=require('../dist/SplineGeometryTexturePngDecode');
 const {unsealLodGlb,inspectLodProvenance,createLodSourceProof,compareLodSourceProof}=require('../dist/SplinePbrLodProvenance');
@@ -163,6 +163,21 @@ class LODGroup{get lodCount(){return this.LODs.length;}recalculateBounds(){this.
   assert.equal(recorded.baselineRecorded,true);
   assert.equal(auditExistingLodGroup(saved,scene,baselineCc).baseline.status,'matched');
   const rawRecord=marker.record;
+  // Scene health uses marked roots and generated-layout candidates only.
+  const unrelated=new Node('Native custom LOD');unrelated.parent=scene;unrelated.addComponent(LODGroup);
+  const orphan=new Node('Broken recorded root');orphan.parent=scene;orphan.addComponent(Baseline);
+  const mixedHealth=auditSceneLodHealth(scene,baselineCc);
+  assert.equal(mixedHealth.complete,true);assert.equal(mixedHealth.status,'failed');
+  assert.equal(mixedHealth.groups.length,3);assert.equal(mixedHealth.otherNativeGroups,1);
+  assert.equal(mixedHealth.totals.failed,1);assert.equal(mixedHealth.baselines.matched,1);assert.equal(mixedHealth.baselines.unrecorded,1);
+  assert.deepEqual(mixedHealth.levels.map(l=>[l.groups,l.triangles]),[[2,4],[2,4],[2,4]]);
+  assert.match(formatSceneLodHealth(mixedHealth,{maxDetails:1}),/2 more group/);
+  assert.equal(auditSceneLodHealth(scene,baselineCc,{maxGroups:1}).complete,false);
+  assert.equal(auditSceneLodHealth(scene,baselineCc,{maxNodes:1}).status,'incomplete');
+  assert.equal(auditSceneLodHealth(new Node('Empty Scene'),baselineCc).status,'empty');
+  assert.equal(auditSceneLodHealth(scene,cc).limitations.length,1);
+  assert.equal(marker.record,rawRecord);
+  unrelated.destroy();orphan.destroy();
   const recordedModel=saved.children[1].children[0];
   recordedModel.setPosition(2,0,0);
   assert.deepEqual(auditExistingLodGroup(saved,scene,baselineCc).baseline.changed,['LOD1']);

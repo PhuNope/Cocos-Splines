@@ -12,7 +12,7 @@ const {readProfileSnapshot,saveProfileIfUnchanged}=require('./SplineGeometryProf
 const {createProfilePreset}=require('./SplineGeometryProfileLibrary');
 const {writeNewProfileAsset}=require('./SplineGeometryProfileExport');
 const {buildBakedModel,buildPbrGlb,buildAllPbrGlb,buildPbrLodPackage,preflightPbrLodPackage,writeNewPbrLodPackage,writeNewBakedMesh}=require('./SplineGeometryMeshBake');
-const {readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodGroupWorkflow,formatLodDiagnostics,formatLodAudit,refreshLodBaselineWorkflow}=require('./SplinePbrLodGroup');
+const {readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodGroupWorkflow,formatLodDiagnostics,formatLodAudit,refreshLodBaselineWorkflow,formatSceneLodHealth}=require('./SplinePbrLodGroup');
 let lodGroupBusy=false;
 const {validateTextureOptions,buildBakedTexture,writeNewBakedTexture,buildPbrTextureSet,writeNewPbrTextureSet}=require('./SplineGeometryTexturePng');
 const {validatePbrExport}=require('./SplinePbrExportValidation');
@@ -498,6 +498,26 @@ const methods={
     /** Create the gallery in the CURRENT open Scene through native Scene
      * messages; the user saves the .scene using Creator. */
     /** Create a new hierarchy from an existing imported package, not the source spline. */
+    async checkScenePbrLodHealth(){
+        if(lodGroupBusy||meshBakeBusy)return {ok:false,error:'Another LOD setup or Bake is pending.'};
+        lodGroupBusy=true;
+        try{
+            const project=Editor.Project?.path,initial=await invokeScene('queryPbrLodGroupScene');
+            if(!initial?.ok)throw Error(initial?.error||'Open an editable Scene.');
+            const result=await invokeScene('queryScenePbrLodHealth',initial.sceneUuid);
+            const current=await invokeScene('queryPbrLodGroupScene');
+            if(Editor.Project?.path!==project||!current?.ok||current.sceneUuid!==initial.sceneUuid)
+                throw Error('Scene or project changed during LOD health check.');
+            if(!result?.report)throw Error(result?.error||'LOD health report unavailable.');
+            const report=result.report;
+            if(report.status==='failed'||report.status==='incomplete')console.warn('[Cocos Splines] '+formatSceneLodHealth(report));
+            else console.log('[Cocos Splines] '+formatSceneLodHealth(report));
+            await Editor.Dialog.info('Scene PBR LOD Health: '+report.status,{
+                title:'Check Scene PBR LOD Health',detail:formatSceneLodHealth(report,{maxDetails:8}),buttons:['OK'],default:0,cancel:0});
+            return result;
+        }catch(error){return alertError('check-scene-pbr-lod-health',error);}
+        finally{lodGroupBusy=false;}
+    },
     async auditPbrLodGroup(){
         if(lodGroupBusy||meshBakeBusy)return {ok:false,error:'Another LOD setup or Bake is pending.'};
         lodGroupBusy=true;
