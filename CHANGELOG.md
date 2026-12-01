@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added experimental optional PBR material reference verification after Tangent Frame: exact GLB material/texture names, owned subasset references, shared ORM and per-material oriented triangle proof. Native name preservation and decoded pixels/samplers remain unverified.
+
 - Added experimental Tangent Frame + Winding verification: exact per-corner tangent XYZW, oriented triangle multiset, paired UV V/tangent W reflection and consistent convention across LODs. Previous modes retained; native acceptance pending.
 
 - Added experimental Positions + UV / Normals verification: exact per-corner Float32 association and consistent glTF raw or V-flipped UV across LOD levels. Reject missing/changed attributes; preserve counts-only and position-only options. Native acceptance pending.

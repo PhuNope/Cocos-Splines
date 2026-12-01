@@ -83,12 +83,36 @@ function positionProofBuilder({attributes=false,flipV=false,tangentFrame=false}=
   }
  };
 }
-function glbPositionProof(bytes,expectedTriangles,verifyAttributes=false,verifyTangentFrame=false){
+const CHANNELS=['albedo','normal','orm','emissive'];
+const MATERIAL_NAME=/^[A-Za-z][A-Za-z0-9_-]{0,39}_group_[0-3]$/;
+const TEXTURE_NAME=/^[A-Za-z][A-Za-z0-9_-]{0,49}$/;
+function materialLayout(model){
+ if(!Array.isArray(model.materials)||model.materials.length<1||model.materials.length>4)throw Error('Invalid LOD material proof layout.');
+ const names=new Set(),imageNames=new Map();
+ return model.materials.map(m=>{
+  if(!MATERIAL_NAME.test(m?.name||'')||names.has(m.name))throw Error('Invalid or duplicate LOD material name.');
+  names.add(m.name);
+  const p=m.pbrMetallicRoughness;
+  const refs=[p?.baseColorTexture,m.normalTexture,p?.metallicRoughnessTexture,m.emissiveTexture];
+  if(m.occlusionTexture?.index!==refs[2]?.index||m.occlusionTexture?.texCoord!==0)throw Error('Expected shared LOD ORM/occlusion image.');
+  const channels=Object.fromEntries(refs.map((r,i)=>{
+   const t=Number.isInteger(r?.index)?model.textures?.[r.index]:null;
+   const image=Number.isInteger(t?.source)?model.images?.[t.source]:null;
+   if(r?.texCoord!==0||!image||image.mimeType!=='image/png'||!TEXTURE_NAME.test(t.name||'')||t.name!==image.name||
+      (imageNames.has(image.name)&&imageNames.get(image.name)!==t.source))throw Error('Invalid LOD material texture layout.');
+   imageNames.set(image.name,t.source);return [CHANNELS[i],image.name];
+  }));
+  if(new Set(Object.values(channels)).size!==4)throw Error('LOD material needs four distinct texture channels.');
+  return {name:m.name,channels};
+ });
+}
+function glbPositionProof(bytes,expectedTriangles,verifyAttributes=false,verifyTangentFrame=false,verifyMaterials=false){
  // Called only after inspectGlb and provenance checks; restrict to the
  // tightly packed, uncompressed accessor layout emitted by our exporter.
  const end=20+bytes.readUInt32LE(12),model=JSON.parse(bytes.subarray(20,end).toString('utf8')),bin=bytes.subarray(end+8);
  const proof=positionProofBuilder(),raw=verifyAttributes?positionProofBuilder({attributes:true}):null,flipped=verifyAttributes?positionProofBuilder({attributes:true,flipV:true}):null;
  const frameRaw=verifyTangentFrame?positionProofBuilder({attributes:true,tangentFrame:true}):null,frameFlipped=verifyTangentFrame?positionProofBuilder({attributes:true,tangentFrame:true,flipV:true}):null;
+ const materials=verifyMaterials?materialLayout(model).map(m=>({...m,raw:positionProofBuilder({attributes:true,tangentFrame:true}),flippedV:positionProofBuilder({attributes:true,tangentFrame:true,flipV:true})})):null;
  if(verifyTangentFrame&&expectedTriangles>65536)throw Error('LOD tangent frame proof exceeds 65536 triangles per level.');
  function read(id,type,componentType,width,limit){
   const a=Number.isInteger(id)?model.accessors?.[id]:null,v=a&&model.bufferViews?.[a.bufferView];
@@ -119,15 +143,17 @@ function glbPositionProof(bytes,expectedTriangles,verifyAttributes=false,verifyT
     if(frameRaw){
      const tangent=read(p.attributes?.TANGENT,'VEC4',5126,4,65536);
      frameRaw.add(positions,indices,normals,uv,tangent);frameFlipped.add(positions,indices,normals,uv,tangent);
+     if(materials){const m=Number.isInteger(p.material)?materials[p.material]:null;if(!m)throw Error('Invalid GLB material index.');m.raw.add(positions,indices,normals,uv,tangent);m.flippedV.add(positions,indices,normals,uv,tangent);}
     }
    }
   }
  }
  if(triangles!==expectedTriangles)throw Error('GLB position proof triangle count disagrees with export.');
  return {positionProof:proof.finish(),...(raw?{attributeProof:{raw:raw.finish(),flippedV:flipped.finish()}}:{}),
-  ...(frameRaw?{tangentFrameProof:{raw:frameRaw.finish(),flippedV:frameFlipped.finish()}}:{})};
+  ...(frameRaw?{tangentFrameProof:{raw:frameRaw.finish(),flippedV:frameFlipped.finish()}}:{}),
+  ...(materials?{materialProof:materials.map(m=>({name:m.name,channels:m.channels,raw:m.raw.finish(),flippedV:m.flippedV.finish()}))}:{})};
 }
-function addImportedPositions(proof,mesh,index,cc,attributes,frame){
+function addImportedPositions(proof,mesh,index,cc,attributes,frame,materialFrame){
  const name=cc.gfx?.AttributeName?.ATTR_POSITION,format=cc.gfx?.Format?.RGB32F;
  if(mesh.allowDataAccess!==true||name===undefined||format===undefined||typeof mesh.readAttribute!=='function'||
     typeof mesh.readAttributeFormat!=='function'||typeof mesh.readIndices!=='function'||
@@ -149,10 +175,10 @@ function addImportedPositions(proof,mesh,index,cc,attributes,frame){
   const normals=read(cc.gfx?.AttributeName?.ATTR_NORMAL,cc.gfx?.Format?.RGB32F);
   const uv=read(cc.gfx?.AttributeName?.ATTR_TEX_COORD,cc.gfx?.Format?.RG32F);
   attributes.add(positions,indices,normals,uv);
-  if(frame){const tangent=read(cc.gfx?.AttributeName?.ATTR_TANGENT,cc.gfx?.Format?.RGBA32F,'tangent');frame.add(positions,indices,normals,uv,tangent);}
+  if(frame){const tangent=read(cc.gfx?.AttributeName?.ATTR_TANGENT,cc.gfx?.Format?.RGBA32F,'tangent');frame.add(positions,indices,normals,uv,tangent);if(materialFrame)materialFrame.add(positions,indices,normals,uv,tangent);}
  }
 }
-function readLodPackage(lod0Path,assetsRoot,{filesystem=fs,verifyPositions=false,verifyAttributes=false,verifyTangentFrame=false}={}){
+function readLodPackage(lod0Path,assetsRoot,{filesystem=fs,verifyPositions=false,verifyAttributes=false,verifyTangentFrame=false,verifyMaterials=false}={}){
  if(typeof lod0Path!=='string'||!path.isAbsolute(lod0Path)||!lod0Path.endsWith('_LOD0.glb')||
     typeof assetsRoot!=='string'||!path.isAbsolute(assetsRoot))throw Error('Choose a project Assets file ending _LOD0.glb.');
  const root=path.resolve(assetsRoot),stem=path.resolve(lod0Path).slice(0,-'_LOD0.glb'.length),rel=path.relative(root,stem);
@@ -172,7 +198,7 @@ function readLodPackage(lod0Path,assetsRoot,{filesystem=fs,verifyPositions=false
   const info=inspectGlb(bytes,lodLevel),provenance=inspectLodProvenance(bytes,lodLevel);
   return {lodLevel,assetUrl:'db://assets/'+path.relative(root,file).split(path.sep).join('/'),
    digest:crypto.createHash('sha256').update(bytes).digest('hex'),...info,provenance,
-   ...((verifyPositions||verifyAttributes||verifyTangentFrame)?glbPositionProof(bytes,info.triangles,verifyAttributes||verifyTangentFrame,verifyTangentFrame):{})};
+   ...((verifyPositions||verifyAttributes||verifyTangentFrame||verifyMaterials)?glbPositionProof(bytes,info.triangles,verifyAttributes||verifyTangentFrame||verifyMaterials,verifyTangentFrame||verifyMaterials,verifyMaterials):{})};
  });
  const a=files[0],layout=f=>JSON.stringify([f.outputIds,f.materialNames]);
  if(files.some((f,i)=>layout(f)!==layout(a)||(i&&f.triangles>files[i-1].triangles)))throw Error('LOD package layout or triangle counts disagree.');
@@ -249,6 +275,36 @@ function assertLodAlignment(scene,a,cc){
  return current;
 }
 const validAttributeProof=p=>p&&typeof p.raw==='string'&&HEX.test(p.raw)&&typeof p.flippedV==='string'&&HEX.test(p.flippedV);
+function validMaterialProof(list){
+ return Array.isArray(list)&&list.length>=1&&list.length<=4&&Array.from(list).every(m=>m&&MATERIAL_NAME.test(m.name||'')&&validAttributeProof(m)&&m.channels&&CHANNELS.every(k=>typeof m.channels[k]==='string'&&TEXTURE_NAME.test(m.channels[k]))&&new Set(CHANNELS.map(k=>m.channels[k])).size===4)&&new Set(list.map(m=>m.name)).size===list.length;
+}
+/** Strict native reference check. No guessed subasset suffix or fallback
+ * material. Names must survive import; this is not a pixel/sampler proof. */
+function importedMaterialFrame(renderer,index,cc,expected,root,seenMaterials,seenTextures){
+ if(typeof renderer.getSharedMaterial!=='function'||!cc.Material||!cc.Texture2D)throw Error('Native LOD material reference API unavailable.');
+ const m=renderer.getSharedMaterial(index),record=expected.get(m?.name);
+ const owned=a=>a?.isValid!==false&&typeof a?.uuid==='string'&&a.uuid.startsWith(root+'@')&&a.uuid.length<=160;
+ if(!(m instanceof cc.Material)||!owned(m)||!record||typeof m.getProperty!=='function')throw Error('Unexpected imported LOD material at submesh '+index+'.');
+ if(seenMaterials.has(m.name)&&seenMaterials.get(m.name)!==m.uuid)throw Error('LOD material name resolves to multiple asset references.');
+ seenMaterials.set(m.name,m.uuid);
+ const properties={albedo:'mainTexture',normal:'normalMap',orm:'pbrMap',emissive:'emissiveMap'};
+ const used=new Set();
+ for(const channel of CHANNELS){
+  const texture=m.getProperty(properties[channel]);
+  if(!(texture instanceof cc.Texture2D)||!owned(texture)||texture.name!==record.channels[channel]||used.has(texture.uuid))
+   throw Error('Unexpected imported LOD '+channel+' texture reference for '+m.name+'.');
+  used.add(texture.uuid);
+  const key=record.channels[channel];
+  if(seenTextures.has(key)&&seenTextures.get(key)!==texture.uuid)throw Error('LOD shared texture reference differs for '+key+'.');
+  for(const [other,uuid] of seenTextures)if(other!==key&&uuid===texture.uuid)throw Error('Distinct LOD texture channels share an asset reference.');
+  seenTextures.set(key,texture.uuid);
+  if(channel==='orm'){
+   const ao=m.getProperty('occlusionMap');
+   if(ao!=null&&(!(ao instanceof cc.Texture2D)||ao.uuid!==texture.uuid))throw Error('LOD occlusion reference differs from shared ORM.');
+  }
+ }
+ return record.builder;
+}
 function validSpec(spec){
  return typeof spec?.sceneUuid==='string'&&spec.sceneUuid.length>0&&typeof spec.name==='string'&&spec.name.length>0&&spec.name.length<=180&&
   Array.isArray(spec.prefabs)&&spec.prefabs.length===3&&Array.from(spec.prefabs).every((p,i)=>p?.lodLevel===i&&PREFAB.test(p.uuid||'')&&
@@ -256,6 +312,7 @@ function validSpec(spec){
   (spec.prefabs.every(p=>p.positionProof===undefined)||spec.prefabs.every(p=>typeof p.positionProof==='string'))&&
   (spec.prefabs.every(p=>p.attributeProof===undefined)||spec.prefabs.every(p=>typeof p.positionProof==='string'&&validAttributeProof(p.attributeProof)))&&
   (spec.prefabs.every(p=>p.tangentFrameProof===undefined)||spec.prefabs.every(p=>validAttributeProof(p.attributeProof)&&validAttributeProof(p.tangentFrameProof)))&&
+  (spec.prefabs.every(p=>p.materialProof===undefined)||spec.prefabs.every(p=>validAttributeProof(p.tangentFrameProof)&&validMaterialProof(p.materialProof)))&&
   (spec.alignment===undefined||validAlignment(spec.alignment));
 }
 /** Native LOD APIs verified against Creator 3.8.8 lodgroup-component.ts.
@@ -288,7 +345,9 @@ async function createLodHierarchy(spec,cc){
    instance.parent=holder;
    const renderers=[],stack=[instance],proof=spec.prefabs[i].positionProof?positionProofBuilder():null;
    const expected=spec.prefabs[i].attributeProof,attributes=expected?positionProofBuilder({attributes:true}):null;
-   const expectedFrame=spec.prefabs[i].tangentFrameProof,frame=expectedFrame?positionProofBuilder({attributes:true,tangentFrame:true}):null;let count=0,triangles=0;
+   const expectedFrame=spec.prefabs[i].tangentFrameProof,frame=expectedFrame?positionProofBuilder({attributes:true,tangentFrame:true}):null;
+   const materialProof=spec.prefabs[i].materialProof,materialFrames=materialProof?new Map(materialProof.map(m=>[m.name,{...m,builder:positionProofBuilder({attributes:true,tangentFrame:true})}])):null;
+   const seenMaterials=new Map(),seenTextures=new Map();let count=0,triangles=0;
    while(stack.length){
     const node=stack.pop();if(++count>512||node.active===false)throw Error('LOD prefab contains inactive or excessive nodes.');
     for(const c of node.components){
@@ -301,7 +360,8 @@ async function createLodHierarchy(spec,cc){
       triangles+=n/3;
       if(proof){
        if(cc.gfx?.PrimitiveMode?.TRIANGLE_LIST===undefined||primitive.primitiveMode!==cc.gfx.PrimitiveMode.TRIANGLE_LIST)throw Error('LOD position proof requires TRIANGLE_LIST.');
-       addImportedPositions(proof,c.mesh,index,cc,attributes,frame);
+       const materialFrame=materialFrames?importedMaterialFrame(c,index,cc,materialFrames,spec.prefabs[i].uuid.split('@')[0],seenMaterials,seenTextures):null;
+       addImportedPositions(proof,c.mesh,index,cc,attributes,frame,materialFrame);
       }
      }
      renderers.push(c);
@@ -321,6 +381,13 @@ async function createLodHierarchy(spec,cc){
     uvConventions=uvConventions.filter(k=>expectedFrame[k]===digest);
     if(!uvConventions.length)throw Error('LOD'+i+' imported tangent/winding content differs from GLB or UV handedness convention.');
    }
+   if(materialFrames){
+    for(const [name,m] of materialFrames){
+     if(!seenMaterials.has(name))throw Error('Missing imported LOD material group '+name+'.');
+     const digest=m.builder.finish();uvConventions=uvConventions.filter(k=>m[k]===digest);
+     if(!uvConventions.length)throw Error('LOD'+i+' triangle material binding differs for '+name+'.');
+    }
+   }
    const lod=new cc.LOD();lod.screenUsagePercentage=RATIOS[i];lod.renderers=renderers;
    levels.push(lod);rendererCounts.push(renderers.length);
   }
@@ -339,6 +406,7 @@ async function createLodHierarchy(spec,cc){
    placement:spec.alignment?'source-transform':'scene-origin',positionVerification:spec.prefabs[0].positionProof?'matched':'not-requested',
    attributeVerification:spec.prefabs[0].attributeProof?'matched':'not-requested',
    tangentFrameVerification:spec.prefabs[0].tangentFrameProof?'matched':'not-requested',
+   materialReferenceVerification:spec.prefabs[0].materialProof?'matched':'not-requested',
    ...(spec.prefabs[0].attributeProof?{uvConvention:uvConventions.length===2?'ambiguous':uvConventions[0]}:{})};
  }catch(error){
   if(root){if(attached&&root.parent===scene)root.removeFromParent();root.destroy();}

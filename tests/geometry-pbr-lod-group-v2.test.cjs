@@ -43,6 +43,8 @@ class LODGroup{get lodCount(){return this.LODs.length;}recalculateBounds(){this.
   assert(read.files.every(f=>f.positionProof===undefined));
   const attrRead=readLodPackage(file,dir,{verifyAttributes:true});
   const frameRead=readLodPackage(file,dir,{verifyTangentFrame:true});
+  const materialRead=readLodPackage(file,dir,{verifyMaterials:true});
+  assert(materialRead.files.every(f=>f.materialProof.length===1&&f.materialProof[0].name==='road_group_0'&&f.materialProof[0].raw===f.tangentFrameProof.raw));
   assert(frameRead.files.every((f,i)=>f.positionProof===attrRead.files[i].positionProof&&f.attributeProof.raw===attrRead.files[i].attributeProof.raw&&/^[0-9a-f]{64}$/.test(f.tangentFrameProof.raw)));
   assert(attrRead.files.every((f,i)=>f.positionProof===strictRead.files[i].positionProof&&/^[0-9a-f]{64}$/.test(f.attributeProof.raw)&&/^[0-9a-f]{64}$/.test(f.attributeProof.flippedV)));
   assert.equal(read.provenance.status,'verified');assert.equal(read.provenance.packageId,pack.report.packageId);
@@ -138,6 +140,8 @@ class LODGroup{get lodCount(){return this.LODs.length;}recalculateBounds(){this.
   assert.equal(scene.children.length,1);cc.instantiate=plainInstantiate;
   const attrSpec={...spec,prefabs:prefabs.map((p,i)=>({...p,positionProof:attrRead.files[i].positionProof,attributeProof:attrRead.files[i].attributeProof}))};
   const frameSpec={...attrSpec,prefabs:attrSpec.prefabs.map((p,i)=>({...p,tangentFrameProof:frameRead.files[i].tangentFrameProof}))};
+  const materialSpec={...frameSpec,prefabs:frameSpec.prefabs.map((p,i)=>({...p,materialProof:materialRead.files[i].materialProof}))};
+  class Material{} class Texture2D{} cc.Material=Material;cc.Texture2D=Texture2D;
   cc.gfx.AttributeName.ATTR_NORMAL='a_normal';cc.gfx.AttributeName.ATTR_TEX_COORD='a_texCoord';cc.gfx.AttributeName.ATTR_TANGENT='a_tangent';cc.gfx.Format.RG32F=2;cc.gfx.Format.RGBA32F=3;
   // Independent accessor reader for the exported atlas UVs (not the pre-atlas fixture).
   function exportedStreams(bytes){
@@ -162,6 +166,16 @@ class LODGroup{get lodCount(){return this.LODs.length;}recalculateBounds(){this.
    m.allowDataAccess=true;m.struct.primitives[0].primitiveMode=4;
    m.readAttributeFormat=(_index,name)=>name==='a_texCoord'?2:name==='a_tangent'?3:1;
    m.readAttribute=(_index,name)=>name==='a_position'?pos:name==='a_normal'?normal:name==='a_tangent'?(attrCase==='frame-missing'?null:tangent):attrCase==='missing'?null:uv;
+   if(attrCase.startsWith('frame-material')){
+    const expected=materialRead.files[i].materialProof[0],mat=new Material(),textures={};
+    mat.name=expected.name;mat.uuid=roots[i]+'@abcde';
+    for(const [j,k] of ['albedo','normal','orm','emissive'].entries()){const t=new Texture2D();t.name=expected.channels[k];t.uuid=roots[i]+'@fff0'+j;textures[k]=t;}
+    if(attrCase==='frame-material-name')mat.name='wrong';
+    if(attrCase==='frame-material-root')textures.normal.uuid=roots[(i+1)%3]+'@fff01';
+    if(attrCase==='frame-material-swap')[textures.albedo,textures.normal]=[textures.normal,textures.albedo];
+    mat.getProperty=k=>({mainTexture:textures.albedo,normalMap:textures.normal,pbrMap:textures.orm,emissiveMap:textures.emissive,occlusionMap:attrCase==='frame-material-ao'?textures.normal:textures.orm})[k];
+    n.components[0].getSharedMaterial=()=>mat;
+   }
    m.readIndices=()=>{
     const list=s.indices.map(k=>order.length-1-k);
     if(!attrCase.startsWith('frame-'))return Uint16Array.from(list.reverse());
@@ -187,6 +201,11 @@ class LODGroup{get lodCount(){return this.LODs.length;}recalculateBounds(){this.
   }
   for(const [mode,error] of [['frame-xyz',/tangent\/winding/],['frame-wrong-w',/tangent\/winding/],['frame-uv-only',/tangent\/winding/],['frame-winding',/tangent\/winding/],['frame-invalid-w',/handedness/],['frame-missing',/Cannot read imported LOD tangent/]]){
    attrCase=mode;level=0;await assert.rejects(createLodHierarchy(frameSpec,cc),error);assert.equal(scene.children.length,1);
+  }
+  attrCase='frame-material';level=0;const mr=await createLodHierarchy(materialSpec,cc);
+  assert.equal(mr.materialReferenceVerification,'matched');scene.children.find(n=>n.uuid===mr.uuid).destroy();
+  for(const [mode,error] of [['frame-material-name',/Unexpected imported LOD material/],['frame-material-root',/normal texture reference/],['frame-material-swap',/albedo texture reference/],['frame-material-ao',/occlusion reference/],['frame-raw',/material reference API/]]){
+   attrCase=mode;level=0;await assert.rejects(createLodHierarchy(materialSpec,cc),error);assert.equal(scene.children.length,1);
   }
   cc.instantiate=plainInstantiate;
   assert.deepEqual(root.children.map(n=>n.name),['LOD0','LOD1','LOD2']);

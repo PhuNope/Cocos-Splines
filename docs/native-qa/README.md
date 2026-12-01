@@ -378,3 +378,14 @@ Exact comparison can reject importer rounding/normal renormalization; the 131072
 | LF05 | Missing/compressed tangents or invalid W; exceed 65536 triangles/level | Refuse strict mode; explicit lower verification modes available | NOT RUN |
 
 Exact local tangent frames are not a guarantee of shader, texture, material or hierarchy transform parity. Degenerate triangles with identical complete corners may not have distinguishable winding.
+
+### Imported PBR material reference verification
+
+| Case | Action | Expected | Status |
+|---|---|---|---|
+| LM01 | Import GLB preserving names and native texture references; opt in after Tangent Frame | Material references and per-triangle bindings match | NOT RUN |
+| LM02 | Swap material groups or assign foreign material/texture | Refuse strict mode before attaching hierarchy | NOT RUN |
+| LM03 | Swap Albedo/Normal or bind unrelated occlusion texture | Refuse channel/reference mismatch | NOT RUN |
+| LM04 | Importer renames assets or uses split/converted ORM | Strict mode refuses unsupported mapping; Tangent Frame Only remains available | NOT RUN |
+
+Strict reference checks do not prove decoded pixel content, sampler state, material factors or shader parity. Importer name and UUID conventions require native Creator 3.8.8 acceptance.

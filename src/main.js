@@ -365,6 +365,14 @@ const methods={
                 buttons:['Tangent Frame + Winding','Positions + UV / Normals','Verify Positions','Counts Only','Cancel'],default:4,cancel:4});
             if(![0,1,2,3].includes(verification?.response))return {ok:false,canceled:true};
             const strictPositions=verification.response!==3,strictAttributes=verification.response<=1,strictTangentFrame=verification.response===0;
+            let strictMaterials=false;
+            if(strictTangentFrame){
+                const materialChoice=await Editor.Dialog.info('Verify imported PBR material bindings too?',{
+                    title:'LOD Material References (Experimental)',detail:'Verify exact imported material/texture names and GLB-owned references, shared ORM and per-triangle material binding. Importer must preserve names; no texture pixel or shader verification.',
+                    buttons:['Verify Material References','Tangent Frame Only','Cancel'],default:2,cancel:2});
+                if(![0,1].includes(materialChoice?.response))return {ok:false,canceled:true};
+                strictMaterials=materialChoice.response===0;
+            }
             await assertCurrent();
             const assertPlacement=async()=>{
                 await assertCurrent();
@@ -379,9 +387,9 @@ const methods={
             const prefabAdapter={request:(...args)=>Editor.Message.request(...args),assertCurrent:assertPlacement};
             let prefabs=await resolveLodPrefabs(pack,prefabAdapter);
             if(strictPositions){
-                const proofPack=readLodPackage(file,assets,{verifyPositions:true,verifyAttributes:strictAttributes,verifyTangentFrame:strictTangentFrame});
+                const proofPack=readLodPackage(file,assets,{verifyPositions:true,verifyAttributes:strictAttributes,verifyTangentFrame:strictTangentFrame,verifyMaterials:strictMaterials});
                 if(proofPack.files.some((f,i)=>f.digest!==pack.files[i].digest))throw Error('LOD package files changed before position verification.');
-                prefabs=prefabs.map((p,i)=>({...p,positionProof:proofPack.files[i].positionProof,...(strictAttributes?{attributeProof:proofPack.files[i].attributeProof}:{}),...(strictTangentFrame?{tangentFrameProof:proofPack.files[i].tangentFrameProof}:{})}));
+                prefabs=prefabs.map((p,i)=>({...p,positionProof:proofPack.files[i].positionProof,...(strictAttributes?{attributeProof:proofPack.files[i].attributeProof}:{}),...(strictTangentFrame?{tangentFrameProof:proofPack.files[i].tangentFrameProof}:{}),...(strictMaterials?{materialProof:proofPack.files[i].materialProof}:{})}));
             }
             await assertPlacement();
             const current=readLodPackage(file,assets);
