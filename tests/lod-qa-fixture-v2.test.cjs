@@ -20,7 +20,8 @@ try{
  assert(a.files.every((f,i)=>f.positionProof!==b.files[i].positionProof&&f.textureProof.length===4));
  const tex=path.join(dir,'TextureReference_LOD0.glb'),texAlt=path.join(dir,'TextureAlternate_LOD0.glb');
  writeLodQaFixture(tex,dir,'texture-reference');writeLodQaFixture(texAlt,dir,'texture-alternate');
- const tr=readLodPackage(tex,dir,{verifyTextures:true}),ta=readLodPackage(texAlt,dir,{verifyTextures:true});
+ const tr=readLodPackage(tex,dir,{verifyTextures:true,diagnoseOrientation:true}),ta=readLodPackage(texAlt,dir,{verifyTextures:true});
+ assert(tr.files.every(f=>f.textureProof.every(t=>Object.keys(t.orientationDigests).length===3)));
  assert.notEqual(tr.provenance.packageId,ta.provenance.packageId);
  const texture=buildLodQaFixture('texture-reference'),textureAgain=buildLodQaFixture('texture-reference');
  assert(texture.files.every((f,i)=>f.content.equals(textureAgain.files[i].content)));

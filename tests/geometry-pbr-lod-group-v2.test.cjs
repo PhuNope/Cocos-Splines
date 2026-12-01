@@ -4,6 +4,7 @@ const {readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarc
 const {buildPbrLodPackage}=require('../dist/SplineGeometryMeshBake');
 const {decodeSourcePng}=require('../dist/SplineGeometryTexturePngDecode');
 const {inspectLodTextures,formatTextureInspection}=require('../dist/SplineLodTextureInspection');
+const {parseInspection,compareInspection}=require('../docs/native-qa/compare-lod-textures.cjs');
 const {makeReport,validateReport,writeNewHealthReport,readHealthReport,compareHealthReports}=require('../dist/SplineLodHealthReport');
 const {unsealLodGlb,inspectLodProvenance,createLodSourceProof,compareLodSourceProof}=require('../dist/SplinePbrLodProvenance');
 const geometry={positions:[0,0,0,1,0,0,0,1,0,1,1,0],normals:Array(4).fill([0,0,1]).flat(),uvs:[0,0,1,0,0,1,1,1],indices:[0,1,2,1,3,2],triangleMaterialSlots:[0,0]};
@@ -375,6 +376,18 @@ class LODGroup{get lodCount(){return this.LODs.length;}recalculateBounds(){this.
   for(const [i,l] of textureReport.levels.entries())for(const b of l.slots[0].channels.filter(b=>b.channel!=='occlusion')){
    const t=textureReport.textures[b.texture];assert.equal(t.bytes.digest,pixelRead.files[i].textureProof.find(p=>p.name===t.name).digest);
   }
+  const comparisonPack=readLodPackage(file,dir,{verifyTextures:true,diagnoseOrientation:true});
+  const cloneReport=()=>JSON.parse(JSON.stringify(textureReport));
+  const linked=cloneReport();linked.baseline={packageStatus:'verified',packageId:comparisonPack.provenance.packageId};
+  assert.equal(compareInspection(parseInspection('[CocosSplinesNativeLodTextures] '+JSON.stringify(linked)),comparisonPack).status,'matched-reported-fields');
+  assert.equal(compareInspection(textureReport,comparisonPack).association,'unrecorded-or-legacy');
+  const mismatch=JSON.parse(JSON.stringify(linked)),normalIndex=mismatch.levels[0].slots[0].channels.find(b=>b.channel==='normal').texture;
+  mismatch.textures[normalIndex].bytes.digest='a'.repeat(64);
+  assert(compareInspection(mismatch,comparisonPack).issues.some(x=>x.kind==='pixel-content-difference'));
+  mismatch.textures[normalIndex].sampler.minFilter=1;
+  assert(compareInspection(mismatch,comparisonPack).issues.some(x=>x.kind==='sampler-or-mipmap'));
+  mismatch.levels[0].slots[0].channels[0].texture=999;
+  assert.throws(()=>compareInspection(mismatch,comparisonPack),/reference index/);
   const mat=probeRoot.children[0].children[0].components[0].getSharedMaterial(0),normal=mat.getProperty('normalMap');
   normal.image.data={width:64,height:64};
   const unsupported=inspectLodTextures(probeRoot,scene,cc);

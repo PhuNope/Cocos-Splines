@@ -22,3 +22,5 @@ Coordinates below refer to decoded PNG rows, top-origin. Sample at (16,16), (48,
 Offline tests check the actual embedded PNG quadrants, strict proof identity and changed albedo hash. Native importer, GPU parity, color space and sampler acceptance are NOT RUN.
 
 After creating the reference group (Counts Only is allowed), select its root and run **Inspect PBR LOD Textures**. Copy the Console JSON prefixed [CocosSplinesNativeLodTextures]. Read CPU byte representation, formats, dimensions, sampler and mipmaps; compare quadrant samples only for supported RGBA8 views. This is diagnostic readiness, not strict content match or GPU color-space verification. Keep the original strict Validate report as separate evidence.
+
+Save the inspection JSON and use `node docs/native-qa/compare-lod-textures.cjs inspection.json /absolute/path/TextureReference_LOD0.glb /absolute/path/assets`. The comparison identifies exact whole-image flip or 180-degree matches as differences, never successful strict proof. It compares reported texture bindings and bytes, not visual rendering.

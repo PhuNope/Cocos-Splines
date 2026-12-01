@@ -113,7 +113,20 @@ const MAX_LOD_TEXTURE_PIXELS=16*1024*1024;
 function rgbaDigest(width,height,pixels){
  return crypto.createHash('sha256').update('CocosSplines/LOD-rgba8/v1\0'+width+'x'+height+'\0').update(pixels).digest('hex');
 }
-function glbTextureProof(model,bin,materials){
+// Diagnostic-only alternative row/column order digests. Never accepted
+// by strict verification. One reusable image-sized scratch buffer.
+function textureOrientationDigests(w,h,pixels){
+ const scratch=Buffer.alloc(w*h*4),out={};
+ for(const [name,flipX,flipY] of [['flipU',true,false],['flipV',false,true],['rotate180',true,true]]){
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+   const src=((flipY?h-1-y:y)*w+(flipX?w-1-x:x))*4,dst=(y*w+x)*4;
+   scratch[dst]=pixels[src];scratch[dst+1]=pixels[src+1];scratch[dst+2]=pixels[src+2];scratch[dst+3]=pixels[src+3];
+  }
+  out[name]=rgbaDigest(w,h,scratch);
+ }
+ return out;
+}
+function glbTextureProof(model,bin,materials,diagnoseOrientation=false){
  const names=new Set(materials.flatMap(m=>Object.values(m.channels)));
  if(names.size<4||names.size>16||model.images?.length!==names.size||model.textures?.length!==names.size)
   throw Error('Invalid LOD texture proof layout.');
@@ -132,7 +145,7 @@ function glbTextureProof(model,bin,materials){
   const start=v.byteOffset??0,decoded=decodeSourcePng(bin.subarray(start,start+v.byteLength),{maxPixels:Math.min(1024*1024,MAX_LOD_TEXTURE_PIXELS-pixels)});
   if(decoded.width>1024||decoded.height>1024)throw Error('LOD texture dimensions exceed 1024.');
   pixels+=decoded.width*decoded.height;
-  result.push({name,width:decoded.width,height:decoded.height,digest:rgbaDigest(decoded.width,decoded.height,decoded.pixels)});
+  result.push({name,width:decoded.width,height:decoded.height,digest:rgbaDigest(decoded.width,decoded.height,decoded.pixels),...(diagnoseOrientation?{orientationDigests:textureOrientationDigests(decoded.width,decoded.height,decoded.pixels)}:{})});
  }
  return result;
 }
@@ -159,7 +172,7 @@ function verifyImportedTexture(texture,expected,cc,stage=()=>{}){
     texture.mipmapLevel!==1||!Array.isArray(texture.mipmaps)||texture.mipmaps.length!==1||texture.mipmaps[0]!==image)
   throw Error('LOD texture sampler or mipmap state differs: '+texture.name+'.');
 }
-function glbPositionProof(bytes,expectedTriangles,verifyAttributes=false,verifyTangentFrame=false,verifyMaterials=false,verifyTextures=false){
+function glbPositionProof(bytes,expectedTriangles,verifyAttributes=false,verifyTangentFrame=false,verifyMaterials=false,verifyTextures=false,diagnoseOrientation=false){
  // Called only after inspectGlb and provenance checks; restrict to the
  // tightly packed, uncompressed accessor layout emitted by our exporter.
  const end=20+bytes.readUInt32LE(12),model=JSON.parse(bytes.subarray(20,end).toString('utf8')),bin=bytes.subarray(end+8);
@@ -210,7 +223,7 @@ function glbPositionProof(bytes,expectedTriangles,verifyAttributes=false,verifyT
  return {positionProof:proof.finish(),...(raw?{attributeProof:{raw:raw.finish(),flippedV:flipped.finish()}}:{}),
   ...(frameRaw?{tangentFrameProof:{raw:frameRaw.finish(),flippedV:frameFlipped.finish()}}:{}),
   ...(materials?{materialProof:materials.map(m=>({name:m.name,channels:m.channels,raw:m.raw.finish(),flippedV:m.flippedV.finish()}))}:{}),
-  ...(verifyTextures?{textureProof:glbTextureProof(model,bin,materials)}:{})};
+  ...(verifyTextures?{textureProof:glbTextureProof(model,bin,materials,diagnoseOrientation)}:{})};
 }
 function addImportedPositions(proof,mesh,index,cc,attributes,frame,materialFrame){
  const name=cc.gfx?.AttributeName?.ATTR_POSITION,format=cc.gfx?.Format?.RGB32F;
@@ -237,7 +250,7 @@ function addImportedPositions(proof,mesh,index,cc,attributes,frame,materialFrame
   if(frame){const tangent=read(cc.gfx?.AttributeName?.ATTR_TANGENT,cc.gfx?.Format?.RGBA32F,'tangent');frame.add(positions,indices,normals,uv,tangent);if(materialFrame)materialFrame.add(positions,indices,normals,uv,tangent);}
  }
 }
-function readLodPackage(lod0Path,assetsRoot,{filesystem=fs,verifyPositions=false,verifyAttributes=false,verifyTangentFrame=false,verifyMaterials=false,verifyTextures=false}={}){
+function readLodPackage(lod0Path,assetsRoot,{filesystem=fs,verifyPositions=false,verifyAttributes=false,verifyTangentFrame=false,verifyMaterials=false,verifyTextures=false,diagnoseOrientation=false}={}){
  if(typeof lod0Path!=='string'||!path.isAbsolute(lod0Path)||!lod0Path.endsWith('_LOD0.glb')||
     typeof assetsRoot!=='string'||!path.isAbsolute(assetsRoot))throw Error('Choose a project Assets file ending _LOD0.glb.');
  const root=path.resolve(assetsRoot),stem=path.resolve(lod0Path).slice(0,-'_LOD0.glb'.length),rel=path.relative(root,stem);
@@ -257,7 +270,7 @@ function readLodPackage(lod0Path,assetsRoot,{filesystem=fs,verifyPositions=false
   const info=inspectGlb(bytes,lodLevel),provenance=inspectLodProvenance(bytes,lodLevel);
   return {lodLevel,assetUrl:'db://assets/'+path.relative(root,file).split(path.sep).join('/'),
    digest:crypto.createHash('sha256').update(bytes).digest('hex'),...info,provenance,
-   ...((verifyPositions||verifyAttributes||verifyTangentFrame||verifyMaterials||verifyTextures)?glbPositionProof(bytes,info.triangles,verifyAttributes||verifyTangentFrame||verifyMaterials||verifyTextures,verifyTangentFrame||verifyMaterials||verifyTextures,verifyMaterials||verifyTextures,verifyTextures):{})};
+   ...((verifyPositions||verifyAttributes||verifyTangentFrame||verifyMaterials||verifyTextures)?glbPositionProof(bytes,info.triangles,verifyAttributes||verifyTangentFrame||verifyMaterials||verifyTextures,verifyTangentFrame||verifyMaterials||verifyTextures,verifyMaterials||verifyTextures,verifyTextures,diagnoseOrientation):{})};
  });
  const a=files[0],layout=f=>JSON.stringify([f.outputIds,f.materialNames]);
  if(files.some((f,i)=>layout(f)!==layout(a)||(i&&f.triangles>files[i-1].triangles)))throw Error('LOD package layout or triangle counts disagree.');

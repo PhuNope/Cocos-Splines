@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added offline native LOD texture report comparator with original GLB strict texture proofs, recorded package ID association, channel binding and sampler checks, exact flip/180 diagnostic hashes. No alternative orientation accepted by strict verification; native acceptance pending.
+
 - Added Inspect PBR LOD Textures menu for read-only native material/texture metadata, CPU byte availability, bounded hashes/quadrant samples and sampler diagnostics. Does not relax strict verification or certify GPU/color-space parity.
 
 - Added Texture Reference/Alternate PBR LOD QA fixtures: asymmetric albedo/normal/ORM/emissive quadrants, isolated albedo change with identical geometry and other maps, exported PNG regression and installed native texture QA recipe. Native acceptance pending.

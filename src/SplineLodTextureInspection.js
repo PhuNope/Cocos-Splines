@@ -39,7 +39,7 @@ function inspectTexture(texture,cc,budget){
  return out;
 }
 function inspectLodTextures(root,scene,cc){
- const audit=auditExistingLodGroup(root,scene,cc),report={version:1,mode:'native-lod-texture-inspection',status:'pending',sceneUuid:label(scene?.uuid),root:audit.root??null,structuralStatus:audit.status,levels:[],textures:[],issues:[],limits:LIMITS,pixelsHashed:0,scope:'current-native-refs-and-cpu-bytes-only'};
+ const audit=auditExistingLodGroup(root,scene,cc),report={version:1,mode:'native-lod-texture-inspection',status:'pending',sceneUuid:label(scene?.uuid),root:audit.root??null,structuralStatus:audit.status,baseline:audit.baseline??null,levels:[],textures:[],issues:[],limits:LIMITS,pixelsHashed:0,scope:'current-native-refs-and-cpu-bytes-only'};
  if(audit.status!=='structurally-valid')return {...report,status:'failed',failure:audit.failure};
  const budget={pixels:0},cache=new Map();let slots=0;
  try{

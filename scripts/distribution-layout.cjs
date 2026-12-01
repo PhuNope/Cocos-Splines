@@ -60,7 +60,7 @@ function auditPackage(root,{installExamples=false,preview=false}={}){
         destinations.add(destination);safePath(root,destination);
         regular(root,source);
     }
-    for(const file of ['docs/native-qa/compare-native-profiles.cjs','docs/native-qa/compare-lod-health.cjs','docs/native-qa/lod-qa-acceptance.cjs','docs/native-qa/validate-lod-camera-probe.cjs','docs/native-qa/lod-qa-cases.json','dist/SplineLodHealthReport.js','docs/native-qa/comparison-template.json','docs/native-qa/README.md',
+    for(const file of ['docs/native-qa/compare-native-profiles.cjs','docs/native-qa/compare-lod-health.cjs','docs/native-qa/lod-qa-acceptance.cjs','docs/native-qa/validate-lod-camera-probe.cjs','docs/native-qa/compare-lod-textures.cjs','docs/native-qa/lod-qa-cases.json','dist/SplineLodHealthReport.js','docs/native-qa/comparison-template.json','docs/native-qa/README.md',
         'examples/installable/Performance/NativeProfilingSetup.ts','examples/installable/Performance/NATIVE_QA.md'])regular(root,file);
     if(installExamples){
         const project=fs.mkdtempSync(path.join(os.tmpdir(),'splines-package-audit-'));
