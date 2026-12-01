@@ -445,3 +445,15 @@ Fingerprint is a transient reference/layout guard, not a second pixel or mesh by
 | LAU04 | Select child/non-LOD node or change Scene/selection while requesting audit | Reject; selection and hierarchy unchanged | NOT RUN |
 
 Audit is limited to the generated three-level structure and fixed screen ratios. No persistent baseline, original GLB content proof, independent bounds calculation or GPU checks. Native save/reopen and dirty flag acceptance remain pending.
+
+### Persistent PBR LOD provenance baseline
+
+| Case | Action | Expected | Status |
+|---|---|---|---|
+| LB01 | Create a group, save/reopen Scene, audit | Baseline matched; package and original verification tier recorded | NOT RUN |
+| LB02 | Edit root placement, bounds, imported transform or mesh/material reference | Changed placement/bounds/LOD categories without auto-repair | NOT RUN |
+| LB03 | Audit a pre-baseline group or corrupt metadata | Unrecorded or invalid, current structure still reported | NOT RUN |
+| LB04 | Undo/Redo creation and inspect prefab/Scene serialization | Passive metadata persists with root; no runtime behavior | NOT RUN |
+| LB05 | Baseline class not registered | Creation fails and new hierarchy is removed | NOT RUN |
+
+Baseline is an editable local record, not tamper-proof or a live asset-content proof. Persistent hashes exclude transient node/component UUIDs and quantize transforms to 1e-6; verify actual save/reopen on Creator 3.8.8. Same-UUID mesh/pixel changes require separate package validation.

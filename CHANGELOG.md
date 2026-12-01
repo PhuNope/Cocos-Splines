@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added passive serialized PBR LOD provenance baseline on newly created groups. Audit reports matched/changed/unrecorded/invalid baseline and changed placement, bounds or LOD level. Records package identity and verification tier at creation, not live GLB/pixel equivalence. Native serialization acceptance pending.
+
 - Added Audit Existing PBR LOD Group menu: read-only current-structure audit, exact renderer membership, finite stored bounds, per-level node/mesh/submesh/triangle and material reference counts, warnings and contextual failure. No historical or GLB content equivalence claim; native acceptance pending.
 
 - Added PBR LOD hierarchy integrity guards: identity imported node transforms in strict geometry modes, exact native renderer membership, finite bounds, transient node/mesh/material reference and TRS fingerprint rechecked before history snapshot. Counts-only retains nonidentity imported transforms. Native acceptance pending.

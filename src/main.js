@@ -203,7 +203,7 @@ async function runPbrLodSetup(validateOnly){
             if(!validateOnly){
             const answer=await Editor.Dialog.info('Create a NEW PBR LOD Group in Scene?',{
                 title:'Create PBR LOD Group',detail:pack.name+'\n'+(pack.provenance.status==='verified'?'Verified content package: '+pack.provenance.packageId:'UNVERIFIED legacy package')+'\n'+pack.files.map(f=>'LOD'+f.lodLevel+': '+f.triangles+' triangles').join('\n')+
-                    '\nScreen ratios: 60%, 25%, 0% (no distance cull). Existing source nodes and assets remain unchanged.'+
+                    '\nScreen ratios: 60%, 25%, 0% (no distance cull). A passive provenance baseline is saved on the new root. Existing source nodes and assets remain unchanged.'+
                     (canAlign?'\nSource renderer identity, geometry and PBR content verified. Match Selected Renderer copies its current world transform to a new Scene root.':'\nScene origin only. Source verification: '+sourceStatus.status+'. '+(sourceStatus.error||source?.error||'Select the unchanged source renderer and use a newly exported package.')),
                 buttons:canAlign?['Match Selected Renderer','Scene Origin','Cancel']:['Scene Origin','Cancel'],default:canAlign?2:1,cancel:canAlign?2:1});
             if(!(canAlign?[0,1]:[0]).includes(answer?.response))return {ok:false,canceled:true};
@@ -263,7 +263,7 @@ async function runPbrLodSetup(validateOnly){
                 await Editor.Dialog.info('Imported LOD checks completed',{title:'Validate PBR LOD Package',detail:detail+'\nNo LODGroup was added; native bounds, placement and history were not checked.',buttons:['OK'],default:0,cancel:0});
                 return {...result,provenance:pack.provenance};
             }
-            const result=await createLodGroupWorkflow({sceneUuid:initial.sceneUuid,name:pack.name,prefabs,...(alignment?{alignment}:{})},{
+            const result=await createLodGroupWorkflow({sceneUuid:initial.sceneUuid,name:pack.name,prefabs,packageRecord:{status:pack.provenance.status,packageId:pack.provenance.packageId??null,fileDigests:pack.files.map(f=>f.digest)},...(alignment?{alignment}:{})},{
                 assertCurrent,create:async spec=>{await assertSource();return invokeScene('createPbrLodGroupHierarchy',spec);},
                 verifyHierarchy:async r=>{
                     await assertSource();

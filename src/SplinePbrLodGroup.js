@@ -383,6 +383,12 @@ function validTextureProof(list,materials){
   seen.add(t.name);pixels+=t.width*t.height;return pixels<=MAX_LOD_TEXTURE_PIXELS;
  });
 }
+const BASELINE_CLASS='Splines.SplinePbrLodBaseline';
+function validPackageRecord(p){
+ return !!p&&['verified','legacy'].includes(p.status)&&
+  (p.status==='verified'?typeof p.packageId==='string'&&HEX.test(p.packageId):p.packageId===null)&&
+  Array.isArray(p.fileDigests)&&p.fileDigests.length===3&&Array.from(p.fileDigests).every(d=>typeof d==='string'&&HEX.test(d));
+}
 function validSpec(spec){
  return typeof spec?.sceneUuid==='string'&&spec.sceneUuid.length>0&&typeof spec.name==='string'&&spec.name.length>0&&spec.name.length<=180&&
   Array.isArray(spec.prefabs)&&spec.prefabs.length===3&&Array.from(spec.prefabs).every((p,i)=>p?.lodLevel===i&&PREFAB.test(p.uuid||'')&&
@@ -392,6 +398,7 @@ function validSpec(spec){
   (spec.prefabs.every(p=>p.tangentFrameProof===undefined)||spec.prefabs.every(p=>validAttributeProof(p.attributeProof)&&validAttributeProof(p.tangentFrameProof)))&&
   (spec.prefabs.every(p=>p.materialProof===undefined)||spec.prefabs.every(p=>validAttributeProof(p.tangentFrameProof)&&validMaterialProof(p.materialProof)))&&
   (spec.prefabs.every(p=>p.textureProof===undefined)||spec.prefabs.every(p=>validTextureProof(p.textureProof,p.materialProof)))&&
+  (spec.packageRecord===undefined||validPackageRecord(spec.packageRecord))&&
   (spec.alignment===undefined||validAlignment(spec.alignment));
 }
 /** Native LOD APIs verified against Creator 3.8.8 lodgroup-component.ts.
@@ -419,12 +426,19 @@ function assetIdentity(a){
 }
 /** Read back the exact native membership and bounded hierarchy state. The
  * digest is a transient transaction guard, not a persisted asset proof. */
+function baselineClass(cc){return cc.js?.getClassByName?.(BASELINE_CLASS);}
+function rootParts(root,cc){
+ const group=root?.components?.filter(c=>c instanceof cc.LODGroup),C=baselineClass(cc),baseline=C?root?.components?.filter(c=>c instanceof C):[];
+ if(group?.length!==1||baseline.length>1||root.components.length!==1+baseline.length)throw Error('Invalid created LOD root layout.');
+ return {group:group[0],baseline:baseline[0]};
+}
 function captureHierarchyIntegrity(root,cc,expectedRenderers,{stage=()=>{},onLevel=()=>{}}={}){
  stage('root-layout',{node:root?.name});
- if(!root||root.isValid===false||root.active===false||root.children.length!==3||root.components.length!==1||
-    !(root.components[0] instanceof cc.LODGroup))throw Error('Invalid created LOD root layout.');
+ if(!root||root.isValid===false||root.active===false||root.children.length!==3)throw Error('Invalid created LOD root layout.');
+ const {group,baseline}=rootParts(root,cc);
+ if(baseline&&(typeof baseline.record!=='string'||baseline.record.length>4096))throw Error('Invalid LOD baseline storage.');
  stage('native-bounds',{node:root.name});
- const group=root.components[0],levels=group.LODs,center=group.localBoundaryCenter;
+ const levels=group.LODs,center=group.localBoundaryCenter;
  if(group.enabled===false||group.lodCount!==3||!Array.isArray(levels)||levels.length!==3||
     !Number.isFinite(group.objectSize)||group.objectSize<=0||![center?.x,center?.y,center?.z].every(Number.isFinite))
   throw Error('Invalid native LODGroup bounds or levels.');
@@ -472,10 +486,50 @@ function captureHierarchyIntegrity(root,cc,expectedRenderers,{stage=()=>{},onLev
  const matrix=matrixArray(root.worldMatrix);
  if(!finiteArray(matrix,16))throw Error('Invalid LOD root world matrix.');
  return crypto.createHash('sha256').update(JSON.stringify({root:assetIdentity(root),name:root.name,trs:nodeLocalTrs(root),matrix,
-  group:assetIdentity(group),bounds:[center.x,center.y,center.z,group.objectSize],records})).digest('hex');
+  group:assetIdentity(group),...(baseline?{baseline:{uuid:assetIdentity(baseline),record:baseline.record}}:{}),bounds:[center.x,center.y,center.z,group.objectSize],records})).digest('hex');
+}
+// Persistent hashes intentionally omit transient node/component UUIDs and
+// renderer ordering (membership is checked separately). Include asset IDs,
+// topology, names and local TRS. Quantize to 1e-6 for serialized Float32 noise.
+const persistentHash=value=>crypto.createHash('sha256').update('CocosSplines/LOD-baseline/v1\0').update(JSON.stringify(value)).digest('hex');
+function rounded(v){return Math.abs(v)<1e9?Math.round(v*1e6)/1e6:v;}
+function stableTrs(v){
+ const q=v.slice(3,7),first=q.find(x=>Math.abs(x)>1e-8);
+ return [...v.slice(0,3),...q.map(x=>first<0?-x:x),...v.slice(7)].map(rounded);
+}
+function baselineLevel(nodes,ratio){
+ const ids=new Map(nodes.map((n,i)=>[n.uuid,i]));
+ return persistentHash({ratio,nodes:nodes.map(n=>({parent:ids.get(n.parent)??-1,name:n.name,trs:stableTrs(n.trs),
+  components:n.components.map(c=>({mesh:c.mesh,indices:c.indices,materials:c.materials}))}))});
+}
+function baselineState(root,cc,levels){
+ const {group}=rootParts(root,cc),center=group.localBoundaryCenter;
+ return {placement:persistentHash({name:root.name,trs:stableTrs(nodeLocalTrs(root)),world:matrixArray(root.worldMatrix).map(rounded)}),
+  bounds:persistentHash([center.x,center.y,center.z,group.objectSize].map(rounded)),levels};
+}
+function makeBaseline(root,cc,spec){
+ const levels=[];
+ captureHierarchyIntegrity(root,cc,undefined,{onLevel:(i,nodes,_count,ratio)=>{levels[i]=baselineLevel(nodes,ratio);}});
+ const p=spec.prefabs[0],verification=p.textureProof?'pixels-sampler':p.materialProof?'material-references':p.tangentFrameProof?'tangent-winding':p.attributeProof?'uv-normal':p.positionProof?'positions':'counts';
+ return JSON.stringify({version:1,package:spec.packageRecord,verification,state:baselineState(root,cc,levels)});
+}
+function compareBaseline(record,state){
+ if(record===undefined)return {status:'unrecorded'};
+ try{
+  if(typeof record!=='string'||record.length>4096)throw Error('Invalid storage');
+  const b=JSON.parse(record),s=b?.state;
+  if(b?.version!==1||!validPackageRecord(b.package)||!['counts','positions','uv-normal','tangent-winding','material-references','pixels-sampler'].includes(b.verification)||
+     !s||typeof s.placement!=='string'||!HEX.test(s.placement)||typeof s.bounds!=='string'||!HEX.test(s.bounds)||
+     !Array.isArray(s.levels)||s.levels.length!==3||!Array.from(s.levels).every(h=>typeof h==='string'&&HEX.test(h)))throw Error('Invalid baseline schema');
+  const changed=[];
+  if(s.placement!==state.placement)changed.push('placement');
+  if(s.bounds!==state.bounds)changed.push('bounds');
+  for(let i=0;i<3;i++)if(s.levels[i]!==state.levels[i])changed.push('LOD'+i);
+  return {status:changed.length?'changed':'matched',changed,packageStatus:b.package.status,packageId:b.package.packageId,verificationAtCreation:b.verification};
+ }catch(error){return {status:'invalid'};}
 }
 /** Audit only a selected existing root with the generated three-level
- * layout. No baseline is persisted, and no native bounds recalculation,
+ * layout. No native bounds recalculation,
  * material instantiation, asset loading or scene mutation is performed. */
 function auditExistingLodGroup(root,scene,cc){
  const report={version:1,mode:'existing-audit',status:'pending',levels:[],warnings:[],scope:'current-structure-only'};
@@ -488,7 +542,9 @@ function auditExistingLodGroup(root,scene,cc){
   while(ancestor!==scene&&ancestor&&depth++<512)ancestor=ancestor.parent;
   if(ancestor!==scene)throw Error('Selected LOD root is not in the current Scene.');
   report.root={uuid:assetIdentity(root),name:diagnosticLabel(root.name)};
+  const baselineLevels=[];
   captureHierarchyIntegrity(root,cc,undefined,{stage,onLevel:(i,nodes,renderers,ratio)=>{
+   baselineLevels[i]=baselineLevel(nodes,ratio);
    const components=nodes.flatMap(n=>n.components),triangles=components.reduce((s,c)=>s+c.indices.reduce((a,n)=>a+n/3,0),0);
    const submeshes=components.reduce((s,c)=>s+c.indices.length,0);
    const known=components.every(c=>Array.isArray(c.materials));
@@ -511,7 +567,10 @@ function auditExistingLodGroup(root,scene,cc){
    else if(missing)report.warnings.push('LOD'+i+' has '+missing+' missing or unassigned material slot(s).');
    if(i&&triangles>report.levels[i-1].triangles)report.warnings.push('LOD'+i+' triangle count exceeds the previous level.');
   }});
-  const group=root.components[0],center=group.localBoundaryCenter;
+  const {group,baseline}=rootParts(root,cc),center=group.localBoundaryCenter;
+  report.baseline=compareBaseline(baseline?.record,baselineState(root,cc,baselineLevels));
+  if(report.baseline.status==='changed')report.warnings.push('Recorded baseline differs: '+report.baseline.changed.join(', ')+'.');
+  if(report.baseline.status==='invalid')report.warnings.push('Recorded baseline is invalid or unsupported.');
   report.bounds={center:[center.x,center.y,center.z],objectSize:group.objectSize};
   report.root.localTRS=nodeLocalTrs(root);
   report.status='structurally-valid';
@@ -525,7 +584,8 @@ function formatLodAudit(report){
  if(report.bounds)lines.push('Stored local bounds center: '+report.bounds.center.join(', ')+'; objectSize: '+report.bounds.objectSize);
  if(report.failure){const f=report.failure;lines.push('Failed: '+f.stage+(Number.isInteger(f.lodLevel)?' / LOD'+f.lodLevel:'')+(f.node?' / '+f.node:'')+' — '+f.message);}
  for(const warning of report.warnings)lines.push('Warning: '+warning);
- lines.push('Current structure only. No original GLB, mesh/pixel content, shader, or independently recalculated bounds proof.');
+ if(report.baseline){const b=report.baseline;lines.push('Recorded baseline: '+b.status+(b.changed?.length?' — '+b.changed.join(', '):''));if(b.verificationAtCreation)lines.push('At creation: '+b.verificationAtCreation+'; package: '+(b.packageId??b.packageStatus));}
+ lines.push('Current structure and recorded baseline only. No original GLB, mesh/pixel content, shader, or independently recalculated bounds proof.');
  return lines.join('\n');
 }
 function assertCreatedLodIntegrity(scene,uuid,expected,cc){
@@ -673,10 +733,15 @@ async function createLodHierarchy(spec,cc,{validateOnly=false}={}){
      group.LODs.some((l,i)=>l.screenUsagePercentage!==RATIOS[i]||l.rendererCount!==rendererCounts[i]))
    throw Error('Native LODGroup verification failed.');
   stage('hierarchy-integrity');
+  if(spec.packageRecord){
+   const C=baselineClass(cc);if(typeof C!=='function')throw Error('LOD baseline component is not registered. Refresh the extension assets and retry.');
+   const record=makeBaseline(root,cc,spec),baseline=root.addComponent(C);baseline.record=record;
+   if(baseline.record!==record)throw Error('Cannot store LOD baseline.');
+  }
   const hierarchyIntegrity=captureHierarchyIntegrity(root,cc,expectedRenderers);
   assertSource();
   report.status='matched';
-  return {ok:true,diagnostics:report,hierarchyIntegrity,uuid:root.uuid,sceneUuid:scene.uuid,rendererCounts,ratios:[...RATIOS],objectSize:group.objectSize,
+  return {ok:true,diagnostics:report,hierarchyIntegrity,baselineRecorded:!!spec.packageRecord,uuid:root.uuid,sceneUuid:scene.uuid,rendererCounts,ratios:[...RATIOS],objectSize:group.objectSize,
    placement:spec.alignment?'source-transform':'scene-origin',positionVerification:spec.prefabs[0].positionProof?'matched':'not-requested',
    attributeVerification:spec.prefabs[0].attributeProof?'matched':'not-requested',
    tangentFrameVerification:spec.prefabs[0].tangentFrameProof?'matched':'not-requested',

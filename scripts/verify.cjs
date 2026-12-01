@@ -36,6 +36,8 @@ checkRel('assets/splines/Core/SplineGeometryGraph.ts');
 checkRel('assets/splines/Core/SplineGeometryGraph.ts.meta');
 checkRel('assets/splines/Components/SplineGeometryGraphRenderer.ts');
 checkRel('assets/splines/Components/SplineGeometryGraphRenderer.ts.meta');
+checkRel('assets/splines/Components/SplinePbrLodBaseline.ts');
+checkRel('assets/splines/Components/SplinePbrLodBaseline.ts.meta');
 assert.deepEqual(pkg.contributions.messages['rebuild-geometry-graph']?.methods,['rebuildGeometryGraph']);
 checkRel('dist/SplineSvgConverter.js');
 checkRel('dist/SplineJsonInterop.js');
