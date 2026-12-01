@@ -128,6 +128,8 @@ checkRel('docs/native-qa/compare-lod-health.cjs');
 checkRel('docs/native-qa/lod-qa-acceptance.cjs');
 checkRel('docs/native-qa/lod-qa-cases.json');
 checkRel('dist/SplineLodHealthReport.js');
+checkRel('dist/SplineLodQaFixture.js');
+checkRel('examples/installable/GeometryGraph/NativeLodQaFixture.md');
 checkRel('docs/native-qa/comparison-template.json');
 checkRel('docs/native-qa/README.md');
 checkRel('dist/SplineExampleScene.js');

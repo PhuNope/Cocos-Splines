@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added Create PBR LOD QA Fixture menu and installable native QA recipe: deterministic sealed 8/4/2 triangle reference and same-count alternate packages using real encoder; no overwrite, no scene edits, native acceptance pending.
+
 - Added offline PBR LOD native QA acceptance toolkit: scoped section-qualified checklist, preview SHA/environment manifest, manual case statuses, bounded evidence SHA-256 and coverage review. Actual native acceptance remains unverified.
 
 - Added Scene LOD Health JSON export and offline comparison CLI: versioned bounded report, no overwrite, fresh-scan guard, validated same-Scene group changes and per-level count deltas. Not native acceptance certification.

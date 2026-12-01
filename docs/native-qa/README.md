@@ -520,3 +520,7 @@ The generated manifest includes a full preview build SHA, plugin version, Creato
     node docs/native-qa/lod-qa-acceptance.cjs review /absolute/path/to/qa.json
 
 Review reads evidence, calculates SHA-256, and emits a JSON summary of group coverage, failures and blockers. Exit 0 = all scoped cases reported PASS with readable evidence (human review still required), 1 = incomplete or failed cases, 2 = invalid manifest/evidence. Redirect stdout to a new review JSON if needed. The report never claims native certification, evidence authenticity, or performance acceptance. Retain raw evidence and the exact preview ZIP. For health comparisons use compare-lod-health.cjs separately. Never use a review report alone to authorize release.
+
+### Synthetic PBR LOD QA fixture
+
+Install Examples, then follow `GeometryGraph/NativeLodQaFixture.md`. The explicit generator creates deterministic 8/4/2 triangle reference and alternate packages without editing Scene or overwriting assets. Use the simple strip for import, provenance, audit and transaction cases; use the advanced fixture for source alignment and asymmetric PBR texture acceptance. Actual native evidence is pending.

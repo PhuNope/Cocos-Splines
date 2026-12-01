@@ -5,6 +5,7 @@ const {parseSplineJSON,serializeSplineJSON}=require('./SplineJsonInterop');
 const {installSplineExamples}=require('./SplineExampleInstaller');
 const path=require('node:path');
 const {makeReport,writeNewHealthReport}=require('./SplineLodHealthReport');
+const {writeLodQaFixture}=require('./SplineLodQaFixture');
 const {canonicalGraphJSON,readGraphFile,writeGraphFile,readSharedGraphSnapshot,
     saveSharedGraphIfUnchanged}=require('./SplineGeometryGraphAssetWorkflow');
 const {createExampleGalleryWorkflow}=require('./SplineExampleSceneWorkflow');
@@ -499,6 +500,33 @@ const methods={
     /** Create the gallery in the CURRENT open Scene through native Scene
      * messages; the user saves the .scene using Creator. */
     /** Create a new hierarchy from an existing imported package, not the source spline. */
+    async createPbrLodQaFixture(){
+        if(lodGroupBusy||meshBakeBusy)return {ok:false,error:'Another LOD setup or Bake is pending.'};
+        lodGroupBusy=true;
+        try{
+            const project=Editor.Project?.path;
+            if(typeof project!=='string'||!path.isAbsolute(project))throw Error('Open a Cocos project.');
+            const assets=path.join(project,'assets');
+            const answer=await Editor.Dialog.info('Generate a synthetic native PBR LOD QA package?',{
+                title:'Create PBR LOD QA Fixture',detail:'Three new sealed GLBs, 8/4/2 triangles, one material group and four embedded 64px maps per level. Alternate has shifted vertices with identical counts. No Scene nodes, source renderer proof or existing asset overwrite.',
+                buttons:['Reference','Alternate','Cancel'],default:2,cancel:2});
+            if(![0,1].includes(answer?.response))return {ok:false,canceled:true};
+            const variant=answer.response===0?'reference':'alternate';
+            const choice=await Editor.Dialog.save({title:'Save NEW QA fixture _LOD0.glb',path:path.join(assets,'QA_'+variant+'_LOD0.glb'),filters:[{name:'Binary glTF',extensions:['glb']}]});
+            if(choice?.canceled||!choice?.filePath)return {ok:false,canceled:true};
+            if(Editor.Project?.path!==project)throw Error('Project changed before QA fixture export.');
+            const result=writeLodQaFixture(choice.filePath,assets,variant);
+            const refreshPendingAssets=[];
+            for(const file of result.files){
+                if(Editor.Project?.path!==project){refreshPendingAssets.push(file.assetUrl);continue;}
+                try{if(await Editor.Message.request('asset-db','refresh-asset',file.assetUrl)===false)throw Error('AssetDB refresh rejected.');}
+                catch{refreshPendingAssets.push(file.assetUrl);}
+            }
+            console.log('[Cocos Splines] QA fixture '+variant+': '+result.report.packageId+'; 3 GLBs saved.'+(refreshPendingAssets.length?' Refresh Assets manually.':''));
+            return {ok:true,...result,refreshPendingAssets};
+        }catch(error){return alertError('create-pbr-lod-qa-fixture',error);}
+        finally{lodGroupBusy=false;}
+    },
     async checkScenePbrLodHealth(){
         if(lodGroupBusy||meshBakeBusy)return {ok:false,error:'Another LOD setup or Bake is pending.'};
         lodGroupBusy=true;

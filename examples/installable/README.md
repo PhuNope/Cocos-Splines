@@ -235,3 +235,7 @@ Object Controller supports opt-in pooling in 5.7c for ordinary and Population Gr
 **Normal Map Bake:** use GeometryGraph/NormalBakeGraph.json, matched Source/Atlas profiles and Textures/NormalBakeAsymmetric.png. Follow GeometryGraph/NormalBakeSetup.md for a persistent Edit Mode comparison of two mapped slots (strength .5 and 2) and a neutral cap, plus native NB01–NB08.
 
 **Mixed Albedo Texture Bake:** assign GeometryGraph/MixedAlbedoGraph.json and Profiles/UVAdvancedAtlasProfile.json; follow GeometryGraph/TextureBakeSetup.md for three material groups, asymmetric source PNG and native QA. Use Textured Albedo (Experimental) for mixed or all-constant opaque builtin materials.
+
+### Native PBR LOD QA fixture
+
+Use **Create PBR LOD QA Fixture** from the extension menu to generate reference/alternate sealed GLB packages. See `GeometryGraph/NativeLodQaFixture.md` for the disposable Scene workflow, native audit and evidence steps. Install Examples installs the instructions; package generation is explicit.

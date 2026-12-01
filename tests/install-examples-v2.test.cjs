@@ -32,6 +32,7 @@ try {
  assert(fs.readFileSync(path.join(first.folder,'Performance/NativeProfilingSetup.ts'),'utf8').includes('CocosSplinesNativeProfilingV2'));
  assert(fs.existsSync(path.join(first.folder,'Performance/NativeFrameWindow.ts')));
  assert(fs.existsSync(path.join(first.folder,'Performance/NATIVE_QA.md')));
+ assert(fs.existsSync(path.join(first.folder,'GeometryGraph/NativeLodQaFixture.md')));
  const demo=JSON.parse(fs.readFileSync(
    path.join(first.folder,'GeometryGraph/BasicRibbonGraph.json'),'utf8'));
  assert.equal(demo.version,1);
