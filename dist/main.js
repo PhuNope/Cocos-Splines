@@ -556,6 +556,26 @@ const methods={
         }catch(error){return alertError('check-scene-pbr-lod-health',error);}
         finally{lodGroupBusy=false;}
     },
+    async capturePbrLodCreationLifecycle(){
+        if(lodGroupBusy||meshBakeBusy)return {ok:false,error:'Another LOD setup or Bake is pending.'};
+        lodGroupBusy=true;
+        try{
+            const project=Editor.Project?.path,initial=await invokeScene('queryPbrLodGroupScene');
+            if(!initial?.ok)throw Error(initial?.error||'Open an editable Scene.');
+            const result=await invokeScene('capturePbrLodCreationLifecycleScene',initial.sceneUuid);
+            const current=await invokeScene('queryPbrLodGroupScene');
+            if(Editor.Project?.path!==project||!current?.ok||current.sceneUuid!==initial.sceneUuid)
+                throw Error('Scene or project changed during lifecycle capture.');
+            if(!result?.report)throw Error(result?.error||'Creation lifecycle report unavailable.');
+            const report={...result.report,pluginVersion:require('../package.json').version,capturedAt:new Date().toISOString()};
+            console.log('[CocosSplinesLodCreationLifecycle] '+JSON.stringify(report));
+            await Editor.Dialog.info('LOD Creation Lifecycle: '+report.status,{
+                title:'Capture PBR LOD Creation Lifecycle',detail:'Read-only Scene inventory; '+report.roots.length+' top-level roots. Copy [CocosSplinesLodCreationLifecycle] JSON from Console.\n'+report.limitations.join('\n'),
+                buttons:['OK'],default:0,cancel:0});
+            return {...result,report};
+        }catch(error){return alertError('capture-pbr-lod-creation-lifecycle',error);}
+        finally{lodGroupBusy=false;}
+    },
     async capturePbrLodSerialization(){
         if(lodGroupBusy||meshBakeBusy)return {ok:false,error:'Another LOD setup or Bake is pending.'};
         lodGroupBusy=true;

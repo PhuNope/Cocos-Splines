@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added Capture PBR LOD Creation Lifecycle and offline Before/Created/Undo/Redo comparator: bounded Scene inventory, root absence/restoration, generated LOD serialization fingerprints and unrelated inventory drift. No automated native history actions or certification.
+
 - Integrated optional serialization sequence evidence links in QA manifests: ordered hashed snapshots, same-root validator, plugin-version check, cached bounded results and evidence blockers without changing manual statuses. Build association remains operator-supplied; native history acceptance pending.
 
 - Added offline LOD serialization sequence validation: Save/Reopen and scoped placement/bounds/baseline Undo/Redo, ordered capture metadata, unexpected changes and restoration drift diagnostics. Native history actions are not certified.

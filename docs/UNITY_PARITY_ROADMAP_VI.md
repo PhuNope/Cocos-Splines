@@ -342,7 +342,8 @@ Deterministic sampling/cache, nearest point, spline data, noise layers, connecto
 - [x] Phase 4.3g2b2b2c2b2n3b2b2b4e2j18a — read-only selected LOD serialization fingerprints, split placement/bounds/layout/asset/identity/membership/baseline fields, limited capture handling and offline same-root comparison CLI, mock regression.
 - [x] Phase 4.3g2b2b2c2b2n3b2b2b4e2j18b — same-root before/edited/undo/redo and save/reopen sequence validator, explicit placement/bounds/baseline refresh/initialization scopes, timestamp/version guards, drift and limited capture diagnostics, offline regressions.
 - [x] Phase 4.3g2b2b2c2b2n3b2b2b4e2j18c — optional ordered serialization sequence evidence links, hashed-byte parsing/cache, manifest plugin-version check, bounded review and PASS blockers without changing manual status; synthetic regression.
-- [ ] Phase 4.3g2b2b2c2b2n3b2b2b4e2j18d — creation Undo/Redo lifecycle evidence for absent/present root states.
+- [x] Phase 4.3g2b2b2c2b2n3b2b2b4e2j18d — bounded read-only Scene inventory and top-level LOD fingerprints, creation/absence/restoration lifecycle comparator, collateral drift and partial-capture guards, mock regressions.
+- [ ] Phase 4.3g2b2b2c2b2n3b2b2b4e2j18e — creation lifecycle evidence integration in QA manifest.
 - [ ] Phase 4.3g2b2b2c2b2n3b2b2b4e2j15d — actual Creator save/reopen/reimport evidence capture and human acceptance review.
 - [ ] Phase 4.3g2b2b2c2b2n3b2b2b4e2j13c — native hierarchy bounds/transform, baseline serialization after save/reopen, Undo/Redo and deferred lifecycle acceptance; no original package equivalence claim.
 - [ ] Phase 4.3g2b2b2c2b2n3b2b2b4e2j — native LOD package/chunk/LODGroup/material restore/transform/history Inspector/export validation/provenance/content acceptance.

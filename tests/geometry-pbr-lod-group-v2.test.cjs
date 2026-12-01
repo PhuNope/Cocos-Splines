@@ -1,11 +1,12 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
-const {readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarchy,validateLodHierarchy,createLodGroupWorkflow,captureLodAlignment,formatLodDiagnostics,assertCreatedLodIntegrity,auditExistingLodGroup,formatLodAudit,revalidateExistingLodGroup,planLodBaselineRefresh,commitLodBaselineRefresh,rollbackLodBaselineRefresh,refreshLodBaselineWorkflow,auditSceneLodHealth,formatSceneLodHealth,captureLodSerialization,RATIOS}=require('../dist/SplinePbrLodGroup');
+const {readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarchy,validateLodHierarchy,createLodGroupWorkflow,captureLodAlignment,formatLodDiagnostics,assertCreatedLodIntegrity,auditExistingLodGroup,formatLodAudit,revalidateExistingLodGroup,planLodBaselineRefresh,commitLodBaselineRefresh,rollbackLodBaselineRefresh,refreshLodBaselineWorkflow,auditSceneLodHealth,formatSceneLodHealth,captureLodSerialization,captureLodCreationLifecycle,RATIOS}=require('../dist/SplinePbrLodGroup');
 const {buildPbrLodPackage}=require('../dist/SplineGeometryMeshBake');
 const {decodeSourcePng}=require('../dist/SplineGeometryTexturePngDecode');
 const {inspectLodTextures,formatTextureInspection}=require('../dist/SplineLodTextureInspection');
 const {parseInspection,compareInspection}=require('../docs/native-qa/compare-lod-textures.cjs');
 const {parseSnapshot,compareSnapshots}=require('../docs/native-qa/compare-lod-serialization.cjs');
+const {parseLifecycle,validateCreationLifecycle}=require('../docs/native-qa/validate-lod-creation-lifecycle.cjs');
 const {makeReport,validateReport,writeNewHealthReport,readHealthReport,compareHealthReports}=require('../dist/SplineLodHealthReport');
 const {unsealLodGlb,inspectLodProvenance,createLodSourceProof,compareLodSourceProof}=require('../dist/SplinePbrLodProvenance');
 const geometry={positions:[0,0,0,1,0,0,0,1,0,1,1,0],normals:Array(4).fill([0,0,1]).flat(),uvs:[0,0,1,0,0,1,1,1],indices:[0,1,2,1,3,2],triangleMaterialSlots:[0,0]};
@@ -167,6 +168,32 @@ class LODGroup{get lodCount(){return this.LODs.length;}recalculateBounds(){this.
   assert.equal(recorded.baselineRecorded,true);
   assert.equal(auditExistingLodGroup(saved,scene,baselineCc).baseline.status,'matched');
   const rawRecord=marker.record;
+  {
+   // Independent mock Scene; actual engine Undo/Redo remains native QA.
+   const sandbox=new Node('Lifecycle Scene'),source=new Node('Unrelated source');source.parent=sandbox;source.addComponent(GraphRenderer);
+   const lifecycleCc={...baselineCc,director:{getScene:()=>sandbox},instantiate(){const n=new Node('model'),r=n.addComponent(MeshRenderer);r.sharedMaterials=[{uuid:'fixture-material'}];return n;}};
+   const capture=i=>({...captureLodCreationLifecycle(sandbox,lifecycleCc),pluginVersion:'0.9.12',capturedAt:new Date(Date.UTC(2026,0,1,0,0,i)).toISOString()});
+   const before=capture(0);
+   const createdResult=await createLodHierarchy({...spec,sceneUuid:sandbox.uuid,packageRecord},lifecycleCc);
+   const createdRoot=sandbox.children.find(n=>n.uuid===createdResult.uuid);
+   const created=capture(1);assert.equal(created.status,'captured');
+   createdRoot.removeFromParent();const undo=capture(2);createdRoot.parent=sandbox;const redo=capture(3);
+   assert.equal(validateCreationLifecycle([before,created,undo,redo]).status,'matched-reported-lifecycle');
+   assert.equal(validateCreationLifecycle([before,parseLifecycle('[CocosSplinesLodCreationLifecycle] '+JSON.stringify(created)),undo,redo]).createdRootUuid,createdRoot.uuid);
+   source.setPosition(1,0,0);
+   assert(validateCreationLifecycle([before,created,undo,capture(3)]).issues.some(i=>i.kind==='redo-drift'&&i.rootUuid===source.uuid));
+   source.setPosition(0,0,0);
+   assert(validateCreationLifecycle([before,created,capture(2),redo]).issues.some(i=>i.kind==='root-still-present-after-undo'));
+   createdRoot.removeFromParent();
+   assert(validateCreationLifecycle([before,created,undo,capture(3)]).issues.some(i=>i.kind==='root-missing-after-redo'));
+   createdRoot.parent=sandbox;
+   const changed=JSON.parse(JSON.stringify(created));changed.roots[1].lod.baselineRecord='a'.repeat(64);
+   assert(validateCreationLifecycle([before,changed,undo,redo]).issues.some(i=>i.kind==='redo-drift'&&i.field==='lod'));
+   assert.throws(()=>validateCreationLifecycle([before,created,{...undo,visitedNodes:99},redo]),/node total/);
+   assert.throws(()=>validateCreationLifecycle([before,created,{...undo,status:'incomplete'},redo]),/Incomplete/);
+   assert.equal(sandbox.children.length,2);
+   createdRoot.destroy();source.destroy();
+  }
   {
    const renderers=saved.children.map(h=>h.children[0].components[0]);
    for(const r of renderers)r.sharedMaterials=[{uuid:'fixture-material'}];

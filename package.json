@@ -140,6 +140,11 @@
         "path": "i18n:menu.extension/Cocos Splines",
         "label": "Capture PBR LOD Serialization",
         "message": "capture-pbr-lod-serialization"
+      },
+      {
+        "path": "i18n:menu.extension/Cocos Splines",
+        "label": "Capture PBR LOD Creation Lifecycle",
+        "message": "capture-pbr-lod-creation-lifecycle"
       }
     ],
     "messages": {
@@ -522,6 +527,9 @@
       },
       "inspect-pbr-lod-textures": {
         "methods": ["inspectPbrLodTextures"]
+      },
+      "capture-pbr-lod-creation-lifecycle": {
+        "methods": ["capturePbrLodCreationLifecycle"]
       },
       "capture-pbr-lod-serialization": {
         "methods": ["capturePbrLodSerialization"]

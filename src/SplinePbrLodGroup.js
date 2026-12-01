@@ -622,6 +622,59 @@ function captureLodSerialization(root,scene,cc){
    baselineUuid:baseline?assetIdentity(baseline):null,baselineRecord,baselineStatus:audit.baseline?.status??'unrecorded',levels};
  }catch(error){return {...report,status:'failed',failure:{stage:'serialization-capture',message:String(error?.message||error).slice(0,512)}};}
 }
+/** Creation history evidence: scan the live Scene, not the editor history.
+ * Only explicit inventory fields are read for unrelated components. */
+function captureLodCreationLifecycle(scene,cc){
+ const report={version:1,mode:'lod-creation-lifecycle-snapshot',scope:'scene-inventory-and-top-level-generated-lod',sceneUuid:scene?.uuid??null,
+  status:'incomplete',sceneFingerprint:null,roots:[],visitedNodes:0,visitedComponents:0,limitations:[],nativeAcceptance:'NOT_CERTIFIED'};
+ const limits={nodes:10000,components:20000,roots:256,depth:512};
+ const ids=new Set(),componentIds=new Set(),C=baselineClass(cc);
+ const hash=()=>crypto.createHash('sha256').update('CocosSplines/LOD-creation-inventory/v1\0');
+ const add=(h,value)=>h.update(JSON.stringify(value)).update('\n');
+ const note=message=>{if(!report.limitations.includes(message)&&report.limitations.length<8)report.limitations.push(message);};
+ function record(node,parent,h){
+  if(++report.visitedNodes>limits.nodes||node?.isValid===false||node.parent!==parent&&node!==scene)throw Error('Scene inventory node limit or invalid parent.');
+  const uuid=assetIdentity(node);
+  if(ids.has(uuid))throw Error('Duplicate Scene node UUID.');ids.add(uuid);
+  if(typeof node.name!=='string'||node.name.length>512||!Array.isArray(node.components)||!Array.isArray(node.children)||node.children.length>limits.nodes)throw Error('Unsupported Scene node inventory.');
+  const components=[];
+  for(const c of node.components){
+   if(++report.visitedComponents>limits.components||c?.isValid===false)throw Error('Scene component limit or invalid component.');
+   const id=assetIdentity(c);if(componentIds.has(id))throw Error('Duplicate Scene component UUID.');componentIds.add(id);
+   const entry={uuid:id,enabled:typeof c.enabled==='boolean'?c.enabled:null};
+   if(c instanceof cc.MeshRenderer){
+    entry.mesh=c.mesh?assetIdentity(c.mesh):null;
+    const materials=c.sharedMaterials;
+    if(Array.isArray(materials)&&materials.length<=128)entry.materials=materials.map(m=>m?assetIdentity(m):null);
+    else{entry.materials=null;note('Some unrelated mesh material references are unavailable.');}
+   }
+   components.push(entry);
+  }
+  add(h,{uuid,parent:parent?assetIdentity(parent):null,name:node.name,active:node.active!==false,trs:stableTrs(nodeLocalTrs(node)),components});
+ }
+ try{
+  if(!scene||scene.isValid===false||!cc?.LODGroup||!cc.MeshRenderer||!Array.isArray(scene.children)||scene.children.length>limits.roots)throw Error('Invalid Scene or top-level inventory limit.');
+  if(!C)note('Baseline class unavailable; generated root discovery is limited.');
+  const sceneHash=hash();record(scene,null,sceneHash);report.sceneFingerprint=sceneHash.digest('hex');
+  for(const root of scene.children){
+   const h=hash(),start=report.visitedNodes,stack=[{node:root,parent:scene,next:0,entered:false}];
+   while(stack.length){
+    if(stack.length>limits.depth)throw Error('Scene inventory depth limit reached.');
+    const frame=stack[stack.length-1];
+    if(!frame.entered){record(frame.node,frame.parent,h);frame.entered=true;}
+    if(frame.next>=frame.node.children.length)stack.pop();
+    else stack.push({node:frame.node.children[frame.next++],parent:frame.node,next:0,entered:false});
+   }
+   const marked=!!C&&root.components.some(c=>c instanceof C);
+   const candidate=marked||root.components.some(c=>c instanceof cc.LODGroup)&&[0,1,2].every(i=>root.children.some(n=>n.name==='LOD'+i));
+   const lod=candidate?captureLodSerialization(root,scene,cc):null;
+   if(lod&&lod.status!=='captured')note('Some top-level generated LOD snapshots are limited or failed.');
+   report.roots.push({uuid:assetIdentity(root),nodes:report.visitedNodes-start,fingerprint:h.digest('hex'),lod});
+  }
+  report.status=report.limitations.length?'limited':'captured';
+ }catch(error){note(String(error?.message||error).slice(0,512));}
+ return report;
+}
 function formatLodAudit(report){
  if(report?.version!==1||report.mode!=='existing-audit')return 'Invalid LOD audit report.';
  const lines=['Existing LOD audit: '+report.status+(report.root?' — '+report.root.name:'')];
@@ -1002,4 +1055,4 @@ async function createLodGroupWorkflow(spec,{assertCurrent,create,verifyHierarchy
   throw diagnosticError(Error(String(error?.message||error)+cleanup),report,current,created&&!recorded?(cleanup?'not-confirmed':'removed'):undefined);
  }
 }
-module.exports={readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarchy,validateLodHierarchy,createLodGroupWorkflow,captureLodAlignment,assertLodAlignment,positionProofBuilder,formatLodDiagnostics,assertCreatedLodIntegrity,auditExistingLodGroup,formatLodAudit,revalidateExistingLodGroup,planLodBaselineRefresh,commitLodBaselineRefresh,rollbackLodBaselineRefresh,refreshLodBaselineWorkflow,auditSceneLodHealth,formatSceneLodHealth,captureLodSerialization,RATIOS};
+module.exports={readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarchy,validateLodHierarchy,createLodGroupWorkflow,captureLodAlignment,assertLodAlignment,positionProofBuilder,formatLodDiagnostics,assertCreatedLodIntegrity,auditExistingLodGroup,formatLodAudit,revalidateExistingLodGroup,planLodBaselineRefresh,commitLodBaselineRefresh,rollbackLodBaselineRefresh,refreshLodBaselineWorkflow,auditSceneLodHealth,formatSceneLodHealth,captureLodSerialization,captureLodCreationLifecycle,RATIOS};
