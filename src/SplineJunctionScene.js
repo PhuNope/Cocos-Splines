@@ -489,7 +489,7 @@ function createJunctionScene({resolve,classOf,queryKnotEditFrame,sceneId,sceneRo
      return {ok:true,sceneUuid:id,rootUuid,actual};
    }catch(error){return {ok:false,error:String(error?.message||error)};}
  }
- function captureJoinQaScene(){
+ function captureJoinQaScene(detailUuid=null){
    try{
      const crypto=require('node:crypto'),hash=v=>crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
      const root=sceneRoot(),id=sceneId();
@@ -543,7 +543,8 @@ function createJunctionScene({resolve,classOf,queryKnotEditFrame,sceneId,sceneRo
          const identityHash=hash([node.parent.uuid,[...knotIds],componentTypes,contentHash,placementHash]);
          splines.push({uuid:node.uuid,parentUuid:node.parent.uuid,knots:knots.length,
            closed:!!s.closed,reversed:!!s.reversed,contentHash,placementHash,identityHash,placement,topologyHash,
-           independentBroken:components.length===1&&authored.every(k=>k.mode===4&&!k.inHandle&&!k.outHandle)});
+           independentBroken:components.length===1&&authored.every(k=>k.mode===4&&!k.inHandle&&!k.outHandle),
+           ...(node.uuid===detailUuid?{contentDetail:content}:{} )});
        }
        for(const child of node.children||[])stack.push(child);
      }

@@ -561,13 +561,16 @@ const methods={
         knotEditBusy=true;
         try{
             const project=Editor.Project?.path;
-            const result=await invokeScene('captureJoinQaScene');
+            const ids=selected();
+            const result=await invokeScene('captureJoinQaScene',ids.length===1?ids[0]:null);
             const current=await invokeScene('queryPbrLodGroupScene');
             if(!result?.ok||!result.report)throw Error(result?.error||'Join QA capture unavailable.');
             if(Editor.Project?.path!==project||!current?.ok||current.sceneUuid!==result.report.sceneUuid)
                 throw Error('Scene or project changed during Join QA capture.');
             const report={...result.report,pluginVersion:require('../package.json').version,capturedAt:new Date().toISOString()};
-            console.log('[CocosSplinesJoinQa] '+JSON.stringify(report));
+            const json=JSON.stringify(report);
+            if(Buffer.byteLength(json)>262144)throw Error('Join QA snapshot exceeds 256 KiB. Use a smaller QA Scene.');
+            console.log('[CocosSplinesJoinQa] '+json);
             return {ok:true,report};
         }catch(error){return alertError('capture-join-qa',error);}
         finally{knotEditBusy=false;}

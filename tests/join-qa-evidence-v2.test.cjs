@@ -65,3 +65,33 @@ try{
  m.snapshots.reopened='../outside.json';fs.writeFileSync(file,JSON.stringify(m));assert.equal(run().status,2);
 }finally{fs.rmSync(dir,{recursive:true,force:true});}
 console.log('JOIN PREFAB OVERRIDE PASS: scoped synthetic position persistence evidence.');
+
+const knotManifest={...manifest,schema:'cocos-splines-join-prefab-knot-override-v1',knotIndex:1,knotField:'tangentOut',overrideValue:[2,3,0]};
+delete knotManifest.overridePosition;
+function knotRow(uuid,field='tangentOut',value=null,dimension=0){
+ const s=extended(uuid),authored=Array.from({length:4},(_,i)=>({position:[i,0,0],rotation:[0,0,0,1],mode:4,tension:1/3,enabled:true,tangentsInKnotSpace:false,tangentIn:[-1,0,0],tangentOut:[1,0,0],inHandle:null,outHandle:null}));
+ if(value)authored[1][field]=value.slice();
+ const projected=v=>v.map((x,i)=>dimension===1&&i===2||dimension===2&&i===1?0:x);
+ const resolved=authored.map(k=>['position','tangentIn','tangentOut'].map(f=>projected(k[f])).concat(4));
+ const contentDetail={closed:false,reversed:false,enabled:true,dimension,samplesPerCurve:32,appearance:{},authored,resolved};
+ return {...s,contentDetail,contentHash:digest(contentDetail),identityHash:digest([uuid,contentDetail,s.placement])};
+}
+function knotSequence(field='tangentOut',value=[2,3,0],dimension=0){
+ return [false,true,true,false,false].map((over,i)=>capture(i+1,[knotRow('original',field,null,dimension),knotRow('target',field,over?value:null,dimension),knotRow('control',field,null,dimension)]));
+}
+for(const field of ['position','tangentIn','tangentOut']){
+ const m={...knotManifest,knotField:field};
+ assert.equal(reviewPrefabOverride(m,knotSequence(field)).status,'matched-reported-override-sequence');
+}
+assert.equal(reviewPrefabOverride(knotManifest,knotSequence('tangentOut',[2,3,0],2)).status,'matched-reported-override-sequence');
+let krows=knotSequence();krows[2].splines[1]=knotRow('target');
+assert(reviewPrefabOverride(knotManifest,krows).issues.some(x=>x.kind==='target-knot-value-mismatch'));
+krows=knotSequence();krows[1].splines[2]=knotRow('control','tangentOut',[2,3,0]);
+assert(reviewPrefabOverride(knotManifest,krows).issues.some(x=>x.kind==='content-or-topology-drift'));
+krows=knotSequence();let targetDetail=krows[1].splines[1];targetDetail.contentDetail.authored[2].tangentIn[0]=-2;targetDetail.contentHash=digest(targetDetail.contentDetail);
+assert(reviewPrefabOverride(knotManifest,krows).issues.some(x=>x.kind==='unexpected-knot-content-drift'));
+krows=knotSequence();targetDetail=krows[2].splines[1];targetDetail.contentDetail.resolved[1][2][0]=99;targetDetail.contentHash=digest(targetDetail.contentDetail);
+assert(reviewPrefabOverride(knotManifest,krows).issues.some(x=>x.kind==='unexpected-knot-content-drift'));
+krows=knotSequence();delete krows[0].splines[1].contentDetail;assert.throws(()=>reviewPrefabOverride(knotManifest,krows),/knot detail/);
+assert.throws(()=>reviewPrefabOverride({...knotManifest,overrideValue:[1,0,7]},knotSequence('tangentOut',[1,0,7],1)),/effective geometry/);
+console.log('JOIN PREFAB KNOT OVERRIDE PASS: synthetic isolated authored/resolved field persistence.');

@@ -1,0 +1,23 @@
+{
+  "schema": "cocos-splines-join-prefab-knot-override-v1",
+  "buildSha": "",
+  "creatorVersion": "3.8.8",
+  "prefabAssetUuid": "",
+  "originalUuid": "",
+  "instanceUuid": "",
+  "controlUuid": "",
+  "knotIndex": 1,
+  "knotField": "tangentOut",
+  "overrideValue": [
+    null,
+    null,
+    null
+  ],
+  "snapshots": {
+    "baseline": "baseline.json",
+    "overridden": "overridden.json",
+    "reopened": "reopened.json",
+    "reverted": "reverted.json",
+    "reopened-reverted": "reopened-reverted.json"
+  }
+}

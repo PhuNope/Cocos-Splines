@@ -7,13 +7,31 @@ const id=v=>typeof v==='string'&&v.length>0&&v.length<=160;
 const hex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 const vector=(v,n)=>Array.isArray(v)&&v.length===n&&v.every(Number.isFinite);
 const hash=v=>crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
+const KNOT_SCHEMA='cocos-splines-join-prefab-knot-override-v1';
+const KNOT_FIELDS=['position','tangentIn','tangentOut'];
 function validateManifest(m){
- check(m?.schema==='cocos-splines-join-prefab-position-override-v1'&&/^[a-f0-9]{40}$/i.test(m.buildSha||'')&&m.creatorVersion==='3.8.8'&&id(m.prefabAssetUuid)&&[m.originalUuid,m.instanceUuid,m.controlUuid].every(id)&&new Set([m.originalUuid,m.instanceUuid,m.controlUuid]).size===3&&vector(m.overridePosition,3),'Invalid Prefab override manifest.');
+ check(['cocos-splines-join-prefab-position-override-v1',KNOT_SCHEMA].includes(m?.schema)&&/^[a-f0-9]{40}$/i.test(m.buildSha||'')&&m.creatorVersion==='3.8.8'&&id(m.prefabAssetUuid)&&[m.originalUuid,m.instanceUuid,m.controlUuid].every(id)&&new Set([m.originalUuid,m.instanceUuid,m.controlUuid]).size===3&&(m.schema===KNOT_SCHEMA?Number.isInteger(m.knotIndex)&&m.knotIndex>=0&&m.knotIndex<128&&KNOT_FIELDS.includes(m.knotField)&&vector(m.overrideValue,3):vector(m.overridePosition,3)),'Invalid Prefab override manifest.');
 }
 function extended(r){
  validateSnapshot(r);
  for(const s of r.splines)check(hex(s.topologyHash)&&Array.isArray(s.placement)&&s.placement.length===3&&vector(s.placement[0],3)&&vector(s.placement[1],4)&&vector(s.placement[2],3)&&hash(s.placement)===s.placementHash,'Missing or inconsistent extended placement evidence.');
  return r;
+}
+/** Detailed preimage is optional for legacy captures, mandatory on the target
+ * for knot reviews. Verify digest and independently project Broken controls.
+ */
+function knotDetail(s){
+ const c=s.contentDetail;
+ check(c&&hash(c)===s.contentHash&&c.closed===s.closed&&c.reversed===s.reversed&&c.closed===false&&c.reversed===false&&c.enabled===true&&[0,1,2].includes(c.dimension)&&Number.isInteger(c.samplesPerCurve)&&c.samplesPerCurve>=4&&c.samplesPerCurve<=256&&Array.isArray(c.authored)&&Array.isArray(c.resolved)&&c.authored.length===s.knots&&c.resolved.length===s.knots,'Missing or inconsistent target knot detail.');
+ for(let i=0;i<c.authored.length;i++){
+  const k=c.authored[i],r=c.resolved[i];
+  check(k&&k.mode===4&&k.enabled===true&&k.tangentsInKnotSpace===false&&k.inHandle===null&&k.outHandle===null&&Number.isFinite(k.tension)&&vector(k.rotation,4)&&KNOT_FIELDS.every(f=>vector(k[f],3)),'Knot override requires enabled Broken knots with container-local tangents and no handles.');
+  check(Array.isArray(r)&&r.length===4&&r[3]===4&&r.slice(0,3).every(v=>vector(v,3)),'Invalid resolved knot detail.');
+ }
+ return c;
+}
+function project(v,dimension){
+ const p=v.slice();if(dimension===1)p[2]=0;if(dimension===2)p[1]=0;return p;
 }
 function reviewPrefabOverride(m,captures){
  validateManifest(m);
@@ -25,7 +43,16 @@ function reviewPrefabOverride(m,captures){
  check(original&&target&&control,'Missing baseline original, target or control spline.');
  const near=(a,b)=>Math.abs(a-b)<=1e-5+1e-7*Math.max(Math.abs(a),Math.abs(b));
  const sameVector=(a,b)=>a.every((v,i)=>near(v,b[i]));
- check(!sameVector(target.placement[0],m.overridePosition),'Override position must differ from baseline beyond tolerance.');
+ const knotMode=m.schema===KNOT_SCHEMA;
+ const baselineDetail=knotMode?knotDetail(target):null;
+ if(knotMode){
+  check(m.knotIndex<target.knots,'Knot override index outside target.');
+  const value=baselineDetail.authored[m.knotIndex][m.knotField];
+  check(!sameVector(value,m.overrideValue),'Override value must differ from baseline beyond tolerance.');
+  check(!sameVector(project(value,baselineDetail.dimension),project(m.overrideValue,baselineDetail.dimension)),'Override must change effective geometry in the spline dimension.');
+  for(let i=0;i<target.knots;i++)for(const [j,f] of KNOT_FIELDS.entries())
+   if(!sameVector(project(baselineDetail.authored[i][f],baselineDetail.dimension),baselineDetail.resolved[i][j]))issues.push({step:'baseline',kind:'resolved-knot-mismatch',index:i,field:f});
+ }else check(!sameVector(target.placement[0],m.overridePosition),'Override position must differ from baseline beyond tolerance.');
  for(const s of [original,target,control])if(s.knots<4||s.closed||s.reversed||!s.independentBroken||s.contentHash!==original.contentHash||s.knots!==original.knots)
   issues.push({step:'baseline',kind:'instance-content-or-shape',uuid:s.uuid});
  const fields=['parentUuid','knots','closed','reversed','independentBroken','contentHash','topologyHash'];
@@ -35,12 +62,30 @@ function reviewPrefabOverride(m,captures){
   for(const [uuid,b] of base){
    const s=live.get(uuid);
    if(!s){issues.push({step,kind:'missing-spline',uuid});continue;}
-   for(const field of fields)if(s[field]!==b[field])issues.push({step,kind:'content-or-topology-drift',uuid,field});
+   for(const field of fields)if(!(knotMode&&uuid===m.instanceUuid&&field==='contentHash')&&s[field]!==b[field])issues.push({step,kind:'content-or-topology-drift',uuid,field});
    if(uuid!==m.instanceUuid){
     for(const field of ['placementHash','identityHash'])if(s[field]!==b[field])issues.push({step,kind:'collateral-drift',uuid,field});
     continue;
    }
-   const position=i<=2?m.overridePosition:b.placement[0];
+   if(knotMode){
+    const c=knotDetail(s);
+    const expected=structuredClone(baselineDetail);
+    if(i<=2){
+     const observed=c.authored[m.knotIndex]?.[m.knotField];
+     if(!observed||!sameVector(observed,m.overrideValue))issues.push({step,kind:'target-knot-value-mismatch',uuid,index:m.knotIndex,field:m.knotField});
+     // Use the observed float representation only when it is within tolerance.
+     // Everything else must be byte-equivalent to baseline content.
+     if(observed&&sameVector(observed,m.overrideValue)){
+      expected.authored[m.knotIndex][m.knotField]=observed.slice();
+      expected.resolved[m.knotIndex][KNOT_FIELDS.indexOf(m.knotField)]=project(observed,expected.dimension);
+     }
+    }
+    if(hash(c)!==hash(expected))issues.push({step,kind:'unexpected-knot-content-drift',uuid});
+    if(s.placementHash!==b.placementHash)issues.push({step,kind:'target-placement-drift',uuid});
+    if(i>=3&&s.contentHash!==b.contentHash)issues.push({step,kind:'revert-content-drift',uuid});
+    if(i===2&&s.contentHash!==rows[1].splines.find(x=>x.uuid===uuid)?.contentHash)issues.push({step,kind:'reopen-content-drift',uuid});
+   }
+   const position=knotMode?b.placement[0]:i<=2?m.overridePosition:b.placement[0];
    if(!sameVector(s.placement[0],position))issues.push({step,kind:'target-position-mismatch',uuid});
    if(!sameVector(s.placement[1],b.placement[1])||!sameVector(s.placement[2],b.placement[2]))issues.push({step,kind:'target-rotation-scale-drift',uuid});
    // Exact hash comparison across the Save/Reopen boundary; restored
@@ -50,7 +95,7 @@ function reviewPrefabOverride(m,captures){
   }
   for(const uuid of live.keys())if(!base.has(uuid))issues.push({step,kind:'unexpected-spline',uuid});
  }
- return {schema:'cocos-splines-join-prefab-position-override-review-v1',status:issues.length?'review-required':'matched-reported-override-sequence',buildSha:m.buildSha,creatorVersion:m.creatorVersion,prefabAssetUuid:m.prefabAssetUuid,sceneUuid:baseline.sceneUuid,pluginVersion:baseline.pluginVersion,originalUuid:m.originalUuid,instanceUuid:m.instanceUuid,controlUuid:m.controlUuid,captures:rows.map((r,i)=>({step:STEPS[i],capturedAt:r.capturedAt})),issues,nativeAcceptance:'NOT_CERTIFIED',scope:'root local position override and scoped spline/Junction snapshot persistence; asset identity and native actions are operator assertions'};
+ return {schema:knotMode?'cocos-splines-join-prefab-knot-override-review-v1':'cocos-splines-join-prefab-position-override-review-v1',status:issues.length?'review-required':'matched-reported-override-sequence',buildSha:m.buildSha,creatorVersion:m.creatorVersion,prefabAssetUuid:m.prefabAssetUuid,sceneUuid:baseline.sceneUuid,pluginVersion:baseline.pluginVersion,originalUuid:m.originalUuid,instanceUuid:m.instanceUuid,controlUuid:m.controlUuid,captures:rows.map((r,i)=>({step:STEPS[i],capturedAt:r.capturedAt})),issues,nativeAcceptance:'NOT_CERTIFIED',...(knotMode?{knotIndex:m.knotIndex,knotField:m.knotField}:{}),scope:(knotMode?'single Broken knot field override':'root local position override')+' and scoped spline/Junction snapshot persistence; asset identity and native actions are operator assertions'};
 }
 function read(file){
  const st=fs.lstatSync(file);check(st.isFile()&&st.size>0&&st.size<=MAX,'Expected bounded regular evidence file.');
