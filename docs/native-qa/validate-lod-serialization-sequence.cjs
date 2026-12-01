@@ -9,6 +9,10 @@ const profiles=Object.freeze({
  'baseline-refresh':{steps:['before','edited','undo','redo'],required:['baselineRecord','baselineStatus'],allowed:['baselineRecord','baselineStatus']},
  'baseline-initialization':{steps:['before','edited','undo','redo'],required:['baselineUuid','baselineRecord','baselineStatus'],allowed:['baselineUuid','baselineRecord','baselineStatus']}
 });
+function sequenceSteps(profile){
+ check(typeof profile==='string'&&Object.hasOwn(profiles,profile),'Unknown serialization sequence profile.');
+ return profiles[profile].steps.slice();
+}
 function validateSequence(profile,snapshots){
  check(typeof profile==='string'&&Object.hasOwn(profiles,profile),'Unknown serialization sequence profile.');
  const spec=profiles[profile];
@@ -65,4 +69,4 @@ if(require.main===module)try{
  const result=validateSequence(profile,files.map(read));
  console.log(JSON.stringify(result,null,2));process.exitCode=result.status==='matched-reported-sequence'?0:1;
 }catch(e){console.error(String(e?.message||e));process.exitCode=2;}
-module.exports={validateSequence};
+module.exports={validateSequence,sequenceSteps};

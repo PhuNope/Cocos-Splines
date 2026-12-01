@@ -3,6 +3,8 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const catalog=require('./lod-qa-cases.json');
 const {parseProbe,validateProbe}=require('./validate-lod-camera-probe.cjs');
 const {parseInspection,compareInspection}=require('./compare-lod-textures.cjs');
+const {parseSnapshot,validateSnapshot}=require('./compare-lod-serialization.cjs');
+const {validateSequence,sequenceSteps}=require('./validate-lod-serialization-sequence.cjs');
 const {readLodPackage}=require('../../dist/SplinePbrLodGroup');
 const SCHEMA='cocos-splines-lod-qa-manifest-v1',MAX_MANIFEST=2*1024*1024,MAX_FILE=32*1024*1024,MAX_TOTAL=256*1024*1024;
 const statuses=['NOT RUN','PASS','FAIL','BLOCKED'];
@@ -42,6 +44,7 @@ function texturePackagePaths(lod0){
  return [0,1,2].map(i=>lod0.slice(0,-'_LOD0.glb'.length)+'_LOD'+i+'.glb');
 }
 function textureEvidenceKey(e){return JSON.stringify([e.inspection,e.lod0]);}
+function serializationEvidenceKey(e){return JSON.stringify([e.profile,e.snapshots]);}
 function snapshotPackage(base,lod0,buffers){
  const paths=texturePackagePaths(lod0),files=new Map(),directories=new Set([base]);
  for(const relative of paths){
@@ -81,6 +84,16 @@ function review(manifest,folder){
     const key=textureEvidenceKey(e);check(!seen.has(key),'Duplicate texture evidence link.');seen.add(key);
    }
   }
+  if(r.serializationEvidence!==undefined){
+   check(Array.isArray(r.serializationEvidence)&&r.serializationEvidence.length<=2,'At most two serialization sequences per case: '+r.id);
+   const seen=new Set();
+   for(const e of r.serializationEvidence){
+    check(e&&Object.keys(e).length===2&&typeof e.profile==='string'&&Array.isArray(e.snapshots),'Invalid serialization evidence link: '+r.id);
+    const steps=sequenceSteps(e.profile);
+    check(e.snapshots.length===steps.length&&new Set(e.snapshots).size===steps.length&&e.snapshots.every(v=>str(v,1024)&&r.evidence.includes(v)),'Serialization sequence requires distinct listed snapshot files in profile order: '+r.id);
+    const key=serializationEvidenceKey(e);check(!seen.has(key),'Duplicate serialization evidence link.');seen.add(key);
+   }
+  }
   rows.set(r.id,r);
  }
  const base=fs.realpathSync(folder),cache=new Map(),probeCache=new Map(),probePaths=new Set(manifest.cases.flatMap(r=>r.cameraProbeEvidence||[])),groups={},totals=Object.fromEntries(statuses.map(s=>[s,0])),cases=[];
@@ -90,6 +103,11 @@ function review(manifest,folder){
   for(const relative of [e.inspection,...texturePackagePaths(e.lod0)])texturePaths.add(relative);
  }
  check(textureLinks.size<=16,'At most sixteen unique texture comparisons per review.');
+ const serializationLinks=new Set(),serializationPaths=new Set(),serializationSnapshots=new Map(),serializationCache=new Map();
+ for(const row of rows.values())for(const e of row.serializationEvidence||[]){
+  serializationLinks.add(serializationEvidenceKey(e));for(const relative of e.snapshots)serializationPaths.add(relative);
+ }
+ check(serializationLinks.size<=32,'At most thirty-two unique serialization sequences per review.');
  let totalBytes=0;
  for(const c of catalog.cases){
   const row=rows.get(c.id),files=[];
@@ -103,6 +121,10 @@ function review(manifest,folder){
     if(texturePaths.has(relative)){
      if(inspectionPaths.has(relative))check(bytes.length<=4*1024*1024,'Texture inspection evidence exceeds 4 MiB: '+relative);
      snapshots.set(relative,bytes);
+    }
+    if(serializationPaths.has(relative)){
+     check(bytes.length<=65536,'Serialization snapshot evidence exceeds 64 KiB: '+relative);
+     serializationSnapshots.set(relative,validateSnapshot(parseSnapshot(bytes.toString('utf8'))));
     }
     if(probePaths.has(relative)){
      check(bytes.length<=262144,'Camera probe evidence exceeds 256 KiB: '+relative);
@@ -131,10 +153,23 @@ function review(manifest,folder){
    }
    return textureCache.get(key);
   });
-  cases.push({...c,status:row.status,observations:row.observations,evidence:files,...(cameraProbes.length?{cameraProbes}:{}),...(textureComparisons.length?{textureComparisons}:{})});
+  const serializationSequences=(row.serializationEvidence||[]).map(e=>{
+   const key=serializationEvidenceKey(e);
+   if(!serializationCache.has(key)){
+    const result=validateSequence(e.profile,e.snapshots.map(relative=>serializationSnapshots.get(relative)));
+    const issues=result.issues.slice();
+    if(result.pluginVersion!==manifest.environment.pluginVersion)issues.push({kind:'manifest-version-mismatch',expected:manifest.environment.pluginVersion,actual:result.pluginVersion});
+    serializationCache.set(key,{...result,status:issues.length?'review-required':result.status,issues,
+     inputs:e.snapshots.map((relative,i)=>({step:result.captures[i].step,path:relative,sha256:cache.get(relative).sha256})),
+     buildAssociation:'operator-manifest-only'});
+   }
+   return serializationCache.get(key);
+  });
+  cases.push({...c,status:row.status,observations:row.observations,evidence:files,...(cameraProbes.length?{cameraProbes}:{}),...(textureComparisons.length?{textureComparisons}:{}),...(serializationSequences.length?{serializationSequences}:{})});
  }
  const evidenceBlockers=cases.flatMap(c=>c.status==='PASS'?(c.cameraProbes||[]).filter(p=>p.status!=='matched-reported-evidence').map(p=>({id:c.id,path:p.path,issues:p.issues})):[]);
  for(const c of cases)if(c.status==='PASS')for(const t of c.textureComparisons||[])if(t.status!=='matched-reported-fields')evidenceBlockers.push({id:c.id,path:t.inspection,lod0:t.lod0,issues:t.issues,issueCount:t.issueCount});
+ for(const c of cases)if(c.status==='PASS')for(const s of c.serializationSequences||[])if(s.status!=='matched-reported-sequence')evidenceBlockers.push({id:c.id,profile:s.profile,paths:s.inputs.map(i=>i.path),issues:s.issues});
  const complete=totals.PASS===catalog.cases.length&&!evidenceBlockers.length;
  return {schema:'cocos-splines-lod-qa-review-v1',environment:manifest.environment,scope:'PBR LOD checklist only',status:complete?'reported-pass-review-required':'incomplete-or-failed',
   totals,groups,uniqueEvidenceFiles:cache.size,evidenceBytes:totalBytes,cases,evidenceBlockers,

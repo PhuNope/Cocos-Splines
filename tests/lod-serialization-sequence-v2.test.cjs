@@ -1,6 +1,8 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),cp=require('node:child_process');
-const {validateSequence}=require('../docs/native-qa/validate-lod-serialization-sequence.cjs');
+const {validateSequence,sequenceSteps}=require('../docs/native-qa/validate-lod-serialization-sequence.cjs');
+const {createManifest,review}=require('../docs/native-qa/lod-qa-acceptance.cjs');
+const crypto=require('node:crypto');
 const h=c=>c.repeat(64);
 const snapshot={version:1,mode:'lod-serialization-snapshot',scope:'current-structure-and-baseline-fingerprints',
  sceneUuid:'scene',rootUuid:'root',groupUuid:'group',status:'captured',limitations:[],nativeAcceptance:'NOT_CERTIFIED',
@@ -38,5 +40,43 @@ try{
  fs.writeFileSync(files[2],JSON.stringify({...snapshot,capturedAt:'2026-01-01T00:00:02.000Z',bounds:h('2')}));
  assert.equal(cp.spawnSync(process.execPath,[cli,'placement',...files]).status,1);
  assert.equal(cp.spawnSync(process.execPath,[cli,'placement',...files.slice(1)]).status,2);
+ assert.deepEqual(sequenceSteps('save-reopen'),['before','reopened']);
+ assert.deepEqual(sequenceSteps('placement'),['before','edited','undo','redo']);
+ // Use the same snapshot fixtures through the actual QA review path.
+ const env={buildSha:'a'.repeat(40),pluginVersion:'0.9.12',creator:'3.8.8',gizmos:'3.0.3',target:'editor',device:'fixture'};
+ const m=createManifest(env),caseRow=m.cases.find(c=>c.id==='alignment/LT04');
+ const relative=files.map(file=>path.basename(file));
+ const good=sequence(snapshot,edited);
+ files.forEach((file,i)=>fs.writeFileSync(file,JSON.stringify(good[i])));
+ // Mark all cases PASS only in this synthetic regression to exercise the overall gate.
+ for(const c of m.cases)Object.assign(c,{status:'PASS',observations:'Synthetic test fixture',evidence:[relative[0]]});
+ Object.assign(caseRow,{evidence:relative.slice(),serializationEvidence:[{profile:'placement',snapshots:relative.slice()}]});
+ let result=review(m,dir);
+ assert.equal(result.status,'reported-pass-review-required');
+ assert.equal(result.evidenceBlockers.length,0);
+ const linked=result.cases.find(c=>c.id===caseRow.id).serializationSequences[0];
+ assert.equal(linked.status,'matched-reported-sequence');assert.equal(linked.buildAssociation,'operator-manifest-only');
+ assert.equal(linked.inputs[0].sha256,crypto.createHash('sha256').update(fs.readFileSync(files[0])).digest('hex'));
+ assert.equal(linked.nativeAcceptance,'NOT_CERTIFIED');
+ const broken=clone(good[2]);broken.levels[0].assets=h('9');fs.writeFileSync(files[2],JSON.stringify(broken));
+ result=review(m,dir);
+ assert.equal(result.status,'incomplete-or-failed');assert.equal(result.evidenceBlockers.length,1);
+ assert(result.evidenceBlockers[0].issues.some(i=>i.kind==='undo-drift'));
+ assert.equal(result.totals.PASS,m.cases.length);assert.equal(caseRow.status,'PASS');
+ fs.writeFileSync(files[2],JSON.stringify(good[2]));
+ m.environment.pluginVersion='0.9.13';
+ assert(review(m,dir).evidenceBlockers[0].issues.some(i=>i.kind==='manifest-version-mismatch'));
+ m.environment.pluginVersion='0.9.12';
+ caseRow.serializationEvidence[0].snapshots[2]=relative[0];
+ assert.throws(()=>review(m,dir),/distinct listed/);
+ caseRow.serializationEvidence[0].snapshots=relative.slice();
+ caseRow.evidence.pop();assert.throws(()=>review(m,dir),/distinct listed/);caseRow.evidence=relative.slice();
+ caseRow.serializationEvidence[0].snapshots.reverse();assert.throws(()=>review(m,dir),/strictly increasing/);
+ caseRow.serializationEvidence[0].snapshots=relative.slice();
+ const reopened={...clone(snapshot),capturedAt:'2026-01-01T00:00:04.000Z'};
+ fs.writeFileSync(path.join(dir,'reopened.json'),JSON.stringify(reopened));
+ caseRow.evidence.push('reopened.json');
+ caseRow.serializationEvidence.push({profile:'save-reopen',snapshots:[relative[0],'reopened.json']});
+ assert.equal(review(m,dir).cases.find(c=>c.id===caseRow.id).serializationSequences.length,2);
 }finally{fs.rmSync(dir,{recursive:true,force:true});}
 console.log('LOD SERIALIZATION SEQUENCE PASS: profile scope, undo/redo recovery, ordering, limited evidence and CLI exits.');
