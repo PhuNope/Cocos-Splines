@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict');
-const {parseReport,validateReport,compareReports,timing}=require('../docs/native-qa/review-native-lod-chunk.cjs');
+const {parseReport,validateReport,compareReports,reviewBudgets,validateBudgets,timing}=require('../docs/native-qa/review-native-lod-chunk.cjs');
 const A='a'.repeat(40),B='b'.repeat(40),schedule=[[0,1,35],[1,2,90],[2,1,35],[1,0,5],[0,0,5]];
 function fixture(buildSha,runLabel,chunked=true,collider=true,ms=1){
  const config={buildSha,runLabel,chunked,collider,warmupCycles:1,sampleCycles:3,samplesPerCurve:64,chunkTriangles:256};
@@ -28,11 +28,32 @@ let result=compareReports(manifest,load);assert.equal(result.status,'COMPARABLE'
 result=compareReports(manifest,f=>load(f[0]+'1'));assert.equal(result.status,'NOT_COMPARABLE');
 result=compareReports(manifest,f=>JSON.stringify(fixture(f[0]==='a'?A:B,f,true,true,0)));assert.equal(result.status,'NOT_COMPARABLE');
 manifest.candidate.environment.device='different';assert.equal(compareReports(manifest,load).summary,null);
+// Every transition must meet both tail budgets; no averaging away regressions.
+manifest.candidate.environment.device='test';
+const rules=schedule.flatMap((_,step)=>['p95Ms','p99Ms'].map(metric=>({step,metric,maxIncreaseAbsolute:1,maxIncreasePercent:0})));
+const budget={...manifest,schema:'cocos-splines-lod-chunk-budget-v1',budgets:rules};
+let gate=reviewBudgets(budget,load);assert.equal(gate.status,'WITHIN_REPORTED_BUDGET');assert.equal(gate.checks.length,10);
+rules[0].maxIncreaseAbsolute=.5;assert.equal(reviewBudgets(budget,load).status,'OVER_BUDGET');
+rules[0].maxIncreasePercent=50;assert.equal(reviewBudgets(budget,load).status,'WITHIN_REPORTED_BUDGET');
+rules[0].maxCandidateMedian=2.9;gate=reviewBudgets(budget,load);assert.equal(gate.status,'OVER_BUDGET');assert.equal(gate.checks.filter(c=>c.status==='over-budget').length,1);
+delete rules[0].maxCandidateMedian;
+assert.throws(()=>validateBudgets(rules.slice(1)),/P95 and P99/);
+assert.throws(()=>validateBudgets([...rules,rules[0]]),/Duplicate/);
+assert.throws(()=>validateBudgets([{...rules[0],maxIncreaseAbsolute:null},...rules.slice(1)]),/tolerance/);
+assert.throws(()=>validateBudgets([{...rules[0],step:5},...rules.slice(1)]),/metric or step/);
+gate=reviewBudgets(budget,f=>load(f[0]+'1'));assert.equal(gate.status,'NOT_COMPARABLE');assert.deepEqual(gate.checks,[]);
 // Verify optional manifest matrix without changing legacy checklist IDs.
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {createManifest,review}=require('../docs/native-qa/lod-qa-acceptance.cjs');
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'lod-chunk-matrix-'));
 try{
+ const cp=require('node:child_process'),cli=path.resolve(__dirname,'../docs/native-qa/review-native-lod-chunk.cjs');
+ for(const file of [...manifest.baseline.reports,...manifest.candidate.reports])fs.writeFileSync(path.join(dir,file),load(file));
+ const budgetPath=path.join(dir,'budget.json');
+ const runBudget=()=>cp.spawnSync(process.execPath,[cli,'budget',budgetPath],{encoding:'utf8'});
+ fs.writeFileSync(budgetPath,JSON.stringify(budget));let run=runBudget();assert.equal(run.status,0,run.stderr);assert.equal(JSON.parse(run.stdout).status,'WITHIN_REPORTED_BUDGET');
+ rules[0].maxCandidateMedian=2;fs.writeFileSync(budgetPath,JSON.stringify(budget));run=runBudget();assert.equal(run.status,1);assert.equal(JSON.parse(run.stdout).status,'OVER_BUDGET');
+ rules[0].maxCandidateMedian=null;fs.writeFileSync(budgetPath,JSON.stringify(budget));assert.equal(runBudget().status,2);
  const env={buildSha:A,pluginVersion:'0.9.12',creator:'3.8.8',gizmos:'3.0.3',target:'editor',device:'synthetic'};
  const m=createManifest(env);
  assert.equal(review(m,dir).runtimeLodChunkMatrix,undefined);

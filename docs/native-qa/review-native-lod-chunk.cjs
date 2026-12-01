@@ -2,6 +2,7 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const MAX=262144,PREFIX='[CocosSplinesNativeLodChunk] ';
 const SCHEDULE=[[0,1,35],[1,2,90],[2,1,35],[1,0,5],[0,0,5]];
+const METRICS=['meanMs','p50Ms','p95Ms','p99Ms','maxMs'];
 const SCOPE='synchronous runtime graph update/rebuild; rendering disabled; deferred cleanup not measured';
 const check=(ok,msg)=>{if(!ok)throw Error(msg);};
 const int=(n,a,b)=>Number.isSafeInteger(n)&&n>=a&&n<=b;
@@ -87,9 +88,12 @@ function compareReports(m,load){
   const runs=[];
   for(const file of g.reports){
    check(str(file,512)&&file.trim(),'Invalid report filename.');
-   const raw=load(file),hash=crypto.createHash('sha256').update(raw).digest('hex');
+   const raw=load(file);
+   check(typeof raw==='string'||Buffer.isBuffer(raw),'Invalid evidence bytes.');
+   check(Buffer.byteLength(raw)<=MAX,'Report exceeds 256 KiB.');
+   const hash=crypto.createHash('sha256').update(raw).digest('hex');
    if(seen.has(hash))issues.push('Duplicate report bytes: '+file);seen.add(hash);
-   const review=validateReport(parseReport(raw),g.buildSha);
+   const review=validateReport(parseReport(raw.toString()),g.buildSha);
    if(review.status!=='matched-reported-evidence')issues.push(side+' '+file+': '+review.issues.join('; '));
    runs.push({file,hash,review});
   }
@@ -103,32 +107,60 @@ function compareReports(m,load){
   if(r.steps.length===5&&r.steps.some(s=>!s.timing||s.timing.p95Ms===0||s.timing.p99Ms===0))issues.push('Insufficient timing resolution: '+file);
   if(r.steps.length===5&&first.steps.length===5&&r.steps.some((s,i)=>JSON.stringify(s.geometry)!==JSON.stringify(first.steps[i].geometry)))issues.push('Geometry/reuse counts differ: '+file);
  }
- const metrics=['meanMs','p50Ms','p95Ms','p99Ms','maxMs'];
- const summary=issues.length?null:SCHEDULE.map(([from,to],i)=>({from,to,metrics:Object.fromEntries(metrics.map(k=>{
+ const summary=issues.length?null:SCHEDULE.map(([from,to],i)=>({from,to,metrics:Object.fromEntries(METRICS.map(k=>{
   const [a,b]=groups.map(g=>g.runs.map(x=>x.review.steps[i].timing[k]));
   const baseline=median(a),candidate=median(b);
   return [k,{baseline,candidate,baselineRange:[Math.min(...a),Math.max(...a)],candidateRange:[Math.min(...b),Math.max(...b)],deltaMs:candidate-baseline}];
  }))}));
  return {schema:'cocos-splines-lod-chunk-comparison-result-v1',status:issues.length?'NOT_COMPARABLE':'COMPARABLE',issues,summary,groups,nativeAcceptance:'NOT_CERTIFIED'};
 }
+// Explicit thresholds per transition; no implicit default or aggregate hiding regressions.
+function validateBudgets(rules){
+ check(Array.isArray(rules)&&rules.length>=10&&rules.length<=25,'Provide P95 and P99 budgets for all five transitions.');
+ const seen=new Set();
+ for(const r of rules){
+  check(r&&int(r.step,0,4)&&METRICS.includes(r.metric)&&Object.keys(r).every(k=>['step','metric','maxIncreaseAbsolute','maxIncreasePercent','maxCandidateMedian'].includes(k)),'Invalid LOD budget metric or step.');
+  const key=r.step+':'+r.metric;
+  check(!seen.has(key),'Duplicate LOD budget metric: '+key);seen.add(key);
+  check(finite(r.maxIncreaseAbsolute)&&finite(r.maxIncreasePercent)&&r.maxIncreasePercent<=1000,'Invalid LOD budget tolerance.');
+  if(r.maxCandidateMedian!==undefined)check(finite(r.maxCandidateMedian),'Invalid candidate timing cap.');
+ }
+ check(SCHEDULE.every((_,i)=>seen.has(i+':p95Ms')&&seen.has(i+':p99Ms')),'P95 and P99 budgets required for every transition.');
+ return rules;
+}
+function reviewBudgets(manifest,load){
+ check(manifest?.schema==='cocos-splines-lod-chunk-budget-v1','Unsupported LOD budget manifest.');
+ const rules=validateBudgets(manifest.budgets);
+ const comparison=compareReports({...manifest,schema:'cocos-splines-lod-chunk-comparison-v1'},load);
+ const checks=[];
+ if(comparison.status==='COMPARABLE')for(const r of rules){
+  const step=comparison.summary[r.step],m=step.metrics[r.metric];
+  const allowed=Math.max(r.maxIncreaseAbsolute,m.baseline*(r.maxIncreasePercent/100));
+  check(finite(allowed),'LOD budget tolerance overflow.');
+  const cap=r.maxCandidateMedian??null;
+  checks.push({step:r.step,from:step.from,to:step.to,metric:r.metric,baselineMedian:m.baseline,candidateMedian:m.candidate,deltaMs:m.deltaMs,allowedIncreaseMs:allowed,candidateMedianCapMs:cap,status:m.deltaMs<=allowed&&(cap===null||m.candidate<=cap)?'within-budget':'over-budget'});
+ }
+ return {schema:'cocos-splines-lod-chunk-budget-result-v1',status:comparison.status!=='COMPARABLE'?'NOT_COMPARABLE':checks.some(c=>c.status==='over-budget')?'OVER_BUDGET':'WITHIN_REPORTED_BUDGET',checks,comparison,nativeAcceptance:'NOT_CERTIFIED',scope:'synchronous graph call timing; not frame, GPU, physics cook or native acceptance evidence'};
+}
 function readBounded(file){
  const s=fs.lstatSync(file);check(s.isFile()&&s.size<=MAX,'Expected bounded regular file: '+file);
- return fs.readFileSync(file,'utf8');
+ const bytes=fs.readFileSync(file);check(bytes.length===s.size&&bytes.length<=MAX,'Evidence changed during read: '+file);return bytes;
 }
 function main(args){
- if(args[0]==='compare'){
-  check(args.length===2,'Usage: review-native-lod-chunk.cjs compare manifest.json');
+ if(args[0]==='compare'||args[0]==='budget'){
+  check(args.length===2,'Usage: review-native-lod-chunk.cjs compare|budget manifest.json');
   const file=path.resolve(args[1]),root=fs.realpathSync(path.dirname(file)),m=JSON.parse(readBounded(file));
-  const result=compareReports(m,name=>{
+  const load=name=>{
    check(!path.isAbsolute(name)&&!name.includes('\\')&&name.split('/').every(x=>x&&x!=='.'&&x!=='..'),'Use relative report paths without traversal.');
    const p=path.resolve(root,name);check(fs.realpathSync(p)===p,'Symlink evidence path rejected.');
    return readBounded(p);
-  });
-  console.log(JSON.stringify(result,null,2));return result.status==='COMPARABLE'?0:1;
+  };
+  const result=args[0]==='budget'?reviewBudgets(m,load):compareReports(m,load);
+  console.log(JSON.stringify(result,null,2));return ['COMPARABLE','WITHIN_REPORTED_BUDGET'].includes(result.status)?0:1;
  }
  check(args[0]==='validate'&&(args.length===2||args.length===3),'Usage: review-native-lod-chunk.cjs validate report.json [expected-build-sha]');
- const result=validateReport(parseReport(readBounded(args[1])),args[2]);
+ const result=validateReport(parseReport(readBounded(args[1]).toString('utf8')),args[2]);
  console.log(JSON.stringify(result,null,2));return result.status==='matched-reported-evidence'?0:1;
 }
 if(require.main===module)try{process.exitCode=main(process.argv.slice(2));}catch(e){console.error(e.message);process.exitCode=2;}
-module.exports={parseReport,validateReport,compareReports,timing};
+module.exports={parseReport,validateReport,compareReports,validateBudgets,reviewBudgets,timing};
