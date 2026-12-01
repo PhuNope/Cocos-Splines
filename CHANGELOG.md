@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Integrated optional creation lifecycle evidence links into native QA review: Before/Created/Undo/Redo snapshots, SHA-256 inputs, version checks, cached bounded issue summaries and PASS blockers. Actual native history acceptance remains pending.
+
 - Added Capture PBR LOD Creation Lifecycle and offline Before/Created/Undo/Redo comparator: bounded Scene inventory, root absence/restoration, generated LOD serialization fingerprints and unrelated inventory drift. No automated native history actions or certification.
 
 - Integrated optional serialization sequence evidence links in QA manifests: ordered hashed snapshots, same-root validator, plugin-version check, cached bounded results and evidence blockers without changing manual statuses. Build association remains operator-supplied; native history acceptance pending.

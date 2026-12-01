@@ -7,6 +7,8 @@ const {inspectLodTextures,formatTextureInspection}=require('../dist/SplineLodTex
 const {parseInspection,compareInspection}=require('../docs/native-qa/compare-lod-textures.cjs');
 const {parseSnapshot,compareSnapshots}=require('../docs/native-qa/compare-lod-serialization.cjs');
 const {parseLifecycle,validateCreationLifecycle}=require('../docs/native-qa/validate-lod-creation-lifecycle.cjs');
+const {createManifest,review}=require('../docs/native-qa/lod-qa-acceptance.cjs');
+const lifecycleEvidenceCrypto=require('node:crypto');
 const {makeReport,validateReport,writeNewHealthReport,readHealthReport,compareHealthReports}=require('../dist/SplineLodHealthReport');
 const {unsealLodGlb,inspectLodProvenance,createLodSourceProof,compareLodSourceProof}=require('../dist/SplinePbrLodProvenance');
 const geometry={positions:[0,0,0,1,0,0,0,1,0,1,1,0],normals:Array(4).fill([0,0,1]).flat(),uvs:[0,0,1,0,0,1,1,1],indices:[0,1,2,1,3,2],triangleMaterialSlots:[0,0]};
@@ -191,6 +193,49 @@ class LODGroup{get lodCount(){return this.LODs.length;}recalculateBounds(){this.
    assert(validateCreationLifecycle([before,changed,undo,redo]).issues.some(i=>i.kind==='redo-drift'&&i.field==='lod'));
    assert.throws(()=>validateCreationLifecycle([before,created,{...undo,visitedNodes:99},redo]),/node total/);
    assert.throws(()=>validateCreationLifecycle([before,created,{...undo,status:'incomplete'},redo]),/Incomplete/);
+   // Feed real mock capture output through the manifest review, not handcrafted fingerprints.
+   const evidenceDir=fs.mkdtempSync(path.join(dir,'lifecycle-evidence-'));
+   try{
+    const files=['before.json','created.json','undo.json','redo.json'];
+    const write=(i,r)=>fs.writeFileSync(path.join(evidenceDir,files[i]),JSON.stringify(r));
+    [before,created,undo,redo].forEach((r,i)=>write(i,r));
+    const manifest=createManifest({buildSha:'a'.repeat(40),pluginVersion:'0.9.12',creator:'3.8.8',gizmos:'3.0.3',target:'editor',device:'fixture'});
+    // Synthetic all-PASS manifest isolates the effect of automated blockers.
+    for(const c of manifest.cases)Object.assign(c,{status:'PASS',observations:'Synthetic regression only',evidence:[files[0]]});
+    const row=manifest.cases.find(c=>c.id==='automatic-group/LG03'),other=manifest.cases.find(c=>c.id==='baseline/LB04');
+    for(const c of [row,other])Object.assign(c,{evidence:files.slice(),creationLifecycleEvidence:[{snapshots:files.slice()}]});
+    let result=review(manifest,evidenceDir);
+    assert.equal(result.status,'reported-pass-review-required');assert.equal(result.evidenceBlockers.length,0);
+    const report=result.cases.find(c=>c.id===row.id).creationLifecycles[0];
+    assert.equal(report.status,'matched-reported-lifecycle');assert.equal(report.createdRootUuid,createdRoot.uuid);
+    assert.equal(report.buildAssociation,'operator-manifest-only');assert.equal(report.nativeAcceptance,'NOT_CERTIFIED');
+    assert.deepEqual(report.inputs.map(i=>i.step),['before','created','undo','redo']);
+    assert.equal(report.inputs[1].sha256,lifecycleEvidenceCrypto.createHash('sha256').update(fs.readFileSync(path.join(evidenceDir,files[1]))).digest('hex'));
+    assert.equal(result.uniqueEvidenceFiles,4);
+    // A single shared corrupted restoration must block both manual PASS cases.
+    const drift=JSON.parse(JSON.stringify(redo));drift.roots[1].lod.baselineRecord='a'.repeat(64);
+    write(3,drift);result=review(manifest,evidenceDir);
+    assert.equal(result.status,'incomplete-or-failed');assert.equal(result.evidenceBlockers.length,2);
+    assert(result.evidenceBlockers.every(b=>b.kind==='creation-lifecycle'&&b.issues.some(i=>i.kind==='redo-drift')));
+    assert.equal(result.totals.PASS,manifest.cases.length);assert.equal(row.status,'PASS');
+    write(3,redo);
+    manifest.environment.pluginVersion='0.9.13';
+    assert(review(manifest,evidenceDir).evidenceBlockers.every(b=>b.issues.some(i=>i.kind==='manifest-version-mismatch')));
+    manifest.environment.pluginVersion='0.9.12';
+    row.creationLifecycleEvidence[0].snapshots[2]=files[0];
+    assert.throws(()=>review(manifest,evidenceDir),/four distinct listed/);
+    row.creationLifecycleEvidence[0].snapshots=files.slice().reverse();
+    assert.throws(()=>review(manifest,evidenceDir),/strictly increasing/);
+    row.creationLifecycleEvidence[0].snapshots=files.slice();
+    row.evidence.pop();assert.throws(()=>review(manifest,evidenceDir),/four distinct listed/);row.evidence=files.slice();
+    write(2,{...undo,status:'incomplete'});
+    assert.throws(()=>review(manifest,evidenceDir),/Incomplete Scene scan/);
+    write(2,undo);
+    row.creationLifecycleEvidence.push({snapshots:files.slice()});
+    assert.throws(()=>review(manifest,evidenceDir),/Duplicate creation lifecycle/);
+    row.creationLifecycleEvidence.pop();
+    assert.equal(review(manifest,evidenceDir).evidenceBlockers.length,0);
+   }finally{fs.rmSync(evidenceDir,{recursive:true,force:true});}
    assert.equal(sandbox.children.length,2);
    createdRoot.destroy();source.destroy();
   }
