@@ -5,7 +5,7 @@ const root=path.resolve(__dirname,'..'),out=fs.mkdtempSync(path.join(os.tmpdir()
 try{
  cp.execFileSync('tsc',['-p',path.join(root,'tsconfig.runtime.json'),
    '--noEmit','false','--outDir',out],{stdio:'pipe'});
- const {compileTrafficCycle}=require(path.join(out,'Core','SplineTrafficCycle.js'));
+ const {compileTrafficCycle,nextTrafficGreenSeconds}=require(path.join(out,'Core','SplineTrafficCycle.js'));
  const {SplineAdaptiveTraffic,validateAdaptiveTraffic}=
      require(path.join(out,'Core','SplineAdaptiveTraffic.js'));
  const program=compileTrafficCycle([
@@ -13,6 +13,16 @@ try{
    {greenExits:[1],greenSeconds:4,yellowSeconds:1},
    {greenExits:[2],greenSeconds:4,yellowSeconds:1},
  ],[{firstExit:0,secondExit:1}],3,1);
+ // Exact fixed-schedule forecast, including initial clearance, Yellow and wrap.
+ assert.equal(nextTrafficGreenSeconds(program,0,0),1);
+ assert.equal(nextTrafficGreenSeconds(program,0,1),7);
+ assert.equal(nextTrafficGreenSeconds(program,1,0),0);
+ assert.equal(nextTrafficGreenSeconds(program,5,0),14);
+ assert.equal(nextTrafficGreenSeconds(program,6,1),1);
+ assert.equal(nextTrafficGreenSeconds(program,18,0),1);
+ assert.equal(nextTrafficGreenSeconds(program,19,0),0);
+ assert.equal(nextTrafficGreenSeconds(program,1,99),null);
+ assert.throws(()=>nextTrafficGreenSeconds(program,0,-1),/Invalid traffic exit/);
  const config={minGreenSeconds:2,maxGreenSeconds:6,maxDemandWaitSeconds:3};
  const sample=(scheduler,dt,counts)=>scheduler.tick(dt,counts);
  let s=new SplineAdaptiveTraffic(program,config);
@@ -110,10 +120,22 @@ try{
    assert(!splineTrafficGate.move(owners[0],j,2,0,false,0));
    assert(!splineTrafficGate.move(owners[1],j,2,0,false,0));
    assert.deepEqual(ctrl.phaseDemand,[0,0,2]);
+   j.connections[2].maxFollowers=2;
+   let snapshot=ctrl.getCongestionSnapshot();
+   assert.equal(snapshot.mode,'adaptive');assert.equal(snapshot.totalWaiting,2);
+   assert.equal(snapshot.exits[2].freeSlots,2);assert.equal(snapshot.exits[2].immediateAdmissionSlots,0);
+   assert.equal(snapshot.exits[2].nextGreenSeconds,null);
+   snapshot.exits[2].waiting=99;assert.equal(ctrl.getCongestionSnapshot().exits[2].waiting,2);
    ctrl.update(1);
    assert.equal(ctrl.phaseIndex,2,'Demand-responsive first phase');
    assert.deepEqual(j.connections.map(x=>x.trafficSignal),
      [Signal.Red,Signal.Red,Signal.Green]);
+   snapshot=ctrl.getCongestionSnapshot();
+   assert.equal(snapshot.exits[2].nextGreenSeconds,0);assert.equal(snapshot.exits[2].immediateAdmissionSlots,2);
+   const reservation={};assert(splineTrafficGate.move(reservation,j,2,2,true,10));
+   snapshot=ctrl.getCongestionSnapshot();assert.equal(snapshot.totalOccupied,1);
+   assert.equal(snapshot.exits[2].immediateAdmissionSlots,1);assert.equal(snapshot.totalWaiting,2);
+   splineTrafficGate.release(reservation);
    ctrl.update(2);assert.equal(ctrl.stage,'green');
    assert.equal(ctrl.phaseDemandAges.length,3);
    ctrl.update(4);assert.equal(ctrl.stage,'yellow');
@@ -124,6 +146,9 @@ try{
    // Runtime settings switch mode only after resetting to all-red.
    ctrl.adaptiveTraffic=false;ctrl.update(.1);
    assert.equal(ctrl.stage,'all-red');
+   snapshot=ctrl.getCongestionSnapshot();assert.equal(snapshot.mode,'fixed');
+   assert(Math.abs(snapshot.exits[0].nextGreenSeconds-.9)<1e-9);
+   assert(Math.abs(snapshot.exits[1].nextGreenSeconds-6.9)<1e-9);
    ctrl.update(.9);assert.equal(ctrl.phaseIndex,0,
      'Fixed-mode still preserves original authoring order');
    ctrl.adaptiveTraffic=true;ctrl.minGreenSeconds=7;ctrl.maxGreenSeconds=6;
@@ -134,8 +159,9 @@ try{
    ctrl.maxGreenSeconds=8;ctrl.update(.1);
    assert.equal(ctrl.stage,'all-red');
    ctrl.pauseCycle();ctrl.update(50);assert.equal(ctrl.isCycling,false);
+   snapshot=ctrl.getCongestionSnapshot();assert.equal(snapshot.mode,'paused');assert(snapshot.exits.every(e=>e.nextGreenSeconds===null&&e.immediateAdmissionSlots===0));
    ctrl.resumeCycle();assert.equal(ctrl.stage,'all-red');
-   ctrl.onDisable();
+   ctrl.onDisable();assert.equal(ctrl.getCongestionSnapshot().mode,'inactive');assert.deepEqual(ctrl.getCongestionSnapshot().exits,[]);
    assert.deepEqual(j.connections.map(x=>x.trafficSignal),manual,
      'Manual signals restored after adaptive controller disable');
    splineTrafficGate.clear();

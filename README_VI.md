@@ -176,3 +176,8 @@ Trong Inspector của `SplineJunction` chọn **Join seam treatment**: Preserve 
 ### Import PNG Density Mask (V2 preview)
 
 Trong Visual Population Graph chọn Texture Density Mask, chọn PNG và kênh Luminance/R/G/B/Alpha, Max grid edge 32 mặc định, nhấn Import PNG to draft. Bản nháp giữ nguyên tọa độ World UV, flipV và invert; nhấn Apply parameters rồi Respawn. Ảnh tối đa 16 MiB, 4096 mỗi cạnh và 4 Mi pixel; lưới tối đa 64 × 64. Giảm độ phân giải nếu graph vượt 16 KiB. Chưa nghiệm thu bộ giải mã Canvas trong Creator 3.8.8 và chưa đọc trực tiếp Terrain splat.
+
+
+### Runtime Traffic Congestion Snapshot
+
+Gọi `trafficController.getCongestionSnapshot()` khi cần HUD/AI diagnostics. Kết quả chỉ đọc, gồm mode, stage, phase, remainingSeconds, tổng số reservation/waiting và từng exit: signal, capacity (0 = unlimited; null = invalid), occupied, waiting, freeSlots, immediateAdmissionSlots, nextGreenSeconds. Free slots là khả năng theo capacity và tín hiệu tại thời điểm đọc, không phải reservation hoặc cam kết FIFO. `null` cho số slot nghĩa là unlimited/unknown; Red/Yellow/paused không có slot admission tức thời. Fixed cycle dự báo cơ hội Green kế tiếp theo lịch, bao gồm Yellow/All-Red và wrap; adaptive chỉ trả 0 nếu đang Green, còn lại null. Không dự đoán thời gian hết hàng chờ khi chưa biết tốc độ release, priority và nhu cầu tương lai. Chỉ theo dõi Junction do controller sở hữu; không tạo history, không đổi logic điều phối, không yêu cầu thêm component. Native Creator acceptance pending.

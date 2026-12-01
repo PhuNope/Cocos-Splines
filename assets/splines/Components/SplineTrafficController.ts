@@ -3,7 +3,7 @@ import type {SplineRoad} from './SplineRoad';
 import { EDITOR_NOT_IN_PREVIEW } from 'cc/env';
 import {SplineJunction,JunctionTrafficSignal,type SplineJunctionLink}
     from './SplineJunction';
-import {compileTrafficCycle,sampleTrafficCycle,
+import {compileTrafficCycle,sampleTrafficCycle,nextTrafficGreenSeconds,
     type TrafficCycleProgram,type TrafficCycleStage} from '../Core/SplineTrafficCycle';
 import {SplineAdaptiveTraffic,validateAdaptiveTraffic}
     from '../Core/SplineAdaptiveTraffic';
@@ -11,6 +11,18 @@ import {splineTrafficGate} from '../Core/SplineTrafficGate';
 import {probeJunctionTrafficConflicts,type TrafficProbeReport}
     from '../Core/SplineTrafficConflictDiagnostics';
 const {ccclass,property,menu}= _decorator;
+
+export type TrafficForecastMode='fixed'|'adaptive'|'paused'|'invalid'|'inactive';
+export interface TrafficExitCongestion {
+    exitIndex:number;signal:JunctionTrafficSignal|null;capacity:number|null;
+    occupied:number;waiting:number;freeSlots:number|null;
+    immediateAdmissionSlots:number|null;nextGreenSeconds:number|null;
+}
+export interface TrafficCongestionSnapshot {
+    mode:TrafficForecastMode;stage:TrafficCycleStage|'inactive'|'invalid';
+    phaseIndex:number;remainingSeconds:number;exits:TrafficExitCongestion[];
+    totalOccupied:number;totalWaiting:number;
+}
 
 /** Each phase opens only the listed serialized Junction link indices.
  * All other links are Red. Yellow is a no-entry phase, not permission to
@@ -102,6 +114,32 @@ export class SplineTrafficController extends Component {
      */
     public get phaseDemandAges():readonly number[]{
         return this._adaptive?.waitingAges??[];
+    }
+    /** On-demand diagnostic snapshot of the currently owned Junction.
+     * No queue mutation, identity exposure or per-frame history.
+     * Free slots are not reservations; priority/FIFO and follower eligibility
+     * still determine real admission. Null means unknown or unlimited.
+     */
+    public getCongestionSnapshot():TrafficCongestionSnapshot{
+        const junction=this._owned;
+        const mode:TrafficForecastMode=!junction?'inactive':!this._program?'invalid':
+            this._paused?'paused':this._adaptive?'adaptive':'fixed';
+        const exits:TrafficExitCongestion[]=[];
+        let totalOccupied=0,totalWaiting=0;
+        if(junction)for(let i=0;i<junction.connections.length;i++){
+            const link=junction.connections[i];if(!link)continue;
+            const occupied=splineTrafficGate.count(junction,i),waiting=splineTrafficGate.waiting(junction,i);
+            const signal=junction.getTrafficSignal(i);
+            const capacity=Number.isInteger(link.maxFollowers)&&link.maxFollowers>=0&&link.maxFollowers<=4096?link.maxFollowers:null;
+            const freeSlots=capacity!==null&&capacity>0?Math.max(0,capacity-occupied):null;
+            const green=(mode==='fixed'||mode==='adaptive')&&signal===JunctionTrafficSignal.Green;
+            const immediateAdmissionSlots=green?(capacity===null?null:freeSlots):0;
+            const nextGreenSeconds=mode==='fixed'?nextTrafficGreenSeconds(this._program!,this._elapsed,i):
+                mode==='adaptive'&&green?0:null;
+            exits.push({exitIndex:i,signal,capacity,occupied,waiting,freeSlots,immediateAdmissionSlots,nextGreenSeconds});
+            totalOccupied+=occupied;totalWaiting+=waiting;
+        }
+        return {mode,stage:this._state,phaseIndex:this._phaseIndex,remainingSeconds:this._remainingSeconds,exits,totalOccupied,totalWaiting};
     }
     /** Explicit, read-only probe. Does not modify conflicts, phases or lights.
      * Can run in Scene Editor without enabling the gameplay signal scheduler.

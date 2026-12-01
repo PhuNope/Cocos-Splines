@@ -99,3 +99,25 @@ export function sampleTrafficCycle(program:TrafficCycleProgram,elapsed:number):T
     }
     throw Error('Traffic cycle sampler could not resolve a phase.');
 }
+
+/** Next scheduled Green opportunity, not an admission or queue-clear ETA.
+ * Null means the exit is not scheduled. O(phases); no simulated time steps.
+ */
+export function nextTrafficGreenSeconds(program:TrafficCycleProgram,elapsed:number,
+    exitIndex:number):number|null{
+    if(!Number.isInteger(exitIndex)||exitIndex<0)throw Error('Invalid traffic exit index.');
+    const current=sampleTrafficCycle(program,elapsed);
+    if(current.stage==='green'&&current.greenExits.includes(exitIndex))return 0;
+    const initial=program.initialAllRedSeconds;
+    const offset=elapsed<initial?0:(elapsed-initial)%program.loopSeconds;
+    const initialWait=Math.max(0,initial-elapsed);
+    let start=0,best=Infinity;
+    for(const phase of program.phases){
+        if(phase.greenExits.includes(exitIndex)){
+            const wait=start>=offset?start-offset:program.loopSeconds-offset+start;
+            best=Math.min(best,initialWait+wait);
+        }
+        start+=phase.greenSeconds+phase.yellowSeconds+program.clearanceSeconds;
+    }
+    return Number.isFinite(best)?best:null;
+}
