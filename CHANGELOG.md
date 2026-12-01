@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added offline native geometry rebuild review with raw-sample timing and cache validation, ordered geometry count parity, build SHA/environment matching, bounded hashed evidence and explicit per-mode P95/P99 budgets. Native measurements pending.
+
 - Added installable Play-only Native Geometry Rebuild Probe with deterministic private five-knot extrusion, stable update/warm rebuild/dirty rebuild timing and cache/mesh-count evidence. No GPU timing or native acceptance.
 
 - Added offline native performance budget review for isolated C1 fixtures: explicit P95/P99 and optional work budgets, hashed evidence, duplicate/traversal guards and bounded reads. No default hardware threshold or native/release certification.
