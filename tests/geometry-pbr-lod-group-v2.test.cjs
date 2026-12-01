@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
-const {readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarchy,createLodGroupWorkflow,captureLodAlignment,formatLodDiagnostics,RATIOS}=require('../dist/SplinePbrLodGroup');
+const {readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarchy,validateLodHierarchy,createLodGroupWorkflow,captureLodAlignment,formatLodDiagnostics,RATIOS}=require('../dist/SplinePbrLodGroup');
 const {buildPbrLodPackage}=require('../dist/SplineGeometryMeshBake');
 const {decodeSourcePng}=require('../dist/SplineGeometryTexturePngDecode');
 const {unsealLodGlb,inspectLodProvenance,createLodSourceProof,compareLodSourceProof}=require('../dist/SplinePbrLodProvenance');
@@ -121,6 +121,10 @@ class LODGroup{get lodCount(){return this.LODs.length;}recalculateBounds(){this.
   const result=await createLodHierarchy(spec,cc);
   assert.deepEqual(result.rendererCounts,[1,1,1]);assert.deepEqual(result.ratios,RATIOS);
   const root=scene.children[0],group=root.components[0];
+  const beforeValidation=scene.children.slice();
+  const detached=await validateLodHierarchy(spec,{...cc,LOD:undefined,LODGroup:undefined});
+  assert.equal(detached.validatedOnly,true);assert.equal(detached.uuid,undefined);assert.equal(detached.diagnostics.mode,'validate-only');
+  assert.equal(detached.diagnostics.cleanup,'destroy-requested');assert.deepEqual(scene.children,beforeValidation);
   const strictSpec={...spec,prefabs:prefabs.map((p,i)=>({...p,positionProof:strictRead.files[i].positionProof}))};
   cc.gfx={AttributeName:{ATTR_POSITION:'a_position'},Format:{RGB32F:1},PrimitiveMode:{TRIANGLE_LIST:4}};
   const plainInstantiate=cc.instantiate;
@@ -232,6 +236,9 @@ class LODGroup{get lodCount(){return this.LODs.length;}recalculateBounds(){this.
   for(const [mode,error] of [['frame-material-name',/Unexpected imported LOD material/],['frame-material-root',/normal texture reference/],['frame-material-swap',/albedo texture reference/],['frame-material-ao',/occlusion reference/],['frame-raw',/material reference API/]]){
    attrCase=mode;level=0;await assert.rejects(createLodHierarchy(materialSpec,cc),error);assert.equal(scene.children.length,1);
   }
+  attrCase='frame-material-pixel';level=0;const validated=await validateLodHierarchy(pixelSpec,cc);
+  assert.equal(validated.diagnostics.status,'matched');assert.equal(validated.diagnostics.levels.length,3);assert.equal(scene.children.length,1);
+  attrCase='frame-material-pixel-change';level=0;await assert.rejects(validateLodHierarchy(pixelSpec,cc),e=>{assert.equal(e.lodDiagnostics.mode,'validate-only');assert.equal(e.lodDiagnostics.failure.stage,'texture-pixels');return true;});assert.equal(scene.children.length,1);
   attrCase='frame-material-pixel';level=0;const pr=await createLodHierarchy(pixelSpec,cc);
   assert.equal(pr.texturePixelSamplerVerification,'matched');
   assert.equal(pr.diagnostics.status,'matched');assert.equal(pr.diagnostics.levels.length,3);

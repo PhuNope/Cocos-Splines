@@ -100,6 +100,11 @@
         "path": "i18n:menu.extension/Cocos Splines",
         "label": "Create PBR LOD Group",
         "message": "create-pbr-lod-group"
+      },
+      {
+        "path": "i18n:menu.extension/Cocos Splines",
+        "label": "Validate PBR LOD Package",
+        "message": "validate-pbr-lod-package"
       }
     ],
     "messages": {
@@ -461,6 +466,9 @@
       },
       "create-pbr-lod-group": {
         "methods": ["createPbrLodGroup"]
+      },
+      "validate-pbr-lod-package": {
+        "methods": ["validatePbrLodPackage"]
       },
       "create-example-gallery": {
         "methods": [

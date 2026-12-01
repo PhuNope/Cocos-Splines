@@ -165,6 +165,119 @@ async function selectedSpline(){
     if(!ids.length)throw new Error('Chọn Spline Container hoặc một Knot trong Hierarchy trước.');
     return invokeScene('querySpline',ids[0]);
 }
+async function runPbrLodSetup(validateOnly){
+        if(lodGroupBusy||meshBakeBusy)return {ok:false,error:'Another LOD setup or Bake is pending.'};
+        lodGroupBusy=true;
+        try{
+            const root=Editor.Project?.path;
+            if(typeof root!=='string'||!path.isAbsolute(root))throw Error('Project root unavailable.');
+            const selection=selected().slice(),sourceUuid=selection.length===1?selection[0]:null;
+            const initial=await invokeScene('queryPbrLodGroupScene');
+            if(!initial?.ok)throw Error(initial?.error||'Open an editable Scene.');
+            const choice=await Editor.Dialog.select({title:'Choose exported PBR _LOD0.glb',path:path.join(root,'assets'),
+                filters:[{name:'Binary glTF',extensions:['glb']}]});
+            if(choice?.canceled||!choice?.filePaths?.[0])return {ok:false,canceled:true};
+            const assertCurrent=async()=>{
+                if(Editor.Project?.path!==root)throw Error('Project changed during LOD setup.');
+                const current=await invokeScene('queryPbrLodGroupScene');
+                if(!current?.ok||current.sceneUuid!==initial.sceneUuid)throw Error('Scene changed during LOD setup.');
+            };
+            await assertCurrent();
+            const file=choice.filePaths[0],assets=path.join(root,'assets'),pack=readLodPackage(file,assets);
+            if(pack.provenance.status==='legacy'){
+                const legacy=await Editor.Dialog.info('Unverified legacy LOD package',{
+                    title:'LOD Package Provenance',detail:'These three GLBs have no shared content fingerprint. Matching counts and material layout do not establish that they belong together. Re-export All LODs for verification, or explicitly continue with this older package.',
+                    buttons:['Continue Unverified','Cancel'],default:1,cancel:1});
+                if(legacy?.response!==0)return {ok:false,canceled:true};
+                await assertCurrent();
+            }
+            const source=!validateOnly&&sourceUuid?await invokeScene('queryPbrLodAlignment',sourceUuid):null;
+            await assertCurrent();
+            let sourceStatus={status:'unrecorded'};
+            if(source?.ok&&pack.provenance.source){
+                try{sourceStatus=await verifySelectedLodSource(sourceUuid,pack.provenance.source,assets,assertCurrent);}
+                catch(error){await assertCurrent();sourceStatus={status:'unknown',error:String(error?.message||error)};}
+            }
+            const canAlign=source?.ok===true&&sourceStatus.status==='matched';
+            let alignment;
+            if(!validateOnly){
+            const answer=await Editor.Dialog.info('Create a NEW PBR LOD Group in Scene?',{
+                title:'Create PBR LOD Group',detail:pack.name+'\n'+(pack.provenance.status==='verified'?'Verified content package: '+pack.provenance.packageId:'UNVERIFIED legacy package')+'\n'+pack.files.map(f=>'LOD'+f.lodLevel+': '+f.triangles+' triangles').join('\n')+
+                    '\nScreen ratios: 60%, 25%, 0% (no distance cull). Existing source nodes and assets remain unchanged.'+
+                    (canAlign?'\nSource renderer identity, geometry and PBR content verified. Match Selected Renderer copies its current world transform to a new Scene root.':'\nScene origin only. Source verification: '+sourceStatus.status+'. '+(sourceStatus.error||source?.error||'Select the unchanged source renderer and use a newly exported package.')),
+                buttons:canAlign?['Match Selected Renderer','Scene Origin','Cancel']:['Scene Origin','Cancel'],default:canAlign?2:1,cancel:canAlign?2:1});
+            if(!(canAlign?[0,1]:[0]).includes(answer?.response))return {ok:false,canceled:true};
+            alignment=canAlign&&answer.response===0?source.alignment:undefined;
+            }
+            const verification=await Editor.Dialog.info('Verify imported mesh content?',{
+                title:'LOD Mesh Verification (Experimental)',detail:'Exact Float32 local triangle positions, UV0 and normals. Tangent Frame also checks XYZW, winding and V/W reflection consistency (65536 triangles per level). UV/normal mode: 131072 triangles per level. Requires Allow Data Access and uncompressed streams. No material or transform verification.',
+                buttons:['Tangent Frame + Winding','Positions + UV / Normals','Verify Positions','Counts Only','Cancel'],default:4,cancel:4});
+            if(![0,1,2,3].includes(verification?.response))return {ok:false,canceled:true};
+            const strictPositions=verification.response!==3,strictAttributes=verification.response<=1,strictTangentFrame=verification.response===0;
+            let strictMaterials=false,strictTextures=false;
+            if(strictTangentFrame){
+                const materialChoice=await Editor.Dialog.info('Verify imported PBR material bindings too?',{
+                    title:'LOD PBR Verification (Experimental)',detail:'References checks material/texture names, GLB ownership and per-triangle binding. Pixels + Sampler additionally requires exact CPU RGBA8 bytes, dimensions, linear/clamp/no-mip sampler. DOM-backed or compressed images are unsupported. No GPU/shader equivalence claim.',
+                    buttons:['Pixels + Sampler','Verify Material References','Tangent Frame Only','Cancel'],default:3,cancel:3});
+                if(![0,1,2].includes(materialChoice?.response))return {ok:false,canceled:true};
+                strictMaterials=materialChoice.response!==2;strictTextures=materialChoice.response===0;
+            }
+            await assertCurrent();
+            const assertPlacement=async()=>{
+                await assertCurrent();
+                if(alignment){
+                    const ids=selected();if(ids.length!==1||ids[0]!==sourceUuid)throw Error('Source selection changed during LOD setup.');
+                    const live=await invokeScene('queryPbrLodAlignment',sourceUuid);
+                    if(!live?.ok||JSON.stringify(live.alignment)!==JSON.stringify(alignment))throw Error('Source renderer transform changed during LOD setup.');
+                    await assertCurrent();
+                }
+            };
+            await assertCurrent();
+            const prefabAdapter={request:(...args)=>Editor.Message.request(...args),assertCurrent:assertPlacement};
+            let prefabs=await resolveLodPrefabs(pack,prefabAdapter);
+            if(strictPositions){
+                const proofPack=readLodPackage(file,assets,{verifyPositions:true,verifyAttributes:strictAttributes,verifyTangentFrame:strictTangentFrame,verifyMaterials:strictMaterials,verifyTextures:strictTextures});
+                if(proofPack.files.some((f,i)=>f.digest!==pack.files[i].digest))throw Error('LOD package files changed before position verification.');
+                prefabs=prefabs.map((p,i)=>({...p,positionProof:proofPack.files[i].positionProof,...(strictAttributes?{attributeProof:proofPack.files[i].attributeProof}:{}),...(strictTangentFrame?{tangentFrameProof:proofPack.files[i].tangentFrameProof}:{}),...(strictMaterials?{materialProof:proofPack.files[i].materialProof}:{}),...(strictTextures?{textureProof:proofPack.files[i].textureProof}:{})}));
+            }
+            await assertPlacement();
+            const current=readLodPackage(file,assets);
+            if(current.files.some((f,i)=>f.digest!==pack.files[i].digest))throw Error('LOD package files changed during import resolution.');
+            const assertSource=async()=>{
+                await assertPlacement();
+                if(alignment){const check=await verifySelectedLodSource(sourceUuid,pack.provenance.source,assets,assertPlacement);
+                    if(check.status!=='matched')throw Error('LOD source renderer no longer matches package: '+check.status);}
+                await assertLodPrefabsCurrent(pack,prefabs,prefabAdapter);
+                const live=readLodPackage(file,assets);
+                if(live.files.some((f,i)=>f.digest!==pack.files[i].digest))throw Error('LOD package files changed during setup.');
+            };
+            if(validateOnly){
+                await assertSource();
+                const result=await invokeScene('validatePbrLodPackageHierarchy',{sceneUuid:initial.sceneUuid,name:pack.name,prefabs});
+                await assertSource();
+                if(!result?.ok||result.validatedOnly!==true||result.sceneUuid!==initial.sceneUuid||result.diagnostics?.status!=='matched'){
+                    const error=Error(result?.error||'Read-only LOD validation failed.');if(result?.diagnostics)error.lodDiagnostics=result.diagnostics;throw error;
+                }
+                const detail=formatLodDiagnostics(result.diagnostics);
+                console.log('[Cocos Splines] '+detail);
+                await Editor.Dialog.info('Imported LOD checks completed',{title:'Validate PBR LOD Package',detail:detail+'\nNo LODGroup was added; native bounds, placement and history were not checked.',buttons:['OK'],default:0,cancel:0});
+                return {...result,provenance:pack.provenance};
+            }
+            const result=await createLodGroupWorkflow({sceneUuid:initial.sceneUuid,name:pack.name,prefabs,...(alignment?{alignment}:{})},{
+                assertCurrent,create:async spec=>{await assertSource();return invokeScene('createPbrLodGroupHierarchy',spec);},
+                snapshot:async()=>{await assertSource();return snapshot();},
+                remove:uuid=>Editor.Message.request('scene','remove-node',{uuid,snapshot:false}),select:selectOnly
+            });
+            console.log('[Cocos Splines] '+result.message+'\n'+formatLodDiagnostics(result.diagnostics));return {...result,provenance:pack.provenance};
+        }catch(error){
+            const result=alertError(validateOnly?'validate-pbr-lod-package':'create-pbr-lod-group',error);
+            if(validateOnly){try{await Editor.Dialog.info('LOD validation failed',{title:'Validate PBR LOD Package',detail:formatLodDiagnostics(error?.lodDiagnostics)||result.error,buttons:['OK'],default:0,cancel:0});}catch(_){/* Console and return value remain available. */}}
+            if(error?.lodDiagnostics){console.error('[Cocos Splines] '+formatLodDiagnostics(error.lodDiagnostics));return {...result,diagnostics:error.lodDiagnostics};}
+            return result;
+        }
+        finally{lodGroupBusy=false;}
+}
+
 function alertError(action,e){console.error(`[Cocos Splines] ${action}:`,e);return {ok:false,error:String(e?.message||e)};}
 
 let knotEditBusy=false;
@@ -319,102 +432,8 @@ const methods={
     /** Create the gallery in the CURRENT open Scene through native Scene
      * messages; the user saves the .scene using Creator. */
     /** Create a new hierarchy from an existing imported package, not the source spline. */
-    async createPbrLodGroup(){
-        if(lodGroupBusy||meshBakeBusy)return {ok:false,error:'Another LOD setup or Bake is pending.'};
-        lodGroupBusy=true;
-        try{
-            const root=Editor.Project?.path;
-            if(typeof root!=='string'||!path.isAbsolute(root))throw Error('Project root unavailable.');
-            const selection=selected().slice(),sourceUuid=selection.length===1?selection[0]:null;
-            const initial=await invokeScene('queryPbrLodGroupScene');
-            if(!initial?.ok)throw Error(initial?.error||'Open an editable Scene.');
-            const choice=await Editor.Dialog.select({title:'Choose exported PBR _LOD0.glb',path:path.join(root,'assets'),
-                filters:[{name:'Binary glTF',extensions:['glb']}]});
-            if(choice?.canceled||!choice?.filePaths?.[0])return {ok:false,canceled:true};
-            const assertCurrent=async()=>{
-                if(Editor.Project?.path!==root)throw Error('Project changed during LOD setup.');
-                const current=await invokeScene('queryPbrLodGroupScene');
-                if(!current?.ok||current.sceneUuid!==initial.sceneUuid)throw Error('Scene changed during LOD setup.');
-            };
-            await assertCurrent();
-            const file=choice.filePaths[0],assets=path.join(root,'assets'),pack=readLodPackage(file,assets);
-            if(pack.provenance.status==='legacy'){
-                const legacy=await Editor.Dialog.info('Unverified legacy LOD package',{
-                    title:'LOD Package Provenance',detail:'These three GLBs have no shared content fingerprint. Matching counts and material layout do not establish that they belong together. Re-export All LODs for verification, or explicitly continue with this older package.',
-                    buttons:['Continue Unverified','Cancel'],default:1,cancel:1});
-                if(legacy?.response!==0)return {ok:false,canceled:true};
-                await assertCurrent();
-            }
-            const source=sourceUuid?await invokeScene('queryPbrLodAlignment',sourceUuid):null;
-            await assertCurrent();
-            let sourceStatus={status:'unrecorded'};
-            if(source?.ok&&pack.provenance.source){
-                try{sourceStatus=await verifySelectedLodSource(sourceUuid,pack.provenance.source,assets,assertCurrent);}
-                catch(error){await assertCurrent();sourceStatus={status:'unknown',error:String(error?.message||error)};}
-            }
-            const canAlign=source?.ok===true&&sourceStatus.status==='matched';
-            const answer=await Editor.Dialog.info('Create a NEW PBR LOD Group in Scene?',{
-                title:'Create PBR LOD Group',detail:pack.name+'\n'+(pack.provenance.status==='verified'?'Verified content package: '+pack.provenance.packageId:'UNVERIFIED legacy package')+'\n'+pack.files.map(f=>'LOD'+f.lodLevel+': '+f.triangles+' triangles').join('\n')+
-                    '\nScreen ratios: 60%, 25%, 0% (no distance cull). Existing source nodes and assets remain unchanged.'+
-                    (canAlign?'\nSource renderer identity, geometry and PBR content verified. Match Selected Renderer copies its current world transform to a new Scene root.':'\nScene origin only. Source verification: '+sourceStatus.status+'. '+(sourceStatus.error||source?.error||'Select the unchanged source renderer and use a newly exported package.')),
-                buttons:canAlign?['Match Selected Renderer','Scene Origin','Cancel']:['Scene Origin','Cancel'],default:canAlign?2:1,cancel:canAlign?2:1});
-            if(!(canAlign?[0,1]:[0]).includes(answer?.response))return {ok:false,canceled:true};
-            const alignment=canAlign&&answer.response===0?source.alignment:undefined;
-            const verification=await Editor.Dialog.info('Verify imported mesh content?',{
-                title:'LOD Mesh Verification (Experimental)',detail:'Exact Float32 local triangle positions, UV0 and normals. Tangent Frame also checks XYZW, winding and V/W reflection consistency (65536 triangles per level). UV/normal mode: 131072 triangles per level. Requires Allow Data Access and uncompressed streams. No material or transform verification.',
-                buttons:['Tangent Frame + Winding','Positions + UV / Normals','Verify Positions','Counts Only','Cancel'],default:4,cancel:4});
-            if(![0,1,2,3].includes(verification?.response))return {ok:false,canceled:true};
-            const strictPositions=verification.response!==3,strictAttributes=verification.response<=1,strictTangentFrame=verification.response===0;
-            let strictMaterials=false,strictTextures=false;
-            if(strictTangentFrame){
-                const materialChoice=await Editor.Dialog.info('Verify imported PBR material bindings too?',{
-                    title:'LOD PBR Verification (Experimental)',detail:'References checks material/texture names, GLB ownership and per-triangle binding. Pixels + Sampler additionally requires exact CPU RGBA8 bytes, dimensions, linear/clamp/no-mip sampler. DOM-backed or compressed images are unsupported. No GPU/shader equivalence claim.',
-                    buttons:['Pixels + Sampler','Verify Material References','Tangent Frame Only','Cancel'],default:3,cancel:3});
-                if(![0,1,2].includes(materialChoice?.response))return {ok:false,canceled:true};
-                strictMaterials=materialChoice.response!==2;strictTextures=materialChoice.response===0;
-            }
-            await assertCurrent();
-            const assertPlacement=async()=>{
-                await assertCurrent();
-                if(alignment){
-                    const ids=selected();if(ids.length!==1||ids[0]!==sourceUuid)throw Error('Source selection changed during LOD setup.');
-                    const live=await invokeScene('queryPbrLodAlignment',sourceUuid);
-                    if(!live?.ok||JSON.stringify(live.alignment)!==JSON.stringify(alignment))throw Error('Source renderer transform changed during LOD setup.');
-                    await assertCurrent();
-                }
-            };
-            await assertCurrent();
-            const prefabAdapter={request:(...args)=>Editor.Message.request(...args),assertCurrent:assertPlacement};
-            let prefabs=await resolveLodPrefabs(pack,prefabAdapter);
-            if(strictPositions){
-                const proofPack=readLodPackage(file,assets,{verifyPositions:true,verifyAttributes:strictAttributes,verifyTangentFrame:strictTangentFrame,verifyMaterials:strictMaterials,verifyTextures:strictTextures});
-                if(proofPack.files.some((f,i)=>f.digest!==pack.files[i].digest))throw Error('LOD package files changed before position verification.');
-                prefabs=prefabs.map((p,i)=>({...p,positionProof:proofPack.files[i].positionProof,...(strictAttributes?{attributeProof:proofPack.files[i].attributeProof}:{}),...(strictTangentFrame?{tangentFrameProof:proofPack.files[i].tangentFrameProof}:{}),...(strictMaterials?{materialProof:proofPack.files[i].materialProof}:{}),...(strictTextures?{textureProof:proofPack.files[i].textureProof}:{})}));
-            }
-            await assertPlacement();
-            const current=readLodPackage(file,assets);
-            if(current.files.some((f,i)=>f.digest!==pack.files[i].digest))throw Error('LOD package files changed during import resolution.');
-            const assertSource=async()=>{
-                await assertPlacement();
-                if(alignment){const check=await verifySelectedLodSource(sourceUuid,pack.provenance.source,assets,assertPlacement);
-                    if(check.status!=='matched')throw Error('LOD source renderer no longer matches package: '+check.status);}
-                await assertLodPrefabsCurrent(pack,prefabs,prefabAdapter);
-                const live=readLodPackage(file,assets);
-                if(live.files.some((f,i)=>f.digest!==pack.files[i].digest))throw Error('LOD package files changed during setup.');
-            };
-            const result=await createLodGroupWorkflow({sceneUuid:initial.sceneUuid,name:pack.name,prefabs,...(alignment?{alignment}:{})},{
-                assertCurrent,create:async spec=>{await assertSource();return invokeScene('createPbrLodGroupHierarchy',spec);},
-                snapshot:async()=>{await assertSource();return snapshot();},
-                remove:uuid=>Editor.Message.request('scene','remove-node',{uuid,snapshot:false}),select:selectOnly
-            });
-            console.log('[Cocos Splines] '+result.message+'\n'+formatLodDiagnostics(result.diagnostics));return {...result,provenance:pack.provenance};
-        }catch(error){
-            const result=alertError('create-pbr-lod-group',error);
-            if(error?.lodDiagnostics){console.error('[Cocos Splines] '+formatLodDiagnostics(error.lodDiagnostics));return {...result,diagnostics:error.lodDiagnostics};}
-            return result;
-        }
-        finally{lodGroupBusy=false;}
-    },
+    async validatePbrLodPackage(){return runPbrLodSetup(true);},
+    async createPbrLodGroup(){return runPbrLodSetup(false);},
     async createExampleGallery(){
         try {
             const result=await createExampleGalleryWorkflow({

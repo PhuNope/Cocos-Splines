@@ -16,7 +16,7 @@ function resolve(id) {
 function classOf(c){return require('cc').js.getClassName(c);}
 const {queryExampleGalleryScene}=require('./SplineExampleScene');
 function queryExampleGallery(){return queryExampleGalleryScene(require('cc').director.getScene(),classOf);}
-const {createLodHierarchy,captureLodAlignment}=require('./SplinePbrLodGroup');
+const {createLodHierarchy,validateLodHierarchy,captureLodAlignment}=require('./SplinePbrLodGroup');
 function queryPbrLodAlignment(uuid){
     try{return {ok:true,alignment:captureLodAlignment(resolve(uuid),require('cc'))};}
     catch(error){return {ok:false,error:String(error?.message||error)};}
@@ -29,6 +29,10 @@ function queryPbrLodGroupScene(){
 }
 async function createPbrLodGroupHierarchy(spec){
     try{return await createLodHierarchy(spec,require('cc'));}
+    catch(error){return {ok:false,error:String(error?.message||error),...(error?.lodDiagnostics?{diagnostics:error.lodDiagnostics}:{})};}
+}
+async function validatePbrLodPackageHierarchy(spec){
+    try{return await validateLodHierarchy(spec,require('cc'));}
     catch(error){return {ok:false,error:String(error?.message||error),...(error?.lodDiagnostics?{diagnostics:error.lodDiagnostics}:{})};}
 }
 function containerOf(node) {
@@ -967,5 +971,5 @@ function queryTrafficConflicts(uuid){
     try{return {ok:true,...comp.diagnoseConflicts()};}
     catch(error){return {ok:false,error:String(error instanceof Error?error.message:error)};}
 }
-exports.methods={...junctionScene,snapshotGeometryGraphForBake,snapshotGeometryGraphAlbedoForBake,snapshotGeometryGraphTexturedAlbedoForBake,snapshotGeometryGraphConstantOrmForBake,snapshotGeometryGraphSampledOrmForBake,snapshotGeometryGraphEmissiveForBake,snapshotGeometryGraphNormalForBake,snapshotGeometryGraphPbrForBake,snapshotGeometryGraphAllPbrForBake,snapshotGeometryGraphPbrLodPackage,queryPbrAssignment,queryPbrRecordedSources,queryGeometryGraphAsset,queryGeometryProfileAsset,rebuildGeometryGraph,profileGeometryGraph,queryExampleGallery,queryPbrLodGroupScene,queryPbrLodAlignment,createPbrLodGroupHierarchy,queryTrafficConflicts,queryPlacementSummary,queryPopulationBatchSummary,respawnPopulationBatch,spawnPrefabs,executeTool,querySpline:query,querySvgGeometry,queryJsonGeometry,queryKnotEditFrame,listSurfaceTargets,snapToSurfaceTarget,queryKnotOrientations,queryKnotBatchState,queryArcDistribution,queryResamplePlan,queryResampleValid,refreshPreview,rebuildRoad,rebuildComponent,describeHandles,queryAnimate:animate,previewAnimate,restoreAnimate,describeSplit,moveKnot,placeAfter};
+exports.methods={...junctionScene,snapshotGeometryGraphForBake,snapshotGeometryGraphAlbedoForBake,snapshotGeometryGraphTexturedAlbedoForBake,snapshotGeometryGraphConstantOrmForBake,snapshotGeometryGraphSampledOrmForBake,snapshotGeometryGraphEmissiveForBake,snapshotGeometryGraphNormalForBake,snapshotGeometryGraphPbrForBake,snapshotGeometryGraphAllPbrForBake,snapshotGeometryGraphPbrLodPackage,queryPbrAssignment,queryPbrRecordedSources,queryGeometryGraphAsset,queryGeometryProfileAsset,rebuildGeometryGraph,profileGeometryGraph,queryExampleGallery,queryPbrLodGroupScene,queryPbrLodAlignment,createPbrLodGroupHierarchy,validatePbrLodPackageHierarchy,queryTrafficConflicts,queryPlacementSummary,queryPopulationBatchSummary,respawnPopulationBatch,spawnPrefabs,executeTool,querySpline:query,querySvgGeometry,queryJsonGeometry,queryKnotEditFrame,listSurfaceTargets,snapToSurfaceTarget,queryKnotOrientations,queryKnotBatchState,queryArcDistribution,queryResamplePlan,queryResampleValid,refreshPreview,rebuildRoad,rebuildComponent,describeHandles,queryAnimate:animate,previewAnimate,restoreAnimate,describeSplit,moveKnot,placeAfter};
 exports.load=function(){};exports.unload=function(){};

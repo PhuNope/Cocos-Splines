@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added Validate PBR LOD Package menu with shared strict verification options, detached prefab instances destroyed after checks, no Scene attachment or native LODGroup, no Undo snapshot or selection change. Dialog/Console diagnostics; native lifecycle acceptance pending.
+
 - Added structured imported LOD validation diagnostics: completed levels, checks and material/texture groups; first failure stage and contextual node/submesh/channel, cleanup and snapshot failures; Scene-to-Main propagation and Console report. Native acceptance pending.
 
 - Added experimental opt-in Pixels + Sampler verification for imported PBR LOD textures: decoded embedded PNG RGBA8 hash, exact CPU ImageAsset bytes and dimensions, linear/clamp/no-mip state. DOM/compressed data fail closed; no GPU or color-space proof. Native acceptance pending.

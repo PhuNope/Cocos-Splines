@@ -420,13 +420,13 @@ function formatLodDiagnostics(report){
  if(report.cleanup)lines.push('Cleanup: '+report.cleanup);
  return lines.join('\n');
 }
-async function createLodHierarchy(spec,cc){
- const report={version:1,status:'pending',levels:[]};
+async function createLodHierarchy(spec,cc,{validateOnly=false}={}){
+ const report={version:1,status:'pending',levels:[],mode:validateOnly?'validate-only':'create'};
  let current=lodDiagnosticContext('request');
  const stage=(name,context)=>{current=lodDiagnosticContext(name,context);};
  let root=null,attached=false,scene=null;
  try{
- if(!validSpec(spec)||!cc?.LOD||!cc.LODGroup||!cc.Prefab||!cc.MeshRenderer||!cc.Node)throw Error('Invalid LOD hierarchy request or missing native API.');
+ if(!validSpec(spec)||(validateOnly&&spec.alignment!==undefined)||!cc?.Prefab||!cc.MeshRenderer||!cc.Node||(!validateOnly&&(!cc.LOD||!cc.LODGroup)))throw Error('Invalid LOD hierarchy request or missing native API.');
  stage('scene');
  scene=cc.director.getScene();const assertScene=()=>{
   if(!scene||scene.uuid!==spec.sceneUuid||scene.isValid===false||cc.director.getScene()!==scene)throw Error('Scene changed during LOD setup.');
@@ -506,11 +506,18 @@ async function createLodHierarchy(spec,cc){
     }
    }
    stage('native-lod',levelContext);
-   const lod=new cc.LOD();lod.screenUsagePercentage=RATIOS[i];lod.renderers=renderers;
-   levels.push(lod);rendererCounts.push(renderers.length);
+   if(!validateOnly){const lod=new cc.LOD();lod.screenUsagePercentage=RATIOS[i];lod.renderers=renderers;levels.push(lod);}
+   rendererCounts.push(renderers.length);
    report.levels.push({lodLevel:i,triangles,renderers:renderers.length,materials:[...seenMaterials.keys()].sort(),textures:[...seenTextures.keys()].sort(),
     checks:['counts',...(proof?['positions']:[]),...(attributes?['uv-normal']:[]),...(frame?['tangent-winding']:[]),...(materialFrames?['material-references','material-triangles']:[]),...(expectedTextures?['pixels-sampler']:[])],
     ...(attributes?{uvConventions:uvConventions.slice()}:{})});
+  }
+  if(validateOnly){
+   stage('validation-cleanup');assertSource();
+   root.destroy();root=null;
+   report.status='matched';report.cleanup='destroy-requested';
+   return {ok:true,validatedOnly:true,sceneUuid:scene.uuid,diagnostics:report,rendererCounts,
+    ...(spec.prefabs[0].attributeProof?{uvConvention:uvConventions.length===2?'ambiguous':uvConventions[0]}:{})};
   }
   stage('scene-attach');assertSource();
   // Activate only after the entire new subtree is ready. Source prefab
@@ -538,6 +545,7 @@ async function createLodHierarchy(spec,cc){
   throw diagnosticError(error,report,current,cleanup);
  }
 }
+async function validateLodHierarchy(spec,cc){return createLodHierarchy(spec,cc,{validateOnly:true});}
 async function createLodGroupWorkflow(spec,{assertCurrent,create,snapshot,remove,select}){
  if(!validSpec(spec))throw Error('Invalid LOD setup request.');
  let created=null,recorded=false,report={version:1,status:'pending',levels:[]},current=lodDiagnosticContext('scene-preflight');
@@ -565,4 +573,4 @@ async function createLodGroupWorkflow(spec,{assertCurrent,create,snapshot,remove
   throw diagnosticError(Error(String(error?.message||error)+cleanup),report,current,created&&!recorded?(cleanup?'not-confirmed':'removed'):undefined);
  }
 }
-module.exports={readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarchy,createLodGroupWorkflow,captureLodAlignment,assertLodAlignment,positionProofBuilder,formatLodDiagnostics,RATIOS};
+module.exports={readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarchy,validateLodHierarchy,createLodGroupWorkflow,captureLodAlignment,assertLodAlignment,positionProofBuilder,formatLodDiagnostics,RATIOS};

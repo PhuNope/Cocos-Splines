@@ -412,3 +412,14 @@ RGBA8 byte order is exact; no row flipping, canvas conversion, GPU readback, ima
 | LD04 | Fail after LOD0 passes | Completed LOD0 retained in diagnostic report; failed level not reported as matched | NOT RUN |
 
 Diagnostics are fail-fast; unexecuted checks are not reported as passed. No image bytes or proof hashes are added to the report. Native Console and IPC presentation require Creator acceptance.
+
+### Read-only imported LOD validation
+
+| Case | Action | Expected | Status |
+|---|---|---|---|
+| LV01 | Run Validate PBR LOD Package with unchanged imported package | Report selected checks for LOD0–2; no new Scene root or LODGroup | NOT RUN |
+| LV02 | Run strict mode with changed imported texture or geometry | Contextual failure and detached instance cleanup | NOT RUN |
+| LV03 | Cancel file/verification dialogs or change Scene during import load | No committed edits, selection unchanged | NOT RUN |
+| LV04 | Compare Scene dirty flag, Undo stack, hierarchy and assets before/after validation | No authored edits; inspect deferred native destruction and asset cache behavior | NOT RUN |
+
+Read-only refers to authored Scene/assets, not asset cache loading or temporary Node allocation. Native bounds, placement and history are not verified by this command.
