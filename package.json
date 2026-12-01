@@ -135,6 +135,11 @@
         "path": "i18n:menu.extension/Cocos Splines",
         "label": "Inspect PBR LOD Textures",
         "message": "inspect-pbr-lod-textures"
+      },
+      {
+        "path": "i18n:menu.extension/Cocos Splines",
+        "label": "Capture PBR LOD Serialization",
+        "message": "capture-pbr-lod-serialization"
       }
     ],
     "messages": {
@@ -517,6 +522,9 @@
       },
       "inspect-pbr-lod-textures": {
         "methods": ["inspectPbrLodTextures"]
+      },
+      "capture-pbr-lod-serialization": {
+        "methods": ["capturePbrLodSerialization"]
       },
       "create-example-gallery": {
         "methods": [

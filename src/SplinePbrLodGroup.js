@@ -594,6 +594,34 @@ function auditExistingLodGroup(root,scene,cc){
   return report;
  }catch(error){return {...report,status:'failed',failure:{...current,message:String(error?.message||error).slice(0,512)}};}
 }
+/** Read-only, bounded serialization evidence for one existing generated root.
+ * Separate normalized content from UUID identity; no claim of scene-byte parity. */
+function captureLodSerialization(root,scene,cc){
+ const audit=auditExistingLodGroup(root,scene,cc);
+ const report={version:1,mode:'lod-serialization-snapshot',scope:'current-structure-and-baseline-fingerprints',
+  sceneUuid:scene?.uuid??null,rootUuid:audit.root?.uuid??null,status:'failed',limitations:[],nativeAcceptance:'NOT_CERTIFIED'};
+ if(audit.status!=='structurally-valid')return {...report,failure:audit.failure};
+ const hash=(domain,value)=>crypto.createHash('sha256').update('CocosSplines/LOD-serialization/v1/'+domain+'\0').update(JSON.stringify(value)).digest('hex');
+ try{
+  const {group,baseline}=rootParts(root,cc),levels=[];
+  captureHierarchyIntegrity(root,cc,undefined,{onLevel:(i,nodes,renderers,ratio)=>{
+   const ids=new Map(nodes.map((n,j)=>[n.uuid,j]));
+   const layout=nodes.map(n=>({parent:ids.get(n.parent)??-1,name:n.name,trs:stableTrs(n.trs),components:n.components.length}));
+   const assets=nodes.map(n=>n.components.map(c=>({mesh:c.mesh,indices:c.indices,materials:c.materials})));
+   const identities=nodes.map(n=>({uuid:n.uuid,components:n.components.map(c=>c.uuid)}));
+   const memberIds=group.LODs[i].renderers.map(assetIdentity).sort();
+   if(assets.some(cs=>cs.some(c=>c.materials===null||c.materials.length<c.indices.length||c.materials.some(m=>m===null))))report.limitations.push('LOD'+i+' material references missing or unavailable.');
+   levels.push({lodLevel:i,ratio,nodes:nodes.length,renderers,layout:hash('layout',layout),assets:hash('assets',assets),identities:hash('identities',identities),membership:hash('membership',memberIds)});
+  }});
+  const center=group.localBoundaryCenter,placement=hash('placement',{name:root.name,parent:assetIdentity(root.parent),trs:stableTrs(nodeLocalTrs(root)),world:matrixArray(root.worldMatrix).map(rounded)});
+  const bounds=hash('bounds',[center.x,center.y,center.z,group.objectSize].map(rounded));
+  const baselineRecord=baseline?hash('baseline-record',baseline.record):null;
+  if(audit.baseline?.status==='invalid')report.limitations.push('Stored baseline is invalid.');
+  if(!baselineClass(cc))report.limitations.push('Baseline component class unavailable.');
+  return {...report,status:report.limitations.length?'limited':'captured',placement,bounds,groupUuid:assetIdentity(group),
+   baselineUuid:baseline?assetIdentity(baseline):null,baselineRecord,baselineStatus:audit.baseline?.status??'unrecorded',levels};
+ }catch(error){return {...report,status:'failed',failure:{stage:'serialization-capture',message:String(error?.message||error).slice(0,512)}};}
+}
 function formatLodAudit(report){
  if(report?.version!==1||report.mode!=='existing-audit')return 'Invalid LOD audit report.';
  const lines=['Existing LOD audit: '+report.status+(report.root?' — '+report.root.name:'')];
@@ -974,4 +1002,4 @@ async function createLodGroupWorkflow(spec,{assertCurrent,create,verifyHierarchy
   throw diagnosticError(Error(String(error?.message||error)+cleanup),report,current,created&&!recorded?(cleanup?'not-confirmed':'removed'):undefined);
  }
 }
-module.exports={readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarchy,validateLodHierarchy,createLodGroupWorkflow,captureLodAlignment,assertLodAlignment,positionProofBuilder,formatLodDiagnostics,assertCreatedLodIntegrity,auditExistingLodGroup,formatLodAudit,revalidateExistingLodGroup,planLodBaselineRefresh,commitLodBaselineRefresh,rollbackLodBaselineRefresh,refreshLodBaselineWorkflow,auditSceneLodHealth,formatSceneLodHealth,RATIOS};
+module.exports={readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarchy,validateLodHierarchy,createLodGroupWorkflow,captureLodAlignment,assertLodAlignment,positionProofBuilder,formatLodDiagnostics,assertCreatedLodIntegrity,auditExistingLodGroup,formatLodAudit,revalidateExistingLodGroup,planLodBaselineRefresh,commitLodBaselineRefresh,rollbackLodBaselineRefresh,refreshLodBaselineWorkflow,auditSceneLodHealth,formatSceneLodHealth,captureLodSerialization,RATIOS};

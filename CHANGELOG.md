@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added Capture PBR LOD Serialization menu and offline same-root comparator: normalized layout/placement/bounds hashes, asset references, UUID/membership and exact baseline record fingerprint. Missing material refs/invalid baseline limit acceptance. No scene mutation, native execution pending.
+
 - Added optional linked texture evidence review using the exact hashed inspection and three GLB buffers, bounded cached comparator summaries and PASS blockers. Fixed duplicate regression variable in j17c and added actual flipped PNG hash regression. Native acceptance pending.
 
 - Added offline native LOD texture report comparator with original GLB strict texture proofs, recorded package ID association, channel binding and sampler checks, exact flip/180 diagnostic hashes. No alternative orientation accepted by strict verification; native acceptance pending.

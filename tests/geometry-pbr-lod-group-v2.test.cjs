@@ -1,10 +1,11 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
-const {readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarchy,validateLodHierarchy,createLodGroupWorkflow,captureLodAlignment,formatLodDiagnostics,assertCreatedLodIntegrity,auditExistingLodGroup,formatLodAudit,revalidateExistingLodGroup,planLodBaselineRefresh,commitLodBaselineRefresh,rollbackLodBaselineRefresh,refreshLodBaselineWorkflow,auditSceneLodHealth,formatSceneLodHealth,RATIOS}=require('../dist/SplinePbrLodGroup');
+const {readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarchy,validateLodHierarchy,createLodGroupWorkflow,captureLodAlignment,formatLodDiagnostics,assertCreatedLodIntegrity,auditExistingLodGroup,formatLodAudit,revalidateExistingLodGroup,planLodBaselineRefresh,commitLodBaselineRefresh,rollbackLodBaselineRefresh,refreshLodBaselineWorkflow,auditSceneLodHealth,formatSceneLodHealth,captureLodSerialization,RATIOS}=require('../dist/SplinePbrLodGroup');
 const {buildPbrLodPackage}=require('../dist/SplineGeometryMeshBake');
 const {decodeSourcePng}=require('../dist/SplineGeometryTexturePngDecode');
 const {inspectLodTextures,formatTextureInspection}=require('../dist/SplineLodTextureInspection');
 const {parseInspection,compareInspection}=require('../docs/native-qa/compare-lod-textures.cjs');
+const {parseSnapshot,compareSnapshots}=require('../docs/native-qa/compare-lod-serialization.cjs');
 const {makeReport,validateReport,writeNewHealthReport,readHealthReport,compareHealthReports}=require('../dist/SplineLodHealthReport');
 const {unsealLodGlb,inspectLodProvenance,createLodSourceProof,compareLodSourceProof}=require('../dist/SplinePbrLodProvenance');
 const geometry={positions:[0,0,0,1,0,0,0,1,0,1,1,0],normals:Array(4).fill([0,0,1]).flat(),uvs:[0,0,1,0,0,1,1,1],indices:[0,1,2,1,3,2],triangleMaterialSlots:[0,0]};
@@ -166,6 +167,36 @@ class LODGroup{get lodCount(){return this.LODs.length;}recalculateBounds(){this.
   assert.equal(recorded.baselineRecorded,true);
   assert.equal(auditExistingLodGroup(saved,scene,baselineCc).baseline.status,'matched');
   const rawRecord=marker.record;
+  {
+   const renderers=saved.children.map(h=>h.children[0].components[0]);
+   for(const r of renderers)r.sharedMaterials=[{uuid:'fixture-material'}];
+   const initial=captureLodSerialization(saved,scene,baselineCc);
+   assert.equal(initial.status,'captured');
+   assert.equal(compareSnapshots(initial,parseSnapshot('[CocosSplinesLodSerialization] '+JSON.stringify(initial))).status,'unchanged-reported-fields');
+   saved.setPosition(1,0,0);
+   const moved=captureLodSerialization(saved,scene,baselineCc);
+   assert(moved.placement!==initial.placement);assert.equal(moved.levels[0].assets,initial.levels[0].assets);
+   assert(compareSnapshots(initial,moved).changed.includes('placement'));
+   saved.setPosition(0,0,0);
+   assert.equal(compareSnapshots(initial,captureLodSerialization(saved,scene,baselineCc)).status,'unchanged-reported-fields');
+   const oldMesh=renderers[1].mesh.uuid;renderers[1].mesh.uuid='qa-mesh-change';
+   assert(compareSnapshots(initial,captureLodSerialization(saved,scene,baselineCc)).changed.includes('LOD1.assets'));
+   renderers[1].mesh.uuid=oldMesh;
+   const oldUuid=renderers[0].uuid;renderers[0].uuid='qa-component-change';
+   const identityChanged=compareSnapshots(initial,captureLodSerialization(saved,scene,baselineCc));
+   assert(identityChanged.changed.includes('LOD0.identities')&&identityChanged.changed.includes('LOD0.membership'));
+   renderers[0].uuid=oldUuid;
+   marker.record=rawRecord+' ';
+   assert(compareSnapshots(initial,captureLodSerialization(saved,scene,baselineCc)).changed.includes('baselineRecord'));
+   marker.record=rawRecord;
+   assert.equal(compareSnapshots(initial,captureLodSerialization(saved,scene,baselineCc)).status,'unchanged-reported-fields');
+   assert.throws(()=>compareSnapshots(initial,{...initial,rootUuid:'another'}),/UUID differs/);
+   for(const r of renderers)delete r.sharedMaterials;
+   const limitedSnapshot=captureLodSerialization(saved,scene,baselineCc);
+   assert.equal(limitedSnapshot.status,'limited');
+   assert.equal(compareSnapshots(limitedSnapshot,limitedSnapshot).status,'review-required');
+   assert.equal(marker.record,rawRecord);
+  }
   // Scene health uses marked roots and generated-layout candidates only.
   const unrelated=new Node('Native custom LOD');unrelated.parent=scene;unrelated.addComponent(LODGroup);
   const orphan=new Node('Broken recorded root');orphan.parent=scene;orphan.addComponent(Baseline);

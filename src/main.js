@@ -556,6 +556,28 @@ const methods={
         }catch(error){return alertError('check-scene-pbr-lod-health',error);}
         finally{lodGroupBusy=false;}
     },
+    async capturePbrLodSerialization(){
+        if(lodGroupBusy||meshBakeBusy)return {ok:false,error:'Another LOD setup or Bake is pending.'};
+        lodGroupBusy=true;
+        try{
+            const ids=selected(),project=Editor.Project?.path;
+            if(ids.length!==1||!ids[0])throw Error('Select exactly one PBR LOD Group root.');
+            const initial=await invokeScene('queryPbrLodGroupScene');
+            if(!initial?.ok)throw Error(initial?.error||'Open an editable Scene.');
+            const result=await invokeScene('capturePbrLodSerializationHierarchy',initial.sceneUuid,ids[0]);
+            const current=await invokeScene('queryPbrLodGroupScene'),live=selected();
+            if(Editor.Project?.path!==project||!current?.ok||current.sceneUuid!==initial.sceneUuid||live.length!==1||live[0]!==ids[0])
+                throw Error('Scene, project or selection changed during serialization capture.');
+            if(!result?.report)throw Error(result?.error||'Serialization report unavailable.');
+            const report={...result.report,pluginVersion:require('../package.json').version,capturedAt:new Date().toISOString()};
+            console.log('[CocosSplinesLodSerialization] '+JSON.stringify(report));
+            await Editor.Dialog.info('LOD Serialization Snapshot: '+report.status,{
+                title:'Capture PBR LOD Serialization',detail:'Read-only capture. Copy [CocosSplinesLodSerialization] JSON from Console.\n'+(report.failure?.message||report.limitations.join('\n')||'Placement, bounds, hierarchy, asset refs, identities, membership and baseline record captured.'),
+                buttons:['OK'],default:0,cancel:0});
+            return {...result,report};
+        }catch(error){return alertError('capture-pbr-lod-serialization',error);}
+        finally{lodGroupBusy=false;}
+    },
     async inspectPbrLodTextures(){
         if(lodGroupBusy||meshBakeBusy)return {ok:false,error:'Another LOD setup or Bake is pending.'};
         lodGroupBusy=true;
