@@ -15,13 +15,32 @@ function fixtureOutput(segments,variant){
  }
  return {outputId:'qaStrip',geometry:{positions,normals,uvs,indices,triangleMaterialSlots},sourceTangents:t,destinationTangents:t};
 }
+// Top-origin 2x2 source pixels, ordered TL, TR, BL, BR.
+// Nearest source sampling isolates quadrant identity; exported sampler is
+// still the encoder's linear/clamp/no-mip contract.
+function quadrantMap(colors,colorSpace){
+ return {slot:0,width:2,height:2,pixels:new Uint8Array(colors.flatMap(rgb=>[...rgb,255])),
+  wrapU:'clamp',wrapV:'clamp',filter:'nearest',colorSpace};
+}
+function texturedDescriptors(alternate){
+ const albedo=[[192,80,40],[50,160,80],[40,80,200],[220,185,75]];
+ if(alternate)albedo[0]=[193,80,40];
+ const normal=[[204,153,230],[128,179,244],[64,128,238],[128,38,218]];
+ const orm=[[64,32,224],[160,224,32],[224,96,160],[96,176,96]];
+ const emissive=[[180,20,10],[10,120,30],[20,40,160],[0,0,0]];
+ return {albedo:{albedoSlots:[],sourceTextureSlots:[quadrantMap(albedo,'srgb')]},
+  emissive:{albedoSlots:[],sourceTextureSlots:[quadrantMap(emissive,'srgb')]},
+  ormSlots:[{slot:0,occlusionStrength:1,roughness:1,metallic:1,pbrMap:quadrantMap(orm,'linear')}],
+  normalSlots:[{slot:0,normalStrength:1,normalMap:quadrantMap(normal,'linear')}]};
+}
 function buildLodQaFixture(variant='reference'){
- if(!['reference','alternate'].includes(variant))throw Error('Unknown LOD QA fixture variant.');
+ if(!['reference','alternate','texture-reference','texture-alternate'].includes(variant))throw Error('Unknown LOD QA fixture variant.');
  const levels=[4,2,1].map((segments,lodLevel)=>({lodLevel,outputs:[fixtureOutput(segments,variant)]}));
  levels[0].outputs[0]={...levels[0].outputs[0],
   albedo:{albedoSlots:[{slot:0,rgba:[192,80,40,255]}],sourceTextureSlots:[]},
   emissive:{albedoSlots:[{slot:0,rgba:[16,32,64,255]}],sourceTextureSlots:[]},
   ormSlots:[{slot:0,occlusionStrength:1,roughness:.5,metallic:.25}],normalSlots:[{slot:0}]};
+ if(variant.startsWith('texture-'))Object.assign(levels[0].outputs[0],texturedDescriptors(variant==='texture-alternate'));
  const result=buildPbrLodPackage({levels},{mode:'pbrGlb',outputId:'qaStrip',resolution:64,gutterPixels:0,lodPack:true});
  return {...result,variant};
 }

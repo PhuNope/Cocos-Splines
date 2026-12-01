@@ -508,10 +508,10 @@ const methods={
             if(typeof project!=='string'||!path.isAbsolute(project))throw Error('Open a Cocos project.');
             const assets=path.join(project,'assets');
             const answer=await Editor.Dialog.info('Generate a synthetic native PBR LOD QA package?',{
-                title:'Create PBR LOD QA Fixture',detail:'Three new sealed GLBs, 8/4/2 triangles, one material group and four embedded 64px maps per level. Alternate has shifted vertices with identical counts. No Scene nodes, source renderer proof or existing asset overwrite.',
-                buttons:['Reference','Alternate','Cancel'],default:2,cancel:2});
-            if(![0,1].includes(answer?.response))return {ok:false,canceled:true};
-            const variant=answer.response===0?'reference':'alternate';
+                title:'Create PBR LOD QA Fixture',detail:'Three new sealed GLBs, 8/4/2 triangles, one material group and four embedded 64px maps per level. Alternate shifts vertices. Texture Reference uses four asymmetric quadrant maps; Texture Alternate changes only one albedo quadrant red value. No Scene nodes, source renderer proof or existing asset overwrite.',
+                buttons:['Reference','Alternate','Texture Reference','Texture Alternate','Cancel'],default:4,cancel:4});
+            if(![0,1,2,3].includes(answer?.response))return {ok:false,canceled:true};
+            const variant=['reference','alternate','texture-reference','texture-alternate'][answer.response];
             const choice=await Editor.Dialog.save({title:'Save NEW QA fixture _LOD0.glb',path:path.join(assets,'QA_'+variant+'_LOD0.glb'),filters:[{name:'Binary glTF',extensions:['glb']}]});
             if(choice?.canceled||!choice?.filePath)return {ok:false,canceled:true};
             if(Editor.Project?.path!==project)throw Error('Project changed before QA fixture export.');

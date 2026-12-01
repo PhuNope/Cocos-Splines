@@ -116,6 +116,7 @@ const FILES=Object.freeze([
  ['GeometryGraph/AdvancedPbrLodGraph.json','examples/installable/GeometryGraph/AdvancedPbrLodGraph.json'],
  ['GeometryGraph/AdvancedPbrLodSetup.md','examples/installable/GeometryGraph/AdvancedPbrLodSetup.md'],
  ['GeometryGraph/NativeLodQaFixture.md','examples/installable/GeometryGraph/NativeLodQaFixture.md'],
+ ['GeometryGraph/NativePbrTextureQaFixture.md','examples/installable/GeometryGraph/NativePbrTextureQaFixture.md'],
  ['GeometryGraph/NativeLodProbeMath.ts','examples/installable/GeometryGraph/NativeLodProbeMath.ts'],
  ['GeometryGraph/NativeLodCameraProbe.ts','examples/installable/GeometryGraph/NativeLodCameraProbe.ts'],
  ['GeometryGraph/Profiles/UVMorphA.json','examples/installable/GeometryGraph/Profiles/UVMorphA.json'],

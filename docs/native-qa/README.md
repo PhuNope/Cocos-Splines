@@ -532,3 +532,7 @@ Use the installed NativeLodCameraProbe on a dedicated disposable camera. Record 
 ### Camera probe report validation
 
 Re-run Install Examples to upgrade an unmodified j16b NativeLodCameraProbe.ts; customized copies are preserved. Set Build Sha from PREVIEW_BUILD.txt, run Play probe, save the single Console report line or JSON. Run `node docs/native-qa/validate-lod-camera-probe.cjs probe.json <full-build-sha>`. Exit 0 = matched reported evidence, 1 = review required (including legacy v1, mismatch, incomplete, wrong/missing SHA or unconfirmed restore), 2 = malformed input. The validator recomputes sample flags and sweep completeness, not native execution or GPU visibility. To link a report to a case in qa.json, add its relative path to both evidence and optional cameraProbeEvidence arrays. Review retains manually reported statuses but lists evidenceBlockers for PASS with non-matching linked probes. An absent optional link is not a certification; human visual review remains mandatory. Build SHA is operator-entered, not attested.
+
+### Asymmetric PBR texture QA fixture
+
+Use Create PBR LOD QA Fixture → Texture Reference / Texture Alternate and the installed GeometryGraph/NativePbrTextureQaFixture.md. The two sealed packages differ only in one albedo source quadrant, with unchanged geometry and remaining maps. CPU proof tests and quadrant checks are offline; native importer, color space, sampler and GPU response remain NOT RUN. See LX01–LX05 and related LM/LF cases.

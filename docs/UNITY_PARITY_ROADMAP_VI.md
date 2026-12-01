@@ -335,6 +335,7 @@ Deterministic sampling/cache, nearest point, spline data, noise layers, connecto
 - [x] Phase 4.3g2b2b2c2b2n3b2b2b4e2j16a — deterministic sealed reference/alternate synthetic PBR LOD package generator, explicit editor menu, installed disposable Scene QA recipe and strict reader regression.
 - [x] Phase 4.3g2b2b2c2b2n3b2b2b4e2j16b — installable Play-only perspective camera sweep probe, native engine selection and LOD cull-cache samples after draw, forced-level/backend guards, camera restoration, JSON evidence and offline math regression.
 - [x] Phase 4.3g2b2b2c2b2n3b2b2b4e2j16c — versioned camera probe config/build record, offline independent sample/status validator, legacy limited-readback handling, optional manifest-linked probe evidence blockers and regression tests.
+- [x] Phase 4.3g2b2b2c2b2n3b2b2b4e2j17a — deterministic asymmetric four-channel texture reference/alternate fixture, exact exported PNG quadrant and signed normal checks, isolated albedo mutation proof and installed native QA recipe.
 - [ ] Phase 4.3g2b2b2c2b2n3b2b2b4e2j15d — actual Creator save/reopen/reimport evidence capture and human acceptance review.
 - [ ] Phase 4.3g2b2b2c2b2n3b2b2b4e2j13c — native hierarchy bounds/transform, baseline serialization after save/reopen, Undo/Redo and deferred lifecycle acceptance; no original package equivalence claim.
 - [ ] Phase 4.3g2b2b2c2b2n3b2b2b4e2j — native LOD package/chunk/LODGroup/material restore/transform/history Inspector/export validation/provenance/content acceptance.
