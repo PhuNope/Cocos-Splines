@@ -16,7 +16,7 @@ function resolve(id) {
 function classOf(c){return require('cc').js.getClassName(c);}
 const {queryExampleGalleryScene}=require('./SplineExampleScene');
 function queryExampleGallery(){return queryExampleGalleryScene(require('cc').director.getScene(),classOf);}
-const {createLodHierarchy,validateLodHierarchy,captureLodAlignment,assertCreatedLodIntegrity,auditExistingLodGroup}=require('./SplinePbrLodGroup');
+const {createLodHierarchy,validateLodHierarchy,captureLodAlignment,assertCreatedLodIntegrity,auditExistingLodGroup,revalidateExistingLodGroup}=require('./SplinePbrLodGroup');
 function queryPbrLodAlignment(uuid){
     try{return {ok:true,alignment:captureLodAlignment(resolve(uuid),require('cc'))};}
     catch(error){return {ok:false,error:String(error?.message||error)};}
@@ -43,6 +43,10 @@ function auditPbrLodGroupHierarchy(sceneUuid,uuid){
         const report=auditExistingLodGroup(resolve(uuid),scene,cc);
         return {ok:report.status==='structurally-valid',report,...(report.failure?{error:report.failure.message}:{})};
     }catch(error){return {ok:false,error:String(error?.message||error)};}
+}
+function revalidatePbrLodOriginalHierarchy(uuid,spec){
+    try{const cc=require('cc'),scene=cc.director.getScene();return revalidateExistingLodGroup(resolve(uuid),scene,spec,cc);}
+    catch(error){return {ok:false,error:String(error?.message||error)};}
 }
 async function validatePbrLodPackageHierarchy(spec){
     try{return await validateLodHierarchy(spec,require('cc'));}
@@ -984,5 +988,5 @@ function queryTrafficConflicts(uuid){
     try{return {ok:true,...comp.diagnoseConflicts()};}
     catch(error){return {ok:false,error:String(error instanceof Error?error.message:error)};}
 }
-exports.methods={...junctionScene,snapshotGeometryGraphForBake,snapshotGeometryGraphAlbedoForBake,snapshotGeometryGraphTexturedAlbedoForBake,snapshotGeometryGraphConstantOrmForBake,snapshotGeometryGraphSampledOrmForBake,snapshotGeometryGraphEmissiveForBake,snapshotGeometryGraphNormalForBake,snapshotGeometryGraphPbrForBake,snapshotGeometryGraphAllPbrForBake,snapshotGeometryGraphPbrLodPackage,queryPbrAssignment,queryPbrRecordedSources,queryGeometryGraphAsset,queryGeometryProfileAsset,rebuildGeometryGraph,profileGeometryGraph,queryExampleGallery,queryPbrLodGroupScene,queryPbrLodAlignment,createPbrLodGroupHierarchy,validatePbrLodPackageHierarchy,verifyPbrLodGroupIntegrity,auditPbrLodGroupHierarchy,queryTrafficConflicts,queryPlacementSummary,queryPopulationBatchSummary,respawnPopulationBatch,spawnPrefabs,executeTool,querySpline:query,querySvgGeometry,queryJsonGeometry,queryKnotEditFrame,listSurfaceTargets,snapToSurfaceTarget,queryKnotOrientations,queryKnotBatchState,queryArcDistribution,queryResamplePlan,queryResampleValid,refreshPreview,rebuildRoad,rebuildComponent,describeHandles,queryAnimate:animate,previewAnimate,restoreAnimate,describeSplit,moveKnot,placeAfter};
+exports.methods={...junctionScene,snapshotGeometryGraphForBake,snapshotGeometryGraphAlbedoForBake,snapshotGeometryGraphTexturedAlbedoForBake,snapshotGeometryGraphConstantOrmForBake,snapshotGeometryGraphSampledOrmForBake,snapshotGeometryGraphEmissiveForBake,snapshotGeometryGraphNormalForBake,snapshotGeometryGraphPbrForBake,snapshotGeometryGraphAllPbrForBake,snapshotGeometryGraphPbrLodPackage,queryPbrAssignment,queryPbrRecordedSources,queryGeometryGraphAsset,queryGeometryProfileAsset,rebuildGeometryGraph,profileGeometryGraph,queryExampleGallery,queryPbrLodGroupScene,queryPbrLodAlignment,createPbrLodGroupHierarchy,validatePbrLodPackageHierarchy,verifyPbrLodGroupIntegrity,auditPbrLodGroupHierarchy,revalidatePbrLodOriginalHierarchy,queryTrafficConflicts,queryPlacementSummary,queryPopulationBatchSummary,respawnPopulationBatch,spawnPrefabs,executeTool,querySpline:query,querySvgGeometry,queryJsonGeometry,queryKnotEditFrame,listSurfaceTargets,snapToSurfaceTarget,queryKnotOrientations,queryKnotBatchState,queryArcDistribution,queryResamplePlan,queryResampleValid,refreshPreview,rebuildRoad,rebuildComponent,describeHandles,queryAnimate:animate,previewAnimate,restoreAnimate,describeSplit,moveKnot,placeAfter};
 exports.load=function(){};exports.unload=function(){};

@@ -457,3 +457,15 @@ Audit is limited to the generated three-level structure and fixed screen ratios.
 | LB05 | Baseline class not registered | Creation fails and new hierarchy is removed | NOT RUN |
 
 Baseline is an editable local record, not tamper-proof or a live asset-content proof. Persistent hashes exclude transient node/component UUIDs and quantize transforms to 1e-6; verify actual save/reopen on Creator 3.8.8. Same-UUID mesh/pixel changes require separate package validation.
+
+### Original PBR LOD package revalidation
+
+| Case | Action | Expected | Status |
+|---|---|---|---|
+| LO01 | Select recorded root and exact original GLB package; choose supported strict tier | Current scene renderer content matches selected checks; original package matched | NOT RUN |
+| LO02 | Choose different GLB package or root without baseline | Refuse original identity check | NOT RUN |
+| LO03 | Modify mesh positions or CPU texture pixels under unchanged asset UUID | Strict content proof fails even if structural baseline matches | NOT RUN |
+| LO04 | Move root, retain same geometry | Content checks may match; placement baseline reported changed separately | NOT RUN |
+| LO05 | Cancel or change scene/selection/package during verification | No authored scene or baseline edits; no Undo snapshot | NOT RUN |
+
+Requires original exact file bytes and supported CPU-readable streams. No automatic baseline refresh, independent bounds or GPU parity proof. Native acceptance pending.

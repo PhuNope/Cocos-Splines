@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added read-only Revalidate Original PBR LOD Package menu: match recorded original file digests and inspect current scene renderer content at selected strict tier, separate structural baseline status; no prefab instantiation or baseline mutation. Native acceptance pending.
+
 - Added passive serialized PBR LOD provenance baseline on newly created groups. Audit reports matched/changed/unrecorded/invalid baseline and changed placement, bounds or LOD level. Records package identity and verification tier at creation, not live GLB/pixel equivalence. Native serialization acceptance pending.
 
 - Added Audit Existing PBR LOD Group menu: read-only current-structure audit, exact renderer membership, finite stored bounds, per-level node/mesh/submesh/triangle and material reference counts, warnings and contextual failure. No historical or GLB content equivalence claim; native acceptance pending.

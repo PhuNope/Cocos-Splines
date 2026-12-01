@@ -458,6 +458,51 @@ const methods={
         }catch(error){return alertError('audit-pbr-lod-group',error);}
         finally{lodGroupBusy=false;}
     },
+    async revalidatePbrLodOriginalPackage(){
+        if(lodGroupBusy||meshBakeBusy)return {ok:false,error:'Another LOD setup or Bake is pending.'};
+        lodGroupBusy=true;
+        try{
+            const ids=selected(),project=Editor.Project?.path;
+            if(ids.length!==1||!ids[0]||typeof project!=='string'||!path.isAbsolute(project))throw Error('Select exactly one PBR LOD Group root in a project.');
+            const initial=await invokeScene('queryPbrLodGroupScene');
+            if(!initial?.ok)throw Error(initial?.error||'Open an editable Scene.');
+            const assertCurrent=async()=>{
+                const current=await invokeScene('queryPbrLodGroupScene'),live=selected();
+                if(Editor.Project?.path!==project||!current?.ok||current.sceneUuid!==initial.sceneUuid||live.length!==1||live[0]!==ids[0])
+                    throw Error('Scene, project or selection changed during LOD revalidation.');
+            };
+            const choice=await Editor.Dialog.select({title:'Choose original PBR _LOD0.glb',path:path.join(project,'assets'),filters:[{name:'Binary glTF',extensions:['glb']}]});
+            if(choice?.canceled||!choice?.filePaths?.[0])return {ok:false,canceled:true};
+            await assertCurrent();
+            const answer=await Editor.Dialog.info('Compare selected live LODGroup against its original package?',{
+                title:'Revalidate Original PBR LOD Package',detail:'Requires a recorded baseline and exact original GLB file hashes. Checks existing renderers, not fresh prefab instances. Strict CPU-readable data is required; no scene edits or baseline refresh.',
+                buttons:['Positions','UV / Normals','Tangent / Winding','Material References','Pixels + Sampler','Cancel'],default:5,cancel:5});
+            if(![0,1,2,3,4].includes(answer?.response))return {ok:false,canceled:true};
+            await assertCurrent();
+            const file=choice.filePaths[0],assets=path.join(project,'assets'),mode=answer.response;
+            const pack=readLodPackage(file,assets,{verifyPositions:true,verifyAttributes:mode>=1,verifyTangentFrame:mode>=2,verifyMaterials:mode>=3,verifyTextures:mode>=4});
+            const adapter={request:(...args)=>Editor.Message.request(...args),assertCurrent};
+            const mapped=await resolveLodPrefabs(pack,adapter);
+            const prefabs=mapped.map((p,i)=>{const f=pack.files[i];return {...p,positionProof:f.positionProof,
+                ...(f.attributeProof?{attributeProof:f.attributeProof}:{}),...(f.tangentFrameProof?{tangentFrameProof:f.tangentFrameProof}:{}),
+                ...(f.materialProof?{materialProof:f.materialProof}:{}),...(f.textureProof?{textureProof:f.textureProof}:{})};});
+            const packageRecord={status:pack.provenance.status,packageId:pack.provenance.packageId??null,fileDigests:pack.files.map(f=>f.digest)};
+            const check=async()=>{await assertLodPrefabsCurrent(pack,prefabs,adapter);const live=readLodPackage(file,assets);
+                if(live.files.some((f,i)=>f.digest!==pack.files[i].digest))throw Error('Original package files changed during revalidation.');await assertCurrent();};
+            await check();
+            const result=await invokeScene('revalidatePbrLodOriginalHierarchy',ids[0],{sceneUuid:initial.sceneUuid,name:pack.name,prefabs,packageRecord});
+            await check();
+            if(!result?.diagnostics)throw Error(result?.error||'LOD revalidation report unavailable.');
+            const d=result.diagnostics,detail=formatLodDiagnostics(d)+'\nOriginal package: '+(d.packageMatch||'not verified')+
+                '\nStructural baseline: '+(d.structuralAudit?.baseline?.status||'not verified')+
+                (d.structuralAudit?.baseline?.changed?.length?' — '+d.structuralAudit.baseline.changed.join(', '):'')+
+                '\nOnly selected checks were performed. No scene edits, baseline refresh or GPU parity proof.';
+            if(result.ok)console.log('[Cocos Splines] '+detail);else console.error('[Cocos Splines] '+detail);
+            await Editor.Dialog.info(result.ok?'Selected content checks matched':'LOD revalidation failed',{title:'Revalidate Original PBR LOD Package',detail,buttons:['OK'],default:0,cancel:0});
+            return result;
+        }catch(error){return alertError('revalidate-pbr-lod-original-package',error);}
+        finally{lodGroupBusy=false;}
+    },
     async validatePbrLodPackage(){return runPbrLodSetup(true);},
     async createPbrLodGroup(){return runPbrLodSetup(false);},
     async createExampleGallery(){

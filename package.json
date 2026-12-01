@@ -110,6 +110,11 @@
         "path": "i18n:menu.extension/Cocos Splines",
         "label": "Audit Existing PBR LOD Group",
         "message": "audit-pbr-lod-group"
+      },
+      {
+        "path": "i18n:menu.extension/Cocos Splines",
+        "label": "Revalidate Original PBR LOD Package",
+        "message": "revalidate-pbr-lod-original-package"
       }
     ],
     "messages": {
@@ -477,6 +482,9 @@
       },
       "audit-pbr-lod-group": {
         "methods": ["auditPbrLodGroup"]
+      },
+      "revalidate-pbr-lod-original-package": {
+        "methods": ["revalidatePbrLodOriginalPackage"]
       },
       "create-example-gallery": {
         "methods": [

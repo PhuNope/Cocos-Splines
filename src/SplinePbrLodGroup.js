@@ -621,6 +621,99 @@ function formatLodDiagnostics(report){
  if(report.cleanup)lines.push('Cleanup: '+report.cleanup);
  return lines.join('\n');
 }
+function inspectLodLevel(instance,prefab,i,cc,stage,uvConventions){
+ const levelContext={lodLevel:i};
+   const renderers=[],stack=[instance],proof=prefab.positionProof?positionProofBuilder():null;
+   const expected=prefab.attributeProof,attributes=expected?positionProofBuilder({attributes:true}):null;
+   const expectedFrame=prefab.tangentFrameProof,frame=expectedFrame?positionProofBuilder({attributes:true,tangentFrame:true}):null;
+   const materialProof=prefab.materialProof,materialFrames=materialProof?new Map(materialProof.map(m=>[m.name,{...m,builder:positionProofBuilder({attributes:true,tangentFrame:true})}])):null;
+   const seenMaterials=new Map(),seenTextures=new Map(),verifiedTextures=new Set();
+   const expectedTextures=prefab.textureProof?new Map(prefab.textureProof.map(t=>[t.name,t])):null;let count=0,triangles=0;
+   while(stack.length){
+    const node=stack.pop(),nodeContext={...levelContext,node:node.name};stage('node-layout',nodeContext);if(++count>512||node.active===false)throw Error('LOD prefab contains inactive or excessive nodes.');
+    if(proof){stage('node-transform',nodeContext);assertIdentityNode(node);stage('node-layout',nodeContext);}
+    for(const c of node.components){
+     if(!(c instanceof cc.MeshRenderer)||c.enabled===false||!c.mesh)throw Error('LOD prefab must contain only active static MeshRenderers.');
+     const primitives=c.mesh.struct?.primitives;
+     if(!Array.isArray(primitives)||!primitives.length)throw Error('Imported mesh has no primitives.');
+     for(const [index,primitive] of primitives.entries()){
+      const submeshContext={...nodeContext,submesh:index};stage('primitive-layout',submeshContext);
+      const n=primitive.indexView?.count;
+      if(!Number.isInteger(n)||n<3||n%3)throw Error('Expected indexed imported triangles.');
+      triangles+=n/3;
+      if(proof){
+       if(cc.gfx?.PrimitiveMode?.TRIANGLE_LIST===undefined||primitive.primitiveMode!==cc.gfx.PrimitiveMode.TRIANGLE_LIST)throw Error('LOD position proof requires TRIANGLE_LIST.');
+       const materialFrame=materialFrames?importedMaterialFrame(c,index,cc,materialFrames,prefab.uuid.split('@')[0],seenMaterials,seenTextures,expectedTextures,verifiedTextures,(s,c)=>stage(s,{...submeshContext,...c})):null;
+       stage('mesh-streams',submeshContext);
+       addImportedPositions(proof,c.mesh,index,cc,attributes,frame,materialFrame);
+      }
+     }
+     renderers.push(c);
+    }
+    for(const child of node.children)stack.push(child);
+   }
+   stage('triangle-count',levelContext);
+   if(!renderers.length||renderers.length>128||triangles!==prefab.triangles)throw Error('Imported LOD renderer/triangle counts do not match export.');
+   stage('position-proof',levelContext);
+   if(proof&&proof.finish()!==prefab.positionProof)throw Error('LOD'+i+' imported mesh position content differs from GLB. Reimport and retry.');
+   if(attributes){
+    stage('uv-normal-proof',levelContext);
+    const digest=attributes.finish(),matches=['raw','flippedV'].filter(k=>expected[k]===digest);
+    if(!matches.length)throw Error('LOD'+i+' imported UV/normal content differs from GLB.');
+    uvConventions=uvConventions.filter(k=>matches.includes(k));
+    if(!uvConventions.length)throw Error('Imported LOD levels use inconsistent UV V conventions.');
+   }
+   if(frame){
+    stage('tangent-winding-proof',levelContext);
+    const digest=frame.finish();
+    uvConventions=uvConventions.filter(k=>expectedFrame[k]===digest);
+    if(!uvConventions.length)throw Error('LOD'+i+' imported tangent/winding content differs from GLB or UV handedness convention.');
+   }
+   if(materialFrames){
+    for(const [name,m] of materialFrames){
+     stage('material-triangle-proof',{...levelContext,material:name});
+     if(!seenMaterials.has(name))throw Error('Missing imported LOD material group '+name+'.');
+     const digest=m.builder.finish();uvConventions=uvConventions.filter(k=>m[k]===digest);
+     if(!uvConventions.length)throw Error('LOD'+i+' triangle material binding differs for '+name+'.');
+    }
+   }
+   const levelReport={lodLevel:i,triangles,renderers:renderers.length,materials:[...seenMaterials.keys()].sort(),textures:[...seenTextures.keys()].sort(),
+    checks:['counts',...(proof?['positions','identity-node-transforms']:[]),...(attributes?['uv-normal']:[]),...(frame?['tangent-winding']:[]),...(materialFrames?['material-references','material-triangles']:[]),...(expectedTextures?['pixels-sampler']:[])],
+    ...(attributes?{uvConventions:uvConventions.slice()}:{})};
+ return {renderers,levelReport,uvConventions};
+}
+/** Compare the selected live hierarchy, not a fresh prefab instance.
+ * Original file identity must match the recorded baseline before content checks. */
+function revalidateExistingLodGroup(root,scene,spec,cc){
+ const report={version:1,status:'pending',mode:'original-package-revalidation',levels:[]};
+ let current=lodDiagnosticContext('request');
+ const stage=(name,context)=>{current=lodDiagnosticContext(name,context);};
+ try{
+  if(!validSpec(spec)||!spec.packageRecord||!spec.prefabs.every(p=>p.positionProof)||scene?.uuid!==spec.sceneUuid)
+   throw Error('Original package revalidation requires strict position proofs and a current Scene.');
+  stage('existing-structure');
+  const audit=auditExistingLodGroup(root,scene,cc);
+  report.structuralAudit=audit;
+  if(audit.status!=='structurally-valid'){
+   if(audit.failure)current=lodDiagnosticContext(audit.failure.stage,audit.failure);
+   throw Error(audit.failure?.message||'Existing LOD hierarchy is invalid.');
+  }
+  stage('recorded-package');
+  if(!['matched','changed'].includes(audit.baseline?.status))throw Error('Original package baseline is missing or invalid.');
+  const {baseline}=rootParts(root,cc),record=JSON.parse(baseline.record).package,requested=spec.packageRecord;
+  if(record.status!==requested.status||record.packageId!==requested.packageId||
+     record.fileDigests.some((h,i)=>h!==requested.fileDigests[i]))throw Error('Selected GLB package does not match original recorded file digests.');
+  report.packageMatch='matched';
+  let uvConventions=['raw','flippedV'];
+  for(let i=0;i<3;i++){
+   const checked=inspectLodLevel(root.children[i].children[0],spec.prefabs[i],i,cc,stage,uvConventions);
+   uvConventions=checked.uvConventions;report.levels.push(checked.levelReport);
+  }
+  report.status='matched';
+  if(spec.prefabs[0].attributeProof)report.uvConvention=uvConventions.length===2?'ambiguous':uvConventions[0];
+  return {ok:true,diagnostics:report};
+ }catch(error){return {ok:false,error:String(error?.message||error),diagnostics:{...report,status:'failed',failure:{...current,message:String(error?.message||error).slice(0,512)}}};}
+}
 async function createLodHierarchy(spec,cc,{validateOnly=false}={}){
  const report={version:1,status:'pending',levels:[],mode:validateOnly?'validate-only':'create'};
  let current=lodDiagnosticContext('request');
@@ -653,66 +746,12 @@ async function createLodHierarchy(spec,cc,{validateOnly=false}={}){
    const holder=new cc.Node('LOD'+i);holder.parent=root;
    const instance=cc.instantiate(assets[i]);if(!(instance instanceof cc.Node))throw Error('Cannot instantiate LOD prefab.');
    instance.parent=holder;
-   const renderers=[],stack=[instance],proof=spec.prefabs[i].positionProof?positionProofBuilder():null;
-   const expected=spec.prefabs[i].attributeProof,attributes=expected?positionProofBuilder({attributes:true}):null;
-   const expectedFrame=spec.prefabs[i].tangentFrameProof,frame=expectedFrame?positionProofBuilder({attributes:true,tangentFrame:true}):null;
-   const materialProof=spec.prefabs[i].materialProof,materialFrames=materialProof?new Map(materialProof.map(m=>[m.name,{...m,builder:positionProofBuilder({attributes:true,tangentFrame:true})}])):null;
-   const seenMaterials=new Map(),seenTextures=new Map(),verifiedTextures=new Set();
-   const expectedTextures=spec.prefabs[i].textureProof?new Map(spec.prefabs[i].textureProof.map(t=>[t.name,t])):null;let count=0,triangles=0;
-   while(stack.length){
-    const node=stack.pop(),nodeContext={...levelContext,node:node.name};stage('node-layout',nodeContext);if(++count>512||node.active===false)throw Error('LOD prefab contains inactive or excessive nodes.');
-    if(proof){stage('node-transform',nodeContext);assertIdentityNode(node);stage('node-layout',nodeContext);}
-    for(const c of node.components){
-     if(!(c instanceof cc.MeshRenderer)||c.enabled===false||!c.mesh)throw Error('LOD prefab must contain only active static MeshRenderers.');
-     const primitives=c.mesh.struct?.primitives;
-     if(!Array.isArray(primitives)||!primitives.length)throw Error('Imported mesh has no primitives.');
-     for(const [index,primitive] of primitives.entries()){
-      const submeshContext={...nodeContext,submesh:index};stage('primitive-layout',submeshContext);
-      const n=primitive.indexView?.count;
-      if(!Number.isInteger(n)||n<3||n%3)throw Error('Expected indexed imported triangles.');
-      triangles+=n/3;
-      if(proof){
-       if(cc.gfx?.PrimitiveMode?.TRIANGLE_LIST===undefined||primitive.primitiveMode!==cc.gfx.PrimitiveMode.TRIANGLE_LIST)throw Error('LOD position proof requires TRIANGLE_LIST.');
-       const materialFrame=materialFrames?importedMaterialFrame(c,index,cc,materialFrames,spec.prefabs[i].uuid.split('@')[0],seenMaterials,seenTextures,expectedTextures,verifiedTextures,(s,c)=>stage(s,{...submeshContext,...c})):null;
-       stage('mesh-streams',submeshContext);
-       addImportedPositions(proof,c.mesh,index,cc,attributes,frame,materialFrame);
-      }
-     }
-     renderers.push(c);
-    }
-    for(const child of node.children)stack.push(child);
-   }
-   stage('triangle-count',levelContext);
-   if(!renderers.length||renderers.length>128||triangles!==spec.prefabs[i].triangles)throw Error('Imported LOD renderer/triangle counts do not match export.');
-   stage('position-proof',levelContext);
-   if(proof&&proof.finish()!==spec.prefabs[i].positionProof)throw Error('LOD'+i+' imported mesh position content differs from GLB. Reimport and retry.');
-   if(attributes){
-    stage('uv-normal-proof',levelContext);
-    const digest=attributes.finish(),matches=['raw','flippedV'].filter(k=>expected[k]===digest);
-    if(!matches.length)throw Error('LOD'+i+' imported UV/normal content differs from GLB.');
-    uvConventions=uvConventions.filter(k=>matches.includes(k));
-    if(!uvConventions.length)throw Error('Imported LOD levels use inconsistent UV V conventions.');
-   }
-   if(frame){
-    stage('tangent-winding-proof',levelContext);
-    const digest=frame.finish();
-    uvConventions=uvConventions.filter(k=>expectedFrame[k]===digest);
-    if(!uvConventions.length)throw Error('LOD'+i+' imported tangent/winding content differs from GLB or UV handedness convention.');
-   }
-   if(materialFrames){
-    for(const [name,m] of materialFrames){
-     stage('material-triangle-proof',{...levelContext,material:name});
-     if(!seenMaterials.has(name))throw Error('Missing imported LOD material group '+name+'.');
-     const digest=m.builder.finish();uvConventions=uvConventions.filter(k=>m[k]===digest);
-     if(!uvConventions.length)throw Error('LOD'+i+' triangle material binding differs for '+name+'.');
-    }
-   }
+   const checked=inspectLodLevel(instance,spec.prefabs[i],i,cc,stage,uvConventions);
+   const renderers=checked.renderers;uvConventions=checked.uvConventions;
    stage('native-lod',levelContext);
    if(!validateOnly){const lod=new cc.LOD();lod.screenUsagePercentage=RATIOS[i];lod.renderers=renderers;levels.push(lod);}
    rendererCounts.push(renderers.length);expectedRenderers.push(renderers.slice());
-   report.levels.push({lodLevel:i,triangles,renderers:renderers.length,materials:[...seenMaterials.keys()].sort(),textures:[...seenTextures.keys()].sort(),
-    checks:['counts',...(proof?['positions','identity-node-transforms']:[]),...(attributes?['uv-normal']:[]),...(frame?['tangent-winding']:[]),...(materialFrames?['material-references','material-triangles']:[]),...(expectedTextures?['pixels-sampler']:[])],
-    ...(attributes?{uvConventions:uvConventions.slice()}:{})});
+   report.levels.push(checked.levelReport);
   }
   if(validateOnly){
    stage('validation-cleanup');assertSource();
@@ -786,4 +825,4 @@ async function createLodGroupWorkflow(spec,{assertCurrent,create,verifyHierarchy
   throw diagnosticError(Error(String(error?.message||error)+cleanup),report,current,created&&!recorded?(cleanup?'not-confirmed':'removed'):undefined);
  }
 }
-module.exports={readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarchy,validateLodHierarchy,createLodGroupWorkflow,captureLodAlignment,assertLodAlignment,positionProofBuilder,formatLodDiagnostics,assertCreatedLodIntegrity,auditExistingLodGroup,formatLodAudit,RATIOS};
+module.exports={readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarchy,validateLodHierarchy,createLodGroupWorkflow,captureLodAlignment,assertLodAlignment,positionProofBuilder,formatLodDiagnostics,assertCreatedLodIntegrity,auditExistingLodGroup,formatLodAudit,revalidateExistingLodGroup,RATIOS};
