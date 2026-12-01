@@ -130,6 +130,7 @@ checkRel('docs/native-qa/validate-lod-camera-probe.cjs');
 checkRel('docs/native-qa/lod-qa-cases.json');
 checkRel('dist/SplineLodHealthReport.js');
 checkRel('dist/SplineLodQaFixture.js');
+checkRel('dist/SplineLodTextureInspection.js');
 checkRel('examples/installable/GeometryGraph/NativeLodQaFixture.md');
 checkRel('docs/native-qa/comparison-template.json');
 checkRel('docs/native-qa/README.md');

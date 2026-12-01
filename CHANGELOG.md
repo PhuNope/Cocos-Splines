@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added Inspect PBR LOD Textures menu for read-only native material/texture metadata, CPU byte availability, bounded hashes/quadrant samples and sampler diagnostics. Does not relax strict verification or certify GPU/color-space parity.
+
 - Added Texture Reference/Alternate PBR LOD QA fixtures: asymmetric albedo/normal/ORM/emissive quadrants, isolated albedo change with identical geometry and other maps, exported PNG regression and installed native texture QA recipe. Native acceptance pending.
 
 - Added v2 camera probe configuration/build metadata and offline report validator; recomputes sweep results and blocks linked PASS evidence on mismatch, incomplete samples, wrong build or unconfirmed restoration. Known pristine installed probe script can upgrade without changing .meta; native acceptance pending.

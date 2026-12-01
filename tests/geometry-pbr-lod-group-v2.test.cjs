@@ -3,6 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('nod
 const {readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarchy,validateLodHierarchy,createLodGroupWorkflow,captureLodAlignment,formatLodDiagnostics,assertCreatedLodIntegrity,auditExistingLodGroup,formatLodAudit,revalidateExistingLodGroup,planLodBaselineRefresh,commitLodBaselineRefresh,rollbackLodBaselineRefresh,refreshLodBaselineWorkflow,auditSceneLodHealth,formatSceneLodHealth,RATIOS}=require('../dist/SplinePbrLodGroup');
 const {buildPbrLodPackage}=require('../dist/SplineGeometryMeshBake');
 const {decodeSourcePng}=require('../dist/SplineGeometryTexturePngDecode');
+const {inspectLodTextures,formatTextureInspection}=require('../dist/SplineLodTextureInspection');
 const {makeReport,validateReport,writeNewHealthReport,readHealthReport,compareHealthReports}=require('../dist/SplineLodHealthReport');
 const {unsealLodGlb,inspectLodProvenance,createLodSourceProof,compareLodSourceProof}=require('../dist/SplinePbrLodProvenance');
 const geometry={positions:[0,0,0,1,0,0,0,1,0,1,1,0],normals:Array(4).fill([0,0,1]).flat(),uvs:[0,0,1,0,0,1,1,1],indices:[0,1,2,1,3,2],triangleMaterialSlots:[0,0]};
@@ -365,7 +366,26 @@ class LODGroup{get lodCount(){return this.LODs.length;}recalculateBounds(){this.
   assert.equal(pr.diagnostics.status,'matched');assert.equal(pr.diagnostics.levels.length,3);
   assert(pr.diagnostics.levels.every(l=>l.checks.includes('pixels-sampler')&&l.materials.length===1&&l.textures.length===4));
   assert.match(formatLodDiagnostics(pr.diagnostics),/LOD2: 2 triangles/);
-  scene.children.find(n=>n.uuid===pr.uuid).destroy();
+  const probeRoot=scene.children.find(n=>n.uuid===pr.uuid);
+  const textureReport=inspectLodTextures(probeRoot,scene,cc);
+  assert.equal(textureReport.status,'inspected');assert.equal(textureReport.textures.length,12);
+  assert.equal(textureReport.pixelsHashed,12*64*64);
+  assert(textureReport.textures.every(t=>t.strictReadiness==='cpu-sampler-compatible'&&t.bytes.samples.length===4));
+  assert(textureReport.levels.every(l=>l.slots[0].occlusionBinding==='shared-orm'));
+  for(const [i,l] of textureReport.levels.entries())for(const b of l.slots[0].channels.filter(b=>b.channel!=='occlusion')){
+   const t=textureReport.textures[b.texture];assert.equal(t.bytes.digest,pixelRead.files[i].textureProof.find(p=>p.name===t.name).digest);
+  }
+  const mat=probeRoot.children[0].children[0].components[0].getSharedMaterial(0),normal=mat.getProperty('normalMap');
+  normal.image.data={width:64,height:64};
+  const unsupported=inspectLodTextures(probeRoot,scene,cc);
+  assert.equal(unsupported.status,'warning');assert.equal(unsupported.textures.filter(t=>t.bytes.status==='unsupported-representation').length,1);
+  assert.match(formatTextureInspection(unsupported),/unsupported-representation=1/);
+  normal.image.data=exportedImage(pack.files[0].content,normal.name).pixels;
+  normal.getSamplerInfo=()=>{throw Error('Unavailable backend sampler');};
+  const samplerFailure=inspectLodTextures(probeRoot,scene,cc);
+  assert.equal(samplerFailure.status,'warning');assert(samplerFailure.textures.some(t=>t.issues.some(s=>s.includes('Unavailable backend sampler'))));
+  assert.equal(inspectLodTextures(scene,scene,cc).status,'failed');
+  probeRoot.destroy();
   for(const [suffix,error] of [['change',/pixel content differs/],['size',/dimensions differ/],['dom',/CPU RGBA8 bytes unavailable/],['compressed',/uncompressed RGBA8/],['filter',/sampler or mipmap/],['wrap',/sampler or mipmap/],['mip',/sampler or mipmap/]]){
    attrCase='frame-material-pixel-'+suffix;level=0;await assert.rejects(createLodHierarchy(pixelSpec,cc),e=>{
     assert.match(e.message,error);const d=e.lodDiagnostics;assert.equal(d.status,'failed');assert.equal(d.failure.lodLevel,0);

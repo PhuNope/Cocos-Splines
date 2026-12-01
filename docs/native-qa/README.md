@@ -536,3 +536,7 @@ Re-run Install Examples to upgrade an unmodified j16b NativeLodCameraProbe.ts; c
 ### Asymmetric PBR texture QA fixture
 
 Use Create PBR LOD QA Fixture → Texture Reference / Texture Alternate and the installed GeometryGraph/NativePbrTextureQaFixture.md. The two sealed packages differ only in one albedo source quadrant, with unchanged geometry and remaining maps. CPU proof tests and quadrant checks are offline; native importer, color space, sampler and GPU response remain NOT RUN. See LX01–LX05 and related LM/LF cases.
+
+### Native PBR LOD texture inspection
+
+Select a generated root and run Inspect PBR LOD Textures. Save the [CocosSplinesNativeLodTextures] Console JSON for LX01–LX05/LM cases. Inspect reports actual bound material properties, shared ORM, format IDs, dimensions, compression, mipmaps, sampler fields and CPU byte representation. For supported RGBA8 views it reports the same digest domain as strict pixel proof and four storage-row quadrant samples (not GPU UV coordinates). Limits: 512 slots, 128 unique texture objects, 16 Mi pixels hashed; incomplete reports are explicit. CPU-sampler-compatible is readiness only, not equality with original GLB; unsupported/DOM-backed bytes are never read back or converted. No Scene edits or color-space/shader proof. Native NOT RUN.

@@ -20,3 +20,5 @@ Coordinates below refer to decoded PNG rows, top-origin. Sample at (16,16), (48,
 5. Run the QA toolkit using the existing pixels-sampler/LX01–LX05, material-references/LM01–LM04 and tangent-winding/LF01–LF05 cases as applicable. Record original build SHA, Creator/Gizmos versions and raw evidence. NormalBakeSetup.md and AdvancedPbrLodSetup.md remain required for advanced source-renderer and multi-output tests.
 
 Offline tests check the actual embedded PNG quadrants, strict proof identity and changed albedo hash. Native importer, GPU parity, color space and sampler acceptance are NOT RUN.
+
+After creating the reference group (Counts Only is allowed), select its root and run **Inspect PBR LOD Textures**. Copy the Console JSON prefixed [CocosSplinesNativeLodTextures]. Read CPU byte representation, formats, dimensions, sampler and mipmaps; compare quadrant samples only for supported RGBA8 views. This is diagnostic readiness, not strict content match or GPU color-space verification. Keep the original strict Validate report as separate evidence.

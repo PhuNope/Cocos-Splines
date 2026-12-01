@@ -4,6 +4,7 @@ const {parseSvg,exportSvg}=require('./SplineSvgConverter');
 const {parseSplineJSON,serializeSplineJSON}=require('./SplineJsonInterop');
 const {installSplineExamples}=require('./SplineExampleInstaller');
 const path=require('node:path');
+const {formatTextureInspection}=require('./SplineLodTextureInspection');
 const {makeReport,writeNewHealthReport}=require('./SplineLodHealthReport');
 const {writeLodQaFixture}=require('./SplineLodQaFixture');
 const {canonicalGraphJSON,readGraphFile,writeGraphFile,readSharedGraphSnapshot,
@@ -553,6 +554,26 @@ const methods={
             console.log('[Cocos Splines] LOD Health report exported: '+saved.file);
             return {...result,exported:saved};
         }catch(error){return alertError('check-scene-pbr-lod-health',error);}
+        finally{lodGroupBusy=false;}
+    },
+    async inspectPbrLodTextures(){
+        if(lodGroupBusy||meshBakeBusy)return {ok:false,error:'Another LOD setup or Bake is pending.'};
+        lodGroupBusy=true;
+        try{
+            const ids=selected(),project=Editor.Project?.path;
+            if(ids.length!==1||!ids[0])throw Error('Select exactly one PBR LOD Group root.');
+            const initial=await invokeScene('queryPbrLodGroupScene');
+            if(!initial?.ok)throw Error(initial?.error||'Open an editable Scene.');
+            const result=await invokeScene('inspectPbrLodTextureHierarchy',initial.sceneUuid,ids[0]);
+            const current=await invokeScene('queryPbrLodGroupScene'),live=selected();
+            if(Editor.Project?.path!==project||!current?.ok||current.sceneUuid!==initial.sceneUuid||live.length!==1||live[0]!==ids[0])
+                throw Error('Scene, project or selection changed during texture inspection.');
+            if(!result?.report)throw Error(result?.error||'Texture inspection report unavailable.');
+            console.log('[CocosSplinesNativeLodTextures] '+JSON.stringify(result.report));
+            await Editor.Dialog.info('Native PBR LOD Texture Inspection',{
+                title:'Inspect PBR LOD Textures',detail:formatTextureInspection(result.report),buttons:['OK'],default:0,cancel:0});
+            return result;
+        }catch(error){return alertError('inspect-pbr-lod-textures',error);}
         finally{lodGroupBusy=false;}
     },
     async auditPbrLodGroup(){

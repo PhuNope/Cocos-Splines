@@ -130,6 +130,11 @@
         "path": "i18n:menu.extension/Cocos Splines",
         "label": "Create PBR LOD QA Fixture",
         "message": "create-pbr-lod-qa-fixture"
+      },
+      {
+        "path": "i18n:menu.extension/Cocos Splines",
+        "label": "Inspect PBR LOD Textures",
+        "message": "inspect-pbr-lod-textures"
       }
     ],
     "messages": {
@@ -509,6 +514,9 @@
       },
       "create-pbr-lod-qa-fixture": {
         "methods": ["createPbrLodQaFixture"]
+      },
+      "inspect-pbr-lod-textures": {
+        "methods": ["inspectPbrLodTextures"]
       },
       "create-example-gallery": {
         "methods": [
