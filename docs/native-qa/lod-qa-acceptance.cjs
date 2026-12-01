@@ -1,6 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const catalog=require('./lod-qa-cases.json');
+const {parseProbe,validateProbe}=require('./validate-lod-camera-probe.cjs');
 const SCHEMA='cocos-splines-lod-qa-manifest-v1',MAX_MANIFEST=2*1024*1024,MAX_FILE=32*1024*1024,MAX_TOTAL=256*1024*1024;
 const statuses=['NOT RUN','PASS','FAIL','BLOCKED'];
 const check=(ok,message)=>{if(!ok)throw Error(message);};
@@ -40,9 +41,10 @@ function review(manifest,folder){
   if(r.status==='PASS'||r.status==='FAIL')check(str(r.observations,8192)&&r.evidence.length>0,'PASS/FAIL requires observations and evidence: '+r.id);
   if(r.status==='BLOCKED')check(str(r.observations,8192),'BLOCKED requires reason: '+r.id);
   if(r.status==='NOT RUN')check(r.evidence.length===0,'NOT RUN cannot have evidence: '+r.id);
+  if(r.cameraProbeEvidence!==undefined)check(Array.isArray(r.cameraProbeEvidence)&&r.cameraProbeEvidence.length<=8&&new Set(r.cameraProbeEvidence).size===r.cameraProbeEvidence.length&&r.cameraProbeEvidence.every(e=>r.evidence.includes(e)),'Camera probe evidence must reference listed evidence files: '+r.id);
   rows.set(r.id,r);
  }
- const base=fs.realpathSync(folder),cache=new Map(),groups={},totals=Object.fromEntries(statuses.map(s=>[s,0])),cases=[];
+ const base=fs.realpathSync(folder),cache=new Map(),probeCache=new Map(),probePaths=new Set(manifest.cases.flatMap(r=>r.cameraProbeEvidence||[])),groups={},totals=Object.fromEntries(statuses.map(s=>[s,0])),cases=[];
  let totalBytes=0;
  for(const c of catalog.cases){
   const row=rows.get(c.id),files=[];
@@ -53,16 +55,22 @@ function review(manifest,folder){
     const bytes=readBounded(absolute,Math.min(MAX_FILE,MAX_TOTAL-totalBytes));
     check(bytes.length>0,'Empty evidence: '+relative);totalBytes+=bytes.length;
     cache.set(relative,{path:relative,bytes:bytes.length,sha256:crypto.createHash('sha256').update(bytes).digest('hex')});
+    if(probePaths.has(relative)){
+     check(bytes.length<=262144,'Camera probe evidence exceeds 256 KiB: '+relative);
+     probeCache.set(relative,validateProbe(parseProbe(bytes.toString('utf8')),{expectedBuildSha:manifest.environment.buildSha}));
+    }
    }
    files.push(cache.get(relative));
   }
   if(!groups[c.group])groups[c.group]=Object.fromEntries(statuses.map(s=>[s,0]));
   groups[c.group][row.status]++;totals[row.status]++;
-  cases.push({...c,status:row.status,observations:row.observations,evidence:files});
+  const cameraProbes=(row.cameraProbeEvidence||[]).map(relative=>({path:relative,...probeCache.get(relative)}));
+  cases.push({...c,status:row.status,observations:row.observations,evidence:files,...(cameraProbes.length?{cameraProbes}:{})});
  }
- const complete=totals.PASS===catalog.cases.length;
+ const evidenceBlockers=cases.flatMap(c=>c.status==='PASS'?(c.cameraProbes||[]).filter(p=>p.status!=='matched-reported-evidence').map(p=>({id:c.id,path:p.path,issues:p.issues})):[]);
+ const complete=totals.PASS===catalog.cases.length&&!evidenceBlockers.length;
  return {schema:'cocos-splines-lod-qa-review-v1',environment:manifest.environment,scope:'PBR LOD checklist only',status:complete?'reported-pass-review-required':'incomplete-or-failed',
-  totals,groups,uniqueEvidenceFiles:cache.size,evidenceBytes:totalBytes,cases,
+  totals,groups,uniqueEvidenceFiles:cache.size,evidenceBytes:totalBytes,cases,evidenceBlockers,
   outstanding:cases.filter(c=>c.status!=='PASS').map(c=>({id:c.id,status:c.status})),nativeAcceptance:'NOT_CERTIFIED'};
 }
 function main(args){

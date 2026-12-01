@@ -8,7 +8,7 @@ interface NativeCamera {scene:NativeScene|null;matProj:{m05:number};visibility:n
 interface NativeGroup {scene:NativeScene|null;enabled:boolean;getLockedLODLevels():readonly number[];getScreenUsagePercentage(c:NativeCamera):number;getVisibleLODLevel(c:NativeCamera):number}
 interface NativeScene {cameras:readonly NativeCamera[];lodGroups:readonly NativeGroup[];isCulledByLod(c:NativeCamera,m:unknown):boolean}
 type Sample=ReturnType<typeof inspectLodProbeSample>;
-interface Run {camera:Camera;group:LODGroup;parent:Node|null;position:Vec3;rotation:Quat;warmup:number;steps:LodProbeStep[];index:number;settle:number;sampleCount:number;settleCount:number;
+interface Run {label:string;buildSha:string;camera:Camera;group:LODGroup;parent:Node|null;position:Vec3;rotation:Quat;warmup:number;steps:LodProbeStep[];index:number;settle:number;sampleCount:number;settleCount:number;
     rows:{step:LodProbeStep;samples:Sample[]}[];center:Vec3|null;direction:Vec3|null;expectedPosition:Vec3|null;models:unknown[][]|null;}
 /** Play-only probe. Assign a dedicated perspective camera with no controller. */
 @ccclass('CocosSplinesNativeLodCameraProbe')
@@ -19,6 +19,7 @@ export class CocosSplinesNativeLodCameraProbe extends Component{
     @property({min:2,max:30,step:1}) settleFrames=4;
     @property({min:1,max:10,step:1}) samplesPerStep=3;
     @property runLabel='local';
+    @property({tooltip:'Full commit SHA from PREVIEW_BUILD.txt for QA evidence.'}) buildSha='';
     private run:Run|null=null;
     private reportJson='';
     public get lastReportJson():string{return this.reportJson;}
@@ -33,7 +34,7 @@ export class CocosSplinesNativeLodCameraProbe extends Component{
         }
         // A dedicated camera must not be inside the tested hierarchy.
         for(let n:Node|null=c.node;n;n=n.parent)if(n===g.node){this.emitReport('blocked','Camera is inside the tested LOD hierarchy.',[]);return false;}
-        this.run={camera:c,group:g,parent:c.node.parent,position:c.node.position.clone(),rotation:c.node.rotation.clone(),warmup:4,steps:[],index:-1,settle:0,
+        this.run={label:this.runLabel.slice(0,256),buildSha:this.buildSha.trim().toLowerCase().slice(0,64),camera:c,group:g,parent:c.node.parent,position:c.node.position.clone(),rotation:c.node.rotation.clone(),warmup:4,steps:[],index:-1,settle:0,
             sampleCount:this.samplesPerStep,settleCount:this.settleFrames,rows:[],center:null,direction:null,expectedPosition:null,models:null};
         director.on(Director.EVENT_AFTER_DRAW,this.afterDraw,this);return true;
     }
@@ -92,8 +93,10 @@ export class CocosSplinesNativeLodCameraProbe extends Component{
         r.camera.node.setWorldPosition(position);r.camera.node.lookAt(r.center!);
         r.expectedPosition=position;r.settle=r.settleCount;r.rows.push({step,samples:[]});
     }
-    private emitReport(status:string,reason:string,rows:Run['rows'],restored=false):void{
-        this.reportJson=JSON.stringify({schema:'cocos-splines-native-lod-camera-probe-v1',runLabel:this.runLabel.slice(0,256),status,reason,restored,rows,nativeAcceptance:'NOT_CERTIFIED'});
+    private emitReport(status:string,reason:string,rows:Run['rows'],restored=false,run?:Run):void{
+        const config=run?{samplesPerStep:run.sampleCount,settleFrames:run.settleCount}:null;
+        this.reportJson=JSON.stringify({schema:'cocos-splines-native-lod-camera-probe-v2',runLabel:run?.label??this.runLabel.slice(0,256),
+            buildSha:run?.buildSha??this.buildSha.trim().toLowerCase().slice(0,64),config,status,reason,restored,rows,nativeAcceptance:'NOT_CERTIFIED'});
         console.log('[CocosSplinesNativeLodProbe] '+this.reportJson);
     }
     private finish(status:string,reason:string):void{
@@ -103,7 +106,7 @@ export class CocosSplinesNativeLodCameraProbe extends Component{
         try{if(r.camera.node.isValid&&r.camera.node.parent===r.parent){
             r.camera.node.setPosition(r.position);r.camera.node.setRotation(r.rotation);restored=true;
         }}catch(_){/* Report restoration not confirmed. */}
-        this.emitReport(status,reason,r.rows,restored);
+        this.emitReport(status,reason,r.rows,restored,r);
     }
     public cancelProbe():void{this.finish('canceled','Probe canceled.');}
     public onDisable():void{this.cancelProbe();}

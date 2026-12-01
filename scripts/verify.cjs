@@ -126,6 +126,7 @@ checkRel('examples/installable/Performance/NATIVE_QA.md');
 checkRel('docs/native-qa/compare-native-profiles.cjs');
 checkRel('docs/native-qa/compare-lod-health.cjs');
 checkRel('docs/native-qa/lod-qa-acceptance.cjs');
+checkRel('docs/native-qa/validate-lod-camera-probe.cjs');
 checkRel('docs/native-qa/lod-qa-cases.json');
 checkRel('dist/SplineLodHealthReport.js');
 checkRel('dist/SplineLodQaFixture.js');

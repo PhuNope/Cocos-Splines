@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added v2 camera probe configuration/build metadata and offline report validator; recomputes sweep results and blocks linked PASS evidence on mismatch, incomplete samples, wrong build or unconfirmed restoration. Known pristine installed probe script can upgrade without changing .meta; native acceptance pending.
+
 - Added installable Native LOD Camera Probe: dedicated perspective camera sweep in Play, after-draw engine selection and render-scene LOD cull-cache readback, guarded backend/forced-level support, camera restoration and JSON evidence. Not GPU visibility or native acceptance certification.
 
 - Added Create PBR LOD QA Fixture menu and installable native QA recipe: deterministic sealed 8/4/2 triangle reference and same-count alternate packages using real encoder; no overwrite, no scene edits, native acceptance pending.
