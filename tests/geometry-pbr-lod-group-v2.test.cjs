@@ -3,6 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('nod
 const {readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarchy,validateLodHierarchy,createLodGroupWorkflow,captureLodAlignment,formatLodDiagnostics,assertCreatedLodIntegrity,auditExistingLodGroup,formatLodAudit,revalidateExistingLodGroup,planLodBaselineRefresh,commitLodBaselineRefresh,rollbackLodBaselineRefresh,refreshLodBaselineWorkflow,auditSceneLodHealth,formatSceneLodHealth,RATIOS}=require('../dist/SplinePbrLodGroup');
 const {buildPbrLodPackage}=require('../dist/SplineGeometryMeshBake');
 const {decodeSourcePng}=require('../dist/SplineGeometryTexturePngDecode');
+const {makeReport,validateReport,writeNewHealthReport,readHealthReport,compareHealthReports}=require('../dist/SplineLodHealthReport');
 const {unsealLodGlb,inspectLodProvenance,createLodSourceProof,compareLodSourceProof}=require('../dist/SplinePbrLodProvenance');
 const geometry={positions:[0,0,0,1,0,0,0,1,0,1,1,0],normals:Array(4).fill([0,0,1]).flat(),uvs:[0,0,1,0,0,1,1,1],indices:[0,1,2,1,3,2],triangleMaterialSlots:[0,0]};
 const t=Array(4).fill([1,0,0,1]).flat(),base={outputId:'road',geometry,sourceTangents:t,destinationTangents:t};
@@ -176,8 +177,19 @@ class LODGroup{get lodCount(){return this.LODs.length;}recalculateBounds(){this.
   assert.equal(auditSceneLodHealth(scene,baselineCc,{maxNodes:1}).status,'incomplete');
   assert.equal(auditSceneLodHealth(new Node('Empty Scene'),baselineCc).status,'empty');
   assert.equal(auditSceneLodHealth(scene,cc).limitations.length,1);
-  assert.equal(marker.record,rawRecord);
+  const exportedHealth=makeReport(mixedHealth,'0.9.12','2026-12-01T00:00:00.000Z');
+  const healthFile=path.join(dir,'health.json');writeNewHealthReport(healthFile,exportedHealth);
+  assert.deepEqual(readHealthReport(healthFile),exportedHealth);
+  assert.throws(()=>writeNewHealthReport(healthFile,exportedHealth),/EEXIST/);
+  assert.equal(compareHealthReports(exportedHealth,exportedHealth).status,'unchanged');
+  const badHealth=JSON.parse(JSON.stringify(exportedHealth));badHealth.health.totals.failed++;
+  assert.throws(()=>validateReport(badHealth),/totals/);
+  const limited=makeReport(auditSceneLodHealth(scene,baselineCc,{maxGroups:1}),'0.9.12');
+  assert.throws(()=>compareHealthReports(exportedHealth,limited),/Incomplete/);
   unrelated.destroy();orphan.destroy();
+  const compared=compareHealthReports(exportedHealth,makeReport(auditSceneLodHealth(scene,baselineCc),'0.9.12'));
+  assert.equal(compared.status,'changed');assert.equal(compared.removed.length,1);assert.equal(compared.otherNativeGroupsDelta,-1);
+  assert.equal(marker.record,rawRecord);
   const recordedModel=saved.children[1].children[0];
   recordedModel.setPosition(2,0,0);
   assert.deepEqual(auditExistingLodGroup(saved,scene,baselineCc).baseline.changed,['LOD1']);

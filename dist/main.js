@@ -4,6 +4,7 @@ const {parseSvg,exportSvg}=require('./SplineSvgConverter');
 const {parseSplineJSON,serializeSplineJSON}=require('./SplineJsonInterop');
 const {installSplineExamples}=require('./SplineExampleInstaller');
 const path=require('node:path');
+const {makeReport,writeNewHealthReport}=require('./SplineLodHealthReport');
 const {canonicalGraphJSON,readGraphFile,writeGraphFile,readSharedGraphSnapshot,
     saveSharedGraphIfUnchanged}=require('./SplineGeometryGraphAssetWorkflow');
 const {createExampleGalleryWorkflow}=require('./SplineExampleSceneWorkflow');
@@ -512,9 +513,17 @@ const methods={
             const report=result.report;
             if(report.status==='failed'||report.status==='incomplete')console.warn('[Cocos Splines] '+formatSceneLodHealth(report));
             else console.log('[Cocos Splines] '+formatSceneLodHealth(report));
-            await Editor.Dialog.info('Scene PBR LOD Health: '+report.status,{
-                title:'Check Scene PBR LOD Health',detail:formatSceneLodHealth(report,{maxDetails:8}),buttons:['OK'],default:0,cancel:0});
-            return result;
+            const action=await Editor.Dialog.info('Scene PBR LOD Health: '+report.status,{
+                title:'Check Scene PBR LOD Health',detail:formatSceneLodHealth(report,{maxDetails:8}),buttons:['Export NEW JSON Report','Close'],default:1,cancel:1});
+            if(action?.response!==0)return result;
+            const choice=await Editor.Dialog.save({title:'Export NEW LOD Health QA JSON',path:path.join(project,'lod-health.json'),filters:[{name:'LOD Health JSON',extensions:['json']}]});
+            if(choice?.canceled||!choice?.filePath)return {...result,exportCanceled:true};
+            const fresh=await invokeScene('queryScenePbrLodHealth',initial.sceneUuid);
+            if(Editor.Project?.path!==project||!fresh?.ok||JSON.stringify(fresh.report)!==JSON.stringify(report))
+                throw Error('Scene health changed while choosing destination; run Health Check again.');
+            const saved=writeNewHealthReport(choice.filePath,makeReport(report,require('../package.json').version));
+            console.log('[Cocos Splines] LOD Health report exported: '+saved.file);
+            return {...result,exported:saved};
         }catch(error){return alertError('check-scene-pbr-lod-health',error);}
         finally{lodGroupBusy=false;}
     },

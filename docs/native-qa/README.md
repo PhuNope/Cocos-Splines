@@ -493,3 +493,9 @@ Initial baseline establishes current association only, not historical origin. Na
 | LHC05 | Compare hierarchy, selection, dirty state and history before/after | No authored changes; verify native dialog and Console | NOT RUN |
 
 Generated-layout detection is heuristic for groups without a marker. Totals exclude failed groups and are not live GPU workload. No GLB or GPU content verification. Native acceptance pending.
+
+### Scene LOD health evidence export
+
+Run Check Scene PBR LOD Health, choose **Export NEW JSON Report**, save outside assets if no import is desired. After save/reopen or reimport, export a second report. The file includes Scene UUID, capture time, plugin version, scan limits and structural report. Names and UUIDs are included; review before sharing.
+
+Run `node docs/native-qa/compare-lod-health.cjs before.json after.json` from extension root. Exit 0 = unchanged reported groups/counts, 1 = changed, 2 = invalid/incomparable report. Reports must be complete, without scan limitations, same Scene UUID and scan limits. UUID changes count as removal/addition. This compares reported structure/statistics, not complete Scene bytes, GPU cost, pixel parity, or native acceptance. Store build SHA and Creator version separately with evidence.

@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added Scene LOD Health JSON export and offline comparison CLI: versioned bounded report, no overwrite, fresh-scan guard, validated same-Scene group changes and per-level count deltas. Not native acceptance certification.
+
 - Added read-only Check Scene PBR LOD Health menu: bounded whole-scene discovery, structural/baseline health counts, per-level totals for valid groups, other native LODs skipped, incomplete-scan limits and failure-first Console/dialog summaries. Native acceptance pending.
 
 - Added explicit Refresh PBR LOD Baseline menu: strict live verification, original package identity and non-downgrade checks, sealed-package initialization, confirmation, compare-and-swap write and snapshot rollback. Fixed duplicate regression test variable in j14b. Native acceptance pending.

@@ -330,7 +330,8 @@ Deterministic sampling/cache, nearest point, spline data, noise layers, connecto
 - [x] Phase 4.3g2b2b2c2b2n3b2b2b4e2j14b — revalidate selected existing LOD root against exact original recorded GLB digests, shared strict per-level content inspector (no prefab instantiation), independent structural baseline status, read-only menu and mock regression.
 - [x] Phase 4.3g2b2b2c2b2n3b2b2b4e2j14c — explicit verified baseline refresh/initialization, original identity and tier downgrade guards, compare-and-swap plan/commit, no-op and snapshot rollback, mock regressions; native acceptance pending.
 - [x] Phase 4.3g2b2b2c2b2n3b2b2b4e2j15a — bounded read-only Scene-wide PBR LOD health check, marked roots and generated-layout candidates, separate other native groups, structural/baseline counts and partial-scan reporting, dialog/Console, mock regression.
-- [ ] Phase 4.3g2b2b2c2b2n3b2b2b4e2j15b — native QA health report export and acceptance evidence.
+- [x] Phase 4.3g2b2b2c2b2n3b2b2b4e2j15b — versioned health JSON export, exclusive new file write, stale report guard, validated offline same-Scene comparison CLI and regression cases.
+- [ ] Phase 4.3g2b2b2c2b2n3b2b2b4e2j15c — native save/reopen/reimport evidence capture and acceptance review.
 - [ ] Phase 4.3g2b2b2c2b2n3b2b2b4e2j13c — native hierarchy bounds/transform, baseline serialization after save/reopen, Undo/Redo and deferred lifecycle acceptance; no original package equivalence claim.
 - [ ] Phase 4.3g2b2b2c2b2n3b2b2b4e2j — native LOD package/chunk/LODGroup/material restore/transform/history Inspector/export validation/provenance/content acceptance.
 - [ ] Phase 4.3g2b2b2b2c2b2n3b2b2b4d2b2b2b2 — execute native Creator 3.8.8 normal map PBR/Undo/Prefab/FBX/GPU acceptance and compare shader parity.
