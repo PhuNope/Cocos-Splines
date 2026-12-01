@@ -340,7 +340,8 @@ Deterministic sampling/cache, nearest point, spline data, noise layers, connecto
 - [x] Phase 4.3g2b2b2c2b2n3b2b2b4e2j17c — offline texture inspection comparator, baseline package ID association, independent binding/dimension/sampler/pixel checks and exact whole-image flip/180 diagnostic digests, bounded input and regressions.
 - [x] Phase 4.3g2b2b2c2b2n3b2b2b4e2j17d — optional positive texture evidence links in native QA manifest, exact hashed-buffer snapshot GLB comparisons, bounded cached summaries and PASS evidence blockers; independent pixel flip regression and j17c duplicate test variable fix.
 - [x] Phase 4.3g2b2b2c2b2n3b2b2b4e2j18a — read-only selected LOD serialization fingerprints, split placement/bounds/layout/asset/identity/membership/baseline fields, limited capture handling and offline same-root comparison CLI, mock regression.
-- [ ] Phase 4.3g2b2b2c2b2n3b2b2b4e2j18b — explicit before/edited/undo/redo and save/reopen evidence sequence review.
+- [x] Phase 4.3g2b2b2c2b2n3b2b2b4e2j18b — same-root before/edited/undo/redo and save/reopen sequence validator, explicit placement/bounds/baseline refresh/initialization scopes, timestamp/version guards, drift and limited capture diagnostics, offline regressions.
+- [ ] Phase 4.3g2b2b2c2b2n3b2b2b4e2j18c — serialization sequence evidence integration in QA manifest.
 - [ ] Phase 4.3g2b2b2c2b2n3b2b2b4e2j15d — actual Creator save/reopen/reimport evidence capture and human acceptance review.
 - [ ] Phase 4.3g2b2b2c2b2n3b2b2b4e2j13c — native hierarchy bounds/transform, baseline serialization after save/reopen, Undo/Redo and deferred lifecycle acceptance; no original package equivalence claim.
 - [ ] Phase 4.3g2b2b2c2b2n3b2b2b4e2j — native LOD package/chunk/LODGroup/material restore/transform/history Inspector/export validation/provenance/content acceptance.

@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added offline LOD serialization sequence validation: Save/Reopen and scoped placement/bounds/baseline Undo/Redo, ordered capture metadata, unexpected changes and restoration drift diagnostics. Native history actions are not certified.
+
 - Added Capture PBR LOD Serialization menu and offline same-root comparator: normalized layout/placement/bounds hashes, asset references, UUID/membership and exact baseline record fingerprint. Missing material refs/invalid baseline limit acceptance. No scene mutation, native execution pending.
 
 - Added optional linked texture evidence review using the exact hashed inspection and three GLB buffers, bounded cached comparator summaries and PASS blockers. Fixed duplicate regression variable in j17c and added actual flipped PNG hash regression. Native acceptance pending.

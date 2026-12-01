@@ -129,6 +129,7 @@ checkRel('docs/native-qa/lod-qa-acceptance.cjs');
 checkRel('docs/native-qa/validate-lod-camera-probe.cjs');
 checkRel('docs/native-qa/compare-lod-textures.cjs');
 checkRel('docs/native-qa/compare-lod-serialization.cjs');
+checkRel('docs/native-qa/validate-lod-serialization-sequence.cjs');
 checkRel('docs/native-qa/lod-qa-cases.json');
 checkRel('dist/SplineLodHealthReport.js');
 checkRel('dist/SplineLodQaFixture.js');
