@@ -347,7 +347,8 @@ Deterministic sampling/cache, nearest point, spline data, noise layers, connecto
 - [x] Phase 4.3g2b2b2c2b2n3b2b2b4e2j19a — offline isolated-fixture performance evidence review with explicit median budgets, exact hashed inputs, duplicate/traversal guards, comparability checks, bounded reads and regression tests.
 - [x] Phase 4.3g2b2b2c2b2n3b2b2b4e2j19b1 — installable Play-only geometry rebuild fixture, stable update / warm rebuild / alternating dirty knot rebuild, synchronous call timing, cache and mesh metadata, bounded schedule and offline predicates.
 - [x] Phase 4.3g2b2b2c2b2n3b2b2b4e2j19b2 — independent raw geometry rebuild sample review, cache/mesh predicate and timing recomputation, ordered geometry-count parity, build/environment/clock guards, hashed multi-run budget comparison and synthetic regressions.
-- [ ] Phase 4.3g2b2b2c2b2n3b2b2b4e2j19c — runtime LOD/chunk geometry profiling and evidence; actual Creator measurements remain pending.
+- [x] Phase 4.3g2b2b2c2b2n3b2b2b4e2j19c1 — Play-only runtime LOD/chunk probe with independent chunk/collider toggles, five-step transitions and same-level rebuild, geometry counts, mesh reuse, collider identity and binding cleanup readback, bounded timing and offline predicates.
+- [ ] Phase 4.3g2b2b2c2b2n3b2b2b4e2j19c2 — independent runtime LOD/chunk evidence validator and comparison; actual Creator measurements remain pending.
 - [ ] Phase 4.3g2b2b2c2b2n3b2b2b4e2j15d — actual Creator save/reopen/reimport evidence capture and human acceptance review.
 - [ ] Phase 4.3g2b2b2c2b2n3b2b2b4e2j13c — native hierarchy bounds/transform, baseline serialization after save/reopen, Undo/Redo and deferred lifecycle acceptance; no original package equivalence claim.
 - [ ] Phase 4.3g2b2b2c2b2n3b2b2b4e2j — native LOD package/chunk/LODGroup/material restore/transform/history Inspector/export validation/provenance/content acceptance.

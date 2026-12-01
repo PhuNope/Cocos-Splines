@@ -33,6 +33,8 @@ try {
  assert(fs.existsSync(path.join(first.folder,'Performance/NativeFrameWindow.ts')));
  assert(fs.existsSync(path.join(first.folder,'Performance/NativeGeometryProbeMath.ts')));
  assert(fs.existsSync(path.join(first.folder,'Performance/NativeGeometryRebuildProbe.ts')));
+ assert(fs.existsSync(path.join(first.folder,'Performance/NativeLodChunkProbeMath.ts')));
+ assert(fs.existsSync(path.join(first.folder,'Performance/NativeLodChunkProbe.ts')));
  assert(fs.existsSync(path.join(first.folder,'Performance/NATIVE_QA.md')));
  assert(fs.existsSync(path.join(first.folder,'GeometryGraph/NativeLodQaFixture.md')));
  assert(fs.existsSync(path.join(first.folder,'GeometryGraph/NativePbrTextureQaFixture.md')));

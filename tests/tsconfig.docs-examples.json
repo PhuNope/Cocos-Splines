@@ -30,6 +30,8 @@
     "../examples/installable/Performance/NativeFrameWindow.ts",
     "../examples/installable/Performance/NativeGeometryProbeMath.ts",
     "../examples/installable/Performance/NativeGeometryRebuildProbe.ts",
+    "../examples/installable/Performance/NativeLodChunkProbeMath.ts",
+    "../examples/installable/Performance/NativeLodChunkProbe.ts",
     "../examples/installable/Performance/NativeProfilingSetup.ts",
     "../examples/installable/GeometryGraph/NativeLodProbeMath.ts",
     "../examples/installable/GeometryGraph/NativeLodCameraProbe.ts"

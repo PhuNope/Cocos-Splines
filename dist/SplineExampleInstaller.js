@@ -67,6 +67,8 @@ const FILES=Object.freeze([
  ['Performance/NativeFrameWindow.ts','examples/installable/Performance/NativeFrameWindow.ts'],
  ['Performance/NativeGeometryProbeMath.ts','examples/installable/Performance/NativeGeometryProbeMath.ts'],
  ['Performance/NativeGeometryRebuildProbe.ts','examples/installable/Performance/NativeGeometryRebuildProbe.ts'],
+ ['Performance/NativeLodChunkProbeMath.ts','examples/installable/Performance/NativeLodChunkProbeMath.ts'],
+ ['Performance/NativeLodChunkProbe.ts','examples/installable/Performance/NativeLodChunkProbe.ts'],
  ['Performance/NativeProfilingSetup.ts','examples/installable/Performance/NativeProfilingSetup.ts'],
  ['Performance/NATIVE_QA.md','examples/installable/Performance/NATIVE_QA.md'],
  ['Road/RoadUvSetup.ts','docs/examples/RoadUvSetup.ts'],

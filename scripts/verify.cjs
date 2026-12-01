@@ -128,6 +128,8 @@ checkRel('docs/native-qa/review-native-performance.cjs');
 checkRel('docs/native-qa/review-native-geometry.cjs');
 checkRel('docs/native-qa/geometry-review-template.json');
 checkRel('examples/installable/Performance/NativeGeometryRebuildProbe.ts');
+checkRel('examples/installable/Performance/NativeLodChunkProbe.ts');
+checkRel('examples/installable/Performance/NativeLodChunkProbeMath.ts');
 checkRel('examples/installable/Performance/NativeGeometryProbeMath.ts');
 checkRel('docs/native-qa/performance-review-template.json');
 checkRel('docs/native-qa/compare-lod-health.cjs');
