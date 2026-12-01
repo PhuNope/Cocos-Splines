@@ -136,18 +136,22 @@ function glbTextureProof(model,bin,materials){
  }
  return result;
 }
-function verifyImportedTexture(texture,expected,cc){
+function verifyImportedTexture(texture,expected,cc,stage=()=>{}){
+ stage('texture-format');
  const image=texture.image,format=cc.gfx?.Format?.RGBA8,filter=cc.gfx?.Filter,address=cc.gfx?.Address;
  if(!expected||format===undefined||!cc.ImageAsset||!(image instanceof cc.ImageAsset)||image.isValid===false||
     image.isCompressed===true||image.format!==format||typeof texture.getPixelFormat!=='function'||texture.getPixelFormat()!==format)
   throw Error('LOD texture pixel verification requires uncompressed RGBA8 ImageAsset: '+texture.name+'.');
+ stage('texture-dimensions');
  if(texture.width!==expected.width||texture.height!==expected.height||image.width!==expected.width||image.height!==expected.height)
   throw Error('LOD texture dimensions differ: '+texture.name+'.');
+ stage('texture-pixels');
  const data=image.data;
  if(!(data instanceof Uint8Array||data instanceof Uint8ClampedArray)||data.byteLength!==expected.width*expected.height*4)
   throw Error('LOD texture CPU RGBA8 bytes unavailable: '+texture.name+'.');
  if(rgbaDigest(expected.width,expected.height,Buffer.from(data.buffer,data.byteOffset,data.byteLength))!==expected.digest)
   throw Error('LOD texture pixel content differs: '+texture.name+'.');
+ stage('texture-sampler');
  const s=typeof texture.getSamplerInfo==='function'?texture.getSamplerInfo():null;
  if(!s||filter?.LINEAR===undefined||filter?.NONE===undefined||address?.CLAMP===undefined||
     s.minFilter!==filter.LINEAR||s.magFilter!==filter.LINEAR||s.mipFilter!==filter.NONE||
@@ -330,9 +334,11 @@ function validMaterialProof(list){
 }
 /** Strict native reference check. No guessed subasset suffix or fallback
  * material. Names must survive import; this is not a pixel/sampler proof. */
-function importedMaterialFrame(renderer,index,cc,expected,root,seenMaterials,seenTextures,expectedTextures,verifiedTextures){
+function importedMaterialFrame(renderer,index,cc,expected,root,seenMaterials,seenTextures,expectedTextures,verifiedTextures,stage=()=>{}){
+ stage('material-reference');
  if(typeof renderer.getSharedMaterial!=='function'||!cc.Material||!cc.Texture2D)throw Error('Native LOD material reference API unavailable.');
  const m=renderer.getSharedMaterial(index),record=expected.get(m?.name);
+ stage('material-reference',{material:m?.name});
  const owned=a=>a?.isValid!==false&&typeof a?.uuid==='string'&&a.uuid.startsWith(root+'@')&&a.uuid.length<=160;
  if(!(m instanceof cc.Material)||!owned(m)||!record||typeof m.getProperty!=='function')throw Error('Unexpected imported LOD material at submesh '+index+'.');
  if(seenMaterials.has(m.name)&&seenMaterials.get(m.name)!==m.uuid)throw Error('LOD material name resolves to multiple asset references.');
@@ -340,6 +346,7 @@ function importedMaterialFrame(renderer,index,cc,expected,root,seenMaterials,see
  const properties={albedo:'mainTexture',normal:'normalMap',orm:'pbrMap',emissive:'emissiveMap'};
  const used=new Set();
  for(const channel of CHANNELS){
+  stage('texture-reference',{material:m.name,channel,texture:record.channels[channel]});
   const texture=m.getProperty(properties[channel]);
   if(!(texture instanceof cc.Texture2D)||!owned(texture)||texture.name!==record.channels[channel]||used.has(texture.uuid))
    throw Error('Unexpected imported LOD '+channel+' texture reference for '+m.name+'.');
@@ -349,9 +356,10 @@ function importedMaterialFrame(renderer,index,cc,expected,root,seenMaterials,see
   for(const [other,uuid] of seenTextures)if(other!==key&&uuid===texture.uuid)throw Error('Distinct LOD texture channels share an asset reference.');
   seenTextures.set(key,texture.uuid);
   if(expectedTextures&&!verifiedTextures.has(texture)){
-   verifyImportedTexture(texture,expectedTextures.get(key),cc);verifiedTextures.add(texture);
+   verifyImportedTexture(texture,expectedTextures.get(key),cc,s=>stage(s,{material:m.name,channel,texture:key}));verifiedTextures.add(texture);
   }
   if(channel==='orm'){
+   stage('occlusion-reference',{material:m.name,channel:'orm',texture:key});
    const ao=m.getProperty('occlusionMap');
    if(ao!=null&&(!(ao instanceof cc.Texture2D)||ao.uuid!==texture.uuid))throw Error('LOD occlusion reference differs from shared ORM.');
   }
@@ -384,21 +392,55 @@ function validSpec(spec){
 /** Native LOD APIs verified against Creator 3.8.8 lodgroup-component.ts.
  * Load all prefab assets before attaching a new root. Only MeshRenderers are
  * allowed (no scripts, nested LODGroups, lights, cameras or colliders). */
+// Serializable, bounded diagnostics. Never include asset bytes or hashes;
+ // only completed levels and the first failure's actual check context.
+function diagnosticLabel(v){return typeof v==='string'?v.replace(/[\x00-\x1f\x7f]/g,' ').slice(0,160):undefined;}
+function lodDiagnosticContext(stage,context={}){
+ const result={stage};
+ if(Number.isInteger(context.lodLevel)&&context.lodLevel>=0&&context.lodLevel<=2)result.lodLevel=context.lodLevel;
+ if(Number.isInteger(context.submesh)&&context.submesh>=0)result.submesh=context.submesh;
+ for(const k of ['node','material','channel','texture']){
+  const value=diagnosticLabel(context[k]);if(value!==undefined)result[k]=value;
+ }
+ return result;
+}
+function diagnosticError(error,report,current,cleanup){
+ const e=new Error(String(error?.message||error));
+ e.lodDiagnostics={...report,status:'failed',failure:{...current,message:e.message.slice(0,512)},...(cleanup?{cleanup}:{})};
+ return e;
+}
+function formatLodDiagnostics(report){
+ if(!report||report.version!==1)return '';
+ const lines=['LOD verification: '+report.status];
+ for(const l of report.levels||[])lines.push('LOD'+l.lodLevel+': '+l.triangles+' triangles / '+l.renderers+' renderers; '+l.materials.length+' material groups / '+l.textures.length+' textures; checks: '+l.checks.join(', '));
+ if(report.failure){
+  const f=report.failure,location=[Number.isInteger(f.lodLevel)?'LOD'+f.lodLevel:'',f.node,Number.isInteger(f.submesh)?'submesh '+f.submesh:'',f.material,f.channel,f.texture].filter(Boolean).join(' / ');
+  lines.push('Failed: '+f.stage+(location?' — '+location:'')+' — '+f.message);
+ }
+ if(report.cleanup)lines.push('Cleanup: '+report.cleanup);
+ return lines.join('\n');
+}
 async function createLodHierarchy(spec,cc){
+ const report={version:1,status:'pending',levels:[]};
+ let current=lodDiagnosticContext('request');
+ const stage=(name,context)=>{current=lodDiagnosticContext(name,context);};
+ let root=null,attached=false,scene=null;
+ try{
  if(!validSpec(spec)||!cc?.LOD||!cc.LODGroup||!cc.Prefab||!cc.MeshRenderer||!cc.Node)throw Error('Invalid LOD hierarchy request or missing native API.');
- const scene=cc.director.getScene(),assertScene=()=>{
+ stage('scene');
+ scene=cc.director.getScene();const assertScene=()=>{
   if(!scene||scene.uuid!==spec.sceneUuid||scene.isValid===false||cc.director.getScene()!==scene)throw Error('Scene changed during LOD setup.');
  };
  const assertSource=()=>{assertScene();if(spec.alignment)assertLodAlignment(scene,spec.alignment,cc);};
  assertSource();
  const assets=[];
  for(const p of spec.prefabs){
+  stage('prefab-load',{lodLevel:p.lodLevel});
   const asset=await new Promise((resolve,reject)=>cc.assetManager.loadAny(p.uuid,(error,value)=>error?reject(error):resolve(value)));
   assertSource();if(!(asset instanceof cc.Prefab))throw Error('Imported asset is not a Prefab.');
   assets.push(asset);
  }
- let root=null,attached=false;
- try{
+  stage('hierarchy-create');
   root=new cc.Node(spec.name);
   if(spec.alignment){
    root.setPosition(...spec.alignment.position);root.setRotation(...spec.alignment.rotation);root.setScale(...spec.alignment.scale);
@@ -406,6 +448,7 @@ async function createLodHierarchy(spec,cc){
   const levels=[],rendererCounts=[];
   let uvConventions=['raw','flippedV'];
   for(let i=0;i<3;i++){
+   const levelContext={lodLevel:i};stage('prefab-instantiate',levelContext);
    const holder=new cc.Node('LOD'+i);holder.parent=root;
    const instance=cc.instantiate(assets[i]);if(!(instance instanceof cc.Node))throw Error('Cannot instantiate LOD prefab.');
    instance.parent=holder;
@@ -416,18 +459,20 @@ async function createLodHierarchy(spec,cc){
    const seenMaterials=new Map(),seenTextures=new Map(),verifiedTextures=new Set();
    const expectedTextures=spec.prefabs[i].textureProof?new Map(spec.prefabs[i].textureProof.map(t=>[t.name,t])):null;let count=0,triangles=0;
    while(stack.length){
-    const node=stack.pop();if(++count>512||node.active===false)throw Error('LOD prefab contains inactive or excessive nodes.');
+    const node=stack.pop(),nodeContext={...levelContext,node:node.name};stage('node-layout',nodeContext);if(++count>512||node.active===false)throw Error('LOD prefab contains inactive or excessive nodes.');
     for(const c of node.components){
      if(!(c instanceof cc.MeshRenderer)||c.enabled===false||!c.mesh)throw Error('LOD prefab must contain only active static MeshRenderers.');
      const primitives=c.mesh.struct?.primitives;
      if(!Array.isArray(primitives)||!primitives.length)throw Error('Imported mesh has no primitives.');
      for(const [index,primitive] of primitives.entries()){
+      const submeshContext={...nodeContext,submesh:index};stage('primitive-layout',submeshContext);
       const n=primitive.indexView?.count;
       if(!Number.isInteger(n)||n<3||n%3)throw Error('Expected indexed imported triangles.');
       triangles+=n/3;
       if(proof){
        if(cc.gfx?.PrimitiveMode?.TRIANGLE_LIST===undefined||primitive.primitiveMode!==cc.gfx.PrimitiveMode.TRIANGLE_LIST)throw Error('LOD position proof requires TRIANGLE_LIST.');
-       const materialFrame=materialFrames?importedMaterialFrame(c,index,cc,materialFrames,spec.prefabs[i].uuid.split('@')[0],seenMaterials,seenTextures,expectedTextures,verifiedTextures):null;
+       const materialFrame=materialFrames?importedMaterialFrame(c,index,cc,materialFrames,spec.prefabs[i].uuid.split('@')[0],seenMaterials,seenTextures,expectedTextures,verifiedTextures,(s,c)=>stage(s,{...submeshContext,...c})):null;
+       stage('mesh-streams',submeshContext);
        addImportedPositions(proof,c.mesh,index,cc,attributes,frame,materialFrame);
       }
      }
@@ -435,41 +480,52 @@ async function createLodHierarchy(spec,cc){
     }
     for(const child of node.children)stack.push(child);
    }
+   stage('triangle-count',levelContext);
    if(!renderers.length||renderers.length>128||triangles!==spec.prefabs[i].triangles)throw Error('Imported LOD renderer/triangle counts do not match export.');
+   stage('position-proof',levelContext);
    if(proof&&proof.finish()!==spec.prefabs[i].positionProof)throw Error('LOD'+i+' imported mesh position content differs from GLB. Reimport and retry.');
    if(attributes){
+    stage('uv-normal-proof',levelContext);
     const digest=attributes.finish(),matches=['raw','flippedV'].filter(k=>expected[k]===digest);
     if(!matches.length)throw Error('LOD'+i+' imported UV/normal content differs from GLB.');
     uvConventions=uvConventions.filter(k=>matches.includes(k));
     if(!uvConventions.length)throw Error('Imported LOD levels use inconsistent UV V conventions.');
    }
    if(frame){
+    stage('tangent-winding-proof',levelContext);
     const digest=frame.finish();
     uvConventions=uvConventions.filter(k=>expectedFrame[k]===digest);
     if(!uvConventions.length)throw Error('LOD'+i+' imported tangent/winding content differs from GLB or UV handedness convention.');
    }
    if(materialFrames){
     for(const [name,m] of materialFrames){
+     stage('material-triangle-proof',{...levelContext,material:name});
      if(!seenMaterials.has(name))throw Error('Missing imported LOD material group '+name+'.');
      const digest=m.builder.finish();uvConventions=uvConventions.filter(k=>m[k]===digest);
      if(!uvConventions.length)throw Error('LOD'+i+' triangle material binding differs for '+name+'.');
     }
    }
+   stage('native-lod',levelContext);
    const lod=new cc.LOD();lod.screenUsagePercentage=RATIOS[i];lod.renderers=renderers;
    levels.push(lod);rendererCounts.push(renderers.length);
+   report.levels.push({lodLevel:i,triangles,renderers:renderers.length,materials:[...seenMaterials.keys()].sort(),textures:[...seenTextures.keys()].sort(),
+    checks:['counts',...(proof?['positions']:[]),...(attributes?['uv-normal']:[]),...(frame?['tangent-winding']:[]),...(materialFrames?['material-references','material-triangles']:[]),...(expectedTextures?['pixels-sampler']:[])],
+    ...(attributes?{uvConventions:uvConventions.slice()}:{})});
   }
-  assertSource();
+  stage('scene-attach');assertSource();
   // Activate only after the entire new subtree is ready. Source prefab
   // assets are never modified; the engine owns their instantiated references.
   root.parent=scene;attached=true;
   if(spec.alignment&&!nearMatrix(matrixArray(root.worldMatrix),spec.alignment.matrix))
    throw Error('LODGroup root world transform does not match the source; Scene root transform may not be identity.');
+  stage('native-lod-group');
   const group=root.addComponent(cc.LODGroup);group.LODs=levels;group.recalculateBounds();
   if(group.lodCount!==3||!Number.isFinite(group.objectSize)||group.objectSize<=0||
      group.LODs.some((l,i)=>l.screenUsagePercentage!==RATIOS[i]||l.rendererCount!==rendererCounts[i]))
    throw Error('Native LODGroup verification failed.');
   assertSource();
-  return {ok:true,uuid:root.uuid,sceneUuid:scene.uuid,rendererCounts,ratios:[...RATIOS],objectSize:group.objectSize,
+  report.status='matched';
+  return {ok:true,diagnostics:report,uuid:root.uuid,sceneUuid:scene.uuid,rendererCounts,ratios:[...RATIOS],objectSize:group.objectSize,
    placement:spec.alignment?'source-transform':'scene-origin',positionVerification:spec.prefabs[0].positionProof?'matched':'not-requested',
    attributeVerification:spec.prefabs[0].attributeProof?'matched':'not-requested',
    tangentFrameVerification:spec.prefabs[0].tangentFrameProof?'matched':'not-requested',
@@ -477,20 +533,24 @@ async function createLodHierarchy(spec,cc){
    texturePixelSamplerVerification:spec.prefabs[0].textureProof?'matched':'not-requested',
    ...(spec.prefabs[0].attributeProof?{uvConvention:uvConventions.length===2?'ambiguous':uvConventions[0]}:{})};
  }catch(error){
-  if(root){if(attached&&root.parent===scene)root.removeFromParent();root.destroy();}
-  throw error;
+  let cleanup='not-needed';
+  if(root)try{if(attached&&root.parent===scene)root.removeFromParent();root.destroy();cleanup='removed';}catch(e){cleanup='not-confirmed';}
+  throw diagnosticError(error,report,current,cleanup);
  }
 }
 async function createLodGroupWorkflow(spec,{assertCurrent,create,snapshot,remove,select}){
  if(!validSpec(spec))throw Error('Invalid LOD setup request.');
- let created=null,recorded=false;
+ let created=null,recorded=false,report={version:1,status:'pending',levels:[]},current=lodDiagnosticContext('scene-preflight');
  try{
   await assertCurrent();
+  current=lodDiagnosticContext('hierarchy-create');
   const r=await create(spec);
-  if(!r?.ok||typeof r.uuid!=='string'||!r.uuid)throw Error(r?.error||'Native LOD hierarchy creation failed.');
+  if(!r?.ok||typeof r.uuid!=='string'||!r.uuid){const e=Error(r?.error||'Native LOD hierarchy creation failed.');if(r?.diagnostics?.version===1)e.lodDiagnostics=r.diagnostics;throw e;}
+  if(r.diagnostics?.version===1)report=r.diagnostics;
   created=r.uuid;
   if(r.sceneUuid!==spec.sceneUuid)throw Error('Scene changed during LOD creation.');
   await assertCurrent();
+  current=lodDiagnosticContext('history-snapshot');
   const result=await snapshot();
   if(result===false||result?.ok===false)throw Error('Scene snapshot rejected.');
   recorded=true;
@@ -501,7 +561,8 @@ async function createLodGroupWorkflow(spec,{assertCurrent,create,snapshot,remove
   let cleanup='';
   if(created&&!recorded)try{await assertCurrent();const r=await remove(created);if(r===false||r?.ok===false)throw Error('Scene rejected removal.');}
   catch(e){cleanup='; cleanup not confirmed: '+String(e?.message||e);}
-  throw Error(String(error?.message||error)+cleanup);
+  if(error?.lodDiagnostics&&!created)throw error;
+  throw diagnosticError(Error(String(error?.message||error)+cleanup),report,current,created&&!recorded?(cleanup?'not-confirmed':'removed'):undefined);
  }
 }
-module.exports={readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarchy,createLodGroupWorkflow,captureLodAlignment,assertLodAlignment,positionProofBuilder,RATIOS};
+module.exports={readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarchy,createLodGroupWorkflow,captureLodAlignment,assertLodAlignment,positionProofBuilder,formatLodDiagnostics,RATIOS};

@@ -29,7 +29,7 @@ function queryPbrLodGroupScene(){
 }
 async function createPbrLodGroupHierarchy(spec){
     try{return await createLodHierarchy(spec,require('cc'));}
-    catch(error){return {ok:false,error:String(error?.message||error)};}
+    catch(error){return {ok:false,error:String(error?.message||error),...(error?.lodDiagnostics?{diagnostics:error.lodDiagnostics}:{})};}
 }
 function containerOf(node) {
     let n=node;

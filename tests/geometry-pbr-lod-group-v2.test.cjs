@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
-const {readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarchy,createLodGroupWorkflow,captureLodAlignment,RATIOS}=require('../dist/SplinePbrLodGroup');
+const {readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarchy,createLodGroupWorkflow,captureLodAlignment,formatLodDiagnostics,RATIOS}=require('../dist/SplinePbrLodGroup');
 const {buildPbrLodPackage}=require('../dist/SplineGeometryMeshBake');
 const {decodeSourcePng}=require('../dist/SplineGeometryTexturePngDecode');
 const {unsealLodGlb,inspectLodProvenance,createLodSourceProof,compareLodSourceProof}=require('../dist/SplinePbrLodProvenance');
@@ -233,9 +233,18 @@ class LODGroup{get lodCount(){return this.LODs.length;}recalculateBounds(){this.
    attrCase=mode;level=0;await assert.rejects(createLodHierarchy(materialSpec,cc),error);assert.equal(scene.children.length,1);
   }
   attrCase='frame-material-pixel';level=0;const pr=await createLodHierarchy(pixelSpec,cc);
-  assert.equal(pr.texturePixelSamplerVerification,'matched');scene.children.find(n=>n.uuid===pr.uuid).destroy();
+  assert.equal(pr.texturePixelSamplerVerification,'matched');
+  assert.equal(pr.diagnostics.status,'matched');assert.equal(pr.diagnostics.levels.length,3);
+  assert(pr.diagnostics.levels.every(l=>l.checks.includes('pixels-sampler')&&l.materials.length===1&&l.textures.length===4));
+  assert.match(formatLodDiagnostics(pr.diagnostics),/LOD2: 2 triangles/);
+  scene.children.find(n=>n.uuid===pr.uuid).destroy();
   for(const [suffix,error] of [['change',/pixel content differs/],['size',/dimensions differ/],['dom',/CPU RGBA8 bytes unavailable/],['compressed',/uncompressed RGBA8/],['filter',/sampler or mipmap/],['wrap',/sampler or mipmap/],['mip',/sampler or mipmap/]]){
-   attrCase='frame-material-pixel-'+suffix;level=0;await assert.rejects(createLodHierarchy(pixelSpec,cc),error);assert.equal(scene.children.length,1);
+   attrCase='frame-material-pixel-'+suffix;level=0;await assert.rejects(createLodHierarchy(pixelSpec,cc),e=>{
+    assert.match(e.message,error);const d=e.lodDiagnostics;assert.equal(d.status,'failed');assert.equal(d.failure.lodLevel,0);
+    assert.equal(d.failure.channel,'normal');assert.equal(d.failure.material,'road_group_0');assert.equal(d.failure.submesh,0);
+    assert.equal(d.failure.stage,({change:'texture-pixels',size:'texture-dimensions',dom:'texture-pixels',compressed:'texture-format',filter:'texture-sampler',wrap:'texture-sampler',mip:'texture-sampler'})[suffix]);
+    assert.equal(d.cleanup,'removed');assert.match(formatLodDiagnostics(d),/LOD0.*normal/);return true;
+   });assert.equal(scene.children.length,1);
   }
   cc.instantiate=plainInstantiate;
   assert.deepEqual(root.children.map(n=>n.name),['LOD0','LOD1','LOD2']);
@@ -266,7 +275,7 @@ class LODGroup{get lodCount(){return this.LODs.length;}recalculateBounds(){this.
   cc.assetManager.loadAny=originalLoad;
   let removed=0,snapshots=0;
   const adapter={assertCurrent:async()=>{},create:async()=>({ok:true,uuid:'created',sceneUuid:scene.uuid}),snapshot:async()=>{snapshots++;return false;},remove:async()=>{removed++;},select:()=>{}};
-  await assert.rejects(createLodGroupWorkflow(spec,adapter),/snapshot/);assert.equal(removed,1);assert.equal(snapshots,1);
+  await assert.rejects(createLodGroupWorkflow(spec,adapter),e=>{assert.match(e.message,/snapshot/);assert.equal(e.lodDiagnostics.failure.stage,'history-snapshot');assert.equal(e.lodDiagnostics.cleanup,'removed');return true;});assert.equal(removed,1);assert.equal(snapshots,1);
   // Simulate AssetDB reimport after hierarchy creation, before history commit.
   let mappingChanged=false,createdCount=0,removedCount=0,historyCount=0;
   const guarded={...adapter,

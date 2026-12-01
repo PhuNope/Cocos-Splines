@@ -12,7 +12,7 @@ const {readProfileSnapshot,saveProfileIfUnchanged}=require('./SplineGeometryProf
 const {createProfilePreset}=require('./SplineGeometryProfileLibrary');
 const {writeNewProfileAsset}=require('./SplineGeometryProfileExport');
 const {buildBakedModel,buildPbrGlb,buildAllPbrGlb,buildPbrLodPackage,preflightPbrLodPackage,writeNewPbrLodPackage,writeNewBakedMesh}=require('./SplineGeometryMeshBake');
-const {readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodGroupWorkflow}=require('./SplinePbrLodGroup');
+const {readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodGroupWorkflow,formatLodDiagnostics}=require('./SplinePbrLodGroup');
 let lodGroupBusy=false;
 const {validateTextureOptions,buildBakedTexture,writeNewBakedTexture,buildPbrTextureSet,writeNewPbrTextureSet}=require('./SplineGeometryTexturePng');
 const {validatePbrExport}=require('./SplinePbrExportValidation');
@@ -407,8 +407,12 @@ const methods={
                 snapshot:async()=>{await assertSource();return snapshot();},
                 remove:uuid=>Editor.Message.request('scene','remove-node',{uuid,snapshot:false}),select:selectOnly
             });
-            console.log('[Cocos Splines] '+result.message);return {...result,provenance:pack.provenance};
-        }catch(error){return alertError('create-pbr-lod-group',error);}
+            console.log('[Cocos Splines] '+result.message+'\n'+formatLodDiagnostics(result.diagnostics));return {...result,provenance:pack.provenance};
+        }catch(error){
+            const result=alertError('create-pbr-lod-group',error);
+            if(error?.lodDiagnostics){console.error('[Cocos Splines] '+formatLodDiagnostics(error.lodDiagnostics));return {...result,diagnostics:error.lodDiagnostics};}
+            return result;
+        }
         finally{lodGroupBusy=false;}
     },
     async createExampleGallery(){

@@ -401,3 +401,14 @@ Strict reference checks do not prove decoded pixel content, sampler state, mater
 | LX05 | Inspect asymmetric texture orientation and color-space behavior on native Creator | Record actual CPU layout and GPU output; do not infer GPU parity from CPU hash | NOT RUN |
 
 RGBA8 byte order is exact; no row flipping, canvas conversion, GPU readback, image mutation or compressed decoding. CPU data availability and native import conventions must be verified on Creator 3.8.8.
+
+### Imported LOD validation diagnostics
+
+| Case | Action | Expected | Status |
+|---|---|---|---|
+| LD01 | Complete a strict LOD creation | Console and returned report list completed LOD0–2, counts and selected checks | NOT RUN |
+| LD02 | Change a Normal Map pixel or sampler | First failure identifies LOD, submesh, material, channel, texture and check stage | NOT RUN |
+| LD03 | Reject native history snapshot | Report history-snapshot and cleanup outcome; no committed hierarchy | NOT RUN |
+| LD04 | Fail after LOD0 passes | Completed LOD0 retained in diagnostic report; failed level not reported as matched | NOT RUN |
+
+Diagnostics are fail-fast; unexecuted checks are not reported as passed. No image bytes or proof hashes are added to the report. Native Console and IPC presentation require Creator acceptance.
