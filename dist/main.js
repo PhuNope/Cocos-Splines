@@ -12,7 +12,7 @@ const {readProfileSnapshot,saveProfileIfUnchanged}=require('./SplineGeometryProf
 const {createProfilePreset}=require('./SplineGeometryProfileLibrary');
 const {writeNewProfileAsset}=require('./SplineGeometryProfileExport');
 const {buildBakedModel,buildPbrGlb,buildAllPbrGlb,buildPbrLodPackage,preflightPbrLodPackage,writeNewPbrLodPackage,writeNewBakedMesh}=require('./SplineGeometryMeshBake');
-const {readLodPackage,resolveLodPrefabs,createLodGroupWorkflow}=require('./SplinePbrLodGroup');
+const {readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodGroupWorkflow}=require('./SplinePbrLodGroup');
 let lodGroupBusy=false;
 const {validateTextureOptions,buildBakedTexture,writeNewBakedTexture,buildPbrTextureSet,writeNewPbrTextureSet}=require('./SplineGeometryTexturePng');
 const {validatePbrExport}=require('./SplinePbrExportValidation');
@@ -370,7 +370,8 @@ const methods={
                 }
             };
             await assertCurrent();
-            const prefabs=await resolveLodPrefabs(pack,{request:(...args)=>Editor.Message.request(...args),assertCurrent:assertPlacement});
+            const prefabAdapter={request:(...args)=>Editor.Message.request(...args),assertCurrent:assertPlacement};
+            const prefabs=await resolveLodPrefabs(pack,prefabAdapter);
             await assertPlacement();
             const current=readLodPackage(file,assets);
             if(current.files.some((f,i)=>f.digest!==pack.files[i].digest))throw Error('LOD package files changed during import resolution.');
@@ -378,6 +379,7 @@ const methods={
                 await assertPlacement();
                 if(alignment){const check=await verifySelectedLodSource(sourceUuid,pack.provenance.source,assets,assertPlacement);
                     if(check.status!=='matched')throw Error('LOD source renderer no longer matches package: '+check.status);}
+                await assertLodPrefabsCurrent(pack,prefabs,prefabAdapter);
                 const live=readLodPackage(file,assets);
                 if(live.files.some((f,i)=>f.digest!==pack.files[i].digest))throw Error('LOD package files changed during setup.');
             };

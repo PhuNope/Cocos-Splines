@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Revalidate the confirmed AssetDB LOD prefab identities before scene hierarchy creation and snapshot; reject remapped or incomplete imports and remove an unrecorded hierarchy on failure. Native acceptance pending.
+
 - Added source renderer proof for editor LOD packages and dry-run, with source identity/all-level geometry/material/pixel checks before aligned LODGroup creation. Older source-less packages retain Scene Origin mode. Fixed offline Material.isValid typing; native acceptance pending.
 
 - Added source material descriptor and decoded PNG pixel fingerprints to PBR assignment history; recheck source pixels before assignment and original asset content before reapply, with stale/unknown/legacy Inspector diagnostics. Native reload acceptance pending.

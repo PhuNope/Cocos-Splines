@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
-const {readLodPackage,resolveLodPrefabs,createLodHierarchy,createLodGroupWorkflow,captureLodAlignment,RATIOS}=require('../dist/SplinePbrLodGroup');
+const {readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarchy,createLodGroupWorkflow,captureLodAlignment,RATIOS}=require('../dist/SplinePbrLodGroup');
 const {buildPbrLodPackage}=require('../dist/SplineGeometryMeshBake');
 const {unsealLodGlb,inspectLodProvenance,createLodSourceProof,compareLodSourceProof}=require('../dist/SplinePbrLodProvenance');
 const geometry={positions:[0,0,0,1,0,0,0,1,0,1,1,0],normals:Array(4).fill([0,0,1]).flat(),uvs:[0,0,1,0,0,1,1,1],indices:[0,1,2,1,3,2],triangleMaterialSlots:[0,0]};
@@ -88,6 +88,19 @@ class LODGroup{get lodCount(){return this.LODs.length;}recalculateBounds(){this.
   const prefabs=await resolveLodPrefabs(read,{request,assertCurrent:async()=>{}});
   assert.deepEqual(prefabs.map(p=>p.uuid),uuids);
   bad=true;await assert.rejects(resolveLodPrefabs(read,{request,assertCurrent:async()=>{}}),/prefab/);bad=false;
+  const mappingAdapter={request,assertCurrent:async()=>{}};
+  assert.deepEqual(await assertLodPrefabsCurrent(read,prefabs,mappingAdapter),prefabs);
+  const newUuid=roots[1]+'@fffff';
+  const changedMapping={...mappingAdapter,request:async(service,cmd,key)=>{
+   if(cmd==='query-asset-meta'&&key===roots[1]){
+    const m=await request(service,cmd,key);m.subMetas.s.uuid=newUuid;return m;
+   }
+   return request(service,cmd,key);
+  }};
+  await assert.rejects(assertLodPrefabsCurrent(read,prefabs,changedMapping),/mapping changed/);
+  bad=true;await assert.rejects(assertLodPrefabsCurrent(read,prefabs,mappingAdapter),/prefab/);bad=false;
+  await assert.rejects(assertLodPrefabsCurrent(read,[prefabs[0],,prefabs[2]],mappingAdapter),/Invalid confirmed/);
+  assert.deepEqual(prefabs.map(p=>p.uuid),uuids);
   const scene=new Node('Scene'),spec={sceneUuid:scene.uuid,name:read.name,prefabs};
   let fail=false;
   const cc={Node,MeshRenderer,Prefab,LOD,LODGroup,director:{getScene:()=>scene},
@@ -125,6 +138,15 @@ class LODGroup{get lodCount(){return this.LODs.length;}recalculateBounds(){this.
   let removed=0,snapshots=0;
   const adapter={assertCurrent:async()=>{},create:async()=>({ok:true,uuid:'created',sceneUuid:scene.uuid}),snapshot:async()=>{snapshots++;return false;},remove:async()=>{removed++;},select:()=>{}};
   await assert.rejects(createLodGroupWorkflow(spec,adapter),/snapshot/);assert.equal(removed,1);assert.equal(snapshots,1);
+  // Simulate AssetDB reimport after hierarchy creation, before history commit.
+  let mappingChanged=false,createdCount=0,removedCount=0,historyCount=0;
+  const guarded={...adapter,
+   create:async()=>{await assertLodPrefabsCurrent(read,prefabs,mappingAdapter);createdCount++;mappingChanged=true;return {ok:true,uuid:'created',sceneUuid:scene.uuid};},
+   snapshot:async()=>{await assertLodPrefabsCurrent(read,prefabs,mappingChanged?changedMapping:mappingAdapter);historyCount++;return true;},
+   remove:async()=>{removedCount++;return true;}
+  };
+  await assert.rejects(createLodGroupWorkflow(spec,guarded),/mapping changed/);
+  assert.deepEqual([createdCount,removedCount,historyCount],[1,1,0]);
   const ok=await createLodGroupWorkflow(spec,{...adapter,snapshot:async()=>true});assert.equal(ok.created,true);
   console.log('PBR LOD GROUP PASS: real package inspection, imported prefab IDs, native API mock, hierarchy and cleanup.');
  }finally{fs.rmSync(dir,{recursive:true,force:true});}

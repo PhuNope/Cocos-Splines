@@ -334,3 +334,13 @@ Record preview SHA, asset UUIDs, source edits, history/report, Scene and console
 | SP04 | Change placement during import or use old source-less package | Stale guards reject or rollback; old package origin only | NOT RUN |
 
 Record preview SHA, source UUIDs, GLBs and Scene. Source proof is not authentication or native cache certification.
+
+### LOD imported-prefab mapping revalidation
+
+| Case | Action | Expected | Status |
+|---|---|---|---|
+| LR01 | Import all three LOD GLBs; create group with stable AssetDB mapping | Correct prefab UUIDs, one history snapshot | NOT RUN |
+| LR02 | Reimport or replace a GLB so its prefab subasset UUID changes during setup | Refuse changed mapping; no new committed hierarchy | NOT RUN |
+| LR03 | Import becomes unavailable after hierarchy creation but before snapshot | Abort snapshot, remove new hierarchy if original Scene remains current; source unchanged | NOT RUN |
+
+This validates imported identity/readiness, not the native importer's actual cached mesh or texture content when the UUID remains unchanged.

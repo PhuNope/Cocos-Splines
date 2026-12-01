@@ -72,6 +72,18 @@ async function resolveLodPrefabs(pack,{request,assertCurrent}){
  }
  return prefabs;
 }
+/** Re-resolve AssetDB identities at transaction boundaries. File hashes
+ * alone cannot detect a changed imported prefab mapping. Never substitute
+ * newly resolved references into an already confirmed setup. */
+async function assertLodPrefabsCurrent(pack,expected,adapter){
+ if(!Array.isArray(expected)||expected.length!==3||Array.from(expected).some((p,i)=>
+    p?.lodLevel!==i||!PREFAB.test(p.uuid||'')||!Number.isInteger(p.triangles)||p.triangles<1))
+  throw Error('Invalid confirmed LOD prefab mapping.');
+ const current=await resolveLodPrefabs(pack,adapter);
+ if(current.some((p,i)=>p.uuid!==expected[i].uuid||p.lodLevel!==expected[i].lodLevel||p.triangles!==expected[i].triangles))
+  throw Error('Imported LOD prefab mapping changed during setup. Retry after AssetDB import completes.');
+ return current;
+}
 const MATRIX_KEYS=Array.from({length:16},(_,i)=>'m'+String(i).padStart(2,'0'));
 const finiteArray=(v,n)=>Array.isArray(v)&&v.length===n&&Array.from(v).every(Number.isFinite);
 const matrixArray=m=>MATRIX_KEYS.map(k=>m[k]);
@@ -201,4 +213,4 @@ async function createLodGroupWorkflow(spec,{assertCurrent,create,snapshot,remove
   throw Error(String(error?.message||error)+cleanup);
  }
 }
-module.exports={readLodPackage,resolveLodPrefabs,createLodHierarchy,createLodGroupWorkflow,captureLodAlignment,assertLodAlignment,RATIOS};
+module.exports={readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarchy,createLodGroupWorkflow,captureLodAlignment,assertLodAlignment,RATIOS};
