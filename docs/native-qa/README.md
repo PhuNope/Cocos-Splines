@@ -389,3 +389,15 @@ Exact local tangent frames are not a guarantee of shader, texture, material or h
 | LM04 | Importer renames assets or uses split/converted ORM | Strict mode refuses unsupported mapping; Tangent Frame Only remains available | NOT RUN |
 
 Strict reference checks do not prove decoded pixel content, sampler state, material factors or shader parity. Importer name and UUID conventions require native Creator 3.8.8 acceptance.
+
+### Imported PBR texture CPU pixel/sampler verification
+
+| Case | Action | Expected | Status |
+|---|---|---|---|
+| LX01 | Import unchanged package with CPU-readable RGBA8 ImageAssets and linear/clamp/no-mip sampler; opt into Pixels + Sampler | Exact decoded bytes and dimensions match every channel in all levels | NOT RUN |
+| LX02 | Modify one texel without changing texture UUID/name/dimensions | Reject before hierarchy attachment | NOT RUN |
+| LX03 | Change dimensions, wrap/filter, anisotropy or mip levels | Reject strict mode | NOT RUN |
+| LX04 | DOM-backed, compressed or unavailable CPU image bytes | Refuse strict mode; reference-only remains explicit | NOT RUN |
+| LX05 | Inspect asymmetric texture orientation and color-space behavior on native Creator | Record actual CPU layout and GPU output; do not infer GPU parity from CPU hash | NOT RUN |
+
+RGBA8 byte order is exact; no row flipping, canvas conversion, GPU readback, image mutation or compressed decoding. CPU data availability and native import conventions must be verified on Creator 3.8.8.

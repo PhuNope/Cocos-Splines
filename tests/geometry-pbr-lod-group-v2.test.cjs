@@ -2,6 +2,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarchy,createLodGroupWorkflow,captureLodAlignment,RATIOS}=require('../dist/SplinePbrLodGroup');
 const {buildPbrLodPackage}=require('../dist/SplineGeometryMeshBake');
+const {decodeSourcePng}=require('../dist/SplineGeometryTexturePngDecode');
 const {unsealLodGlb,inspectLodProvenance,createLodSourceProof,compareLodSourceProof}=require('../dist/SplinePbrLodProvenance');
 const geometry={positions:[0,0,0,1,0,0,0,1,0,1,1,0],normals:Array(4).fill([0,0,1]).flat(),uvs:[0,0,1,0,0,1,1,1],indices:[0,1,2,1,3,2],triangleMaterialSlots:[0,0]};
 const t=Array(4).fill([1,0,0,1]).flat(),base={outputId:'road',geometry,sourceTangents:t,destinationTangents:t};
@@ -44,6 +45,8 @@ class LODGroup{get lodCount(){return this.LODs.length;}recalculateBounds(){this.
   const attrRead=readLodPackage(file,dir,{verifyAttributes:true});
   const frameRead=readLodPackage(file,dir,{verifyTangentFrame:true});
   const materialRead=readLodPackage(file,dir,{verifyMaterials:true});
+  const pixelRead=readLodPackage(file,dir,{verifyTextures:true});
+  assert(pixelRead.files.every(f=>f.textureProof.length===4&&f.textureProof.every(t=>t.width===64&&t.height===64&&/^[0-9a-f]{64}$/.test(t.digest))));
   assert(materialRead.files.every(f=>f.materialProof.length===1&&f.materialProof[0].name==='road_group_0'&&f.materialProof[0].raw===f.tangentFrameProof.raw));
   assert(frameRead.files.every((f,i)=>f.positionProof===attrRead.files[i].positionProof&&f.attributeProof.raw===attrRead.files[i].attributeProof.raw&&/^[0-9a-f]{64}$/.test(f.tangentFrameProof.raw)));
   assert(attrRead.files.every((f,i)=>f.positionProof===strictRead.files[i].positionProof&&/^[0-9a-f]{64}$/.test(f.attributeProof.raw)&&/^[0-9a-f]{64}$/.test(f.attributeProof.flippedV)));
@@ -141,8 +144,14 @@ class LODGroup{get lodCount(){return this.LODs.length;}recalculateBounds(){this.
   const attrSpec={...spec,prefabs:prefabs.map((p,i)=>({...p,positionProof:attrRead.files[i].positionProof,attributeProof:attrRead.files[i].attributeProof}))};
   const frameSpec={...attrSpec,prefabs:attrSpec.prefabs.map((p,i)=>({...p,tangentFrameProof:frameRead.files[i].tangentFrameProof}))};
   const materialSpec={...frameSpec,prefabs:frameSpec.prefabs.map((p,i)=>({...p,materialProof:materialRead.files[i].materialProof}))};
-  class Material{} class Texture2D{} cc.Material=Material;cc.Texture2D=Texture2D;
-  cc.gfx.AttributeName.ATTR_NORMAL='a_normal';cc.gfx.AttributeName.ATTR_TEX_COORD='a_texCoord';cc.gfx.AttributeName.ATTR_TANGENT='a_tangent';cc.gfx.Format.RG32F=2;cc.gfx.Format.RGBA32F=3;
+  const pixelSpec={...materialSpec,prefabs:materialSpec.prefabs.map((p,i)=>({...p,textureProof:pixelRead.files[i].textureProof}))};
+  class Material{} class Texture2D{} class ImageAsset{} cc.Material=Material;cc.Texture2D=Texture2D;cc.ImageAsset=ImageAsset;
+  function exportedImage(bytes,name){
+   const end=20+bytes.readUInt32LE(12),model=JSON.parse(bytes.subarray(20,end).toString()),bin=bytes.subarray(end+8);
+   const v=model.bufferViews[model.images.find(i=>i.name===name).bufferView];
+   return decodeSourcePng(bin.subarray(v.byteOffset,v.byteOffset+v.byteLength));
+  }
+  cc.gfx.AttributeName.ATTR_NORMAL='a_normal';cc.gfx.AttributeName.ATTR_TEX_COORD='a_texCoord';cc.gfx.AttributeName.ATTR_TANGENT='a_tangent';cc.gfx.Format.RG32F=2;cc.gfx.Format.RGBA32F=3;cc.gfx.Format.RGBA8=4;cc.gfx.Filter={LINEAR:2,NONE:0};cc.gfx.Address={CLAMP:2};
   // Independent accessor reader for the exported atlas UVs (not the pre-atlas fixture).
   function exportedStreams(bytes){
    const end=20+bytes.readUInt32LE(12),m=JSON.parse(bytes.subarray(20,end).toString()),bin=bytes.subarray(end+8),p=m.meshes[0].primitives[0];
@@ -170,6 +179,22 @@ class LODGroup{get lodCount(){return this.LODs.length;}recalculateBounds(){this.
     const expected=materialRead.files[i].materialProof[0],mat=new Material(),textures={};
     mat.name=expected.name;mat.uuid=roots[i]+'@abcde';
     for(const [j,k] of ['albedo','normal','orm','emissive'].entries()){const t=new Texture2D();t.name=expected.channels[k];t.uuid=roots[i]+'@fff0'+j;textures[k]=t;}
+    if(attrCase.startsWith('frame-material-pixel')){
+     for(const [k,t] of Object.entries(textures)){
+      const d=exportedImage(pack.files[i].content,t.name),image=new ImageAsset();
+      Object.assign(image,{width:d.width,height:d.height,format:4,data:d.pixels,isCompressed:false});
+      Object.assign(t,{width:d.width,height:d.height,image,mipmaps:[image],mipmapLevel:1,getPixelFormat:()=>4,
+       getSamplerInfo:()=>({minFilter:2,magFilter:2,mipFilter:0,addressU:2,addressV:2,maxAnisotropy:0})});
+     }
+     const t=textures.normal;
+     if(attrCase==='frame-material-pixel-change')t.image.data[0]^=1;
+     if(attrCase==='frame-material-pixel-size')t.width++;
+     if(attrCase==='frame-material-pixel-dom')t.image.data={width:64,height:64};
+     if(attrCase==='frame-material-pixel-compressed')t.image.isCompressed=true;
+     if(attrCase==='frame-material-pixel-filter')t.getSamplerInfo=()=>({minFilter:1,magFilter:2,mipFilter:0,addressU:2,addressV:2,maxAnisotropy:0});
+     if(attrCase==='frame-material-pixel-wrap')t.getSamplerInfo=()=>({minFilter:2,magFilter:2,mipFilter:0,addressU:0,addressV:2,maxAnisotropy:0});
+     if(attrCase==='frame-material-pixel-mip')t.mipmapLevel=2;
+    }
     if(attrCase==='frame-material-name')mat.name='wrong';
     if(attrCase==='frame-material-root')textures.normal.uuid=roots[(i+1)%3]+'@fff01';
     if(attrCase==='frame-material-swap')[textures.albedo,textures.normal]=[textures.normal,textures.albedo];
@@ -206,6 +231,11 @@ class LODGroup{get lodCount(){return this.LODs.length;}recalculateBounds(){this.
   assert.equal(mr.materialReferenceVerification,'matched');scene.children.find(n=>n.uuid===mr.uuid).destroy();
   for(const [mode,error] of [['frame-material-name',/Unexpected imported LOD material/],['frame-material-root',/normal texture reference/],['frame-material-swap',/albedo texture reference/],['frame-material-ao',/occlusion reference/],['frame-raw',/material reference API/]]){
    attrCase=mode;level=0;await assert.rejects(createLodHierarchy(materialSpec,cc),error);assert.equal(scene.children.length,1);
+  }
+  attrCase='frame-material-pixel';level=0;const pr=await createLodHierarchy(pixelSpec,cc);
+  assert.equal(pr.texturePixelSamplerVerification,'matched');scene.children.find(n=>n.uuid===pr.uuid).destroy();
+  for(const [suffix,error] of [['change',/pixel content differs/],['size',/dimensions differ/],['dom',/CPU RGBA8 bytes unavailable/],['compressed',/uncompressed RGBA8/],['filter',/sampler or mipmap/],['wrap',/sampler or mipmap/],['mip',/sampler or mipmap/]]){
+   attrCase='frame-material-pixel-'+suffix;level=0;await assert.rejects(createLodHierarchy(pixelSpec,cc),error);assert.equal(scene.children.length,1);
   }
   cc.instantiate=plainInstantiate;
   assert.deepEqual(root.children.map(n=>n.name),['LOD0','LOD1','LOD2']);

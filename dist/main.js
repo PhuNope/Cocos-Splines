@@ -365,13 +365,13 @@ const methods={
                 buttons:['Tangent Frame + Winding','Positions + UV / Normals','Verify Positions','Counts Only','Cancel'],default:4,cancel:4});
             if(![0,1,2,3].includes(verification?.response))return {ok:false,canceled:true};
             const strictPositions=verification.response!==3,strictAttributes=verification.response<=1,strictTangentFrame=verification.response===0;
-            let strictMaterials=false;
+            let strictMaterials=false,strictTextures=false;
             if(strictTangentFrame){
                 const materialChoice=await Editor.Dialog.info('Verify imported PBR material bindings too?',{
-                    title:'LOD Material References (Experimental)',detail:'Verify exact imported material/texture names and GLB-owned references, shared ORM and per-triangle material binding. Importer must preserve names; no texture pixel or shader verification.',
-                    buttons:['Verify Material References','Tangent Frame Only','Cancel'],default:2,cancel:2});
-                if(![0,1].includes(materialChoice?.response))return {ok:false,canceled:true};
-                strictMaterials=materialChoice.response===0;
+                    title:'LOD PBR Verification (Experimental)',detail:'References checks material/texture names, GLB ownership and per-triangle binding. Pixels + Sampler additionally requires exact CPU RGBA8 bytes, dimensions, linear/clamp/no-mip sampler. DOM-backed or compressed images are unsupported. No GPU/shader equivalence claim.',
+                    buttons:['Pixels + Sampler','Verify Material References','Tangent Frame Only','Cancel'],default:3,cancel:3});
+                if(![0,1,2].includes(materialChoice?.response))return {ok:false,canceled:true};
+                strictMaterials=materialChoice.response!==2;strictTextures=materialChoice.response===0;
             }
             await assertCurrent();
             const assertPlacement=async()=>{
@@ -387,9 +387,9 @@ const methods={
             const prefabAdapter={request:(...args)=>Editor.Message.request(...args),assertCurrent:assertPlacement};
             let prefabs=await resolveLodPrefabs(pack,prefabAdapter);
             if(strictPositions){
-                const proofPack=readLodPackage(file,assets,{verifyPositions:true,verifyAttributes:strictAttributes,verifyTangentFrame:strictTangentFrame,verifyMaterials:strictMaterials});
+                const proofPack=readLodPackage(file,assets,{verifyPositions:true,verifyAttributes:strictAttributes,verifyTangentFrame:strictTangentFrame,verifyMaterials:strictMaterials,verifyTextures:strictTextures});
                 if(proofPack.files.some((f,i)=>f.digest!==pack.files[i].digest))throw Error('LOD package files changed before position verification.');
-                prefabs=prefabs.map((p,i)=>({...p,positionProof:proofPack.files[i].positionProof,...(strictAttributes?{attributeProof:proofPack.files[i].attributeProof}:{}),...(strictTangentFrame?{tangentFrameProof:proofPack.files[i].tangentFrameProof}:{}),...(strictMaterials?{materialProof:proofPack.files[i].materialProof}:{})}));
+                prefabs=prefabs.map((p,i)=>({...p,positionProof:proofPack.files[i].positionProof,...(strictAttributes?{attributeProof:proofPack.files[i].attributeProof}:{}),...(strictTangentFrame?{tangentFrameProof:proofPack.files[i].tangentFrameProof}:{}),...(strictMaterials?{materialProof:proofPack.files[i].materialProof}:{}),...(strictTextures?{textureProof:proofPack.files[i].textureProof}:{})}));
             }
             await assertPlacement();
             const current=readLodPackage(file,assets);

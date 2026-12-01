@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added experimental opt-in Pixels + Sampler verification for imported PBR LOD textures: decoded embedded PNG RGBA8 hash, exact CPU ImageAsset bytes and dimensions, linear/clamp/no-mip state. DOM/compressed data fail closed; no GPU or color-space proof. Native acceptance pending.
+
 - Added experimental optional PBR material reference verification after Tangent Frame: exact GLB material/texture names, owned subasset references, shared ORM and per-material oriented triangle proof. Native name preservation and decoded pixels/samplers remain unverified.
 
 - Added experimental Tangent Frame + Winding verification: exact per-corner tangent XYZW, oriented triangle multiset, paired UV V/tangent W reflection and consistent convention across LODs. Previous modes retained; native acceptance pending.
