@@ -70,3 +70,8 @@ Inspector hiển thị số node/wire/output, straight-wire crossings (proxy), c
 ## Phase 4.2c-layout3 — Graph Minimap
 
 Graph overview nằm dưới canvas, hiển thị toàn bộ extent theo tỷ lệ giữ nguyên aspect, dây socket dạng đoạn thẳng, node, output, node đang chọn và vùng viewport. Click trên minimap để đưa vùng đó về giữa viewport (clamp ở biên); phím mũi tên pan 80 px, Shift+mũi tên 240 px. Đồng bộ khi cuộn, Find node, Auto Layout, drag preview và graph/layout reload. Hoạt động cả shared read-only mode, không đổi selection, graphJson, graphLayoutJson, geometry hoặc Undo history. Minimap không phải zoom editor; wire preview là sơ đồ đoạn thẳng. Native Creator 3.8.8 acceptance pending.
+
+
+## Phase 4.2c-layout4 — Branch Focus & Dependency Highlighting
+
+Chọn node hoặc Find Node, chọn All nodes / Upstream / Downstream / Dependencies / Output branch. Dependencies là hợp ancestors và descendants qua tất cả named input ports, không tự thêm sibling/co-parent. Output branch gồm toàn bộ upstream của active output (ưu tiên default nếu node dùng chung, hoặc output đang chọn). Node/wire ngoài focus được làm mờ trên canvas và minimap, không ẩn/xóa, vẫn giữ layout. Center focus cuộn đến tâm bounding box, không zoom. Chỉ là trạng thái Inspector tạm thời, không serialize, không đổi output runtime, graphJson/layout hoặc Undo. Shared read-only dùng Find Node để chọn. Native acceptance pending.

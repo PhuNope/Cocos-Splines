@@ -255,6 +255,30 @@ try{
  assert(mini.includes('spl-vg-mini-node selected'));assert(mini.includes('spl-vg-mini-viewport'));
  assert.equal((mini.match(/class="spl-vg-mini-wire"/g)||[]).length,4);
  assert.equal((mini.match(/<title>/g)||[]).length,5);
+ const focusGraph=JSON.stringify({version:2,output:'outA',nodes:[
+  {id:'s',type:'spline'},{id:'other',type:'spline',slot:1},
+  {id:'a',type:'ribbon',input:'s'},{id:'b',type:'tube',input:'s'},
+  {id:'c',type:'ribbon',input:'other'},
+  {id:'merge',type:'mergeMesh',input:'a',meshInputB:'c'},
+  {id:'outA',type:'output',input:'merge'},{id:'outB',type:'output',input:'b'}]});
+ const fv=m.parseGraph(focusGraph),ids=f=>[...f.nodes].sort();
+ assert.deepEqual(ids(m.graphFocus(fv,'a','upstream')),['a','s']);
+ assert.deepEqual(ids(m.graphFocus(fv,'a','downstream')),['a','merge','outA']);
+ assert.deepEqual(ids(m.graphFocus(fv,'a','dependencies')),['a','merge','outA','s']);
+ const branch=m.graphFocus(fv,'s','output');
+ assert.equal(branch.outputId,'outA');
+ assert.deepEqual(ids(branch),['a','c','merge','other','outA','s']);
+ assert(branch.edgeKeys.has('merge|meshInputB'));assert(!branch.edgeKeys.has('b|input'));
+ assert.equal(m.graphFocus(fv,'outB','output').outputId,'outB');
+ assert.equal(m.graphFocus(fv,'missing','output'),null);
+ assert.equal(m.graphFocus(fv,'a','all'),null);
+ assert.throws(()=>m.graphFocus(fv,'a','invalid'),/focus mode/);
+ const focused=m.renderGraphCanvas(focusGraph,'{}','a',null,'dependencies');
+ assert(focused.includes('spl-vg-card focus-muted" data-node="other"'));
+ assert(focused.includes('spl-vg-card selected focus-active" data-node="a"'));
+ const fpos=m.parseLayout('{}',focusGraph),bounds=m.graphFocusBounds(fpos,branch);
+ assert(bounds.width>=m.STAGE.cardWidth);assert(bounds.height>=m.STAGE.cardHeight);
+ assert(m.renderGraphMinimap(fv,fpos,'a',{width:300,height:220},'dependencies').includes('focus-muted'));
  const layoutPositions=checkAutoLayout(layoutMerged);
  assert.notEqual(layoutPositions.ribbon.y,layoutPositions.ribbonBranch.y);
  const partial=m.parseLayout(JSON.stringify({source:layoutPositions.ribbon}),layoutMerged);

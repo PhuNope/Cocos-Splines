@@ -718,20 +718,21 @@ function graphMinimapNavigate(size,viewport,x,y){
     x:(x-t.x)/t.scale-v.width/2,y:(y-t.y)/t.scale-v.height/2});
   return {x:next.x,y:next.y};
 }
-function renderGraphMinimap(view,positions,selectedId,viewport){
+function renderGraphMinimap(view,positions,selectedId,viewport,focusMode='all'){
+  const focus=graphFocus(view,selectedId,focusMode);
   const size=graphCanvasSize(positions),t=graphMinimapTransform(size),v=minimapViewport(size,viewport);
   const x=value=>(t.x+value*t.scale).toFixed(3);
   const y=value=>(t.y+value*t.scale).toFixed(3);
   const w=value=>(value*t.scale).toFixed(3);
   const edges=view.ordered.flatMap(node=>inputLinks(node).map(link=>{
     const a=positions[link.sourceId],b=positions[node.id];
-    return '<line class="spl-vg-mini-wire" x1="'+x(a.x+STAGE.cardWidth)+'" y1="'+y(a.y+75)+
+    return '<line class="spl-vg-mini-wire'+focusClass(focus,focus?.edgeKeys.has(node.id+'|'+link.port.key))+'" x1="'+x(a.x+STAGE.cardWidth)+'" y1="'+y(a.y+75)+
       '" x2="'+x(b.x)+'" y2="'+y(b.y+link.port.offset)+'"/>';
   })).join('');
   const nodes=view.ordered.map(node=>{
     const p=positions[node.id];
     return '<rect class="spl-vg-mini-node'+(node.id===selectedId?' selected':'')+
-      (node.type==='output'?' output':'')+'" x="'+x(p.x)+'" y="'+y(p.y)+
+      (node.type==='output'?' output':'')+focusClass(focus,focus?.nodes.has(node.id))+'" x="'+x(p.x)+'" y="'+y(p.y)+
       '" width="'+w(STAGE.cardWidth)+'" height="'+w(STAGE.cardHeight)+'"><title>'+
       escapeHtml(node.id)+'</title></rect>';
   }).join('');
@@ -768,6 +769,43 @@ function activeGraphOutputId(view,id){
   const outputs=graphOutputIdsForNode(view,id);
   return outputs.includes(view.graph.output)?view.graph.output:outputs[0]??view.graph.output;
 }
+const FOCUS_MODES=Object.freeze(['all','upstream','downstream','dependencies','output']);
+/** View-only reachability through all named ports. Dependencies is the
+ * union of ancestors and descendants, not the entire weakly connected DAG.
+ * Output focus follows the existing active-output selection policy.
+ */
+function graphFocus(view,id,mode='all'){
+  if(!FOCUS_MODES.includes(mode))throw Error('Invalid graph focus mode.');
+  if(mode==='all'||!view.map.has(id))return null;
+  const incoming=new Map(),outgoing=new Map();
+  for(const n of view.ordered){
+    incoming.set(n.id,inputLinks(n).map(l=>l.sourceId));
+    outgoing.set(n.id,[]);
+  }
+  for(const [target,sources] of incoming)for(const source of sources)outgoing.get(source).push(target);
+  const walk=(start,edges)=>{
+    const seen=new Set(),stack=[start];
+    while(stack.length){const next=stack.pop();if(seen.has(next))continue;
+      seen.add(next);stack.push(...edges.get(next));}
+    return seen;
+  };
+  const upstream=walk(id,incoming),downstream=walk(id,outgoing);
+  const outputId=mode==='output'?activeGraphOutputId(view,id):null;
+  const nodes=mode==='output'?walk(outputId,incoming):mode==='upstream'?upstream:
+    mode==='downstream'?downstream:new Set([...upstream,...downstream]);
+  const edgeKeys=new Set();
+  for(const n of view.ordered)for(const l of inputLinks(n))
+    if(nodes.has(n.id)&&nodes.has(l.sourceId))edgeKeys.add(n.id+'|'+l.port.key);
+  return {mode,outputId,nodes,edgeKeys,upstreamCount:upstream.size-1,downstreamCount:downstream.size-1};
+}
+function graphFocusBounds(positions,focus){
+  const values=Object.entries(positions).filter(([id])=>!focus||focus.nodes.has(id)).map(([,p])=>p);
+  if(!values.length)return null;
+  const x=Math.min(...values.map(p=>p.x)),y=Math.min(...values.map(p=>p.y));
+  return {x,y,width:Math.max(...values.map(p=>p.x+STAGE.cardWidth))-x,
+    height:Math.max(...values.map(p=>p.y+STAGE.cardHeight))-y};
+}
+const focusClass=(focus,active)=>focus?(active?' focus-active':' focus-muted'):'';
 function moveGraphNode(layoutJson,graphJson,id,x,y){
   if(!safeId(id)||!finite(x)||!finite(y))throw Error('Invalid Graph node move.');
   const layout=parseLayout(layoutJson,graphJson);
@@ -781,22 +819,23 @@ function moveGraphNode(layoutJson,graphJson,id,x,y){
 function cleanGraphLayout(layoutJson,graphJson){
   return JSON.stringify(parseLayout(layoutJson,graphJson));
 }
-function renderGraphCanvas(graphJson,layoutJson,selectedId,pendingSource){
-  const {ordered,map}=parseGraph(graphJson),positions=parseLayout(layoutJson,graphJson);
+function renderGraphCanvas(graphJson,layoutJson,selectedId,pendingSource,focusMode='all'){
+  const view=parseGraph(graphJson),{ordered,map}=view,positions=parseLayout(layoutJson,graphJson);
+  const focus=graphFocus(view,selectedId,focusMode);
   const size=graphCanvasSize(positions);
   const links=ordered.flatMap(n=>inputLinks(n).map(link=>({node:n,fromId:link.sourceId,port:link.port}))).map(({node,fromId,port})=>{
     const from=positions[fromId],to=positions[node.id];
     const sx=from.x+STAGE.cardWidth,sy=from.y+75,
       tx=to.x,ty=to.y+port.offset;
     const dx=Math.max(28,Math.abs(tx-sx)*.42);
-    return '<path class="spl-vg-wire spl-vg-wire-'+TYPES[map.get(fromId).type].output+
+    return '<path class="spl-vg-wire spl-vg-wire-'+TYPES[map.get(fromId).type].output+focusClass(focus,focus?.edgeKeys.has(node.id+'|'+port.key))+
       '" data-source-node="'+fromId+'" data-target-node="'+node.id+'" data-target-port="'+port.key+'" d="M '+sx+' '+sy+' C '+(sx+dx)+' '+sy+' '+(tx-dx)+' '+ty+' '+tx+' '+ty+
       '" fill="none"/>';
   }).join('');
   const nodes=ordered.map(n=>{
     const p=positions[n.id],info=TYPES[n.type],selected=n.id===selectedId,
       src=n.id===pendingSource;
-    return '<div class="spl-vg-card'+(selected?' selected':'')+(src?' pending':'')+
+    return '<div class="spl-vg-card'+(selected?' selected':'')+(src?' pending':'')+focusClass(focus,focus?.nodes.has(n.id))+
       '" data-node="'+n.id+'" style="left:'+p.x+'px;top:'+p.y+'px" tabindex="0">'+
       '<div class="spl-vg-head" data-drag="'+n.id+'">'+escapeHtml(n.id)+'</div>'+
       '<div class="spl-vg-type">'+escapeHtml(n.type)+'</div>'+
@@ -928,5 +967,5 @@ function renderNodeParameters(graphJson,id){
 }
 module.exports={TYPES,LIMITS,STAGE,inputPorts,inputLinks,parseGraph,validateGraph,applyGraphEdit,
   autoGraphLayout,graphLayoutCrossings,diagnoseGraphLayout,formatGraphLayoutDiagnostics,graphCanvasSize,graphOutputIdsForNode,activeGraphOutputId,
-  MINIMAP,graphMinimapTransform,graphMinimapNavigate,renderGraphMinimap,
+  MINIMAP,graphMinimapTransform,graphMinimapNavigate,renderGraphMinimap,FOCUS_MODES,graphFocus,graphFocusBounds,
   parseLayout,moveGraphNode,cleanGraphLayout,renderGraphCanvas,renderNodeParameters};
