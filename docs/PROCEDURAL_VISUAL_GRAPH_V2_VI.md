@@ -55,3 +55,8 @@ Vị trí kéo trong canvas chỉ được **commit một lần khi thả pointe
 **Phase 4.2b**: graph asset độc lập, import/export JSON và link shared graph, socket nhiều input và tự động layout từ topo order. **Phase 4.3**: Tube/Extrude/Profile/Mesh Deform generator nodes, đa output, node pipeline profiling, wireframe selection preview.
 
 Mọi commit vẫn nằm ở **branch `v2`**. Không tạo tag hay GitHub Release trước khi người dùng yêu cầu **chốt**.
+
+
+## Phase 4.2c-layout1 — Socket-aware Auto Layout
+
+Graph hiện hỗ trợ named multi-input (Merge Path/Merge Mesh/Mesh Asset), nhiều nhánh và tối đa bốn output ở V2. Auto Layout giữ phân tầng theo dependency và bố trí barycenter hiện có, rồi thử hoán đổi hai hàng liền kề trong cùng tầng (tối đa sáu sweep) khi giảm số giao điểm nội bộ của đoạn thẳng nối các socket thực tế. Không tăng metric giao nhau so với baseline, không đổi x/depth, spacing, giới hạn stage hoặc graphJson. Đây là proxy đoạn thẳng, không phải bảo đảm mọi dây Bezier không giao nhau hoặc tối ưu toàn cục. Vị trí lưu thủ công được giữ khi đọc layout; Auto Layout chủ động reset vẫn theo hành vi hiện có. Native Creator visual/Undo acceptance pending. Các giới hạn V1/Phase 4.2a ở trên là ghi chú lịch sử.

@@ -208,6 +208,26 @@ try{
   assert.deepEqual(m.parseLayout('{}',JSON.stringify(reversed)),pos);
   return pos;
  }
+ // Socket-aware crossing reduction: primary port is below secondary.
+ const crossingGraph=JSON.stringify({version:1,output:'out',nodes:[
+  {id:'a',type:'spline',slot:0},{id:'b',type:'spline',slot:1},
+  {id:'merge',type:'mergePath',input:'a',pathInputB:'b'},
+  {id:'r',type:'ribbon',input:'merge'},{id:'out',type:'output',input:'r'}]});
+ const crossingView=m.parseGraph(crossingGraph);
+ const baselineLayout=m.autoGraphLayout(crossingView,{optimize:false});
+ const optimizedLayout=m.autoGraphLayout(crossingView);
+ assert.equal(m.graphLayoutCrossings(crossingView,baselineLayout),1);
+ assert.equal(m.graphLayoutCrossings(crossingView,optimizedLayout),0);
+ assert(optimizedLayout.a.y>optimizedLayout.b.y,'Primary input should align below secondary');
+ checkAutoLayout(crossingGraph);
+ assert.deepEqual(m.parseLayout('{}',crossingGraph),optimizedLayout);
+ const fixed=m.parseLayout(JSON.stringify({a:baselineLayout.a}),crossingGraph);
+ assert.deepEqual(fixed.a,baselineLayout.a,'Manual placement is never optimized away');
+ for(const g of [source,layoutsGraph,layoutMerged,crossingGraph]){
+  const view=m.parseGraph(g),before=m.autoGraphLayout(view,{optimize:false}),after=m.autoGraphLayout(view);
+  assert(m.graphLayoutCrossings(view,after)<=m.graphLayoutCrossings(view,before));
+  for(const n of view.ordered)assert.equal(after[n.id].x,before[n.id].x);
+ }
  const layoutPositions=checkAutoLayout(layoutMerged);
  assert.notEqual(layoutPositions.ribbon.y,layoutPositions.ribbonBranch.y);
  const partial=m.parseLayout(JSON.stringify({source:layoutPositions.ribbon}),layoutMerged);

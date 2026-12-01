@@ -528,7 +528,27 @@ function applyGraphEdit(json,action,details={}) {
  * graph depth, branch width and saved positions. No runtime/geometry writes. */
 const STAGE=Object.freeze({width:6600,height:4400,minWidth:860,minHeight:410,
   cardWidth:144,cardHeight:90,margin:12,columnStep:196,rowStep:128});
-function autoGraphLayout(view){
+/** Straight socket-to-socket intersection proxy for auto-layout quality.
+ * Count only proper interior crossings, not touching endpoints or collinear
+ * wires. The rendered Bezier paths may differ; no visual guarantee is implied.
+ */
+function graphLayoutCrossings(view,positions){
+  const edges=[];
+  for(const node of view.ordered)for(const link of inputLinks(node)){
+    const from=positions[link.sourceId],to=positions[node.id];
+    edges.push([from.x+STAGE.cardWidth,from.y+75,to.x,to.y+link.port.offset]);
+  }
+  const orient=(ax,ay,bx,by,cx,cy)=>(bx-ax)*(cy-ay)-(by-ay)*(cx-ax);
+  const opposite=(a,b)=>(a<0&&b>0)||(a>0&&b<0);
+  let crossings=0;
+  for(let i=0;i<edges.length;i++)for(let j=i+1;j<edges.length;j++){
+    const [ax,ay,bx,by]=edges[i],[cx,cy,dx,dy]=edges[j];
+    if(opposite(orient(ax,ay,bx,by,cx,cy),orient(ax,ay,bx,by,dx,dy))&&
+       opposite(orient(cx,cy,dx,dy,ax,ay),orient(cx,cy,dx,dy,bx,by)))crossings++;
+  }
+  return crossings;
+}
+function autoGraphLayout(view,{optimize=true}={}){
   const depths=new Map(),layers=new Map(),positions={};
   for(const node of view.ordered){
     const links=inputLinks(node);
@@ -554,6 +574,33 @@ function autoGraphLayout(view){
         y:Math.round(centerY-STAGE.cardHeight/2+(i-(nodes.length-1)/2)*STAGE.rowStep),
       };
     });
+  }
+  if(!optimize)return positions;
+  // Keep the existing barycentric layout as the baseline. Try adjacent
+  // row swaps within a layer in alternating directions, accepting strict
+  // improvements only. At most 6 * (node count - layer count) trials.
+  // Layer depths, stage bounds, spacing and manual overrides stay intact.
+  let best=graphLayoutCrossings(view,positions);
+  if(!best)return positions;
+  const layerOrder=[...layers.keys()].sort((a,b)=>a-b);
+  const swap=(a,b)=>{const y=positions[a.id].y;positions[a.id].y=positions[b.id].y;positions[b.id].y=y;};
+  for(let pass=0;pass<6&&best>0;pass++){
+    let improved=false;
+    const reverse=pass%2===1;
+    for(const depth of reverse?layerOrder.slice().reverse():layerOrder){
+      const nodes=layers.get(depth);
+      for(let step=0;step<nodes.length-1;step++){
+        const i=reverse?nodes.length-2-step:step,a=nodes[i],b=nodes[i+1];
+        swap(a,b);
+        const candidate=graphLayoutCrossings(view,positions);
+        if(candidate<best){
+          best=candidate;nodes[i]=b;nodes[i+1]=a;improved=true;
+          if(best===0)return positions;
+        }else swap(a,b);
+      }
+    }
+    // Complete both sweep directions before declaring a local minimum.
+    if(!improved&&reverse)break;
   }
   return positions;
 }
@@ -791,5 +838,5 @@ function renderNodeParameters(graphJson,id){
     (n.type==='width'?renderWidthKeyControls(n):n.type==='extrude'?renderProfileKeyControls(n)+renderProfileMaterialControls(n):'');
 }
 module.exports={TYPES,LIMITS,STAGE,inputPorts,inputLinks,parseGraph,validateGraph,applyGraphEdit,
-  autoGraphLayout,graphCanvasSize,graphOutputIdsForNode,activeGraphOutputId,
+  autoGraphLayout,graphLayoutCrossings,graphCanvasSize,graphOutputIdsForNode,activeGraphOutputId,
   parseLayout,moveGraphNode,cleanGraphLayout,renderGraphCanvas,renderNodeParameters};
