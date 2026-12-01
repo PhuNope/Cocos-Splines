@@ -423,3 +423,14 @@ Diagnostics are fail-fast; unexecuted checks are not reported as passed. No imag
 | LV04 | Compare Scene dirty flag, Undo stack, hierarchy and assets before/after validation | No authored edits; inspect deferred native destruction and asset cache behavior | NOT RUN |
 
 Read-only refers to authored Scene/assets, not asset cache loading or temporary Node allocation. Native bounds, placement and history are not verified by this command.
+
+### PBR LOD hierarchy integrity
+
+| Case | Action | Expected | Status |
+|---|---|---|---|
+| LH01 | Create unchanged imported LOD package | Exact renderer membership, finite bounds, stable pre-snapshot fingerprint | NOT RUN |
+| LH02 | Introduce imported local transform with strict geometry verification | Refuse before Scene attachment; Counts Only remains explicit | NOT RUN |
+| LH03 | Swap equal-count renderer membership or modify node/mesh/material reference during setup | Refuse history snapshot; guarded rollback | NOT RUN |
+| LH04 | Change bounds or root transform before snapshot | Fingerprint mismatch; no committed new hierarchy | NOT RUN |
+
+Fingerprint is a transient reference/layout guard, not a second pixel or mesh byte proof. Native bounds are checked for finiteness and readback stability, not analytically recomputed independently. There remains a small IPC gap between readback and history snapshot.

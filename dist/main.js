@@ -265,7 +265,12 @@ async function runPbrLodSetup(validateOnly){
             }
             const result=await createLodGroupWorkflow({sceneUuid:initial.sceneUuid,name:pack.name,prefabs,...(alignment?{alignment}:{})},{
                 assertCurrent,create:async spec=>{await assertSource();return invokeScene('createPbrLodGroupHierarchy',spec);},
-                snapshot:async()=>{await assertSource();return snapshot();},
+                verifyHierarchy:async r=>{
+                    await assertSource();
+                    const check=await invokeScene('verifyPbrLodGroupIntegrity',initial.sceneUuid,r.uuid,r.hierarchyIntegrity);
+                    if(!check?.ok)throw Error(check?.error||'Created LOD hierarchy integrity check failed.');return true;
+                },
+                snapshot,
                 remove:uuid=>Editor.Message.request('scene','remove-node',{uuid,snapshot:false}),select:selectOnly
             });
             console.log('[Cocos Splines] '+result.message+'\n'+formatLodDiagnostics(result.diagnostics));return {...result,provenance:pack.provenance};

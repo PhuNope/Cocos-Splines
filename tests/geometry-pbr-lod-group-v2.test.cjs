@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
-const {readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarchy,validateLodHierarchy,createLodGroupWorkflow,captureLodAlignment,formatLodDiagnostics,RATIOS}=require('../dist/SplinePbrLodGroup');
+const {readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarchy,validateLodHierarchy,createLodGroupWorkflow,captureLodAlignment,formatLodDiagnostics,assertCreatedLodIntegrity,RATIOS}=require('../dist/SplinePbrLodGroup');
 const {buildPbrLodPackage}=require('../dist/SplineGeometryMeshBake');
 const {decodeSourcePng}=require('../dist/SplineGeometryTexturePngDecode');
 const {unsealLodGlb,inspectLodProvenance,createLodSourceProof,compareLodSourceProof}=require('../dist/SplinePbrLodProvenance');
@@ -20,7 +20,10 @@ class Node{
  set parent(p){if(this._parent)this._parent.children=this._parent.children.filter(c=>c!==this);this._parent=p;if(p)p.children.push(this);}
  removeFromParent(){this.parent=null;}
  destroy(){this.isValid=false;this.removeFromParent();}
- addComponent(C){const c=new C();this.components.push(c);return c;}
+ addComponent(C){const c=new C();c.uuid='component-'+(++id);this.components.push(c);return c;}
+ get position(){return this.worldPosition??{x:0,y:0,z:0};}
+ get rotation(){return this.worldRotation??{x:0,y:0,z:0,w:1};}
+ get scale(){return this.worldScale??{x:1,y:1,z:1};}
  setPosition(x,y,z){this.worldPosition={x,y,z};}
  setRotation(x,y,z,w){this.worldRotation={x,y,z,w};}
  setScale(x,y,z){this.worldScale={x,y,z};}
@@ -29,10 +32,10 @@ class Node{
 // Minimal independent matrix composer for the native API mock.
 class Mat4{static fromRTS(out,q,p,s){const {x,y,z,w}=q;const a=[(1-2*y*y-2*z*z)*s.x,2*(x*y+z*w)*s.x,2*(x*z-y*w)*s.x,0,2*(x*y-z*w)*s.y,(1-2*x*x-2*z*z)*s.y,2*(y*z+x*w)*s.y,0,2*(x*z+y*w)*s.z,2*(y*z-x*w)*s.z,(1-2*x*x-2*y*y)*s.z,0,p.x,p.y,p.z,1];a.forEach((v,i)=>out['m'+String(i).padStart(2,'0')]=v);return out;}}
 class GraphRenderer{constructor(){this.uuid='graph-component';this.enabled=true;}}
-class MeshRenderer{constructor(){this.enabled=true;this.mesh={struct:{primitives:[{indexView:{count:6}}]}};}}
+class MeshRenderer{constructor(){this.enabled=true;this.mesh={uuid:'mesh-'+(++id),struct:{primitives:[{indexView:{count:6}}]}};}}
 class Prefab{}
 class LOD{get rendererCount(){return this.renderers.length;}}
-class LODGroup{get lodCount(){return this.LODs.length;}recalculateBounds(){this.objectSize=2;}}
+class LODGroup{get lodCount(){return this.LODs.length;}recalculateBounds(){this.objectSize=2;this.localBoundaryCenter={x:0,y:0,z:0};}}
 (async()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'lod-group-'));
  try{
@@ -121,6 +124,14 @@ class LODGroup{get lodCount(){return this.LODs.length;}recalculateBounds(){this.
   const result=await createLodHierarchy(spec,cc);
   assert.deepEqual(result.rendererCounts,[1,1,1]);assert.deepEqual(result.ratios,RATIOS);
   const root=scene.children[0],group=root.components[0];
+  assert.equal(assertCreatedLodIntegrity(scene,result.uuid,result.hierarchyIntegrity,cc),true);
+  const model=root.children[0].children[0];
+  model.setPosition(1,0,0);assert.throws(()=>assertCreatedLodIntegrity(scene,result.uuid,result.hierarchyIntegrity,cc),/changed before snapshot/);model.setPosition(0,0,0);
+  const oldMembers=group.LODs[0].renderers;group.LODs[0].renderers=group.LODs[1].renderers;
+  assert.throws(()=>assertCreatedLodIntegrity(scene,result.uuid,result.hierarchyIntegrity,cc),/membership/);group.LODs[0].renderers=oldMembers;
+  group.objectSize=3;assert.throws(()=>assertCreatedLodIntegrity(scene,result.uuid,result.hierarchyIntegrity,cc),/changed before snapshot/);group.objectSize=2;
+  group.localBoundaryCenter.x=NaN;assert.throws(()=>assertCreatedLodIntegrity(scene,result.uuid,result.hierarchyIntegrity,cc),/bounds/);group.localBoundaryCenter.x=0;
+  assert.equal(assertCreatedLodIntegrity(scene,result.uuid,result.hierarchyIntegrity,cc),true);
   const beforeValidation=scene.children.slice();
   const detached=await validateLodHierarchy(spec,{...cc,LOD:undefined,LODGroup:undefined});
   assert.equal(detached.validatedOnly,true);assert.equal(detached.uuid,undefined);assert.equal(detached.diagnostics.mode,'validate-only');
@@ -128,6 +139,9 @@ class LODGroup{get lodCount(){return this.LODs.length;}recalculateBounds(){this.
   const strictSpec={...spec,prefabs:prefabs.map((p,i)=>({...p,positionProof:strictRead.files[i].positionProof}))};
   cc.gfx={AttributeName:{ATTR_POSITION:'a_position'},Format:{RGB32F:1},PrimitiveMode:{TRIANGLE_LIST:4}};
   const plainInstantiate=cc.instantiate;
+  cc.instantiate=()=>{const node=plainInstantiate();node.setPosition(1,0,0);return node;};
+  await assert.rejects(validateLodHierarchy(strictSpec,cc),e=>{assert.equal(e.lodDiagnostics.failure.stage,'node-transform');return true;});
+  assert.equal(scene.children.length,1);cc.instantiate=plainInstantiate;
   let positionOffset=0,allowData=true;
   cc.instantiate=()=>{
    const n=plainInstantiate(),m=n.components[0].mesh;
@@ -292,6 +306,9 @@ class LODGroup{get lodCount(){return this.LODs.length;}recalculateBounds(){this.
   };
   await assert.rejects(createLodGroupWorkflow(spec,guarded),/mapping changed/);
   assert.deepEqual([createdCount,removedCount,historyCount],[1,1,0]);
+  let integritySnapshots=0,integrityRemovals=0;
+  await assert.rejects(createLodGroupWorkflow(spec,{...adapter,create:async()=>({ok:true,uuid:'created',sceneUuid:scene.uuid,hierarchyIntegrity:'a'.repeat(64)}),verifyHierarchy:async()=>false,snapshot:async()=>{integritySnapshots++;},remove:async()=>{integrityRemovals++;}}),e=>{assert.equal(e.lodDiagnostics.failure.stage,'hierarchy-integrity');return true;});
+  assert.deepEqual([integritySnapshots,integrityRemovals],[0,1]);
   const ok=await createLodGroupWorkflow(spec,{...adapter,snapshot:async()=>true});assert.equal(ok.created,true);
   console.log('PBR LOD GROUP PASS: real package inspection, imported prefab IDs, native API mock, hierarchy and cleanup.');
  }finally{fs.rmSync(dir,{recursive:true,force:true});}

@@ -163,6 +163,11 @@ function glbPositionProof(bytes,expectedTriangles,verifyAttributes=false,verifyT
  // Called only after inspectGlb and provenance checks; restrict to the
  // tightly packed, uncompressed accessor layout emitted by our exporter.
  const end=20+bytes.readUInt32LE(12),model=JSON.parse(bytes.subarray(20,end).toString('utf8')),bin=bytes.subarray(end+8);
+ // Current exporter writes identity node transforms and one reference to
+ // each mesh. Reject other layouts rather than compare local geometry as world geometry.
+ if(!Array.isArray(model.nodes)||!model.nodes.length||model.nodes.length>129||
+    model.nodes.some(n=>!n||['matrix','translation','rotation','scale'].some(k=>Object.hasOwn(n,k))))
+  throw Error('Strict LOD proof requires exporter identity node transforms.');
  const proof=positionProofBuilder(),raw=verifyAttributes?positionProofBuilder({attributes:true}):null,flipped=verifyAttributes?positionProofBuilder({attributes:true,flipV:true}):null;
  const frameRaw=verifyTangentFrame?positionProofBuilder({attributes:true,tangentFrame:true}):null,frameFlipped=verifyTangentFrame?positionProofBuilder({attributes:true,tangentFrame:true,flipV:true}):null;
  const materials=verifyMaterials?materialLayout(model).map(m=>({...m,raw:positionProofBuilder({attributes:true,tangentFrame:true}),flippedV:positionProofBuilder({attributes:true,tangentFrame:true,flipV:true})})):null;
@@ -394,6 +399,80 @@ function validSpec(spec){
  * allowed (no scripts, nested LODGroups, lights, cameras or colliders). */
 // Serializable, bounded diagnostics. Never include asset bytes or hashes;
  // only completed levels and the first failure's actual check context.
+const IDENTITY_MATRIX=[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];
+function nodeLocalTrs(node){
+ const p=node.position,q=node.rotation,s=node.scale;
+ const values=[p?.x,p?.y,p?.z,q?.x,q?.y,q?.z,q?.w,s?.x,s?.y,s?.z];
+ if(!values.every(Number.isFinite)||Math.abs(Math.hypot(...values.slice(3,7))-1)>1e-5)
+  throw Error('Invalid imported LOD node local transform.');
+ return values;
+}
+function assertIdentityNode(node){
+ const v=nodeLocalTrs(node);
+ if(v.slice(0,6).some(x=>Math.abs(x)>1e-6)||Math.abs(Math.abs(v[6])-1)>1e-6||
+    v.slice(7).some(x=>Math.abs(x-1)>1e-6))
+  throw Error('Imported LOD node transform is not identity; strict mesh-local proof cannot verify its placement.');
+}
+function assetIdentity(a){
+ if(typeof a?.uuid!=='string'||!a.uuid||a.uuid.length>160)throw Error('Missing LOD hierarchy asset identity.');
+ return a.uuid;
+}
+/** Read back the exact native membership and bounded hierarchy state. The
+ * digest is a transient transaction guard, not a persisted asset proof. */
+function captureHierarchyIntegrity(root,cc,expectedRenderers){
+ if(!root||root.isValid===false||root.active===false||root.children.length!==3||root.components.length!==1||
+    !(root.components[0] instanceof cc.LODGroup))throw Error('Invalid created LOD root layout.');
+ const group=root.components[0],levels=group.LODs,center=group.localBoundaryCenter;
+ if(group.enabled===false||group.lodCount!==3||!Array.isArray(levels)||levels.length!==3||
+    !Number.isFinite(group.objectSize)||group.objectSize<=0||![center?.x,center?.y,center?.z].every(Number.isFinite))
+  throw Error('Invalid native LODGroup bounds or levels.');
+ const records=[],all=new Set(),ids=new Set();
+ for(let i=0;i<3;i++){
+  const holder=root.children[i],lod=levels[i];
+  if(holder.parent!==root||holder.name!=='LOD'+i||holder.components.length!==0||holder.children.length!==1||
+     lod?.screenUsagePercentage!==RATIOS[i]||!Array.isArray(lod.renderers)||lod.rendererCount!==lod.renderers.length)
+   throw Error('Invalid LOD'+i+' holder or membership.');
+  assertIdentityNode(holder);
+  const stack=[{node:holder,parent:root}],nodes=[],renderers=[];
+  while(stack.length){
+   const {node,parent}=stack.pop();
+   if(nodes.length>=513||node.parent!==parent||node.isValid===false||node.active===false||ids.has(node.uuid))
+    throw Error('Invalid LOD hierarchy node or duplicate identity.');
+   ids.add(assetIdentity(node));
+   const components=[];
+   for(const c of node.components){
+    if(!(c instanceof cc.MeshRenderer)||c.enabled===false||c.isValid===false||!c.mesh||all.has(c))
+     throw Error('Invalid or duplicate LOD renderer.');
+    all.add(c);renderers.push(c);
+    const primitives=c.mesh.struct?.primitives;
+    if(!Array.isArray(primitives)||!primitives.length||primitives.length>128||
+       primitives.some(p=>!Number.isInteger(p.indexView?.count)||p.indexView.count<3||p.indexView.count%3))
+     throw Error('Invalid LOD renderer primitive layout.');
+    components.push({uuid:assetIdentity(c),mesh:assetIdentity(c.mesh),indices:primitives.map(p=>p.indexView.count),
+     materials:Array.isArray(c.sharedMaterials)?c.sharedMaterials.map(m=>m?assetIdentity(m):null):null});
+   }
+   nodes.push({uuid:node.uuid,parent:parent.uuid,name:node.name,trs:nodeLocalTrs(node),components});
+   for(let j=node.children.length-1;j>=0;j--)stack.push({node:node.children[j],parent:node});
+  }
+  const members=lod.renderers,memberSet=new Set(members);
+  if(!renderers.length||renderers.length>128||members.length!==renderers.length||memberSet.size!==members.length||
+     renderers.some(r=>!memberSet.has(r))||(expectedRenderers&&
+      (expectedRenderers[i].length!==members.length||expectedRenderers[i].some(r=>!memberSet.has(r)))))
+   throw Error('LOD'+i+' renderer membership does not match its hierarchy.');
+  records.push({nodes,members:members.map(assetIdentity),ratio:lod.screenUsagePercentage});
+ }
+ const matrix=matrixArray(root.worldMatrix);
+ if(!finiteArray(matrix,16))throw Error('Invalid LOD root world matrix.');
+ return crypto.createHash('sha256').update(JSON.stringify({root:assetIdentity(root),name:root.name,trs:nodeLocalTrs(root),matrix,
+  group:assetIdentity(group),bounds:[center.x,center.y,center.z,group.objectSize],records})).digest('hex');
+}
+function assertCreatedLodIntegrity(scene,uuid,expected,cc){
+ if(typeof uuid!=='string'||!HEX.test(expected||'')||!scene||scene.isValid===false)throw Error('Invalid LOD hierarchy integrity request.');
+ const root=scene.children.find(n=>n.uuid===uuid);
+ if(!root||root.parent!==scene||captureHierarchyIntegrity(root,cc)!==expected)
+  throw Error('Created LOD hierarchy changed before snapshot.');
+ return true;
+}
 function diagnosticLabel(v){return typeof v==='string'?v.replace(/[\x00-\x1f\x7f]/g,' ').slice(0,160):undefined;}
 function lodDiagnosticContext(stage,context={}){
  const result={stage};
@@ -445,7 +524,7 @@ async function createLodHierarchy(spec,cc,{validateOnly=false}={}){
   if(spec.alignment){
    root.setPosition(...spec.alignment.position);root.setRotation(...spec.alignment.rotation);root.setScale(...spec.alignment.scale);
   }
-  const levels=[],rendererCounts=[];
+  const levels=[],rendererCounts=[],expectedRenderers=[];
   let uvConventions=['raw','flippedV'];
   for(let i=0;i<3;i++){
    const levelContext={lodLevel:i};stage('prefab-instantiate',levelContext);
@@ -460,6 +539,7 @@ async function createLodHierarchy(spec,cc,{validateOnly=false}={}){
    const expectedTextures=spec.prefabs[i].textureProof?new Map(spec.prefabs[i].textureProof.map(t=>[t.name,t])):null;let count=0,triangles=0;
    while(stack.length){
     const node=stack.pop(),nodeContext={...levelContext,node:node.name};stage('node-layout',nodeContext);if(++count>512||node.active===false)throw Error('LOD prefab contains inactive or excessive nodes.');
+    if(proof){stage('node-transform',nodeContext);assertIdentityNode(node);stage('node-layout',nodeContext);}
     for(const c of node.components){
      if(!(c instanceof cc.MeshRenderer)||c.enabled===false||!c.mesh)throw Error('LOD prefab must contain only active static MeshRenderers.');
      const primitives=c.mesh.struct?.primitives;
@@ -507,9 +587,9 @@ async function createLodHierarchy(spec,cc,{validateOnly=false}={}){
    }
    stage('native-lod',levelContext);
    if(!validateOnly){const lod=new cc.LOD();lod.screenUsagePercentage=RATIOS[i];lod.renderers=renderers;levels.push(lod);}
-   rendererCounts.push(renderers.length);
+   rendererCounts.push(renderers.length);expectedRenderers.push(renderers.slice());
    report.levels.push({lodLevel:i,triangles,renderers:renderers.length,materials:[...seenMaterials.keys()].sort(),textures:[...seenTextures.keys()].sort(),
-    checks:['counts',...(proof?['positions']:[]),...(attributes?['uv-normal']:[]),...(frame?['tangent-winding']:[]),...(materialFrames?['material-references','material-triangles']:[]),...(expectedTextures?['pixels-sampler']:[])],
+    checks:['counts',...(proof?['positions','identity-node-transforms']:[]),...(attributes?['uv-normal']:[]),...(frame?['tangent-winding']:[]),...(materialFrames?['material-references','material-triangles']:[]),...(expectedTextures?['pixels-sampler']:[])],
     ...(attributes?{uvConventions:uvConventions.slice()}:{})});
   }
   if(validateOnly){
@@ -523,16 +603,18 @@ async function createLodHierarchy(spec,cc,{validateOnly=false}={}){
   // Activate only after the entire new subtree is ready. Source prefab
   // assets are never modified; the engine owns their instantiated references.
   root.parent=scene;attached=true;
-  if(spec.alignment&&!nearMatrix(matrixArray(root.worldMatrix),spec.alignment.matrix))
+  if(!nearMatrix(matrixArray(root.worldMatrix),spec.alignment?spec.alignment.matrix:IDENTITY_MATRIX))
    throw Error('LODGroup root world transform does not match the source; Scene root transform may not be identity.');
   stage('native-lod-group');
   const group=root.addComponent(cc.LODGroup);group.LODs=levels;group.recalculateBounds();
   if(group.lodCount!==3||!Number.isFinite(group.objectSize)||group.objectSize<=0||
      group.LODs.some((l,i)=>l.screenUsagePercentage!==RATIOS[i]||l.rendererCount!==rendererCounts[i]))
    throw Error('Native LODGroup verification failed.');
+  stage('hierarchy-integrity');
+  const hierarchyIntegrity=captureHierarchyIntegrity(root,cc,expectedRenderers);
   assertSource();
   report.status='matched';
-  return {ok:true,diagnostics:report,uuid:root.uuid,sceneUuid:scene.uuid,rendererCounts,ratios:[...RATIOS],objectSize:group.objectSize,
+  return {ok:true,diagnostics:report,hierarchyIntegrity,uuid:root.uuid,sceneUuid:scene.uuid,rendererCounts,ratios:[...RATIOS],objectSize:group.objectSize,
    placement:spec.alignment?'source-transform':'scene-origin',positionVerification:spec.prefabs[0].positionProof?'matched':'not-requested',
    attributeVerification:spec.prefabs[0].attributeProof?'matched':'not-requested',
    tangentFrameVerification:spec.prefabs[0].tangentFrameProof?'matched':'not-requested',
@@ -546,7 +628,7 @@ async function createLodHierarchy(spec,cc,{validateOnly=false}={}){
  }
 }
 async function validateLodHierarchy(spec,cc){return createLodHierarchy(spec,cc,{validateOnly:true});}
-async function createLodGroupWorkflow(spec,{assertCurrent,create,snapshot,remove,select}){
+async function createLodGroupWorkflow(spec,{assertCurrent,create,verifyHierarchy,snapshot,remove,select}){
  if(!validSpec(spec))throw Error('Invalid LOD setup request.');
  let created=null,recorded=false,report={version:1,status:'pending',levels:[]},current=lodDiagnosticContext('scene-preflight');
  try{
@@ -558,6 +640,10 @@ async function createLodGroupWorkflow(spec,{assertCurrent,create,snapshot,remove
   created=r.uuid;
   if(r.sceneUuid!==spec.sceneUuid)throw Error('Scene changed during LOD creation.');
   await assertCurrent();
+  if(verifyHierarchy){
+   current=lodDiagnosticContext('hierarchy-integrity');
+   if(!HEX.test(r.hierarchyIntegrity||'')||await verifyHierarchy(r)!==true)throw Error('Created LOD hierarchy integrity verification failed.');
+  }
   current=lodDiagnosticContext('history-snapshot');
   const result=await snapshot();
   if(result===false||result?.ok===false)throw Error('Scene snapshot rejected.');
@@ -573,4 +659,4 @@ async function createLodGroupWorkflow(spec,{assertCurrent,create,snapshot,remove
   throw diagnosticError(Error(String(error?.message||error)+cleanup),report,current,created&&!recorded?(cleanup?'not-confirmed':'removed'):undefined);
  }
 }
-module.exports={readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarchy,validateLodHierarchy,createLodGroupWorkflow,captureLodAlignment,assertLodAlignment,positionProofBuilder,formatLodDiagnostics,RATIOS};
+module.exports={readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodHierarchy,validateLodHierarchy,createLodGroupWorkflow,captureLodAlignment,assertLodAlignment,positionProofBuilder,formatLodDiagnostics,assertCreatedLodIntegrity,RATIOS};

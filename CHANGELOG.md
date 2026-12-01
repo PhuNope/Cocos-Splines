@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added PBR LOD hierarchy integrity guards: identity imported node transforms in strict geometry modes, exact native renderer membership, finite bounds, transient node/mesh/material reference and TRS fingerprint rechecked before history snapshot. Counts-only retains nonidentity imported transforms. Native acceptance pending.
+
 - Added Validate PBR LOD Package menu with shared strict verification options, detached prefab instances destroyed after checks, no Scene attachment or native LODGroup, no Undo snapshot or selection change. Dialog/Console diagnostics; native lifecycle acceptance pending.
 
 - Added structured imported LOD validation diagnostics: completed levels, checks and material/texture groups; first failure stage and contextual node/submesh/channel, cleanup and snapshot failures; Scene-to-Main propagation and Console report. Native acceptance pending.
