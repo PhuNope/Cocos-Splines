@@ -766,6 +766,37 @@ assert.throws(()=>restorePortableColliderSlots(owner20,[boxNode18],classOfRecord
 assert(restorePortableColliderSlots(owner20,[sphereNode19,capsuleNode19,boxNode18],classOfRecord,'surfaceColliders'));
 assert.deepEqual(restored20.surfaceColliders,[sphere19,capsule19,box18]);assert.deepEqual(restored20.obstacleColliders,[]);
 assert.throws(()=>restorePortableColliderSlots(owner20,[boxNode18],classOfRecord,'surfaceColliders'),/empty array/);
+// V21: shared MeshCollider asset dependency, mapping and mixed surface/obstacle references.
+const meshNode21={...asTransform(nodeTransform),name:'Mesh V21',parent:parentBranch17,children:[],components:[]};
+const mesh21={kind:'cc.MeshCollider',node:meshNode21,enabled:true,center:{x:0,y:1,z:2},convex:false,isTrigger:false,mesh:meshInput,sharedMaterial:null};
+meshNode21.components=[mesh21];parentBranch17.children.push(meshNode21);
+populationComp.obstacleColliders=[mesh21,box18];populationComp.surfaceColliders=[sphere19,mesh21,box18];
+assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,20));
+const groupV21=captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,21),groupV21Text=serializeSplineAuthoringGroupJSON(groupV21);
+const flat21=[];const flatten21=n=>{flat21.push(n);n.children.forEach(flatten21);};groupV21.roots.forEach(flatten21);
+const meshIndex21=flat21.findIndex(n=>n.name==='Mesh V21');
+const meshRecord21=flat21[meshIndex21].components[0];
+assert.equal(meshRecord21.meshUuid,meshInput.uuid);assert.deepEqual(meshRecord21.settings,{center:mesh21.center,convex:false,isTrigger:false});
+assert.equal(groupV21.roots[0].children[0].children[0].components[0].surfaceIndices[1],meshIndex21);
+assert(assertAuthoringGroupParity(groupV21,JSON.parse(groupV21Text)));
+const meshMapping21=createPortableAssetMapping(groupV21);
+assert.equal(meshMapping21.entries.filter(r=>r.sourceUuid===meshInput.uuid&&r.type==='cc.Mesh').length,1);
+meshMapping21.entries.find(r=>r.sourceUuid===meshInput.uuid).targetUuid=mappedMesh;
+const mapped21=remapPortableAuthoringAssets(groupV21,JSON.stringify(meshMapping21));
+const mappedFlat21=[];const walkMapped21=n=>{mappedFlat21.push(n);n.children.forEach(walkMapped21);};mapped21.model.roots.forEach(walkMapped21);
+assert.equal(mappedFlat21[meshIndex21].components[0].meshUuid,mappedMesh);
+for(const invalid of [null,{kind:'cc.Material',uuid:meshInput.uuid},{kind:'cc.Mesh',uuid:'bad'}]){
+ mesh21.mesh=invalid;assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,21));
+}
+mesh21.mesh=meshInput;
+const {restorePortableColliderMesh}=require('../src/SplineJsonInterop');
+const newMesh21={...mesh21,mesh:null},newMeshNode21={components:[newMesh21]};
+assert.throws(()=>restorePortableColliderSlots({components:[{...populationComp,surfaceColliders:[]}]},[newMeshNode21],classOfRecord,'surfaceColliders'),/restored Mesh/);
+assert.throws(()=>restorePortableColliderMesh(newMeshNode21,meshInput.uuid,{...meshInput,uuid:mappedMesh},classOfRecord));
+assert.equal(newMesh21.mesh,null);assert(restorePortableColliderMesh(newMeshNode21,meshInput.uuid,meshInput,classOfRecord));assert.equal(newMesh21.mesh,meshInput);
+assert.throws(()=>restorePortableColliderMesh(newMeshNode21,meshInput.uuid,meshInput,classOfRecord),/empty Mesh slot/);
+parentBranch17.children.pop();populationComp.obstacleColliders=[box18,capsule19];populationComp.surfaceColliders=[sphere19,capsule19,box18];
+assert.equal(serializeSplineAuthoringGroupJSON(captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,20)),groupV20Text);
 populationComp.surfaceColliders=[];populationComp.populationGraphJson=beforeSurface20;populationComp.obstacleColliders=[capsule19,box18,sphere19,capsule19];
 assert.equal(serializeSplineAuthoringGroupJSON(captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,19)),groupV19Text);
 parentBranch17.children.splice(-2);
@@ -797,7 +828,7 @@ global.Editor={
      if(payload.method==='querySpline')return {found:true,rootUuid:'source',parentUuid:'parent',knots:[]};
      if(payload.method==='queryJsonGeometry')return {ok:true,...scene};
      if(payload.method==='querySplineAuthoringGroup'){
-       const model=JSON.parse(payload.args[1]===20?groupV20Text:payload.args[1]===19?groupV19Text:payload.args[1]===18?groupV18Text:payload.args[1]===17?groupV17Text:payload.args[1]===16?groupV16Text:payload.args[1]===15?(mappedReadback?JSON.stringify(mappedGroup):groupV15Text):payload.args[1]===14?groupV14Text:payload.args[1]===13?groupV13Text:payload.args[1]===12?groupV12Text:payload.args[1]===11?groupV11Text:payload.args[1]===10?groupV10Text:payload.args[1]===9?groupV9Text:payload.args[1]===8?groupV8Text:payload.args[1]===7?groupV7Text:payload.args[1]===6?groupV6Text:payload.args[1]===5?groupV5Text:payload.args[1]===4?groupV4Text:payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
+       const model=JSON.parse(payload.args[1]===21?groupV21Text:payload.args[1]===20?groupV20Text:payload.args[1]===19?groupV19Text:payload.args[1]===18?groupV18Text:payload.args[1]===17?groupV17Text:payload.args[1]===16?groupV16Text:payload.args[1]===15?(mappedReadback?JSON.stringify(mappedGroup):groupV15Text):payload.args[1]===14?groupV14Text:payload.args[1]===13?groupV13Text:payload.args[1]===12?groupV12Text:payload.args[1]===11?groupV11Text:payload.args[1]===10?groupV10Text:payload.args[1]===9?groupV9Text:payload.args[1]===8?groupV8Text:payload.args[1]===7?groupV7Text:payload.args[1]===6?groupV6Text:payload.args[1]===5?groupV5Text:payload.args[1]===4?groupV4Text:payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
        if(failPortableReadback&&model.version===2)model.roots[0].children[0].components[0].settings.threshold=999;
        if(failGroupReadback)model.roots[0].children[1].authoring.knots[0].mode=4;
        return {ok:true,model};
@@ -818,6 +849,7 @@ global.Editor={
        return {ok:true,model};
      }
      if(payload.method==='restoreAuthoringSharedGraphAsset')return failSharedRestore?{ok:false,error:'Shared Graph content mismatch'}:{ok:true};
+     if(payload.method==='restoreAuthoringColliderMeshAsset')return failGraphInputRestore?{ok:false,error:'Collider Mesh restore failed'}:{ok:true};
      if(payload.method==='restoreAuthoringGraphInputAssets')return failGraphInputRestore?{ok:false,error:'Graph input restore failed'}:{ok:true};
      if(payload.method==='restoreAuthoringMaterialAssets')return failMaterialRestore?{ok:false,error:'Material restore failed'}:{ok:true};
      if(payload.method==='restoreAuthoringPrefabAssets')return failPrefabRestore?{ok:false,error:'Prefab restore failed'}:{ok:true};
@@ -830,7 +862,7 @@ global.Editor={
    }
    if(method==='create-node')return 'new-'+(++next);
    if(method==='create-component'){
-     if([monitor.type,modifier.type,noise.type,speed.type,triggerType,trackType,junctionType,trafficType,roadType,extrudeType,graphType,populationType,'cc.BoxCollider','cc.SphereCollider','cc.CapsuleCollider'].includes(payload.component)){
+     if([monitor.type,modifier.type,noise.type,speed.type,triggerType,trackType,junctionType,trafficType,roadType,extrudeType,graphType,populationType,'cc.BoxCollider','cc.SphereCollider','cc.CapsuleCollider','cc.MeshCollider'].includes(payload.component)){
        const list=portableByNode.get(payload.uuid)||[];list.push(payload.component);portableByNode.set(payload.uuid,list);
      }
      return true;
@@ -1173,6 +1205,19 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
   assert.deepEqual(obstacleBind20.payload.args[3],[id20('Obstacle V18'),id20('Capsule V19')]);
   selected=['source'];failReferenceRestore=true;
   result=await methods.importSplineAuthoringGroupJSON(groupV20Text);assert.equal(result.ok,false);assert.equal(removed,surfaceRemoved20+1);assert.equal(snapshots,surfaceShots20+1);failReferenceRestore=false;
+  selected=['source'];const start21=commands.length,first21=next,shots21=snapshots,removed21=removed;
+  result=await methods.exportSplineAuthoringGroupJSON(21);assert(result.ok,result.error);assert.equal(result.json,groupV21Text);
+  result=await methods.importSplineAuthoringGroupJSON(groupV21Text);assert(result.ok,result.error);assert.equal(snapshots,shots21+1);
+  const calls21=commands.slice(start21),created21=calls21.filter(c=>c.method==='create-node');
+  const meshCreated21=created21.findIndex(c=>c.payload.name==='Mesh V21');assert(meshCreated21>=0);
+  const id21='new-'+(first21+meshCreated21+1),restore21=calls21.findIndex(c=>c.method==='execute-scene-script'&&c.payload.method==='restoreAuthoringColliderMeshAsset');
+  const binding21=calls21.findIndex(c=>c.method==='execute-scene-script'&&c.payload.method==='restoreAuthoringSplineReference'&&c.payload.args[4]==='surfaceColliders');
+  assert(restore21>=0&&binding21>restore21);assert.deepEqual(calls21[restore21].payload.args.slice(1),[id21,meshInput.uuid]);
+  assert(calls21[binding21].payload.args[3].includes(id21));
+  selected=['source'];failGraphInputAsset=true;const beforeMissing21=next;
+  result=await methods.importSplineAuthoringGroupJSON(groupV21Text);assert.equal(result.ok,false);assert.equal(next,beforeMissing21);failGraphInputAsset=false;
+  selected=['source'];failGraphInputRestore=true;
+  result=await methods.importSplineAuthoringGroupJSON(groupV21Text);assert.equal(result.ok,false);assert.equal(removed,removed21+1);assert.equal(snapshots,shots21+1);failGraphInputRestore=false;
   const cfg=require('../package.json').contributions.messages;
   assert.deepEqual(cfg['inspect-spline-authoring-group-assets'].methods,['inspectSplineAuthoringGroupAssets']);
   assert.deepEqual(cfg['import-spline-authoring-group-json'].methods,['importSplineAuthoringGroupJSON']);
@@ -1187,6 +1232,7 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
   assert(panel.template.includes('value="18"'),'Inspector missing V18 option');
   assert(panel.template.includes('value="19"'),'Inspector missing V19 option');
   assert(panel.template.includes('value="20"'),'Inspector missing V20 option');
+  assert(panel.template.includes('value="21"'),'Inspector missing V21 option');
   for(const selector of ['spl-native-json','spl-native-json-import','spl-native-json-export','spl-author-json','spl-author-json-import','spl-author-json-export','spl-author-group-json','spl-author-group-import','spl-author-group-export','spl-author-group-components','spl-author-group-mapping','spl-author-group-check-assets'])
     assert(panel.template.includes(selector),'Inspector missing JSON control '+selector);
   assert(commands.filter(c=>c.method==='remove-node').every(c=>c.payload.uuid!=='source'),
