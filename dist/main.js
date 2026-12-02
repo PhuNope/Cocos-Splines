@@ -201,6 +201,16 @@ async function writeAuthoringSpline(root,data,guard){
     await property(root,0,'closed',data.closed,'Boolean',false);
     await property(root,0,'reversed',data.reversed,'Boolean',false);
 }
+async function preflightPortablePrefabAssets(model,guard){
+    if(model.version<12)return;
+    const uuids=require('./SplineJsonInterop').collectPortablePrefabUuids(model);
+    for(const uuid of uuids){
+        guard();
+        const asset=await Editor.Message.request('asset-db','query-asset-info',uuid);
+        guard();
+        if(asset?.uuid!==uuid||asset.type!=='cc.Prefab')throw Error('Required Prefab asset missing or wrong type: '+uuid);
+    }
+}
 async function writePortableComponents(id,components,guard,wrapper){
     for(const c of components){
         guard();
@@ -2245,19 +2255,22 @@ const methods={
     },
     async exportSplineAuthoringGroupJSON(includeComponents=false){
         try{
-            if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8,9,10,11].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–11.');
+            if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8,9,10,11,12].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–12.');
             const ids=selected().slice();
             const r=await invokeScene('querySplineAuthoringGroup',ids,includeComponents);
             if(!r?.ok)throw Error(r?.error||'Cannot capture authoring group.');
-            if(JSON.stringify(ids)!==JSON.stringify(selected()))throw Error('Selection changed during group export.');
-            return {ok:true,json:serializeSplineAuthoringGroupJSON(r.model),...groupAuthoringStats(r.model)};
+            const guard=()=>{if(JSON.stringify(ids)!==JSON.stringify(selected()))throw Error('Selection changed during group export.');};
+            guard();
+            const json=serializeSplineAuthoringGroupJSON(r.model);
+            await preflightPortablePrefabAssets(parseSplineAuthoringGroupJSON(json),guard);
+            return {ok:true,json,...groupAuthoringStats(r.model)};
         }catch(error){return alertError('export-spline-authoring-group-json',error);}
     },
     async importSplineAuthoringGroupJSON(input){
         if(knotEditBusy)return alertError('import-spline-authoring-group-json',Error('Another spline edit is in progress.'));
         knotEditBusy=true;
         let created=null,committed=false;
-        const splineRoots=[],pendingReferences=[],pendingJunctions=[],pendingTraffic=[],modifierRoots=[],pendingModifiers=[],roadRoots=[],pendingRoadSources=[],pendingGraphs=[];
+        const splineRoots=[],pendingReferences=[],pendingJunctions=[],pendingTraffic=[],modifierRoots=[],pendingModifiers=[],roadRoots=[],pendingRoadSources=[],pendingGraphs=[],pendingPrefabs=[];
         try{
             const data=parseSplineAuthoringGroupJSON(input),stats=groupAuthoringStats(data);
             await ensureClasses();
@@ -2270,6 +2283,8 @@ const methods={
             const current=ids[0],active=await invokeScene('querySpline',current);
             const parent=active?.found?active.parentUuid:current;
             const guard=()=>{if(JSON.stringify(ids)!==JSON.stringify(selected()))throw Error('Selection changed during group import.');};
+            guard();
+            await preflightPortablePrefabAssets(data,guard);
             guard();
             created=await makeNode(parent,GROUP_WRAPPER);
             await writeAuthoringTransform(created,identityTransform());
@@ -2286,7 +2301,10 @@ const methods={
                         for(const [key,field] of [['splineBIndex','splineB'],['splineCIndex','splineC']])if(c[key]!==null)pendingReferences.push({id,type:c.type,index:c[key],field});
                         if(c.enabled)pendingGraphs.push(id);
                     }
-                    if(c.type==='Splines.SplineObjectController')for(const [key,field] of [['splineBIndex','graphSplineB'],['splineCIndex','graphSplineC']])if(c[key]!==null)pendingReferences.push({id,type:c.type,index:c[key],field});
+                    if(c.type==='Splines.SplineObjectController'){
+                        for(const [key,field] of [['splineBIndex','graphSplineB'],['splineCIndex','graphSplineC']])if(c[key]!==null)pendingReferences.push({id,type:c.type,index:c[key],field});
+                        if(c.prefabUuids?.length)pendingPrefabs.push({id,uuids:c.prefabUuids});
+                    }
                     if(c.type==='Splines.SplineJunction')pendingJunctions.push({id,arrays:c.arrays});
                     if(c.type==='Splines.SplineTrafficController'&&c.junctionIndex!==null)pendingTraffic.push({id,index:c.junctionIndex});
                     if(c.type==='Splines.SplineModifiers')modifierRoots.push(id);
@@ -2326,6 +2344,11 @@ const methods={
                 guard();
                 const result=await invokeScene('restoreAuthoringSplineReference',created,binding.id,'Splines.SplineTrafficController',binding.indices.map(index=>roadRoots[index]),'conflictRoadSources');
                 if(!result?.ok)throw Error(result?.error||'Cannot restore internal Road sources.');
+            }
+            for(const binding of pendingPrefabs){
+                guard();
+                const result=await invokeScene('restoreAuthoringPrefabAssets',created,binding.id,binding.uuids);
+                if(!result?.ok)throw Error(result?.error||'Cannot restore Prefab assets.');
             }
             for(const id of pendingGraphs){
                 guard();

@@ -291,15 +291,52 @@ const TRAFFIC='Splines.SplineTrafficController',JUNCTION='Splines.SplineJunction
 const ROAD='Splines.SplineRoad',EXTRUDE='Splines.SplineExtrude',MODIFIERS='Splines.SplineModifiers';
 const GRAPH='Splines.SplineGeometryGraphRenderer',POPULATION='Splines.SplineObjectController';
 const hasSplineSlots=type=>type===GRAPH||type===POPULATION;
-function validatePortablePopulation(settings){
-    if(!settings.usePopulationGraph)throw Error('V11 requires Population Graph mode.');
-    if(settings.spawnOnStart)throw Error('Population template requires Spawn On Start disabled until Prefabs are assigned.');
+// V12 references existing imported Prefab assets by full UUID, never by name or file path.
+function parsePortablePrefabUuids(value){
+    if(!Array.isArray(value)||value.length>128||!Array.from(value).every(uuid=>typeof uuid==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(uuid)))
+        throw Error('Invalid portable Prefab UUID table.');
+    return value.slice();
+}
+function validatePortablePopulation(settings,prefabUuids=[]){
+    if(!settings.usePopulationGraph)throw Error('Portable Population requires Population Graph mode.');
+    if(settings.spawnOnStart&&!prefabUuids.length)throw Error('Population template requires Spawn On Start disabled until Prefabs are assigned.');
     for(const flag of ['usePrefabWeights','avoidPeerPopulation','avoidObstacleColliders','conformToSurface'])
         if(settings[flag])throw Error('Unsupported Population template dependency mode: '+flag);
     const plan=parsePopulationGraphTemplate(settings.populationGraphJson);
+    const selector=plan.nodes.find(n=>n.type==='prefab');
+    if(prefabUuids.length&&selector?.weights?.length!==prefabUuids.length)throw Error('Population Prefab slots must match graph weights.');
     for(const n of plan.nodes)if(['surface','terrainDensity','materialDensity','obstacle','sharedOccupancy'].includes(n.type))
         throw Error('Population template graph requires unsupported Scene dependencies: '+n.type);
     return plan.nodes.filter(n=>n.type==='spline').map(n=>n.slot??0);
+}
+function collectPortablePrefabUuids(model){
+    const unique=new Set();
+    const walk=n=>{
+        for(const c of n.components||[])for(const uuid of c.prefabUuids||[])unique.add(uuid);
+        n.children.forEach(walk);
+    };
+    model.roots.forEach(walk);
+    if(unique.size>128)throw Error('Authoring group exceeds 128 distinct Prefab assets.');
+    return [...unique];
+}
+/** Bind only an empty new controller; validate every loaded asset before assignment. */
+function restorePortablePrefabs(node,uuids,assets,classOf){
+    const expected=parsePortablePrefabUuids(uuids);
+    const owners=(node?.components||[]).filter(c=>classOf(c)===POPULATION);
+    if(!node||node.isValid===false||owners.length!==1||owners[0].isValid===false||!expected.length)
+        throw Error('Invalid portable Prefab owner.');
+    const owner=owners[0];
+    if(!Array.isArray(owner.prefabs)||owner.prefabs.length)throw Error('Prefab restoration requires an empty array.');
+    if(!Array.isArray(assets)||assets.length!==expected.length||assets.some((a,k)=>!a||a.isValid===false||classOf(a)!=='cc.Prefab'||a.uuid!==expected[k]||!a.data||a.data.isValid===false))
+        throw Error('Invalid or unavailable portable Prefab asset.');
+    validatePortablePopulation(owner,expected);
+    const previous=owner.prefabs,prepared=assets.slice();
+    try{
+        owner.prefabs=prepared;
+        if(!Array.isArray(owner.prefabs)||owner.prefabs.length!==prepared.length||prepared.some((asset,k)=>owner.prefabs[k]!==asset))
+            throw Error('Prefab binding readback failed.');
+    }catch(error){owner.prefabs=previous;throw error;}
+    return true;
 }
 function assertPortablePopulationDependencies(component){
     for(const field of ['parentNode','populationGraphAsset','modifiers','noise','spawnedRoot'])
@@ -503,11 +540,11 @@ function portableComponentFields(type){
     return Object.entries(PORTABLE_COMPONENTS[type].fields).map(([key,[dumpType]])=>({key,dumpType:dumpType==='Color'?'cc.Color':dumpType==='Vector3'?'cc.Vec3':dumpType}));
 }
 function parsePortableComponents(list,version=2){
-    if(![2,3,4,5,6,7,8,9,10,11].includes(version))throw Error('Unsupported portable record version.');
+    if(![2,3,4,5,6,7,8,9,10,11,12].includes(version))throw Error('Unsupported portable record version.');
     if(!Array.isArray(list)||list.length>(version>=11?12:version>=10?11:version>=8?10:version>=7?8:version>=6?7:version>=5?6:4))throw Error('Too many portable components per Node.');
     const seen=new Set();
     return list.map(c=>{
-        exactKeys(c,['type','enabled','settings',...(version>=3?['arrays']:[]),...(version>=4?['splineIndex']:[]),...(version>=7&&c?.type===TRAFFIC?['junctionIndex']:[]),...(version>=8&&c?.type===ROAD?['modifierIndex']:[]),...(version>=9&&c?.type===TRAFFIC?['roadIndices']:[]),...(version>=10&&hasSplineSlots(c?.type)?['splineBIndex','splineCIndex']:[])],'portable component');
+        exactKeys(c,['type','enabled','settings',...(version>=3?['arrays']:[]),...(version>=4?['splineIndex']:[]),...(version>=7&&c?.type===TRAFFIC?['junctionIndex']:[]),...(version>=8&&c?.type===ROAD?['modifierIndex']:[]),...(version>=9&&c?.type===TRAFFIC?['roadIndices']:[]),...(version>=10&&hasSplineSlots(c?.type)?['splineBIndex','splineCIndex']:[]),...(version>=12&&c?.type===POPULATION?['prefabUuids']:[])],'portable component');
         if(typeof c.type!=='string'||!Object.hasOwn(PORTABLE_COMPONENTS,c.type)||seen.has(c.type)||
            typeof c.enabled!=='boolean'||version<(PORTABLE_COMPONENTS[c.type].minVersion||2))throw Error('Invalid or duplicate portable component.');
         seen.add(c.type);
@@ -529,9 +566,10 @@ function parsePortableComponents(list,version=2){
             throw Error('Invalid portable spline index.');
         if(networkComponent(c.type)&&c.splineIndex!==null)throw Error('Network component must not use a direct spline index.');
         if(c.type===ROAD&&c.modifierIndex!==null&&(!Number.isInteger(c.modifierIndex)||c.modifierIndex<0||c.modifierIndex>=128))throw Error('Invalid portable Modifier index.');
+        const prefabUuids=version>=12&&c.type===POPULATION?parsePortablePrefabUuids(c.prefabUuids):[];
         if(hasSplineSlots(c.type)){
             for(const key of ['splineBIndex','splineCIndex'])if(c[key]!==null&&(!Number.isInteger(c[key])||c[key]<0||c[key]>=32))throw Error('Invalid portable Graph spline slot.');
-            const slots=c.type===GRAPH?validatePortableGraph(settings):validatePortablePopulation(settings);
+            const slots=c.type===GRAPH?validatePortableGraph(settings):validatePortablePopulation(settings,prefabUuids);
             if(slots.includes(1)&&c.splineBIndex===null||slots.includes(2)&&c.splineCIndex===null)throw Error('Missing portable Graph spline slot.');
         }
         if(c.type===TRAFFIC){
@@ -541,7 +579,7 @@ function parsePortableComponents(list,version=2){
             if(settings.conflictProbeIgnoreOrigin>=settings.conflictProbeLookahead)throw Error('Invalid traffic probe origin distance.');
             if(settings.adaptiveTraffic&&settings.minGreenSeconds>settings.maxGreenSeconds)throw Error('Invalid adaptive traffic min/max Green.');
         }
-        return {type:c.type,enabled:c.enabled,settings,...(version>=3?{arrays:parsePortableArrays(c.type,c.arrays)}:{}),...(version>=4?{splineIndex:c.splineIndex}:{}),...(c.type===TRAFFIC?{junctionIndex:c.junctionIndex}:{}),...(c.type===ROAD?{modifierIndex:c.modifierIndex}:{}),...(version>=9&&c.type===TRAFFIC?{roadIndices:c.roadIndices.slice()}:{}),...(hasSplineSlots(c.type)?{splineBIndex:c.splineBIndex,splineCIndex:c.splineCIndex}:{})};
+        return {type:c.type,enabled:c.enabled,settings,...(version>=3?{arrays:parsePortableArrays(c.type,c.arrays)}:{}),...(version>=4?{splineIndex:c.splineIndex}:{}),...(c.type===TRAFFIC?{junctionIndex:c.junctionIndex}:{}),...(c.type===ROAD?{modifierIndex:c.modifierIndex}:{}),...(version>=9&&c.type===TRAFFIC?{roadIndices:c.roadIndices.slice()}:{}),...(hasSplineSlots(c.type)?{splineBIndex:c.splineBIndex,splineCIndex:c.splineCIndex}:{}),...(version>=12&&c.type===POPULATION?{prefabUuids}:{})};
     });
 }
 function capturePortableComponents(node,classOf,version=2,splineIndexOf,junctionIndexOf,modifierIndexOf,roadIndexOf){
@@ -557,7 +595,7 @@ function capturePortableComponents(node,classOf,version=2,splineIndexOf,junction
                 throw Error(type+' has an explicit spline reference; portable reference remapping is not supported in this schema.');
             splineIndex=splineIndexOf(component.spline);
         }
-        let splineBIndex=null,splineCIndex=null;
+        let splineBIndex=null,splineCIndex=null,prefabUuids=[];
         if(type===GRAPH){
             assertPortableGraphDependencies(component);
             if(component.splineB!=null)splineBIndex=splineIndexOf(component.splineB);
@@ -565,6 +603,13 @@ function capturePortableComponents(node,classOf,version=2,splineIndexOf,junction
         }
         if(type===POPULATION){
             assertPortablePopulationDependencies(component);
+            if(version>=12){
+                if(!Array.isArray(component.prefabs)||component.prefabs.length>128)throw Error('Invalid Prefab slot array.');
+                prefabUuids=parsePortablePrefabUuids(Array.from(component.prefabs,asset=>{
+                    if(!asset||asset.isValid===false||classOf(asset)!=='cc.Prefab'||!asset.data||asset.data.isValid===false)throw Error('Invalid portable Prefab asset.');
+                    return asset.uuid;
+                }));
+            }
             if(component.graphSplineB!=null)splineBIndex=splineIndexOf(component.graphSplineB);
             if(component.graphSplineC!=null)splineCIndex=splineIndexOf(component.graphSplineC);
         }
@@ -586,7 +631,7 @@ function capturePortableComponents(node,classOf,version=2,splineIndexOf,junction
             roadIndices=component.conflictRoadSources.map(target=>roadIndexOf(target));
         }
         const arraySpecs=version>=3?portableArraySpecs(type):{};
-        for(const field of spec.empty)if(!(version>=9&&type===TRAFFIC&&field==='conflictRoadSources')&&!Object.hasOwn(arraySpecs,field)&&(!Array.isArray(component[field])||component[field].length))
+        for(const field of spec.empty)if(!(version>=9&&type===TRAFFIC&&field==='conflictRoadSources')&&!(version>=12&&type===POPULATION&&field==='prefabs')&&!Object.hasOwn(arraySpecs,field)&&(!Array.isArray(component[field])||component[field].length))
             throw Error(type+'.'+field+' must be empty for scalar-only portable export.');
         const settings={},arrays={};
         for(const [key,[kind]] of Object.entries(spec.fields)){
@@ -610,7 +655,7 @@ function capturePortableComponents(node,classOf,version=2,splineIndexOf,junction
                 return record;
             });
         }
-        list.push({type,enabled:component.enabled,settings,...(version>=3?{arrays}:{}),...(version>=4?{splineIndex}:{}),...(type===TRAFFIC?{junctionIndex}:{}),...(type===ROAD?{modifierIndex}:{}),...(version>=9&&type===TRAFFIC?{roadIndices}:{}),...(hasSplineSlots(type)?{splineBIndex,splineCIndex}:{})});
+        list.push({type,enabled:component.enabled,settings,...(version>=3?{arrays}:{}),...(version>=4?{splineIndex}:{}),...(type===TRAFFIC?{junctionIndex}:{}),...(type===ROAD?{modifierIndex}:{}),...(version>=9&&type===TRAFFIC?{roadIndices}:{}),...(hasSplineSlots(type)?{splineBIndex,splineCIndex}:{}),...(version>=12&&type===POPULATION?{prefabUuids}:{})});
     }
     return parsePortableComponents(list,version);
 }
@@ -619,6 +664,7 @@ function comparePortableComponents(a,b,label){
     a.forEach((c,i)=>{
         const d=b[i];
         if(c.type!==d.type||c.enabled!==d.enabled||c.splineIndex!==d.splineIndex||c.junctionIndex!==d.junctionIndex||c.modifierIndex!==d.modifierIndex||c.splineBIndex!==d.splineBIndex||c.splineCIndex!==d.splineCIndex)throw Error('Portable component readback mismatch: '+label);
+        if(c.prefabUuids&&(!d.prefabUuids||c.prefabUuids.length!==d.prefabUuids.length||c.prefabUuids.some((v,k)=>v!==d.prefabUuids[k])))throw Error('Portable Prefab slot readback mismatch: '+label);
         if(c.roadIndices&&(c.roadIndices.length!==d.roadIndices.length||c.roadIndices.some((v,k)=>v!==d.roadIndices[k])))throw Error('Portable Road source readback mismatch: '+label);
         for(const [key,[kind]] of Object.entries(PORTABLE_COMPONENTS[c.type].fields)){
             const x=c.settings[key],y=d.settings[key];
@@ -684,8 +730,8 @@ function validatePortableTraffic(c,linkCount){
 }
 function parseAuthoringGroupModel(model){
     exactKeys(model,['format','version','space','roots'],'authoring group');
-    if(model.format!==AUTHORING_GROUP_FORMAT||![1,2,3,4,5,6,7,8,9,10,11].includes(model.version)||model.space!=='parent-local')
-        throw Error('Expected cocos-splines/authoring-group v1–v11 in parent-local space.');
+    if(model.format!==AUTHORING_GROUP_FORMAT||![1,2,3,4,5,6,7,8,9,10,11,12].includes(model.version)||model.space!=='parent-local')
+        throw Error('Expected cocos-splines/authoring-group v1–v12 in parent-local space.');
     if(!Array.isArray(model.roots)||!model.roots.length||model.roots.length>MAX_GROUP_NODES)
         throw Error('Authoring group requires nonempty roots.');
     const portable=model.version>=2;
@@ -714,7 +760,8 @@ function parseAuthoringGroupModel(model){
         if(localJunction)junctionRecords.push(localJunction);
         for(const c of components){
             if(c.type===POPULATION){
-                const slots=validatePortablePopulation(c.settings);
+                const slots=validatePortablePopulation(c.settings,c.prefabUuids);
+                recordCount+=c.prefabUuids?.length||0;
                 if(slots.includes(0)&&c.splineIndex===null&&!parentSpline)throw Error('Population template requires an internal slot A spline or direct spline parent.');
                 for(const key of ['splineBIndex','splineCIndex'])if(c[key]!==null)referenceIndices.push(c[key]);
             }
@@ -761,7 +808,9 @@ function parseAuthoringGroupModel(model){
             });
         }
     }
-    return {format:AUTHORING_GROUP_FORMAT,version:model.version,space:'parent-local',roots};
+    const result={format:AUTHORING_GROUP_FORMAT,version:model.version,space:'parent-local',roots};
+    if(model.version>=12)collectPortablePrefabUuids(result);
+    return result;
 }
 function parseSplineAuthoringGroupJSON(input){
     if(typeof input!=='string'||input.length<2||input.length>MAX_BYTES)
@@ -782,7 +831,7 @@ function groupAuthoringStats(model){
     checked.roots.forEach(walk);return {nodes,splines,knots,...(checked.version>=2?{components}:{})};
 }
 function captureSplineAuthoringGroup(ids,resolve,classOf,includeComponents=false){
-    if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8,9,10,11].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–11.');
+    if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8,9,10,11,12].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–12.');
     const version=typeof includeComponents==='number'?includeComponents:includeComponents?2:1;
     if(!Array.isArray(ids)||!ids.length||ids.length>MAX_GROUP_NODES||
        new Set(ids).size!==ids.length||!ids.every(id=>typeof id==='string'&&id))
@@ -911,4 +960,4 @@ function assertAuthoringGroupParity(expected,actual){
     a.roots.forEach((n,i)=>compare(n,b.roots[i],'roots.'+i));
     return true;
 }
-module.exports={restorePortableRoadSources,restorePortableSplineReference,parsePortableArrays,restorePortableArrays,portableComponentFields,parsePortableComponents,capturePortableComponents,AUTHORING_GROUP_FORMAT,GROUP_WRAPPER,identityTransform,parseAuthoringGroupModel,parseSplineAuthoringGroupJSON,serializeSplineAuthoringGroupJSON,groupAuthoringStats,captureSplineAuthoringGroup,assertAuthoringGroupParity,AUTHORING_FORMAT,parseAuthoringModel,parseSplineAuthoringJSON,serializeSplineAuthoringJSON,captureSplineAuthoring,assertAuthoringParity,FORMAT,VERSION,MAX_BYTES,MAX_KNOTS,parseModel,parseSplineJSON,serializeSplineJSON};
+module.exports={parsePortablePrefabUuids,collectPortablePrefabUuids,restorePortablePrefabs,restorePortableRoadSources,restorePortableSplineReference,parsePortableArrays,restorePortableArrays,portableComponentFields,parsePortableComponents,capturePortableComponents,AUTHORING_GROUP_FORMAT,GROUP_WRAPPER,identityTransform,parseAuthoringGroupModel,parseSplineAuthoringGroupJSON,serializeSplineAuthoringGroupJSON,groupAuthoringStats,captureSplineAuthoringGroup,assertAuthoringGroupParity,AUTHORING_FORMAT,parseAuthoringModel,parseSplineAuthoringJSON,serializeSplineAuthoringJSON,captureSplineAuthoring,assertAuthoringParity,FORMAT,VERSION,MAX_BYTES,MAX_KNOTS,parseModel,parseSplineJSON,serializeSplineJSON};

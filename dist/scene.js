@@ -201,6 +201,46 @@ function restoreAuthoringSplineReference(wrapperUuid,nodeUuid,type,targetUuid,bi
         return {ok:true};
     }catch(error){return {ok:false,error:String(error?.message||error)};}
 }
+async function restoreAuthoringPrefabAssets(wrapperUuid,nodeUuid,uuids){
+    try{
+        const {EDITOR_NOT_IN_PREVIEW}=require('cc/env');
+        if(!EDITOR_NOT_IN_PREVIEW)throw Error('Prefab authoring restore requires Edit Mode.');
+        const cc=require('cc'),interop=require('./SplineJsonInterop');
+        const expected=interop.parsePortablePrefabUuids(uuids);
+        if(!expected.length)throw Error('Empty Prefab restore request.');
+        const wrapper=resolve(wrapperUuid),node=resolve(nodeUuid);
+        const inside=()=>{
+            if(!wrapper||wrapper.isValid===false||wrapper.name!==interop.GROUP_WRAPPER||!node||node===wrapper||node.isValid===false||
+               resolve(wrapperUuid)!==wrapper||resolve(nodeUuid)!==node)return false;
+            let parent=node.parent,depth=0;
+            while(parent&&parent!==wrapper&&++depth<=16)parent=parent.parent;
+            return parent===wrapper;
+        };
+        const owners=(node?.components||[]).filter(c=>classOf(c)==='Splines.SplineObjectController');
+        const owner=owners[0];
+        const guard=()=>{
+            if(!inside()||owners.length!==1||!owner||owner.isValid===false||
+               (node.components||[]).filter(c=>classOf(c)==='Splines.SplineObjectController').length!==1||
+               !node.components.includes(owner)||!Array.isArray(owner.prefabs)||owner.prefabs.length)
+                throw Error('Prefab owner changed during asset load.');
+        };
+        guard();
+        const cache=new Map(),assets=[];
+        for(const uuid of expected){
+            if(!cache.has(uuid)){
+                const asset=await new Promise((resolve,reject)=>cc.assetManager.loadAny(uuid,(error,value)=>error?reject(error):resolve(value)));
+                guard();
+                if(!(asset instanceof cc.Prefab)||asset.isValid===false||asset.uuid!==uuid||!asset.data||asset.data.isValid===false)
+                    throw Error('Required Prefab asset unavailable: '+uuid);
+                cache.set(uuid,asset);
+            }
+            assets.push(cache.get(uuid));
+        }
+        guard();
+        interop.restorePortablePrefabs(node,expected,assets,classOf);
+        return {ok:true};
+    }catch(error){return {ok:false,error:String(error?.message||error)};}
+}
 function rebuildPortableAuthoringGraph(wrapperUuid,nodeUuid){
     try{
         const wrapper=resolve(wrapperUuid),node=resolve(nodeUuid);
@@ -1127,5 +1167,5 @@ function queryTrafficConflicts(uuid){
     try{return {ok:true,...comp.diagnoseConflicts()};}
     catch(error){return {ok:false,error:String(error instanceof Error?error.message:error)};}
 }
-exports.methods={...junctionScene,snapshotGeometryGraphForBake,snapshotGeometryGraphAlbedoForBake,snapshotGeometryGraphTexturedAlbedoForBake,snapshotGeometryGraphConstantOrmForBake,snapshotGeometryGraphSampledOrmForBake,snapshotGeometryGraphEmissiveForBake,snapshotGeometryGraphNormalForBake,snapshotGeometryGraphPbrForBake,snapshotGeometryGraphAllPbrForBake,snapshotGeometryGraphPbrLodPackage,queryPbrAssignment,queryPbrRecordedSources,queryGeometryGraphAsset,queryGeometryProfileAsset,rebuildGeometryGraph,profileGeometryGraph,queryExampleGallery,queryPbrLodGroupScene,queryPbrLodAlignment,createPbrLodGroupHierarchy,validatePbrLodPackageHierarchy,verifyPbrLodGroupIntegrity,auditPbrLodGroupHierarchy,capturePbrLodCreationLifecycleScene,capturePbrLodSerializationHierarchy,inspectPbrLodTextureHierarchy,queryScenePbrLodHealth,revalidatePbrLodOriginalHierarchy,planPbrLodBaselineRefresh,commitPbrLodBaselineRefresh,rollbackPbrLodBaselineRefresh,queryTrafficConflicts,queryPlacementSummary,queryPopulationBatchSummary,respawnPopulationBatch,spawnPrefabs,executeTool,querySpline:query,querySvgGeometry,querySvgGroupGeometry,queryJsonGeometry,querySplineAuthoring,querySplineAuthoringGroup,queryAuthoringGroupWrapper,restoreAuthoringComponentArrays,restoreAuthoringSplineReference,rebuildPortableAuthoringGraph,queryKnotEditFrame,listSurfaceTargets,snapToSurfaceTarget,queryKnotOrientations,queryKnotBatchState,queryArcDistribution,queryResamplePlan,queryResampleValid,refreshPreview,rebuildRoad,rebuildComponent,describeHandles,queryAnimate:animate,previewAnimate,restoreAnimate,describeSplit,moveKnot,placeAfter};
+exports.methods={...junctionScene,snapshotGeometryGraphForBake,snapshotGeometryGraphAlbedoForBake,snapshotGeometryGraphTexturedAlbedoForBake,snapshotGeometryGraphConstantOrmForBake,snapshotGeometryGraphSampledOrmForBake,snapshotGeometryGraphEmissiveForBake,snapshotGeometryGraphNormalForBake,snapshotGeometryGraphPbrForBake,snapshotGeometryGraphAllPbrForBake,snapshotGeometryGraphPbrLodPackage,queryPbrAssignment,queryPbrRecordedSources,queryGeometryGraphAsset,queryGeometryProfileAsset,rebuildGeometryGraph,profileGeometryGraph,queryExampleGallery,queryPbrLodGroupScene,queryPbrLodAlignment,createPbrLodGroupHierarchy,validatePbrLodPackageHierarchy,verifyPbrLodGroupIntegrity,auditPbrLodGroupHierarchy,capturePbrLodCreationLifecycleScene,capturePbrLodSerializationHierarchy,inspectPbrLodTextureHierarchy,queryScenePbrLodHealth,revalidatePbrLodOriginalHierarchy,planPbrLodBaselineRefresh,commitPbrLodBaselineRefresh,rollbackPbrLodBaselineRefresh,queryTrafficConflicts,queryPlacementSummary,queryPopulationBatchSummary,respawnPopulationBatch,spawnPrefabs,executeTool,querySpline:query,querySvgGeometry,querySvgGroupGeometry,queryJsonGeometry,querySplineAuthoring,querySplineAuthoringGroup,queryAuthoringGroupWrapper,restoreAuthoringComponentArrays,restoreAuthoringSplineReference,restoreAuthoringPrefabAssets,rebuildPortableAuthoringGraph,queryKnotEditFrame,listSurfaceTargets,snapToSurfaceTarget,queryKnotOrientations,queryKnotBatchState,queryArcDistribution,queryResamplePlan,queryResampleValid,refreshPreview,rebuildRoad,rebuildComponent,describeHandles,queryAnimate:animate,previewAnimate,restoreAnimate,describeSplit,moveKnot,placeAfter};
 exports.load=function(){};exports.unload=function(){};

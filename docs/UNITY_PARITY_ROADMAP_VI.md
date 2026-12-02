@@ -130,7 +130,9 @@ Deterministic sampling/cache, nearest point, spline data, noise layers, connecto
 - [x] Phase 3.7b4g — opt-in Group V9 automatic Traffic Road source remapping, ordered per-exit internal indices, spline identity validation, deferred restoration and regression fixtures.
 - [x] Phase 3.7b4h — opt-in Group V10 local Geometry Graph renderer, V1/V2 DAG and layout, multi-output order, internal A/B/C spline slots, strict dependency guards, transaction-scoped rebuild before commit and regression fixtures.
 - [x] Phase 3.7b4i — opt-in Group V11 local Population Graph templates, internal A/B/C spline slots, authored density/exclusion settings, dependency guards and no automatic spawning, regression fixtures.
-- [ ] Native Creator group readback, typed-array/reference serialization, event markers, Junction links, TrafficController and renderer settings, automatic Road sources, Geometry Graph outputs, Population templates, handle refs, Undo/Redo and Prefab isolation; asset references and Prefab-aware migration remain separate.
+- [x] Phase 3.7b4j1 — opt-in Group V12 existing Population Prefab asset UUID references, slot order/weight validation, AssetDB preflight, typed async binding, rollback and regression fixtures.
+- [ ] Phase 3.7b4j2 — Material, Mesh and JsonAsset dependencies; explicit cross-project asset mapping/content migration remains separate.
+- [ ] Native Creator group readback, typed-array/reference serialization, event markers, Junction links, TrafficController and renderer settings, automatic Road sources, Geometry Graph outputs, Population templates/Prefab assets, handle refs, Undo/Redo and Prefab isolation; Prefab-aware migration remains separate.
 - [ ] Native Creator Editor 3.8.8 Undo/Redo, Prefab/save-reopen acceptance and full CI verification remain pending.
 
 ### Phase 3.8a — Deterministic Noise Layers for Prefab Population (v2 preview)

@@ -466,19 +466,54 @@ assert(restorePortableArrays({components:[freshPopulation]},populationType,popV1
 const changedPop=JSON.parse(groupV11Text);changedPop.roots[0].children[0].children[0].components[0].settings.offset.y++;
 assert.throws(()=>assertAuthoringGroupParity(groupV11,changedPop),/Portable component readback mismatch/);
 root.children.shift();
+// V12 preserves the ordered Prefab asset UUID slots, including duplicates.
+const {restorePortablePrefabs,collectPortablePrefabUuids}=require('../src/SplineJsonInterop');
+const prefabA={kind:'cc.Prefab',uuid:'12345678-1234-4123-8123-123456789abc',data:{}};
+const prefabB={kind:'cc.Prefab',uuid:'abcdefab-abcd-4abc-8abc-abcdefabcdef',data:{}};
+root.children.unshift(populationNode);
+populationComp.prefabs=[prefabA,prefabB];populationComp.spawnOnStart=true;
+const groupV12=captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,12),groupV12Text=serializeSplineAuthoringGroupJSON(groupV12);
+const popV12=groupV12.roots[0].children[0].children[0].components[0];
+assert.equal(groupV12.version,12);assert.deepEqual(popV12.prefabUuids,[prefabA.uuid,prefabB.uuid]);assert.equal(popV12.settings.spawnOnStart,true);
+assert.deepEqual(collectPortablePrefabUuids(groupV12),[prefabA.uuid,prefabB.uuid]);
+assert.equal(assertAuthoringGroupParity(groupV12,JSON.parse(groupV12Text)),true);
+assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,11));
+for(const change of [c=>c.prefabUuids=[],c=>c.prefabUuids=[prefabA.uuid],c=>c.prefabUuids=[null,prefabB.uuid],c=>c.prefabUuids=['db://assets/a.prefab',prefabB.uuid],c=>delete c.prefabUuids,c=>c.prefabUuids=[prefabA.uuid.toUpperCase(),prefabB.uuid]]){
+ const bad=JSON.parse(groupV12Text);change(bad.roots[0].children[0].children[0].components[0]);assert.throws(()=>parseSplineAuthoringGroupJSON(JSON.stringify(bad)));
+}
+const swapped=JSON.parse(groupV12Text);swapped.roots[0].children[0].children[0].components[0].prefabUuids.reverse();
+assert.throws(()=>assertAuthoringGroupParity(groupV12,swapped),/Prefab slot readback mismatch/);
+populationComp.prefabs=[prefabA,prefabA];
+const repeated=captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,12);
+assert.deepEqual(collectPortablePrefabUuids(repeated),[prefabA.uuid]);
+assert.deepEqual(repeated.roots[0].children[0].children[0].components[0].prefabUuids,[prefabA.uuid,prefabA.uuid]);
+populationComp.prefabs=[prefabA,{...prefabB,kind:'cc.Material'}];assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,12),/Invalid portable Prefab/);
+populationComp.prefabs=[prefabA,prefabB];
+const destPopulation={...populationComp,prefabs:[]},destPopNode={components:[destPopulation]};
+assert.throws(()=>restorePortablePrefabs(destPopNode,popV12.prefabUuids,[prefabB,prefabA],classOfRecord),/unavailable/);
+assert.equal(destPopulation.prefabs.length,0);
+assert(restorePortablePrefabs(destPopNode,popV12.prefabUuids,[prefabA,prefabB],classOfRecord));assert.equal(destPopulation.prefabs[0],prefabA);assert.notEqual(destPopulation.prefabs,populationComp.prefabs);
+assert.throws(()=>restorePortablePrefabs(destPopNode,popV12.prefabUuids,[prefabA,prefabB],classOfRecord),/empty array/);
+populationComp.prefabs=[];populationComp.spawnOnStart=false;
+assert.equal(serializeSplineAuthoringGroupJSON(captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,11)),groupV11Text);
+assert.deepEqual(captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,12).roots[0].children[0].children[0].components[0].prefabUuids,[]);
+root.children.shift();
 const commands=[];let selected=['source'],next=0,removed=0,snapshots=0;
-let failWrite=false,failSnapshot=false,failRefresh=false,failAuthorReadback=false,failGroupReadback=false,failPortableReadback=false,failTypedRestore=false,failReferenceRestore=false,failJunctionRestore=false,failTrafficRestore=false,failRoadSources=false,failGraphRebuild=false;
+let failWrite=false,failSnapshot=false,failRefresh=false,failAuthorReadback=false,failGroupReadback=false,failPortableReadback=false,failTypedRestore=false,failReferenceRestore=false,failJunctionRestore=false,failTrafficRestore=false,failRoadSources=false,failGraphRebuild=false,failPrefabAsset=false,failPrefabRestore=false;
 const portableByNode=new Map();
 global.Editor={
  Selection:{getSelected:()=>selected,clear(){selected=[];},select(_kind,id){selected=[id];}},
  Message:{request:async (channel,method,payload)=>{
+   if(channel==='asset-db'&&method==='query-asset-info'){
+     commands.push({method,payload});return failPrefabAsset?null:{uuid:payload,type:'cc.Prefab'};
+   }
    assert.equal(channel,'scene');commands.push({method,payload});
    if(method==='query-component-has-script')return true;
    if(method==='execute-scene-script'){
      if(payload.method==='querySpline')return {found:true,rootUuid:'source',parentUuid:'parent',knots:[]};
      if(payload.method==='queryJsonGeometry')return {ok:true,...scene};
      if(payload.method==='querySplineAuthoringGroup'){
-       const model=JSON.parse(payload.args[1]===11?groupV11Text:payload.args[1]===10?groupV10Text:payload.args[1]===9?groupV9Text:payload.args[1]===8?groupV8Text:payload.args[1]===7?groupV7Text:payload.args[1]===6?groupV6Text:payload.args[1]===5?groupV5Text:payload.args[1]===4?groupV4Text:payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
+       const model=JSON.parse(payload.args[1]===12?groupV12Text:payload.args[1]===11?groupV11Text:payload.args[1]===10?groupV10Text:payload.args[1]===9?groupV9Text:payload.args[1]===8?groupV8Text:payload.args[1]===7?groupV7Text:payload.args[1]===6?groupV6Text:payload.args[1]===5?groupV5Text:payload.args[1]===4?groupV4Text:payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
        if(failPortableReadback&&model.version===2)model.roots[0].children[0].components[0].settings.threshold=999;
        if(failGroupReadback)model.roots[0].children[1].authoring.knots[0].mode=4;
        return {ok:true,model};
@@ -498,6 +533,7 @@ global.Editor={
        if(failAuthorReadback&&payload.args[0]!=='source')model.knots[1].mode=4;
        return {ok:true,model};
      }
+     if(payload.method==='restoreAuthoringPrefabAssets')return failPrefabRestore?{ok:false,error:'Prefab restore failed'}:{ok:true};
      if(payload.method==='rebuildPortableAuthoringGraph')return failGraphRebuild?{ok:false,error:'Graph rebuild failed'}:{ok:true};
      if(payload.method==='refreshPreview'){
        if(failRefresh)throw Error('Preview unavailable');
@@ -732,6 +768,19 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
   assert(!popCalls.some(c=>c.method==='execute-scene-script'&&/spawnPopulation|respawn/i.test(c.payload.method)));
   selected=['source'];failReferenceRestore=true;
   result=await methods.importSplineAuthoringGroupJSON(groupV11Text);assert.equal(result.ok,false);assert.equal(removed,popRemoved+1);assert.equal(snapshots,popShots+1);failReferenceRestore=false;
+  selected=['source'];
+  const assetShots=snapshots,assetRemoved=removed,assetStart=commands.length,assetNodes=next;
+  result=await methods.exportSplineAuthoringGroupJSON(12);assert(result.ok,result.error);assert.equal(result.json,groupV12Text);
+  failPrefabAsset=true;
+  result=await methods.importSplineAuthoringGroupJSON(groupV12Text);assert.equal(result.ok,false);assert.match(result.error,/Required Prefab asset missing/);assert.equal(next,assetNodes);assert.equal(snapshots,assetShots);assert.equal(removed,assetRemoved);failPrefabAsset=false;
+  result=await methods.importSplineAuthoringGroupJSON(groupV12Text);assert(result.ok,result.error);assert.equal(result.components,5);assert.equal(snapshots,assetShots+1);
+  const assetCalls=commands.slice(assetStart);
+  const restore=assetCalls.find(c=>c.method==='execute-scene-script'&&c.payload.method==='restoreAuthoringPrefabAssets');
+  assert(restore);assert.equal(restore.payload.args[0],result.root);assert.deepEqual(restore.payload.args[2],[prefabA.uuid,prefabB.uuid]);
+  assert(assetCalls.findIndex(c=>c.method==='query-asset-info')<assetCalls.findIndex(c=>c.method==='create-node'));
+  assert(assetCalls.indexOf(restore)>assetCalls.findIndex(c=>c.method==='execute-scene-script'&&c.payload.args[4]==='graphSplineC'));
+  selected=['source'];failPrefabRestore=true;
+  result=await methods.importSplineAuthoringGroupJSON(groupV12Text);assert.equal(result.ok,false);assert.match(result.error,/Prefab restore failed/);assert.equal(removed,assetRemoved+1);assert.equal(snapshots,assetShots+1);failPrefabRestore=false;
   const cfg=require('../package.json').contributions.messages;
   assert.deepEqual(cfg['import-spline-authoring-group-json'].methods,['importSplineAuthoringGroupJSON']);
   assert.deepEqual(cfg['export-spline-authoring-group-json'].methods,['exportSplineAuthoringGroupJSON']);
