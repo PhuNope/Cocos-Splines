@@ -562,14 +562,55 @@ assert.equal(destInputGraph.sourceMeshB,meshInput);assert.equal(destInputGraph.p
 assert.throws(()=>restorePortableGraphInputs(destInputNode,graphV14.graphInputUuids,inputAssets,classOfRecord),/empty component slots/);
 Object.assign(graphComp,{graphJson:originalGraphText,graphLayoutJson:originalLayout,outputId:originalOutputId,outputOrder:originalOrder,sourceMeshB:null,profileAssetC:null});
 root.children.shift();
+// V15: shared asset is the active graph, not the dormant local text.
+const {restorePortableSharedGraph,collectPortableSharedGraphAssets}=require('../src/SplineJsonInterop');
+const sharedGeometry={kind:'cc.JsonAsset',uuid:'55555555-5555-4555-8555-555555555555',json:inputGraph};
+const sharedPopulation={kind:'cc.JsonAsset',uuid:'66666666-6666-4666-8666-666666666666',json:populationGraph};
+const oldPopulationText=populationComp.populationGraphJson;
+Object.assign(graphComp,{useGraphAsset:true,graphAsset:sharedGeometry,graphJson:'dormant local geometry',graphLayoutJson:'{}',outputId:'OutA',outputOrder:'OutB,OutA',sourceMeshB:meshInput,profileAssetC:profileInput});
+Object.assign(populationComp,{populationGraphAsset:sharedPopulation,populationGraphJson:'dormant local population',prefabs:[prefabA,prefabB],spawnOnStart:true});
+root.children.unshift(graphNode,populationNode);
+const groupV15=captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,15),groupV15Text=serializeSplineAuthoringGroupJSON(groupV15);
+const g15=groupV15.roots[0].children[0].children[0].components[0],p15=groupV15.roots[0].children[0].children[1].components[0];
+assert.equal(g15.settings.graphJson,'dormant local geometry');assert.equal(p15.settings.populationGraphJson,'dormant local population');
+assert.equal(g15.sharedGraph.useAsset,true);assert.equal(p15.sharedGraph.uuid,sharedPopulation.uuid);
+assert.equal(g15.sharedGraph.json,JSON.stringify(inputGraph));assert.equal(p15.sharedGraph.json,JSON.stringify(populationGraph));
+assert.deepEqual(collectPortableSharedGraphAssets(groupV15).map(r=>r.uuid),[sharedGeometry.uuid,sharedPopulation.uuid]);
+assert.equal(assertAuthoringGroupParity(groupV15,JSON.parse(groupV15Text)),true);
+assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,14));
+for(const change of [c=>delete c.sharedGraph,c=>c.sharedGraph=null,c=>c.sharedGraph.useAsset=false,c=>c.sharedGraph.json='{}',c=>c.sharedGraph.uuid=materialA.uuid+'@bad',c=>c.graphInputUuids[1]=null]){
+ const bad=JSON.parse(groupV15Text);change(bad.roots[0].children[0].children[0].components[0]);assert.throws(()=>parseSplineAuthoringGroupJSON(JSON.stringify(bad)));
+}
+const badPop15=JSON.parse(groupV15Text);badPop15.roots[0].children[0].children[1].components[0].prefabUuids.pop();
+assert.throws(()=>parseSplineAuthoringGroupJSON(JSON.stringify(badPop15)),/slots must match/);
+const newSharedGeometry={...graphComp,graphAsset:null,useGraphAsset:false,sourceMeshB:null,profileAssetC:null,validatePortableGraphInputs(){}};
+const newSharedGeometryNode={components:[newSharedGeometry]};
+const differentShared={...sharedGeometry,json:{...inputGraph,nodes:inputGraph.nodes.map(n=>n.id==='Profile'?{...n,width:4}:n)}};
+assert.throws(()=>restorePortableSharedGraph(newSharedGeometryNode,graphType,g15.sharedGraph,differentShared,classOfRecord),/content mismatch/);
+assert.equal(newSharedGeometry.graphAsset,null);assert.equal(newSharedGeometry.useGraphAsset,false);
+assert(restorePortableSharedGraph(newSharedGeometryNode,graphType,g15.sharedGraph,sharedGeometry,classOfRecord));
+assert.equal(newSharedGeometry.graphAsset,sharedGeometry);assert.equal(newSharedGeometry.useGraphAsset,true);
+assert(restorePortableGraphInputs(newSharedGeometryNode,g15.graphInputUuids,inputAssets,classOfRecord));
+const newSharedPopulation={...populationComp,populationGraphAsset:null,prefabs:[]},newSharedPopNode={components:[newSharedPopulation]};
+assert(restorePortableSharedGraph(newSharedPopNode,populationType,p15.sharedGraph,sharedPopulation,classOfRecord));
+assert(restorePortablePrefabs(newSharedPopNode,p15.prefabUuids,[prefabA,prefabB],classOfRecord));
+assert.throws(()=>restorePortableSharedGraph(newSharedPopNode,populationType,p15.sharedGraph,sharedPopulation,classOfRecord),/empty asset binding/);
+// Preserve an assigned but inactive Geometry graph asset; active validation uses local graph.
+Object.assign(graphComp,{useGraphAsset:false,graphJson:originalGraphText,graphLayoutJson:originalLayout,outputId:originalOutputId,outputOrder:originalOrder,sourceMeshB:null,profileAssetC:null});
+const inactive=captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,15);
+assert.equal(inactive.roots[0].children[0].children[0].components[0].sharedGraph.useAsset,false);
+Object.assign(graphComp,{graphAsset:null});
+Object.assign(populationComp,{populationGraphAsset:null,populationGraphJson:oldPopulationText,prefabs:[],spawnOnStart:false});
+root.children.splice(0,2);
 const commands=[];let selected=['source'],next=0,removed=0,snapshots=0;
-let failWrite=false,failSnapshot=false,failRefresh=false,failAuthorReadback=false,failGroupReadback=false,failPortableReadback=false,failTypedRestore=false,failReferenceRestore=false,failJunctionRestore=false,failTrafficRestore=false,failRoadSources=false,failGraphRebuild=false,failPrefabAsset=false,failPrefabRestore=false,failMaterialAsset=false,failMaterialRestore=false,failGraphInputAsset=false,failGraphInputRestore=false;
+let failWrite=false,failSnapshot=false,failRefresh=false,failAuthorReadback=false,failGroupReadback=false,failPortableReadback=false,failTypedRestore=false,failReferenceRestore=false,failJunctionRestore=false,failTrafficRestore=false,failRoadSources=false,failGraphRebuild=false,failPrefabAsset=false,failPrefabRestore=false,failMaterialAsset=false,failMaterialRestore=false,failGraphInputAsset=false,failGraphInputRestore=false,failSharedAsset=false,failSharedRestore=false;
 const portableByNode=new Map();
 global.Editor={
  Selection:{getSelected:()=>selected,clear(){selected=[];},select(_kind,id){selected=[id];}},
  Message:{request:async (channel,method,payload)=>{
    if(channel==='asset-db'&&method==='query-asset-info'){
      commands.push({method,payload});
+     if(payload===sharedGeometry.uuid||payload===sharedPopulation.uuid)return failSharedAsset?null:{uuid:payload,type:'cc.JsonAsset'};
      if(payload===meshInput.uuid||payload===profileInput.uuid)return failGraphInputAsset?null:{uuid:payload,type:payload===meshInput.uuid?'cc.Mesh':'cc.JsonAsset'};
      if([materialA.uuid,materialB.uuid].includes(payload))return {uuid:payload,type:failMaterialAsset?'cc.Prefab':'cc.Material'};
      return failPrefabAsset?null:{uuid:payload,type:'cc.Prefab'};
@@ -580,7 +621,7 @@ global.Editor={
      if(payload.method==='querySpline')return {found:true,rootUuid:'source',parentUuid:'parent',knots:[]};
      if(payload.method==='queryJsonGeometry')return {ok:true,...scene};
      if(payload.method==='querySplineAuthoringGroup'){
-       const model=JSON.parse(payload.args[1]===14?groupV14Text:payload.args[1]===13?groupV13Text:payload.args[1]===12?groupV12Text:payload.args[1]===11?groupV11Text:payload.args[1]===10?groupV10Text:payload.args[1]===9?groupV9Text:payload.args[1]===8?groupV8Text:payload.args[1]===7?groupV7Text:payload.args[1]===6?groupV6Text:payload.args[1]===5?groupV5Text:payload.args[1]===4?groupV4Text:payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
+       const model=JSON.parse(payload.args[1]===15?groupV15Text:payload.args[1]===14?groupV14Text:payload.args[1]===13?groupV13Text:payload.args[1]===12?groupV12Text:payload.args[1]===11?groupV11Text:payload.args[1]===10?groupV10Text:payload.args[1]===9?groupV9Text:payload.args[1]===8?groupV8Text:payload.args[1]===7?groupV7Text:payload.args[1]===6?groupV6Text:payload.args[1]===5?groupV5Text:payload.args[1]===4?groupV4Text:payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
        if(failPortableReadback&&model.version===2)model.roots[0].children[0].components[0].settings.threshold=999;
        if(failGroupReadback)model.roots[0].children[1].authoring.knots[0].mode=4;
        return {ok:true,model};
@@ -600,6 +641,7 @@ global.Editor={
        if(failAuthorReadback&&payload.args[0]!=='source')model.knots[1].mode=4;
        return {ok:true,model};
      }
+     if(payload.method==='restoreAuthoringSharedGraphAsset')return failSharedRestore?{ok:false,error:'Shared Graph content mismatch'}:{ok:true};
      if(payload.method==='restoreAuthoringGraphInputAssets')return failGraphInputRestore?{ok:false,error:'Graph input restore failed'}:{ok:true};
      if(payload.method==='restoreAuthoringMaterialAssets')return failMaterialRestore?{ok:false,error:'Material restore failed'}:{ok:true};
      if(payload.method==='restoreAuthoringPrefabAssets')return failPrefabRestore?{ok:false,error:'Prefab restore failed'}:{ok:true};
@@ -874,6 +916,19 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
   assert(inputCalls.findIndex(c=>c.method==='execute-scene-script'&&c.payload.method==='rebuildPortableAuthoringGraph')>inputCalls.indexOf(inputRestore));
   selected=['source'];failGraphInputRestore=true;
   result=await methods.importSplineAuthoringGroupJSON(groupV14Text);assert.equal(result.ok,false);assert.match(result.error,/Graph input restore failed/);assert.equal(removed,inputRemoved+1);assert.equal(snapshots,inputShots+1);failGraphInputRestore=false;
+  selected=['source'];
+  const sharedShots=snapshots,sharedRemoved=removed,sharedStart=commands.length,sharedNodes=next;
+  result=await methods.exportSplineAuthoringGroupJSON(15);assert(result.ok,result.error);assert.equal(result.json,groupV15Text);
+  failSharedAsset=true;
+  result=await methods.importSplineAuthoringGroupJSON(groupV15Text);assert.equal(result.ok,false);assert.equal(next,sharedNodes);assert.equal(snapshots,sharedShots);failSharedAsset=false;
+  result=await methods.importSplineAuthoringGroupJSON(groupV15Text);assert(result.ok,result.error);assert.equal(result.components,6);assert.equal(snapshots,sharedShots+1);
+  const sharedCalls=commands.slice(sharedStart).filter(c=>c.method==='execute-scene-script');
+  const sharedRestores=sharedCalls.filter(c=>c.payload.method==='restoreAuthoringSharedGraphAsset');
+  assert.equal(sharedRestores.length,2);
+  for(const method of ['restoreAuthoringPrefabAssets','restoreAuthoringGraphInputAssets','rebuildPortableAuthoringGraph'])
+    assert(sharedCalls.findIndex(c=>c.payload.method===method)>sharedCalls.indexOf(sharedRestores[1]));
+  selected=['source'];failSharedRestore=true;
+  result=await methods.importSplineAuthoringGroupJSON(groupV15Text);assert.equal(result.ok,false);assert.match(result.error,/Shared Graph content mismatch/);assert.equal(removed,sharedRemoved+1);assert.equal(snapshots,sharedShots+1);failSharedRestore=false;
   const cfg=require('../package.json').contributions.messages;
   assert.deepEqual(cfg['import-spline-authoring-group-json'].methods,['importSplineAuthoringGroupJSON']);
   assert.deepEqual(cfg['export-spline-authoring-group-json'].methods,['exportSplineAuthoringGroupJSON']);

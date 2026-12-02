@@ -207,7 +207,10 @@ async function preflightPortablePrefabAssets(model,guard){
     const refs=interop.collectPortablePrefabUuids(model).map(uuid=>({uuid,type:'cc.Prefab',label:'Prefab'}));
     if(model.version>=13)refs.push(...interop.collectPortableMaterialUuids(model).map(uuid=>({uuid,type:'cc.Material',label:'Material'})));
     if(model.version>=14)refs.push(...interop.collectPortableGraphInputAssets(model));
+    if(model.version>=15)refs.push(...interop.collectPortableSharedGraphAssets(model));
+    const checked=new Set();
     for(const {uuid,type,label} of refs){
+        const key=type+':'+uuid;if(checked.has(key))continue;checked.add(key);
         guard();
         const asset=await Editor.Message.request('asset-db','query-asset-info',uuid);
         guard();
@@ -2258,7 +2261,7 @@ const methods={
     },
     async exportSplineAuthoringGroupJSON(includeComponents=false){
         try{
-            if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8,9,10,11,12,13,14].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–14.');
+            if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8,9,10,11,12,13,14,15].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–15.');
             const ids=selected().slice();
             const r=await invokeScene('querySplineAuthoringGroup',ids,includeComponents);
             if(!r?.ok)throw Error(r?.error||'Cannot capture authoring group.');
@@ -2273,7 +2276,7 @@ const methods={
         if(knotEditBusy)return alertError('import-spline-authoring-group-json',Error('Another spline edit is in progress.'));
         knotEditBusy=true;
         let created=null,committed=false;
-        const splineRoots=[],pendingReferences=[],pendingJunctions=[],pendingTraffic=[],modifierRoots=[],pendingModifiers=[],roadRoots=[],pendingRoadSources=[],pendingGraphs=[],pendingPrefabs=[],pendingMaterials=[],pendingGraphInputs=[];
+        const splineRoots=[],pendingReferences=[],pendingJunctions=[],pendingTraffic=[],modifierRoots=[],pendingModifiers=[],roadRoots=[],pendingRoadSources=[],pendingGraphs=[],pendingPrefabs=[],pendingMaterials=[],pendingGraphInputs=[],pendingSharedGraphs=[];
         try{
             const data=parseSplineAuthoringGroupJSON(input),stats=groupAuthoringStats(data);
             await ensureClasses();
@@ -2300,6 +2303,7 @@ const methods={
                 await writePortableComponents(id,n.components||[],guard,created);
                 if(data.version>=4)for(const c of n.components){
                     if(c.splineIndex!==null)pendingReferences.push({id,type:c.type,index:c.splineIndex});
+                    if(c.sharedGraph)pendingSharedGraphs.push({id,type:c.type,record:c.sharedGraph});
                     if(c.materialUuids?.some(uuid=>uuid!==null))pendingMaterials.push({id,type:c.type,uuids:c.materialUuids});
                     if(c.type==='Splines.SplineGeometryGraphRenderer'){
                         for(const [key,field] of [['splineBIndex','splineB'],['splineCIndex','splineC']])if(c[key]!==null)pendingReferences.push({id,type:c.type,index:c[key],field});
@@ -2349,6 +2353,11 @@ const methods={
                 guard();
                 const result=await invokeScene('restoreAuthoringSplineReference',created,binding.id,'Splines.SplineTrafficController',binding.indices.map(index=>roadRoots[index]),'conflictRoadSources');
                 if(!result?.ok)throw Error(result?.error||'Cannot restore internal Road sources.');
+            }
+            for(const binding of pendingSharedGraphs){
+                guard();
+                const result=await invokeScene('restoreAuthoringSharedGraphAsset',created,binding.id,binding.type,binding.record);
+                if(!result?.ok)throw Error(result?.error||'Cannot restore shared Graph asset.');
             }
             for(const binding of pendingPrefabs){
                 guard();
