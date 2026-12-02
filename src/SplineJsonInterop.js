@@ -232,6 +232,8 @@ const {parse:parsePopulationGraphTemplate}=require('./SplinePopulationGraphVisua
 const RENDER_RANGE={startProgress:['Float',0,1],endProgress:['Float',0,1],rangeMode:['Enum',0,2],startDistance:['Float',0,1e7],endDistance:['Float',0,1e7],capEnds:['Boolean'],rebuildOnChange:['Boolean'],showMeshGizmos:['Boolean'],gizmoEdgeLimit:['Integer',24,1200]};
 const PORTABLE_COMPONENTS=Object.freeze({
     'cc.BoxCollider':{minVersion:18,fields:{center:['Vector3',-1e7,1e7],size:['Vector3',.000001,1e7],isTrigger:['Boolean']},empty:[]},
+    'cc.SphereCollider':{minVersion:19,fields:{center:['Vector3',-1e7,1e7],radius:['Float',.000001,1e7],isTrigger:['Boolean']},empty:[]},
+    'cc.CapsuleCollider':{minVersion:19,fields:{center:['Vector3',-1e7,1e7],radius:['Float',.000001,1e7],cylinderHeight:['Float',0,1e7],direction:['Enum',0,2],isTrigger:['Boolean']},empty:[]},
     'Splines.SplineLengthMonitor':{fields:{threshold:['Float',0,1e7],tolerance:['Float',.000001,1e7],autoCheck:['Boolean']},
         empty:['onChanged','onGrowing','onShrinking','onCrossAbove','onCrossBelow']},
     'Splines.SplineModifiers':{fields:{interpolation:['Enum',0,1],showGizmos:['Boolean'],gizmoSamples:['Integer',8,96],
@@ -290,7 +292,8 @@ const PORTABLE_ARRAYS=Object.freeze({
 });
 const TRAFFIC='Splines.SplineTrafficController',JUNCTION='Splines.SplineJunction';
 const ROAD='Splines.SplineRoad',EXTRUDE='Splines.SplineExtrude',MODIFIERS='Splines.SplineModifiers',NOISE='Splines.SplineNoise';
-const GRAPH='Splines.SplineGeometryGraphRenderer',POPULATION='Splines.SplineObjectController',BOX='cc.BoxCollider';
+const GRAPH='Splines.SplineGeometryGraphRenderer',POPULATION='Splines.SplineObjectController',BOX='cc.BoxCollider',SPHERE='cc.SphereCollider',CAPSULE='cc.CapsuleCollider';
+const primitiveCollider=type=>type===BOX||type===SPHERE||type===CAPSULE;
 const hasSplineSlots=type=>type===GRAPH||type===POPULATION;
 // V12 references existing imported Prefab assets by full UUID, never by name or file path.
 function parsePortablePrefabUuids(value){
@@ -299,7 +302,7 @@ function parsePortablePrefabUuids(value){
     return value.slice();
 }
 function parseObstacleIndices(value){
-    if(!Array.isArray(value)||value.length>64||!Array.from(value).every(n=>Number.isInteger(n)&&n>=0&&n<128))throw Error('Invalid portable BoxCollider obstacle indices.');
+    if(!Array.isArray(value)||value.length>64||!Array.from(value).every(n=>Number.isInteger(n)&&n>=0&&n<128))throw Error('Invalid portable Collider obstacle indices.');
     return value.slice();
 }
 function validatePortablePopulation(settings,prefabUuids=[],activeText=settings.populationGraphJson,obstacleCount=0){
@@ -312,7 +315,7 @@ function validatePortablePopulation(settings,prefabUuids=[],activeText=settings.
     if(prefabUuids.length&&selector?.weights?.length!==prefabUuids.length)throw Error('Population Prefab slots must match graph weights.');
     for(const n of plan.nodes)if(['surface','terrainDensity','materialDensity','sharedOccupancy'].includes(n.type)||n.type==='obstacle'&&!obstacleCount)
         throw Error('Population template graph requires unsupported Scene dependencies: '+n.type);
-    if(obstacleCount&&!plan.nodes.some(n=>n.type==='obstacle'))throw Error('Portable BoxCollider obstacles require an Obstacle Filter graph node.');
+    if(obstacleCount&&!plan.nodes.some(n=>n.type==='obstacle'))throw Error('Portable Collider obstacles require an Obstacle Filter graph node.');
     return plan.nodes.filter(n=>n.type==='spline').map(n=>n.slot??0);
 }
 function collectPortablePrefabUuids(model){
@@ -504,7 +507,7 @@ function assertPortableGraphDependencies(component,version=10){
         if(!(version>=15&&field==='useGraphAsset')&&component[field]!==false)throw Error('Unsupported Geometry Graph mode: '+field);
     if(component.pbrMaterialHistory!=='')throw Error('Geometry Graph PBR material history is not portable.');
 }
-const networkComponent=type=>type===TRAFFIC||type===JUNCTION||type===BOX;
+const networkComponent=type=>type===TRAFFIC||type===JUNCTION||primitiveCollider(type);
 function portableColor(value){
     exactKeys(value,['r','g','b','a'],'portable RGBA color');
     if(!Object.values(value).every(n=>Number.isInteger(n)&&n>=0&&n<=255))throw Error('Invalid portable RGBA color.');
@@ -685,7 +688,7 @@ function restorePortableObstacles(node,targets,classOf){
     if(!Array.isArray(owner.obstacleColliders)||owner.obstacleColliders.length)throw Error('Obstacle restoration requires an empty array.');
     const prepared=targets.map(target=>{
         const components=target?.components||[];
-        if(!target||target.isValid===false||components.length!==1||classOf(components[0])!==BOX||components[0].isValid===false)throw Error('Obstacle target requires one dedicated BoxCollider.');
+        if(!target||target.isValid===false||components.length!==1||!primitiveCollider(classOf(components[0]))||components[0].isValid===false)throw Error('Obstacle target requires one dedicated primitive Collider.');
         return components[0];
     });
     const previous=owner.obstacleColliders;
@@ -714,7 +717,7 @@ function portableComponentFields(type){
     return Object.entries(PORTABLE_COMPONENTS[type].fields).map(([key,[dumpType]])=>({key,dumpType:dumpType==='Color'?'cc.Color':dumpType==='Vector3'?'cc.Vec3':dumpType}));
 }
 function parsePortableComponents(list,version=2){
-    if(![2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18].includes(version))throw Error('Unsupported portable record version.');
+    if(![2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19].includes(version))throw Error('Unsupported portable record version.');
     if(!Array.isArray(list)||list.length>(version>=11?12:version>=10?11:version>=8?10:version>=7?8:version>=6?7:version>=5?6:4))throw Error('Too many portable components per Node.');
     const seen=new Set();
     return list.map(c=>{
@@ -768,7 +771,7 @@ function capturePortableComponents(node,classOf,version=2,splineIndexOf,junction
     const list=[];
     for(const component of node.components||[]){
         const type=classOf(component);
-        if(type===BOX||!Object.hasOwn(PORTABLE_COMPONENTS,type))continue; // Box records are captured only for referenced dedicated nodes.
+        if(primitiveCollider(type)||!Object.hasOwn(PORTABLE_COMPONENTS,type))continue; // Collider records are captured only for referenced dedicated nodes.
         const spec=PORTABLE_COMPONENTS[type];
         if(version<(spec.minVersion||2))continue;
         let splineIndex=null;
@@ -941,8 +944,8 @@ function validatePortableTraffic(c,linkCount){
 }
 function parseAuthoringGroupModel(model){
     exactKeys(model,['format','version','space','roots'],'authoring group');
-    if(model.format!==AUTHORING_GROUP_FORMAT||![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18].includes(model.version)||model.space!=='parent-local')
-        throw Error('Expected cocos-splines/authoring-group v1–v18 in parent-local space.');
+    if(model.format!==AUTHORING_GROUP_FORMAT||![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19].includes(model.version)||model.space!=='parent-local')
+        throw Error('Expected cocos-splines/authoring-group v1–v19 in parent-local space.');
     if(!Array.isArray(model.roots)||!model.roots.length||model.roots.length>MAX_GROUP_NODES)
         throw Error('Authoring group requires nonempty roots.');
     const portable=model.version>=2;
@@ -956,8 +959,8 @@ function parseAuthoringGroupModel(model){
         const isSpline=n.kind==='spline',localSplineIndex=isSpline?splines:parentSplineIndex;
         exactKeys(n,['name','kind',isSpline?'authoring':'localTransform','children',...(portable?['components']:[])],'group node');
         const components=portable?parsePortableComponents(n.components,model.version):[];
-        if(components.some(c=>c.type===BOX)){
-            if(isSpline||components.length!==1||!Array.isArray(n.children)||n.children.length)throw Error('Portable BoxCollider requires a dedicated leaf Node.');
+        if(components.some(c=>primitiveCollider(c.type))){
+            if(isSpline||components.length!==1||!Array.isArray(n.children)||n.children.length)throw Error('Portable primitive Collider requires a dedicated leaf Node.');
             boxIndices.add(nodeIndex);
         }
         const renderers=components.filter(c=>rendererComponent(c.type));
@@ -1015,7 +1018,7 @@ function parseAuthoringGroupModel(model){
     if(populationRecords.some(c=>c.noiseIndex!==null&&!noiseRecords[c.noiseIndex]))throw Error('Portable Noise index is outside the authoring group.');
     if(populationRecords.some(c=>c.parentNodeIndex!==null&&c.parentNodeIndex>=nodes))throw Error('Portable Population parent Node index is outside the authoring group.');
     const obstacleTargets=new Set(populationRecords.flatMap(c=>c.obstacleIndices||[]));
-    if([...obstacleTargets].some(i=>!boxIndices.has(i))||[...boxIndices].some(i=>!obstacleTargets.has(i)))throw Error('Portable obstacle indices must reference dedicated BoxCollider nodes, with no orphan boxes.');
+    if([...obstacleTargets].some(i=>!boxIndices.has(i))||[...boxIndices].some(i=>!obstacleTargets.has(i)))throw Error('Portable obstacle indices must reference dedicated primitive Collider nodes, with no orphan colliders.');
     const parentIndices=new Set(populationRecords.map(c=>c.parentNodeIndex));
     if(emptyNodeIndices.some(index=>!parentIndices.has(index)))throw Error('Empty group node must be an explicit Population parent Node target.');
     const owners=new Set();
@@ -1136,7 +1139,7 @@ function groupAuthoringStats(model){
     checked.roots.forEach(walk);return {nodes,splines,knots,...(checked.version>=2?{components}:{})};
 }
 function captureSplineAuthoringGroup(ids,resolve,classOf,includeComponents=false){
-    if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–18.');
+    if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–19.');
     const version=typeof includeComponents==='number'?includeComponents:includeComponents?2:1;
     if(!Array.isArray(ids)||!ids.length||ids.length>MAX_GROUP_NODES||
        new Set(ids).size!==ids.length||!ids.every(id=>typeof id==='string'&&id))
@@ -1185,7 +1188,7 @@ function captureSplineAuthoringGroup(ids,resolve,classOf,includeComponents=false
         return index;
     };
     const obstacleIndex=target=>{
-        if(!target||target.isValid===false||classOf(target)!==BOX||!target.node||target.node.isValid===false)throw Error('Only internal BoxCollider obstacle references are supported.');
+        if(!target||target.isValid===false||!(version>=19?primitiveCollider(classOf(target)):classOf(target)===BOX)||!target.node||target.node.isValid===false)throw Error(version>=19?'Only internal primitive Collider obstacle references are supported.':'Only internal BoxCollider obstacle references are supported.');
         let index=obstacleReferences.indexOf(target);
         if(index===-1){index=obstacleReferences.length;obstacleReferences.push(target);}
         return index;
@@ -1254,7 +1257,7 @@ function captureSplineAuthoringGroup(ids,resolve,classOf,includeComponents=false
         const children=entry.children.map(retain).filter(Boolean);
         const box=requiredObstacles.get(node);
         if(box){
-            if(authored||components.length||(node.children||[]).length||(node.components||[]).length!==1||node.components[0]!==box||box.sharedMaterial!=null)throw Error('Portable obstacle requires a dedicated BoxCollider leaf with default physics material.');
+            if(authored||components.length||(node.children||[]).length||(node.components||[]).length!==1||node.components[0]!==box||box.sharedMaterial!=null)throw Error('Portable obstacle requires a dedicated primitive Collider leaf with default physics material.');
             let ancestor=node,depth=0;
             while(ancestor){
                 if(++depth>64||ancestor.active===false||ancestor.activeInHierarchy===false||(ancestor.components||[]).some(c=>classOf(c)==='cc.RigidBody'))throw Error('Portable obstacle requires active static hierarchy without RigidBody.');
@@ -1262,7 +1265,12 @@ function captureSplineAuthoringGroup(ids,resolve,classOf,includeComponents=false
             }
             if(typeof box.getGroup==='function'&&box.getGroup()!==1)throw Error('Portable obstacle requires default physics group.');
             const vec=v=>({x:v?.x,y:v?.y,z:v?.z});
-            components.push(...parsePortableComponents([{type:BOX,enabled:box.enabled,settings:{center:vec(box.center),size:vec(box.size),isTrigger:box.isTrigger},arrays:{},splineIndex:null}],version));
+            const type=classOf(box),settings={center:vec(box.center),isTrigger:box.isTrigger};
+            if(type===BOX)settings.size=vec(box.size);
+            else if(type===SPHERE)settings.radius=box.radius;
+            else if(type===CAPSULE)Object.assign(settings,{radius:box.radius,cylinderHeight:box.cylinderHeight,direction:box.direction});
+            else throw Error('Unsupported primitive Collider.');
+            components.push(...parsePortableComponents([{type,enabled:box.enabled,settings,arrays:{},splineIndex:null}],version));
         }
         if(!authored&&!components.length&&!children.length){
             if(!requiredParents.has(node))return null;
@@ -1304,7 +1312,7 @@ function captureSplineAuthoringGroup(ids,resolve,classOf,includeComponents=false
             return retainedIndices.get(target);
         });
         const obstacleTargets=obstacleReferences.map(c=>{
-            if(!retainedIndices.has(c.node))throw Error('Explicit BoxCollider obstacle is outside the retained authoring group.');
+            if(!retainedIndices.has(c.node))throw Error('Explicit Collider obstacle is outside the retained authoring group.');
             return retainedIndices.get(c.node);
         });
         const remap=n=>{

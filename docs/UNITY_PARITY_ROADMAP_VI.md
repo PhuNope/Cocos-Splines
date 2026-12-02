@@ -142,7 +142,8 @@ Deterministic sampling/cache, nearest point, spline data, noise layers, connecto
 - [x] Phase 3.7b4k1 — opt-in Group V16 Population internal Modifier/Noise/retained parent Node refs, typed preorder tables, deferred wrapper-scoped binding and regression fixtures.
 - [x] Phase 3.7b4k2a — opt-in Group V17 referenced genuinely empty Population parent leaves and ancestor paths, deferred pruning, bounded preorder indices, strict orphan rejection, existing deferred wrapper binding, Inspector schema option and regression fixtures. Native acceptance pending.
 - [x] Phase 3.7b4k2b1 — opt-in Group V18 Population Graph Obstacle Filter with ordered internal dedicated static BoxCollider targets, bounded native settings, deferred wrapper-scoped restore, no orphan records, Inspector schema and regression fixtures. Native acceptance pending.
-- [ ] Phase 3.7b4k2b2 — additional primitive Collider and surface projection dependency portability; Terrain/Material/Occupancy Scene dependencies and native V17–V18 save/reopen/Prefab acceptance.
+- [x] Phase 3.7b4k2b2a — opt-in Group V19 ordered mixed static Box/Sphere/Capsule obstacles, strict type-specific shape fields, V18 compatibility, deferred binding and headless regression fixtures. Native acceptance pending.
+- [ ] Phase 3.7b4k2b2b — surface projection dependency portability; Mesh/Terrain/Material/Occupancy Scene dependencies and native V17–V19 save/reopen/Prefab acceptance.
 - [ ] Native Creator group readback, typed-array/reference serialization, event markers, Junction links, TrafficController and renderer settings, automatic Road sources, Geometry Graph outputs, Population templates/Prefab and Material assets, Mesh/Profile inputs, shared Graph assets, handle refs, Undo/Redo and Prefab isolation; Prefab-aware migration remains separate.
 - [ ] Native Creator Editor 3.8.8 Undo/Redo, Prefab/save-reopen acceptance and full CI verification remain pending.
 

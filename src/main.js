@@ -2261,7 +2261,7 @@ const methods={
     },
     async exportSplineAuthoringGroupJSON(includeComponents=false){
         try{
-            if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–18.');
+            if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–19.');
             const ids=selected().slice();
             const r=await invokeScene('querySplineAuthoringGroup',ids,includeComponents);
             if(!r?.ok)throw Error(r?.error||'Cannot capture authoring group.');
@@ -2345,7 +2345,7 @@ const methods={
             const types=new Set();
             const collect=n=>{for(const c of n.components||[])types.add(c.type);n.children.forEach(collect);};
             data.roots.forEach(collect);
-            for(const type of types)if(type!=='cc.BoxCollider'&&!await Editor.Message.request('scene','query-component-has-script',type))throw Error(type+' script is not compiled.');
+            for(const type of types)if(!['cc.BoxCollider','cc.SphereCollider','cc.CapsuleCollider'].includes(type)&&!await Editor.Message.request('scene','query-component-has-script',type))throw Error(type+' script is not compiled.');
             const ids=selected().slice();
             if(ids.length!==1)throw Error('Select one spline or parent Node as destination.');
             const current=ids[0],active=await invokeScene('querySpline',current);
@@ -2427,7 +2427,7 @@ const methods={
             for(const binding of pendingPopulationObstacles){
                 guard();
                 const result=await invokeScene('restoreAuthoringSplineReference',created,binding.id,'Splines.SplineObjectController',binding.indices.map(index=>nodeRoots[index]),'obstacleColliders');
-                if(!result?.ok)throw Error(result?.error||'Cannot restore portable BoxCollider obstacles.');
+                if(!result?.ok)throw Error(result?.error||'Cannot restore portable primitive Collider obstacles.');
             }
             for(const binding of pendingRoadSources){
                 guard();
