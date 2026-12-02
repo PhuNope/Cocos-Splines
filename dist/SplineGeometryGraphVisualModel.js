@@ -253,9 +253,72 @@ function planDuplicateOutputBranch(view,outputId){
   if(json.length>16384)throw Error('Duplicate Branch exceeds the graph JSON size limit.');
   return {json,outputId:remap.get(outputId),copiedCount:copied.length,sharedCount:shared.length};
 }
+const BRANCH_CLIPBOARD_SCHEMA='cocos-splines-geometry-branch-v1';
+const BRANCH_CLIPBOARD_LIMIT=20000;
+const sourceType=n=>n.type==='spline'||n.type==='meshAsset';
+function exportGraphBranch(view,outputId){
+  if(view.map.get(outputId)?.type!=='output')throw Error('Select an Output to copy.');
+  const focus=graphFocus(view,outputId,'upstream');
+  const nodes=view.ordered.filter(n=>focus.nodes.has(n.id));
+  const branch={version:1,output:outputId,nodes:clone(nodes)};
+  validateGraph(branch);
+  const text=JSON.stringify({schema:BRANCH_CLIPBOARD_SCHEMA,graph:branch},null,2);
+  if(text.length>BRANCH_CLIPBOARD_LIMIT)throw Error('Branch clipboard exceeds size limit.');
+  return text;
+}
+function parseGraphBranch(text){
+  if(typeof text!=='string'||text.length<2||text.length>BRANCH_CLIPBOARD_LIMIT)
+    throw Error('Branch clipboard must be 2–20000 characters.');
+  let value;
+  try{value=JSON.parse(text);}catch{throw Error('Malformed branch clipboard JSON.');}
+  if(!object(value)||Object.keys(value).length!==2||value.schema!==BRANCH_CLIPBOARD_SCHEMA||value.graph?.version!==1)
+    throw Error('Unsupported branch clipboard schema.');
+  return validateGraph(value.graph);
+}
+function parseBranchSlotMapping(text){
+  let value;
+  if(typeof text!=='string'||text.length>256)throw Error('Invalid slot mapping JSON.');
+  try{value=JSON.parse(text);}catch{throw Error('Malformed slot mapping JSON.');}
+  if(!object(value)||Object.keys(value).length!==2||!['spline','meshAsset'].every(key=>
+      Array.isArray(value[key])&&value[key].length===3&&
+      value[key].every(n=>Number.isInteger(n)&&n>=0&&n<=2)&&new Set(value[key]).size===3))
+    throw Error('Slot mapping requires spline and meshAsset permutations of [0,1,2].');
+  return value;
+}
+function planPasteGraphBranch(view,text,mappingText){
+  const branch=parseGraphBranch(text),mapping=parseBranchSlotMapping(mappingText);
+  if(view.outputs.length>=4)throw Error('Paste Branch requires at most four Outputs.');
+  const used=new Set(view.map.keys()),remap=new Map(),added=[],bindings=[];
+  const allocate=id=>{
+    const prefix=id.slice(0,30)+'Paste';let next=prefix,i=1;
+    while(used.has(next))next=prefix+String(i++);
+    used.add(next);return next;
+  };
+  for(const n of branch.ordered){
+    if(sourceType(n)){
+      const from=n.slot??0,to=mapping[n.type][from];
+      const existing=view.ordered.find(other=>other.type===n.type&&(other.slot??0)===to);
+      const id=existing?.id??allocate(n.id);
+      if(!existing)added.push({...clone(n),id,slot:to});
+      remap.set(n.id,id);
+      bindings.push({type:n.type,from,to,nodeId:id,reused:!!existing});
+    }else{
+      const id=allocate(n.id),copy={...clone(n),id};
+      for(const l of inputLinks(n))copy[l.port.key]=remap.get(l.sourceId);
+      remap.set(n.id,id);added.push(copy);
+    }
+  }
+  if(view.ordered.length+added.length>32)throw Error('Paste Branch exceeds the 32 node limit.');
+  const next={...clone(view.graph),version:2,nodes:[...clone(view.graph.nodes),...added]};
+  validateGraph(next);
+  const json=formatGraph(next);
+  if(json.length>16384)throw Error('Paste Branch exceeds the graph JSON size limit.');
+  return {json,outputId:remap.get(branch.graph.output),addedCount:added.length,bindings};
+}
 function applyGraphEdit(json,action,details={}) {
   const view=parseGraph(json),{graph,map}=view;
   if(action==='duplicate-output-branch')return planDuplicateOutputBranch(view,details.fromOutputId||graph.output).json;
+  if(action==='paste-output-branch')return planPasteGraphBranch(view,details.text,details.mapping).json;
   const next=clone(graph);
   const find=id=>next.nodes.find(n=>n.id===id);
   const unique=prefix=>{
@@ -1041,4 +1104,5 @@ module.exports={TYPES,LIMITS,STAGE,inputPorts,inputLinks,parseGraph,validateGrap
   autoGraphLayout,graphLayoutCrossings,diagnoseGraphLayout,formatGraphLayoutDiagnostics,graphCanvasSize,graphOutputIdsForNode,activeGraphOutputId,planDuplicateOutputBranch,
   MINIMAP,graphMinimapTransform,graphMinimapNavigate,renderGraphMinimap,FOCUS_MODES,graphFocus,graphFocusBounds,
   GRAPH_ZOOM,clampGraphZoom,graphCameraViewport,graphCameraScroll,fitGraphCamera,graphDragDelta,
+  BRANCH_CLIPBOARD_SCHEMA,exportGraphBranch,parseGraphBranch,parseBranchSlotMapping,planPasteGraphBranch,
   parseLayout,moveGraphNode,cleanGraphLayout,renderGraphCanvas,renderNodeParameters};

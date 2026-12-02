@@ -111,6 +111,13 @@ const template=base.template+[
  '</div>',
  '<div class="spl-vg-minimap-label">Graph overview · click to navigate, arrow keys to pan</div>',
  '<button type="button" class="spl-vg-minimap" aria-label="Graph minimap, click to navigate or use arrow keys" disabled></button>',
+ '<details class="spl-vg-branch-transfer"><summary>Branch Copy / Paste</summary>',
+ '<div class="spl-vg-note">Copy selected Output branch to text, then use Ctrl+C / Ctrl+V in another graph. Slot numbers 0/1/2 = A/B/C. Asset bindings are NOT copied.</div>',
+ '<button type="button" class="spl-btn spl-vg-copy-branch">Copy Branch to Text</button>',
+ '<textarea class="spl-vg-branch-text" maxlength="20000" rows="5" aria-label="Portable branch JSON"></textarea>',
+ '<label>Source slot mapping (source A/B/C to destination indices)<input class="spl-vg-branch-map" maxlength="256" aria-label="Source slot mapping JSON" value=\'{"spline":[0,1,2],"meshAsset":[0,1,2]}\'></label>',
+ '<div class="spl-vg-toolbar"><button type="button" class="spl-btn spl-vg-preview-paste">Preview Paste</button><button type="button" class="spl-btn spl-vg-paste-branch" disabled>Paste as New Output</button></div>',
+ '<div class="spl-vg-branch-status" role="status" aria-live="polite"></div></details>',
  '<div class="spl-vg-focus-summary" role="status" aria-live="polite"></div>',
  '<div class="spl-vg-layout-diagnostics" role="status" aria-live="polite"></div>',
  '<div class="spl-vg-properties" aria-live="polite">Select a node to edit its parameters.</div>',
@@ -146,6 +153,9 @@ const style=base.style+[
 '.spl-vg-mini-node.output{fill:#dfaf69}',
 '.spl-vg-mini-node.selected{fill:#b9efff;stroke:#fff;stroke-width:.7}',
 '.spl-vg-focus-mode{max-width:100%;color:inherit;background:#263746;border:1px solid #53728a;border-radius:4px;padding:3px}',
+'.spl-vg-branch-transfer{margin:6px 0;font-size:11px}',
+'.spl-vg-branch-text,.spl-vg-branch-map{display:block;width:100%;box-sizing:border-box;max-width:100%;background:#263746;color:inherit;border:1px solid #53728a;margin:5px 0;font:11px monospace}',
+'.spl-vg-branch-status{white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px;margin:4px 0}',
 '.spl-vg-focus-summary{font-size:11px;white-space:pre-wrap;margin:4px 0}',
 '.spl-vg-card.focus-muted,.spl-vg-wire.focus-muted,.spl-vg-mini-node.focus-muted,.spl-vg-mini-wire.focus-muted{opacity:.24}',
 '.spl-vg-card.focus-muted.selected,.spl-vg-card.focus-muted.pending{opacity:.85}',
@@ -219,7 +229,7 @@ const $={...base.$,
   vgSwitchGenerator:'.spl-vg-switch-generator',vgUseExtrude:'.spl-vg-use-extrude',
   vgUseDeform:'.spl-vg-use-deform',
   vgAttachMesh:'.spl-vg-attach-mesh',vgDetachMesh:'.spl-vg-detach-mesh',
-  vgAddOutput:'.spl-vg-add-output',vgDuplicateBranch:'.spl-vg-duplicate-branch',vgAddSplineOutput:'.spl-vg-add-spline-output',
+  vgAddOutput:'.spl-vg-add-output',vgDuplicateBranch:'.spl-vg-duplicate-branch',vgCopyBranch:'.spl-vg-copy-branch',vgBranchText:'.spl-vg-branch-text',vgBranchMap:'.spl-vg-branch-map',vgPreviewPaste:'.spl-vg-preview-paste',vgPasteBranch:'.spl-vg-paste-branch',vgBranchStatus:'.spl-vg-branch-status',vgAddSplineOutput:'.spl-vg-add-spline-output',
   vgDefaultOutput:'.spl-vg-default-output',
   vgRemoveOutput:'.spl-vg-remove-output',
   vgRemove:'.spl-vg-remove',vgAuto:'.spl-vg-auto-layout',vgJump:'.spl-vg-jump',vgFocusMode:'.spl-vg-focus-mode',vgFocusCenter:'.spl-vg-focus-center',vgFocusSummary:'.spl-vg-focus-summary',vgCamera:'.spl-vg-camera',vgZoomOut:'.spl-vg-zoom-out',vgZoomReset:'.spl-vg-zoom-reset',vgZoomIn:'.spl-vg-zoom-in',vgFitGraph:'.spl-vg-fit-graph',vgFitFocus:'.spl-vg-fit-focus'};
@@ -552,6 +562,24 @@ function centerGraphFocus(panel){
   const b=graph.graphFocusBounds(state.positions,focus),t=graph.graphMinimapTransform(state.size);
   if(b)panGraphMinimap(panel,t.x+(b.x+b.width/2)*t.scale,t.y+(b.y+b.height/2)*t.scale);
 }
+const DEFAULT_BRANCH_MAPPING='{"spline":[0,1,2],"meshAsset":[0,1,2]}';
+function clearBranchPreview(panel,message=''){
+  panel._vgBranchPreview=null;
+  if(panel.$?.vgPasteBranch)panel.$.vgPasteBranch.disabled=true;
+  if(panel.$?.vgBranchStatus)panel.$.vgBranchStatus.textContent=message;
+}
+function branchPasteAllowed(panel){
+  return !!panel._vgMinimapState&&!panel._vgDrag&&!panel._vgSharedBusy&&
+    (!panel._vgShared||!!panel._vgSharedDraft)&&!panel._vgTextureMulti;
+}
+function refreshBranchControls(panel,valid){
+  if(panel.$?.vgCopyBranch)panel.$.vgCopyBranch.disabled=!valid;
+  if(panel.$?.vgPreviewPaste)panel.$.vgPreviewPaste.disabled=!valid||!branchPasteAllowed(panel);
+  const prior=panel._vgBranchPreview;
+  if(prior&&(prior.graphJson!==panel._vgGraphJson||prior.dump!==panel._splineDump||
+    prior.text!==panel.$?.vgBranchText?.value||prior.mapping!==panel.$?.vgBranchMap?.value||!valid||!branchPasteAllowed(panel)))
+    clearBranchPreview(panel,'Graph or clipboard changed. Preview again.');
+}
 function render(panel){
   invalidatePbrHistory(panel);
   renderAuthoredProfile(panel);
@@ -692,7 +720,7 @@ function render(panel){
     if(stage.style){stage.style.width=size.width+'px';stage.style.height=size.height+'px';}
     stage.innerHTML=graph.renderGraphCanvas(panel._vgGraphJson,layout,panel._vgSelected,panel._vgPending,panel._vgFocusMode||'all');
     renderFocusControls(panel,view);
-    panel._vgMinimapState={view,positions,size};applyGraphCamera(panel);refreshGraphMinimap(panel);
+    panel._vgMinimapState={view,positions,size};applyGraphCamera(panel);refreshGraphMinimap(panel);refreshBranchControls(panel,true);
     if(panel.$?.vgJump){
       const jump=panel.$.vgJump;
       jump.innerHTML='<option value="">Find node…</option>'+view.ordered.map(n=>
@@ -710,7 +738,7 @@ function render(panel){
         ' nodes · '+view.outputs.length+' output(s) · default: '+view.graph.output+
         ' · editing: '+activeOutput+' · drag headers to arrange.');
   }catch(error){
-    panel._vgMinimapState=null;applyGraphCamera(panel);refreshGraphMinimap(panel);renderFocusControls(panel,null);
+    panel._vgMinimapState=null;applyGraphCamera(panel);refreshGraphMinimap(panel);renderFocusControls(panel,null);refreshBranchControls(panel,false);
     if(panel.$?.vgLayoutDiagnostics)panel.$.vgLayoutDiagnostics.textContent='Layout diagnostics unavailable.';
     stage.textContent='Graph unavailable. Fix graphJson/layout JSON in the property Inspector.';
     properties.textContent='';
@@ -905,6 +933,8 @@ const inspector={
     base.ready.call(this);
     this._vgSelected=null;this._vgPending=null;this._vgDrag=null;
     this._vgRendered=false;this._vgPreviewLayout=null;this._vgMinimapState=null;this._vgFocusMode='all';this._vgZoom=1;
+    this._vgBranchPreview=null;
+    if(this.$?.vgBranchMap)this.$.vgBranchMap.value=DEFAULT_BRANCH_MAPPING;
     this._vgShared=false;this._vgAssetIdentity=null;this._vgRequestToken=0;
     this._vgSharedDraft=null;this._vgSharedReview=null;this._vgSharedBusy=false;
     this._vgProfile=null;this._vgProfileBusy=false;
@@ -1611,6 +1641,43 @@ const inspector={
         fromOutputId:activeOutputId(view,this._vgSelected),
       });
     });
+    for(const key of ['vgBranchText','vgBranchMap'])this.$?.[key]?.addEventListener('input',()=>clearBranchPreview(this,'Preview required.'));
+    this.$?.vgCopyBranch?.addEventListener('click',()=>{
+      try{
+        const view=graph.parseGraph(this._vgGraphJson),outputId=activeOutputId(view,this._vgSelected);
+        this.$.vgBranchText.value=graph.exportGraphBranch(view,outputId);
+        clearBranchPreview(this,'Branch copied to text field. Select and copy the JSON.');
+        this.$.vgBranchText.select?.();
+      }catch(error){clearBranchPreview(this,String(error?.message||error));}
+    });
+    this.$?.vgPreviewPaste?.addEventListener('click',()=>{
+      clearBranchPreview(this);
+      if(!branchPasteAllowed(this))return;
+      try{
+        const text=this.$.vgBranchText.value,mapping=this.$.vgBranchMap.value;
+        const plan=graph.planPasteGraphBranch(graph.parseGraph(this._vgGraphJson),text,mapping);
+        this._vgBranchPreview={graphJson:this._vgGraphJson,dump:this._splineDump,text,mapping,plan};
+        this.$.vgPasteBranch.disabled=false;
+        this.$.vgBranchStatus.textContent=['New Output: '+plan.outputId+' · '+plan.addedCount+' new nodes',
+          ...plan.bindings.map(b=>b.type+' '+b.from+' → '+b.to+' · '+(b.reused?'reuse ':'new ')+b.nodeId),
+          'Verify destination Spline, Mesh and Profile/Material asset bindings. Paste does not copy assets.'].join('\n');
+      }catch(error){clearBranchPreview(this,String(error?.message||error));}
+    });
+    this.$?.vgPasteBranch?.addEventListener('click',()=>{
+      const p=this._vgBranchPreview;
+      if(!p||!branchPasteAllowed(this)||p.graphJson!==this._vgGraphJson||p.dump!==this._splineDump||
+        p.text!==this.$.vgBranchText.value||p.mapping!==this.$.vgBranchMap.value){
+        clearBranchPreview(this,'Graph or clipboard changed. Preview again.');return;
+      }
+      clearBranchPreview(this);
+      try{
+        const plan=graph.planPasteGraphBranch(graph.parseGraph(this._vgGraphJson),p.text,p.mapping);
+        if(!commitProperty(this,'graphJson',plan.json))return;
+        this._vgSelected=plan.outputId;this._vgPending=null;this._vgPreviewLayout=null;
+        render(this);
+        clearBranchPreview(this,'Pasted '+plan.outputId+'. Check destination asset bindings.');
+      }catch(error){clearBranchPreview(this,String(error?.message||error));}
+    });
     this.$?.vgDuplicateBranch?.addEventListener('click',()=>{
       if(this._vgDrag||this._vgSharedBusy||this._vgShared&&!this._vgSharedDraft)return;
       try{
@@ -1862,6 +1929,9 @@ const inspector={
   close(){
     invalidatePbrHistory(this);invalidatePbrValidation(this);
     base.close.call(this);
+    clearBranchPreview(this);
+    if(this.$?.vgBranchText)this.$.vgBranchText.value='';
+    if(this.$?.vgBranchMap)this.$.vgBranchMap.value=DEFAULT_BRANCH_MAPPING;
     this._vgMinimapState=null;this._vgFocusMode='all';this._vgZoom=1;applyGraphCamera(this);refreshGraphMinimap(this);renderFocusControls(this,null);
     if(this.$?.vgLayoutDiagnostics)this.$.vgLayoutDiagnostics.textContent='';
     this._vgGraphJson=null;this._vgLayoutJson=null;
