@@ -821,7 +821,7 @@ function graphMinimapNavigate(size,viewport,x,y){
     x:(x-t.x)/t.scale-v.width/2,y:(y-t.y)/t.scale-v.height/2});
   return {x:next.x,y:next.y};
 }
-function renderGraphMinimap(view,positions,selectedId,viewport,focusMode='all'){
+function renderGraphMinimap(view,positions,selectedId,viewport,focusMode='all',groupIds=[]){
   const focus=graphFocus(view,selectedId,focusMode);
   const size=graphCanvasSize(positions),t=graphMinimapTransform(size),v=minimapViewport(size,viewport);
   const x=value=>(t.x+value*t.scale).toFixed(3);
@@ -834,7 +834,7 @@ function renderGraphMinimap(view,positions,selectedId,viewport,focusMode='all'){
   })).join('');
   const nodes=view.ordered.map(node=>{
     const p=positions[node.id];
-    return '<rect class="spl-vg-mini-node'+(node.id===selectedId?' selected':'')+
+    return '<rect class="spl-vg-mini-node'+(node.id===selectedId?' selected':'')+(groupIds.includes(node.id)&&node.id!==selectedId?' group-selected':'')+
       (node.type==='output'?' output':'')+focusClass(focus,focus?.nodes.has(node.id))+'" x="'+x(p.x)+'" y="'+y(p.y)+
       '" width="'+w(STAGE.cardWidth)+'" height="'+w(STAGE.cardHeight)+'"><title>'+
       escapeHtml(node.id)+'</title></rect>';
@@ -951,10 +951,27 @@ function moveGraphNode(layoutJson,graphJson,id,x,y){
   };
   return JSON.stringify(layout);
 }
+/** One translation shared by every selected card. Clamp the translation,
+ * not each card, so internal spacing is preserved at every stage boundary.
+ */
+function moveGraphNodes(layoutJson,graphJson,ids,dx,dy){
+  if(!Array.isArray(ids)||ids.length<1||ids.length>32||new Set(ids).size!==ids.length||
+     !ids.every(safeId)||!finite(dx)||!finite(dy))throw Error('Invalid Graph group move.');
+  const layout=parseLayout(layoutJson,graphJson);
+  if(ids.some(id=>!Object.hasOwn(layout,id)))throw Error('Unknown Graph group node.');
+  const points=ids.map(id=>layout[id]);
+  const minX=Math.min(...points.map(p=>p.x)),minY=Math.min(...points.map(p=>p.y));
+  const maxX=Math.max(...points.map(p=>p.x)),maxY=Math.max(...points.map(p=>p.y));
+  const x=Math.max(-minX,Math.min(STAGE.width-STAGE.cardWidth-maxX,Math.round(dx)));
+  const y=Math.max(-minY,Math.min(STAGE.height-STAGE.cardHeight-maxY,Math.round(dy)));
+  if(x===0&&y===0)return layoutJson;
+  for(const id of ids)layout[id]={x:layout[id].x+x,y:layout[id].y+y};
+  return JSON.stringify(layout);
+}
 function cleanGraphLayout(layoutJson,graphJson){
   return JSON.stringify(parseLayout(layoutJson,graphJson));
 }
-function renderGraphCanvas(graphJson,layoutJson,selectedId,pendingSource,focusMode='all'){
+function renderGraphCanvas(graphJson,layoutJson,selectedId,pendingSource,focusMode='all',groupIds=[]){
   const view=parseGraph(graphJson),{ordered,map}=view,positions=parseLayout(layoutJson,graphJson);
   const focus=graphFocus(view,selectedId,focusMode);
   const size=graphCanvasSize(positions);
@@ -970,7 +987,7 @@ function renderGraphCanvas(graphJson,layoutJson,selectedId,pendingSource,focusMo
   const nodes=ordered.map(n=>{
     const p=positions[n.id],info=TYPES[n.type],selected=n.id===selectedId,
       src=n.id===pendingSource;
-    return '<div class="spl-vg-card'+(selected?' selected':'')+(src?' pending':'')+focusClass(focus,focus?.nodes.has(n.id))+
+    return '<div class="spl-vg-card'+(selected?' selected':'')+(groupIds.includes(n.id)&&!selected?' group-selected':'')+(src?' pending':'')+focusClass(focus,focus?.nodes.has(n.id))+
       '" data-node="'+n.id+'" style="left:'+p.x+'px;top:'+p.y+'px" tabindex="0">'+
       '<div class="spl-vg-head" data-drag="'+n.id+'">'+escapeHtml(n.id)+'</div>'+
       '<div class="spl-vg-type">'+escapeHtml(n.type)+'</div>'+
@@ -1105,4 +1122,4 @@ module.exports={TYPES,LIMITS,STAGE,inputPorts,inputLinks,parseGraph,validateGrap
   MINIMAP,graphMinimapTransform,graphMinimapNavigate,renderGraphMinimap,FOCUS_MODES,graphFocus,graphFocusBounds,
   GRAPH_ZOOM,clampGraphZoom,graphCameraViewport,graphCameraScroll,fitGraphCamera,graphDragDelta,
   BRANCH_CLIPBOARD_SCHEMA,exportGraphBranch,parseGraphBranch,parseBranchSlotMapping,planPasteGraphBranch,
-  parseLayout,moveGraphNode,cleanGraphLayout,renderGraphCanvas,renderNodeParameters};
+  parseLayout,moveGraphNode,moveGraphNodes,cleanGraphLayout,renderGraphCanvas,renderNodeParameters};
