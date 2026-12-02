@@ -82,7 +82,7 @@ export class SplineRoad extends Component {
         }else{
             // Respect manual MeshRenderer materials, but release a previous
             // component Material when its Inspector field is cleared.
-            if(!current || (this._boundMaterial!==null && current===this._boundMaterial)){
+            if(!current || current===this._fallback || (this._boundMaterial!==null && current===this._boundMaterial)){
                 if(!this._fallback){
                     this._fallback=new Material();
                     this._fallback.initialize({effectName:'builtin-unlit'});

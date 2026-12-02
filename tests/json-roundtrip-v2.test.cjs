@@ -341,6 +341,41 @@ assert.notEqual(freshTraffic.phases[0].greenExits,trafficV7.arrays.phases[0].gre
 assert(restorePortableSplineReference(freshTrafficNode,newJunctionNode,trafficType,classOfRecord));assert.equal(freshTraffic.junction,newJunction);
 assert.throws(()=>restorePortableSplineReference(freshTrafficNode,newJunctionNode,trafficType,classOfRecord),/empty junction/);
 groupNode.children.splice(0,2);root.components.pop();childConfig.components.pop();
+// V8 procedural renderers: fallback-only materials, independent renderer nodes.
+const roadType='Splines.SplineRoad',extrudeType='Splines.SplineExtrude';
+const rangeSettings={startProgress:.1,endProgress:.9,rangeMode:0,startDistance:0,endDistance:10,capEnds:true,rebuildOnChange:false,showMeshGizmos:true,gizmoEdgeLimit:240};
+const roadComp={kind:roadType,enabled:true,spline:sideSpline,modifiers:typedModifier,roadMaterial:null,...rangeSettings,width:6,endWidth:4,shoulderWidth:.6,shoulderDrop:.035,curbWidth:.2,curbHeight:.15,thickness:.25,samplesPerCurve:16,cornerMode:1,cornerTrimSafety:.93,uvMetersPerRepeat:5,uvDirection:1,uvWidthTiles:2,uvReverseAcross:true,uvReverseLength:false,uvOffsetU:.25,uvOffsetV:-.5,asphaltColor:{r:20,g:40,b:60,a:255},_mesh:{},_fallback:{}};
+const tubeComp={kind:extrudeType,enabled:false,spline:mainSpline,material:null,...rangeSettings,radius:.2,endRadius:-1,sides:12,segmentsPerCurve:16,flipNormals:true,uvTiling:2};
+const roadRenderer={kind:'cc.MeshRenderer',enabled:true,mesh:roadComp._mesh,sharedMaterials:[roadComp._fallback]};
+const tubeRenderer={kind:'cc.MeshRenderer',enabled:true,mesh:null,sharedMaterials:[]};
+const roadNode={...asTransform(nodeTransform),name:'Road',parent:root,children:[],components:[roadComp,roadRenderer]};
+const tubeNode={...asTransform(nodeTransform),name:'Tube',parent:root,children:[],components:[tubeComp,tubeRenderer]};
+groupNode.children.unshift(trafficNode,junctionNode);root.components.push(triggerComp);childConfig.components.push(trackComp);
+root.children.unshift(roadNode,tubeNode);
+const groupV8=captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,8),groupV8Text=serializeSplineAuthoringGroupJSON(groupV8);
+const roadV8=groupV8.roots[0].children[2].children[0].components[0],tubeV8=groupV8.roots[0].children[2].children[1].components[0];
+assert.equal(groupV8.version,8);assert.equal(groupAuthoringStats(groupV8).components,10);
+assert.equal(roadV8.splineIndex,1);assert.equal(roadV8.modifierIndex,0);assert.equal(tubeV8.splineIndex,0);
+assert.deepEqual(roadV8.settings.asphaltColor,{r:20,g:40,b:60,a:255});assert.equal(tubeV8.settings.flipNormals,true);
+assert.equal(assertAuthoringGroupParity(groupV8,JSON.parse(groupV8Text)),true);
+assert.equal(serializeSplineAuthoringGroupJSON(captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,7)),groupV7Text);
+for(const change of [c=>c.modifierIndex=1,c=>c.settings.width=0,c=>c.settings.cornerMode=2,c=>c.settings.asphaltColor.r=256,c=>c.settings.asphaltColor.a=.5,c=>c.settings.asphaltColor.extra=0,c=>c.settings.samplesPerCurve=129,c=>c.settings.uvDirection=2]){
+ const bad=JSON.parse(groupV8Text);change(bad.roots[0].children[2].children[0].components[0]);assert.throws(()=>parseSplineAuthoringGroupJSON(JSON.stringify(bad)));
+}
+const mismatchColor=JSON.parse(groupV8Text);mismatchColor.roots[0].children[2].children[0].components[0].settings.asphaltColor.r++;
+assert.throws(()=>assertAuthoringGroupParity(groupV8,mismatchColor),/Portable component readback mismatch/);
+roadComp.roadMaterial={};assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,8),/Custom renderer Material/);roadComp.roadMaterial=null;
+roadRenderer.sharedMaterials=[{}];assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,8),/Custom MeshRenderer materials/);roadRenderer.sharedMaterials=[roadComp._fallback];
+roadRenderer.mesh={};assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,8),/External Mesh/);roadRenderer.mesh=roadComp._mesh;
+roadComp.modifiers={...typedModifier};assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,8),/outside/);roadComp.modifiers=typedModifier;
+tubeComp.spline=null;assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,8),/internal spline source/);tubeComp.spline=mainSpline;
+roadNode.components.push(tubeComp);assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,8),/dedicated/);roadNode.components.pop();
+const freshRoad={...roadComp,spline:null,modifiers:null},freshModifier={...typedModifier};
+assert(restorePortableSplineReference({components:[freshRoad]},{components:[freshModifier]},roadType,classOfRecord,'modifiers'));
+assert.equal(freshRoad.modifiers,freshModifier);assert.notEqual(freshRoad.modifiers,typedModifier);
+assert.throws(()=>restorePortableSplineReference({components:[freshRoad]},{components:[freshModifier]},roadType,classOfRecord,'modifiers'),/empty modifiers/);
+assert.throws(()=>restorePortableSplineReference({components:[freshRoad]},{components:[freshModifier]},roadType,classOfRecord,'material'),/Unsupported portable binding/);
+root.children.splice(0,2);groupNode.children.splice(0,2);root.components.pop();childConfig.components.pop();
 const commands=[];let selected=['source'],next=0,removed=0,snapshots=0;
 let failWrite=false,failSnapshot=false,failRefresh=false,failAuthorReadback=false,failGroupReadback=false,failPortableReadback=false,failTypedRestore=false,failReferenceRestore=false,failJunctionRestore=false,failTrafficRestore=false;
 const portableByNode=new Map();
@@ -353,7 +388,7 @@ global.Editor={
      if(payload.method==='querySpline')return {found:true,rootUuid:'source',parentUuid:'parent',knots:[]};
      if(payload.method==='queryJsonGeometry')return {ok:true,...scene};
      if(payload.method==='querySplineAuthoringGroup'){
-       const model=JSON.parse(payload.args[1]===7?groupV7Text:payload.args[1]===6?groupV6Text:payload.args[1]===5?groupV5Text:payload.args[1]===4?groupV4Text:payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
+       const model=JSON.parse(payload.args[1]===8?groupV8Text:payload.args[1]===7?groupV7Text:payload.args[1]===6?groupV6Text:payload.args[1]===5?groupV5Text:payload.args[1]===4?groupV4Text:payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
        if(failPortableReadback&&model.version===2)model.roots[0].children[0].components[0].settings.threshold=999;
        if(failGroupReadback)model.roots[0].children[1].authoring.knots[0].mode=4;
        return {ok:true,model};
@@ -380,7 +415,7 @@ global.Editor={
    }
    if(method==='create-node')return 'new-'+(++next);
    if(method==='create-component'){
-     if([monitor.type,modifier.type,noise.type,speed.type,triggerType,trackType,junctionType,trafficType].includes(payload.component)){
+     if([monitor.type,modifier.type,noise.type,speed.type,triggerType,trackType,junctionType,trafficType,roadType,extrudeType].includes(payload.component)){
        const list=portableByNode.get(payload.uuid)||[];list.push(payload.component);portableByNode.set(payload.uuid,list);
      }
      return true;
@@ -566,6 +601,14 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
   assert(trafficCalls.indexOf(trafficBinding)>trafficCalls.indexOf(restoredJunction));
   selected=['source'];failTrafficRestore=true;
   result=await methods.importSplineAuthoringGroupJSON(groupV7Text);assert.equal(result.ok,false);assert.match(result.error,/Traffic reference restore failed/);assert.equal(removed,trafficRemoved+1);assert.equal(snapshots,trafficShots+1);failTrafficRestore=false;
+  selected=['source'];
+  const rendererShots=snapshots,rendererStart=commands.length;
+  result=await methods.exportSplineAuthoringGroupJSON(8);assert(result.ok,result.error);assert.equal(result.json,groupV8Text);
+  result=await methods.importSplineAuthoringGroupJSON(groupV8Text);assert(result.ok,result.error);assert.equal(result.components,10);assert.equal(snapshots,rendererShots+1);
+  const rendererCalls=commands.slice(rendererStart);
+  const modifierBinding=rendererCalls.find(c=>c.method==='execute-scene-script'&&c.payload.method==='restoreAuthoringSplineReference'&&c.payload.args[4]==='modifiers');
+  assert(modifierBinding);assert.equal(modifierBinding.payload.args[2],roadType);
+  assert(rendererCalls.some(c=>c.method==='set-property'&&c.payload.path.endsWith('.asphaltColor')&&c.payload.dump.value.r===20));
   const cfg=require('../package.json').contributions.messages;
   assert.deepEqual(cfg['import-spline-authoring-group-json'].methods,['importSplineAuthoringGroupJSON']);
   assert.deepEqual(cfg['export-spline-authoring-group-json'].methods,['exportSplineAuthoringGroupJSON']);

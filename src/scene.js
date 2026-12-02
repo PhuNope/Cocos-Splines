@@ -175,7 +175,7 @@ function restoreAuthoringComponentArrays(wrapperUuid,nodeUuid,type,arrays,spline
         return {ok:true};
     }catch(error){return {ok:false,error:String(error?.message||error)};}
 }
-function restoreAuthoringSplineReference(wrapperUuid,nodeUuid,type,targetUuid){
+function restoreAuthoringSplineReference(wrapperUuid,nodeUuid,type,targetUuid,binding){
     try{
         const wrapper=resolve(wrapperUuid),node=resolve(nodeUuid),target=resolve(targetUuid);
         if(!wrapper||wrapper.isValid===false||wrapper.name!=='Imported Authoring Group')
@@ -187,7 +187,7 @@ function restoreAuthoringSplineReference(wrapperUuid,nodeUuid,type,targetUuid){
             return parent===wrapper;
         };
         if(!inside(node)||!inside(target))throw Error('Spline binding is outside authoring transaction wrapper.');
-        require('./SplineJsonInterop').restorePortableSplineReference(node,target,type,classOf);
+        require('./SplineJsonInterop').restorePortableSplineReference(node,target,type,classOf,binding);
         return {ok:true};
     }catch(error){return {ok:false,error:String(error?.message||error)};}
 }

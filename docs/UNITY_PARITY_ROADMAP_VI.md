@@ -126,7 +126,8 @@ Deterministic sampling/cache, nearest point, spline data, noise layers, connecto
 - [x] Phase 3.7b4c — opt-in Group V5 portable Trigger and Event Track authoring, bounded typed marker IDs/flags, internal spline references, strict empty EventHandler guards, V1–V4 compatibility and regression fixtures.
 - [x] Phase 3.7b4d — opt-in Group V6 portable Junction network, bounded ordered typed links with internal spline indices, independent Junction hierarchy nodes, deferred restoration, strict reference/event guards and regression fixtures.
 - [x] Phase 3.7b4e — opt-in Group V7 portable TrafficController configuration, fixed/adaptive timings, ordered typed phases/conflicts, manual road widths, internal/implicit Junction binding, cross-record exit/ownership validation and regression fixtures.
-- [ ] Native Creator group readback, typed-array/reference serialization, event markers, Junction links, TrafficController settings, handle refs, Undo/Redo and Prefab isolation; automatic Road source references and Prefab-aware migration remain separate.
+- [x] Phase 3.7b4f — opt-in Group V8 Road/Extrude authoring settings, internal spline/Modifier binding, RGBA fallback, dedicated transient renderer guards and regression fixtures.
+- [ ] Native Creator group readback, typed-array/reference serialization, event markers, Junction links, TrafficController and renderer settings, handle refs, Undo/Redo and Prefab isolation; automatic Road source references and Prefab-aware migration remain separate.
 - [ ] Native Creator Editor 3.8.8 Undo/Redo, Prefab/save-reopen acceptance and full CI verification remain pending.
 
 ### Phase 3.8a — Deterministic Noise Layers for Prefab Population (v2 preview)
