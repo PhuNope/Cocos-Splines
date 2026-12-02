@@ -1,7 +1,7 @@
 'use strict';
 const NAME='cocos-splines';
 const {parseSvg,parseSvgPaths,exportSvg}=require('./SplineSvgConverter');
-const {parseSplineJSON,serializeSplineJSON,parseSplineAuthoringJSON,serializeSplineAuthoringJSON,assertAuthoringParity,AUTHORING_GROUP_FORMAT,GROUP_WRAPPER,identityTransform,parseSplineAuthoringGroupJSON,serializeSplineAuthoringGroupJSON,groupAuthoringStats,assertAuthoringGroupParity}=require('./SplineJsonInterop');
+const {parseSplineJSON,serializeSplineJSON,parseSplineAuthoringJSON,serializeSplineAuthoringJSON,assertAuthoringParity,AUTHORING_GROUP_FORMAT,GROUP_WRAPPER,identityTransform,parseSplineAuthoringGroupJSON,serializeSplineAuthoringGroupJSON,groupAuthoringStats,assertAuthoringGroupParity,portableComponentFields}=require('./SplineJsonInterop');
 const {installSplineExamples}=require('./SplineExampleInstaller');
 const path=require('node:path');
 const {formatTextureInspection}=require('./SplineLodTextureInspection');
@@ -200,6 +200,27 @@ async function writeAuthoringSpline(root,data,guard){
     }
     await property(root,0,'closed',data.closed,'Boolean',false);
     await property(root,0,'reversed',data.reversed,'Boolean',false);
+}
+async function writePortableComponents(id,components,guard){
+    for(const c of components){
+        guard();
+        const r=await Editor.Message.request('scene','create-component',{uuid:id,component:c.type});
+        if(r===false||r?.ok===false)throw Error('Cannot create '+c.type);
+        const dump=await Editor.Message.request('scene','query-node',id);
+        const matches=(dump?.__comps__||[]).map((component,index)=>({component,index})).filter(x=>x.component.type===c.type);
+        if(matches.length!==1)throw Error('Cannot locate unique '+c.type+' component.');
+        const {component,index}=matches[0],values=component.value||{};
+        for(const {key,dumpType} of portableComponentFields(c.type)){
+            if(!Object.hasOwn(values,key))throw Error('Missing portable property '+c.type+'.'+key);
+            await property(id,index,key,c.settings[key],values[key]?.type||dumpType,false);
+        }
+        // Prefer actual native dump key. Default enabled=true needs no write.
+        if(!c.enabled){
+            const key=Object.hasOwn(values,'enabled')?'enabled':Object.hasOwn(values,'_enabled')?'_enabled':null;
+            if(!key)throw Error('Cannot serialize disabled '+c.type);
+            await property(id,index,key,false,values[key]?.type||'Boolean',false);
+        }
+    }
 }
 async function ensureClasses(){
     // Guard against calling create-component before the asset-db scripts have compiled.
@@ -2218,10 +2239,11 @@ const methods={
             return alertError('import-spline-authoring-json',error);
         }finally{knotEditBusy=false;}
     },
-    async exportSplineAuthoringGroupJSON(){
+    async exportSplineAuthoringGroupJSON(includeComponents=false){
         try{
+            if(typeof includeComponents!=='boolean')throw Error('Portable component option must be Boolean.');
             const ids=selected().slice();
-            const r=await invokeScene('querySplineAuthoringGroup',ids);
+            const r=await invokeScene('querySplineAuthoringGroup',ids,includeComponents);
             if(!r?.ok)throw Error(r?.error||'Cannot capture authoring group.');
             if(JSON.stringify(ids)!==JSON.stringify(selected()))throw Error('Selection changed during group export.');
             return {ok:true,json:serializeSplineAuthoringGroupJSON(r.model),...groupAuthoringStats(r.model)};
@@ -2235,6 +2257,10 @@ const methods={
         try{
             const data=parseSplineAuthoringGroupJSON(input),stats=groupAuthoringStats(data);
             await ensureClasses();
+            const types=new Set();
+            const collect=n=>{for(const c of n.components||[])types.add(c.type);n.children.forEach(collect);};
+            data.roots.forEach(collect);
+            for(const type of types)if(!await Editor.Message.request('scene','query-component-has-script',type))throw Error(type+' script is not compiled.');
             const ids=selected().slice();
             if(ids.length!==1)throw Error('Select one spline or parent Node as destination.');
             const current=ids[0],active=await invokeScene('querySpline',current);
@@ -2249,6 +2275,7 @@ const methods={
                 if(n.kind==='spline'){
                     await writeAuthoringSpline(id,n.authoring,guard);splineRoots.push(id);
                 }else await writeAuthoringTransform(id,n.localTransform);
+                await writePortableComponents(id,n.components||[],guard);
                 for(const child of n.children)await write(id,child);
                 return id;
             };
@@ -2256,7 +2283,7 @@ const methods={
             for(const n of data.roots)roots.push(await write(created,n));
             // Compare source tree and every resolved spline after creation.
             // Verify wrapper independently via its Scene transform query.
-            const readback=await invokeScene('querySplineAuthoringGroup',roots);
+            const readback=await invokeScene('querySplineAuthoringGroup',roots,data.version===2);
             if(!readback?.ok)throw Error(readback?.error||'Authoring group readback failed.');
             assertAuthoringGroupParity(data,readback.model);
             const wrapper=await invokeScene('queryAuthoringGroupWrapper',created,roots);

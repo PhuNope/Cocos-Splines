@@ -120,7 +120,8 @@ Deterministic sampling/cache, nearest point, spline data, noise layers, connecto
 - [x] Separate Inspector controls from legacy Unity JSON import, tests for cubic shape preservation / 3D/XY2D/XZ2D / invalid input / Scene IPC and error paths.
 - [x] Phase 3.7b1 — separate opt-in authoring JSON v1 with Knot local transforms, modes/tension, raw tangents, direct handle transforms and rebuilt references, resolved cubic witness, strict allowlist and Scene readback before single snapshot; pure/Editor regressions. Geometry v1 unchanged.
 - [x] Phase 3.7b2 — separate authoring group JSON v1, same-parent selection/hierarchy capture, ordered local transforms and spline records, shared authoring writer, whole-tree readback and identity-wrapper rollback, Inspector text and exclusive file export, bounded pure/Editor regressions.
-- [ ] Native Creator authoring group readback, handle refs, Undo/Redo and Prefab isolation; non-geometry component/Prefab-aware hierarchy migration remains separate.
+- [x] Phase 3.7b3 — opt-in authoring group v2 portable scalar component configuration (LengthMonitor, Modifiers, Noise, SpeedProfile), exact class/field allowlist, implicit spline bindings only, strict empty array/reference guards, component script preflight, native dump writes and whole-group readback/rollback; v1 unchanged.
+- [ ] Phase 3.7b4 — portable typed key/layer/zone records and internal component reference remapping; Native Creator group readback, handle refs, Undo/Redo and Prefab isolation; Prefab-aware migration remains separate.
 - [ ] Native Creator Editor 3.8.8 Undo/Redo, Prefab/save-reopen acceptance and full CI verification remain pending.
 
 ### Phase 3.8a — Deterministic Noise Layers for Prefab Population (v2 preview)

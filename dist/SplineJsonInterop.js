@@ -225,6 +225,72 @@ function assertAuthoringParity(expected,actual){
     }
     return true;
 }
+// Explicit scalar-only component catalog. No arbitrary class construction,
+// callbacks, asset references, or structured key arrays in this version.
+const PORTABLE_COMPONENTS=Object.freeze({
+    'Splines.SplineLengthMonitor':{fields:{threshold:['Float',0,1e7],tolerance:['Float',.000001,1e7],autoCheck:['Boolean']},
+        empty:['onChanged','onGrowing','onShrinking','onCrossAbove','onCrossBelow']},
+    'Splines.SplineModifiers':{fields:{interpolation:['Enum',0,1],showGizmos:['Boolean'],gizmoSamples:['Integer',8,96],
+        showOffsetGizmos:['Boolean'],showWidthGizmos:['Boolean'],gizmoBaseWidth:['Float',.1,100],
+        showKeyGizmos:['Boolean'],showFrameGizmos:['Boolean']},empty:['keys']},
+    'Splines.SplineNoise':{fields:{seed:['Integer',-2147483648,2147483647]},empty:['layers']},
+    'Splines.SplineSpeedProfile':{fields:{interpolation:['Enum',0,2],acceleration:['Float',0,10000],
+        deceleration:['Float',0,10000],zoneLookaheadDistance:['Float',0,100000],showGizmos:['Boolean'],
+        gizmoReverse:['Boolean'],gizmoSamples:['Integer',8,96],gizmoMarkerSize:['Float',.02,2]},empty:['keys','zones']}
+});
+function portableComponentFields(type){
+    if(!Object.hasOwn(PORTABLE_COMPONENTS,type))throw Error('Unsupported portable component type.');
+    return Object.entries(PORTABLE_COMPONENTS[type].fields).map(([key,[dumpType]])=>({key,dumpType}));
+}
+function parsePortableComponents(list){
+    if(!Array.isArray(list)||list.length>4)throw Error('At most four portable components per Node.');
+    const seen=new Set();
+    return list.map(c=>{
+        exactKeys(c,['type','enabled','settings'],'portable component');
+        if(typeof c.type!=='string'||!Object.hasOwn(PORTABLE_COMPONENTS,c.type)||seen.has(c.type)||
+           typeof c.enabled!=='boolean')throw Error('Invalid or duplicate portable component.');
+        seen.add(c.type);
+        const spec=PORTABLE_COMPONENTS[c.type].fields;
+        exactKeys(c.settings,Object.keys(spec),'portable component settings');
+        const settings={};
+        for(const [key,[kind,min,max]] of Object.entries(spec)){
+            const v=c.settings[key];
+            if(kind==='Boolean'?typeof v!=='boolean':
+                typeof v!=='number'||!Number.isFinite(v)||v<min||v>max||
+                (kind!=='Float'&&!Number.isInteger(v)))throw Error('Invalid '+c.type+'.'+key);
+            settings[key]=v;
+        }
+        return {type:c.type,enabled:c.enabled,settings};
+    });
+}
+function capturePortableComponents(node,classOf){
+    const list=[];
+    for(const component of node.components||[]){
+        const type=classOf(component);
+        if(!Object.hasOwn(PORTABLE_COMPONENTS,type))continue;
+        const spec=PORTABLE_COMPONENTS[type];
+        if(component.spline!==null&&component.spline!==undefined)
+            throw Error(type+' has an explicit spline reference; portable reference remapping is not supported yet.');
+        for(const field of spec.empty)if(!Array.isArray(component[field])||component[field].length)
+            throw Error(type+'.'+field+' must be empty for scalar-only portable export.');
+        const settings={};
+        for(const key of Object.keys(spec.fields))settings[key]=component[key];
+        list.push({type,enabled:component.enabled,settings});
+    }
+    return parsePortableComponents(list);
+}
+function comparePortableComponents(a,b,label){
+    if(a.length!==b.length)throw Error('Portable component readback mismatch: '+label);
+    a.forEach((c,i)=>{
+        const d=b[i];
+        if(c.type!==d.type||c.enabled!==d.enabled)throw Error('Portable component readback mismatch: '+label);
+        for(const [key,[kind]] of Object.entries(PORTABLE_COMPONENTS[c.type].fields)){
+            const x=c.settings[key],y=d.settings[key];
+            if(kind==='Float'?Math.abs(x-y)>2e-6+2e-7*Math.max(Math.abs(x),Math.abs(y)):x!==y)
+                throw Error('Portable component readback mismatch: '+label+'.'+key);
+        }
+    });
+}
 const AUTHORING_GROUP_FORMAT='cocos-splines/authoring-group';
 const MAX_GROUP_SPLINES=32,MAX_GROUP_NODES=128,MAX_GROUP_DEPTH=16;
 const GROUP_WRAPPER='Imported Authoring Group';
@@ -236,17 +302,21 @@ function groupName(name){
 }
 function parseAuthoringGroupModel(model){
     exactKeys(model,['format','version','space','roots'],'authoring group');
-    if(model.format!==AUTHORING_GROUP_FORMAT||model.version!==1||model.space!=='parent-local')
-        throw Error('Expected cocos-splines/authoring-group v1 in parent-local space.');
+    if(model.format!==AUTHORING_GROUP_FORMAT||![1,2].includes(model.version)||model.space!=='parent-local')
+        throw Error('Expected cocos-splines/authoring-group v1 or v2 in parent-local space.');
     if(!Array.isArray(model.roots)||!model.roots.length||model.roots.length>MAX_GROUP_NODES)
         throw Error('Authoring group requires nonempty roots.');
-    let nodes=0,splines=0,knots=0;
-    const walk=(n,depth)=>{
+    const portable=model.version===2;
+    let nodes=0,splines=0,knots=0,componentCount=0;
+    const walk=(n,depth,parentSpline=false)=>{
         if(depth>MAX_GROUP_DEPTH||++nodes>MAX_GROUP_NODES)
             throw Error('Authoring group hierarchy exceeds depth 16 or 128 nodes.');
         if(!obj(n)||!['group','spline'].includes(n.kind))throw Error('Invalid authoring group node.');
         const isSpline=n.kind==='spline';
-        exactKeys(n,['name','kind',isSpline?'authoring':'localTransform','children'],'group node');
+        exactKeys(n,['name','kind',isSpline?'authoring':'localTransform','children',...(portable?['components']:[])],'group node');
+        const components=portable?parsePortableComponents(n.components):[];
+        if(components.length&&!isSpline&&!parentSpline)throw Error('Portable components require a spline root or its direct child.');
+        componentCount+=components.length;if(componentCount>128)throw Error('Authoring group exceeds 128 portable components.');
         if(!Array.isArray(n.children)||n.children.length>MAX_GROUP_NODES)
             throw Error('Invalid group children.');
         const name=groupName(n.name);
@@ -254,13 +324,14 @@ function parseAuthoringGroupModel(model){
         if(isSpline){
             splines++;knots+=payload.knots.length;
             if(splines>MAX_GROUP_SPLINES||knots>MAX_KNOTS)throw Error('Authoring group exceeds 32 splines or 256 total Knots.');
-        }else if(!n.children.length)throw Error('Empty non-spline group node.');
-        const children=n.children.map(c=>walk(c,depth+1));
-        return isSpline?{name,kind:'spline',authoring:payload,children}:{name,kind:'group',localTransform:payload,children};
+        }else if(!n.children.length&&!components.length)throw Error('Empty non-spline group node.');
+        const children=n.children.map(c=>walk(c,depth+1,isSpline));
+        const extra=portable?{components}:{};
+        return isSpline?{name,kind:'spline',authoring:payload,children,...extra}:{name,kind:'group',localTransform:payload,children,...extra};
     };
     const roots=model.roots.map(r=>walk(r,1));
     if(!splines)throw Error('Authoring group has no splines.');
-    return {format:AUTHORING_GROUP_FORMAT,version:1,space:'parent-local',roots};
+    return {format:AUTHORING_GROUP_FORMAT,version:model.version,space:'parent-local',roots};
 }
 function parseSplineAuthoringGroupJSON(input){
     if(typeof input!=='string'||input.length<2||input.length>MAX_BYTES)
@@ -276,11 +347,12 @@ function serializeSplineAuthoringGroupJSON(model){
 }
 function groupAuthoringStats(model){
     const checked=parseAuthoringGroupModel(model);
-    let nodes=0,splines=0,knots=0;
-    const walk=n=>{nodes++;if(n.kind==='spline'){splines++;knots+=n.authoring.knots.length;}n.children.forEach(walk);};
-    checked.roots.forEach(walk);return {nodes,splines,knots};
+    let nodes=0,splines=0,knots=0,components=0;
+    const walk=n=>{nodes++;components+=n.components?.length||0;if(n.kind==='spline'){splines++;knots+=n.authoring.knots.length;}n.children.forEach(walk);};
+    checked.roots.forEach(walk);return {nodes,splines,knots,...(checked.version===2?{components}:{})};
 }
-function captureSplineAuthoringGroup(ids,resolve,classOf){
+function captureSplineAuthoringGroup(ids,resolve,classOf,includeComponents=false){
+    if(typeof includeComponents!=='boolean')throw Error('Portable component option must be Boolean.');
     if(!Array.isArray(ids)||!ids.length||ids.length>MAX_GROUP_NODES||
        new Set(ids).size!==ids.length||!ids.every(id=>typeof id==='string'&&id))
         throw Error('Select distinct sibling group or spline Nodes.');
@@ -291,7 +363,7 @@ function captureSplineAuthoringGroup(ids,resolve,classOf){
     const ordered=parent.children.filter(n=>selected.includes(n));
     if(ordered.length!==selected.length)throw Error('Selection hierarchy changed.');
     const visited=new Set();let scanned=0,splines=0,knots=0;
-    const walk=(node,depth)=>{
+    const walk=(node,depth,parentSpline=false)=>{
         if(!node||node.isValid===false||visited.has(node)||++scanned>4096||depth>64)
             throw Error('Invalid or oversized source hierarchy.');
         visited.add(node);
@@ -305,28 +377,32 @@ function captureSplineAuthoringGroup(ids,resolve,classOf){
             authored=captureSplineAuthoring(node,classOf);knots+=authored.knots.length;
             if(knots>MAX_KNOTS)throw Error('Authoring group exceeds 256 total Knots.');
         }
-        const children=(node.children||[]).map(c=>walk(c,depth+1)).filter(Boolean);
-        if(!authored&&!children.length)return null;
-        const name=groupName(node.name);
-        if(authored)return {name,kind:'spline',authoring:authored,children};
+        const components=includeComponents?capturePortableComponents(node,classOf):[];
+        if(components.length&&!authored&&!parentSpline)throw Error('Portable components require a spline root or its direct child.');
+        const children=(node.children||[]).map(c=>walk(c,depth+1,!!authored)).filter(Boolean);
+        if(!authored&&!children.length&&!components.length)return null;
+        const name=groupName(node.name),extra=includeComponents?{components}:{};
+        if(authored)return {name,kind:'spline',authoring:authored,children,...extra};
         return {name,kind:'group',localTransform:{position:fromVec(node.position,'group position'),
-            rotation:fromQuat(node.rotation,'group rotation'),scale:fromVec(node.scale,'group scale')},children};
+            rotation:fromQuat(node.rotation,'group rotation'),scale:fromVec(node.scale,'group scale')},children,...extra};
     };
     const roots=ordered.map(n=>walk(n,1));
     if(roots.some(n=>!n))throw Error('Every selected root must contain a spline.');
-    return parseAuthoringGroupModel({format:AUTHORING_GROUP_FORMAT,version:1,space:'parent-local',roots});
+    return parseAuthoringGroupModel({format:AUTHORING_GROUP_FORMAT,version:includeComponents?2:1,space:'parent-local',roots});
 }
 function assertAuthoringGroupParity(expected,actual){
     const a=parseAuthoringGroupModel(expected),b=parseAuthoringGroupModel(actual);
+    if(a.version!==b.version)throw Error('Authoring group readback version mismatch.');
     const compare=(x,y,label)=>{
         if(x.name!==y.name||x.kind!==y.kind||x.children.length!==y.children.length)
             throw Error('Authoring group readback mismatch: '+label);
         if(x.kind==='spline')assertAuthoringParity(x.authoring,y.authoring);
         else compareAuthoringValue(x.localTransform,y.localTransform,label+'.localTransform');
+        if(a.version===2)comparePortableComponents(x.components,y.components,label+'.components');
         x.children.forEach((child,i)=>compare(child,y.children[i],label+'.children.'+i));
     };
     if(a.roots.length!==b.roots.length)throw Error('Authoring group readback mismatch: root count');
     a.roots.forEach((n,i)=>compare(n,b.roots[i],'roots.'+i));
     return true;
 }
-module.exports={AUTHORING_GROUP_FORMAT,GROUP_WRAPPER,identityTransform,parseAuthoringGroupModel,parseSplineAuthoringGroupJSON,serializeSplineAuthoringGroupJSON,groupAuthoringStats,captureSplineAuthoringGroup,assertAuthoringGroupParity,AUTHORING_FORMAT,parseAuthoringModel,parseSplineAuthoringJSON,serializeSplineAuthoringJSON,captureSplineAuthoring,assertAuthoringParity,FORMAT,VERSION,MAX_BYTES,MAX_KNOTS,parseModel,parseSplineJSON,serializeSplineJSON};
+module.exports={portableComponentFields,parsePortableComponents,capturePortableComponents,AUTHORING_GROUP_FORMAT,GROUP_WRAPPER,identityTransform,parseAuthoringGroupModel,parseSplineAuthoringGroupJSON,serializeSplineAuthoringGroupJSON,groupAuthoringStats,captureSplineAuthoringGroup,assertAuthoringGroupParity,AUTHORING_FORMAT,parseAuthoringModel,parseSplineAuthoringJSON,serializeSplineAuthoringJSON,captureSplineAuthoring,assertAuthoringParity,FORMAT,VERSION,MAX_BYTES,MAX_KNOTS,parseModel,parseSplineJSON,serializeSplineJSON};

@@ -142,8 +142,32 @@ const resolveGroup=id=>({G:groupNode,A:root,B:otherRoot})[id];
 assert.deepEqual(captureSplineAuthoringGroup(['G'],resolveGroup,c=>c.kind),groupModel);
 assert.deepEqual(captureSplineAuthoringGroup(['B','A'],resolveGroup,c=>c.kind).roots.map(n=>n.name),['Main','Side']);
 assert.throws(()=>captureSplineAuthoringGroup(['G','A'],resolveGroup,c=>c.kind),/same parent/);
+// V2 is opt-in; v1 remains exactly unchanged. Scalar component records
+// may retain a direct child of a spline even if it has no spline itself.
+const {parsePortableComponents,portableComponentFields}=require('../src/SplineJsonInterop');
+const monitor={type:'Splines.SplineLengthMonitor',enabled:false,settings:{threshold:20,tolerance:.002,autoCheck:false}};
+const modifier={type:'Splines.SplineModifiers',enabled:true,settings:{interpolation:1,showGizmos:true,gizmoSamples:32,showOffsetGizmos:true,showWidthGizmos:true,gizmoBaseWidth:2,showKeyGizmos:true,showFrameGizmos:false}};
+const noise={type:'Splines.SplineNoise',enabled:true,settings:{seed:-123}};
+const speed={type:'Splines.SplineSpeedProfile',enabled:true,settings:{interpolation:2,acceleration:3,deceleration:4,zoneLookaheadDistance:12,showGizmos:false,gizmoReverse:false,gizmoSamples:48,gizmoMarkerSize:.12}};
+assert.deepEqual(parsePortableComponents([monitor,modifier,noise,speed]),[monitor,modifier,noise,speed]);
+for(const bad of [[{...monitor,type:'cc.Camera'}],[monitor,monitor],[{...monitor,settings:{...monitor.settings,spline:'uuid'}}],[{...noise,settings:{seed:1.5}}],[{...speed,settings:{...speed.settings,gizmoSamples:97}}]])assert.throws(()=>parsePortableComponents(bad));
+const monitorComp={kind:monitor.type,enabled:false,spline:null,...monitor.settings,onChanged:[],onGrowing:[],onShrinking:[],onCrossAbove:[],onCrossBelow:[]};
+const childConfig={...asTransform(nodeTransform),name:'Noise',parent:root,children:[],components:[{kind:noise.type,enabled:true,spline:null,seed:-123,layers:[]}]};
+root.components=[...root.components,monitorComp];root.children.push(childConfig);
+const groupV2=captureSplineAuthoringGroup(['G'],resolveGroup,c=>c.kind,true);
+const groupV2Text=serializeSplineAuthoringGroupJSON(groupV2);
+assert.equal(groupV2.version,2);assert.deepEqual(groupAuthoringStats(groupV2),{nodes:4,splines:2,knots:6,components:2});
+assert.deepEqual(groupV2.roots[0].children[0].components,[monitor]);
+assert.deepEqual(groupV2.roots[0].children[0].children[0].components,[noise]);
+assert.deepEqual(captureSplineAuthoringGroup(['G'],resolveGroup,c=>c.kind),groupModel);
+assert.equal(assertAuthoringGroupParity(groupV2,JSON.parse(groupV2Text)),true);
+const altered=JSON.parse(groupV2Text);altered.roots[0].children[0].components[0].settings.threshold=21;
+assert.throws(()=>assertAuthoringGroupParity(groupV2,altered),/Portable component readback mismatch/);
+monitorComp.spline={};assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,c=>c.kind,true),/explicit spline reference/);monitorComp.spline=null;
+childConfig.components[0].layers=[{}];assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,c=>c.kind,true),/must be empty/);childConfig.components[0].layers=[];
 const commands=[];let selected=['source'],next=0,removed=0,snapshots=0;
-let failWrite=false,failSnapshot=false,failRefresh=false,failAuthorReadback=false,failGroupReadback=false;
+let failWrite=false,failSnapshot=false,failRefresh=false,failAuthorReadback=false,failGroupReadback=false,failPortableReadback=false;
+const portableByNode=new Map();
 global.Editor={
  Selection:{getSelected:()=>selected,clear(){selected=[];},select(_kind,id){selected=[id];}},
  Message:{request:async (channel,method,payload)=>{
@@ -153,7 +177,8 @@ global.Editor={
      if(payload.method==='querySpline')return {found:true,rootUuid:'source',parentUuid:'parent',knots:[]};
      if(payload.method==='queryJsonGeometry')return {ok:true,...scene};
      if(payload.method==='querySplineAuthoringGroup'){
-       const model=JSON.parse(groupText);
+       const model=JSON.parse(payload.args[1]===true?groupV2Text:groupText);
+       if(failPortableReadback&&model.version===2)model.roots[0].children[0].components[0].settings.threshold=999;
        if(failGroupReadback)model.roots[0].children[1].authoring.knots[0].mode=4;
        return {ok:true,model};
      }
@@ -170,7 +195,15 @@ global.Editor={
      throw Error('Unexpected Scene request '+payload.method);
    }
    if(method==='create-node')return 'new-'+(++next);
-   if(method==='create-component')return true;
+   if(method==='create-component'){
+     if([monitor.type,modifier.type,noise.type,speed.type].includes(payload.component))portableByNode.set(payload.uuid,payload.component);
+     return true;
+   }
+   if(method==='query-node'&&portableByNode.has(payload)){
+     const type=portableByNode.get(payload),value=Object.fromEntries(portableComponentFields(type).map(f=>[f.key,{type:f.dumpType}]));
+     value.enabled={type:'Boolean'};
+     return {__comps__:[{type:'Splines.SplineContainer',value:{}},{type,value}]};
+   }
    if(method==='query-node')return {__comps__:[{type:'Splines.SplineKnot',value:{
        mode:{type:'Enum'},tangentIn:{type:'cc.Vec3'},tangentOut:{type:'cc.Vec3'},
        tangentsInKnotSpace:{type:'Boolean'}
@@ -262,6 +295,20 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
   assert.equal(removed,groupRemoved+1);assert.equal(snapshots,groupShots+1);
   assert.equal(commands.filter(c=>c.method==='remove-node').at(-1).payload.uuid,'new-'+(beforeFailure+1));
   failGroupReadback=false;
+  selected=['source'];
+  const portableShots=snapshots,portableRemoved=removed,portableStart=commands.length;
+  result=await methods.exportSplineAuthoringGroupJSON(true);
+  assert(result.ok,result.error);assert.equal(result.json,groupV2Text);assert.equal(result.components,2);
+  result=await methods.importSplineAuthoringGroupJSON(groupV2Text);
+  assert(result.ok,result.error);assert.equal(result.components,2);assert.equal(snapshots,portableShots+1);
+  const portableWrites=commands.slice(portableStart).filter(c=>c.method==='set-property');
+  assert(portableWrites.some(c=>c.payload.path==='__comps__.1.threshold'&&c.payload.dump.value===20));
+  assert(portableWrites.some(c=>c.payload.path==='__comps__.1.enabled'&&c.payload.dump.value===false));
+  assert(portableWrites.some(c=>c.payload.path==='__comps__.1.seed'&&c.payload.dump.value===-123));
+  selected=['source'];failPortableReadback=true;
+  result=await methods.importSplineAuthoringGroupJSON(groupV2Text);
+  assert.equal(result.ok,false);assert.match(result.error,/Portable component readback mismatch/);
+  assert.equal(removed,portableRemoved+1);assert.equal(snapshots,portableShots+1);failPortableReadback=false;
   const cfg=require('../package.json').contributions.messages;
   assert.deepEqual(cfg['import-spline-authoring-group-json'].methods,['importSplineAuthoringGroupJSON']);
   assert.deepEqual(cfg['export-spline-authoring-group-json'].methods,['exportSplineAuthoringGroupJSON']);
@@ -271,7 +318,7 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
   assert.deepEqual(cfg['import-spline-json'].methods,['importSplineJSON']);
   assert.deepEqual(cfg['export-spline-json'].methods,['exportSplineJSON']);
   const panel=require('../dist/contributions/inspector/Container.js');
-  for(const selector of ['spl-native-json','spl-native-json-import','spl-native-json-export','spl-author-json','spl-author-json-import','spl-author-json-export','spl-author-group-json','spl-author-group-import','spl-author-group-export'])
+  for(const selector of ['spl-native-json','spl-native-json-import','spl-native-json-export','spl-author-json','spl-author-json-import','spl-author-json-export','spl-author-group-json','spl-author-group-import','spl-author-group-export','spl-author-group-components'])
     assert(panel.template.includes(selector),'Inspector missing JSON control '+selector);
   assert(commands.filter(c=>c.method==='remove-node').every(c=>c.payload.uuid!=='source'),
     'Only newly constructed root may be removed');

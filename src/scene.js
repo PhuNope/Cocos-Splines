@@ -165,8 +165,8 @@ function queryAuthoringGroupWrapper(uuid,roots){
         return {ok:true};
     }catch(error){return {ok:false,error:String(error?.message||error)};}
 }
-function querySplineAuthoringGroup(ids){
-    try{return {ok:true,model:require('./SplineJsonInterop').captureSplineAuthoringGroup(ids,resolve,classOf)};}
+function querySplineAuthoringGroup(ids,includeComponents=false){
+    try{return {ok:true,model:require('./SplineJsonInterop').captureSplineAuthoringGroup(ids,resolve,classOf,includeComponents)};}
     catch(error){return {ok:false,error:String(error?.message||error)};}
 }
 function querySplineAuthoring(rootUuid){
