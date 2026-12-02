@@ -370,6 +370,35 @@ try{
  assert.throws(()=>m.arrangeGraphNodes(groupLayout,source,['source','missing'],'left'),/Unknown/);
  assert.throws(()=>m.arrangeGraphNodes(groupLayout,source,['source','source'],'left'),/two distinct/);
  assert.throws(()=>m.arrangeGraphNodes(groupLayout,source,['source','ribbon'],'bad'),/arrangement/);
+ const batchFixture=JSON.stringify({version:2,output:'outA',nodes:[
+  {id:'s',type:'spline'},{id:'a',type:'ribbon',input:'s',width:2,uvMetersPerRepeat:3},
+  {id:'b',type:'tube',input:'s',radius:2,uvMetersPerRepeat:4},
+  {id:'outA',type:'output',input:'a'},{id:'outB',type:'output',input:'b'}]});
+ const bv=m.parseGraph(batchFixture);
+ assert.deepEqual(m.batchGraphParameterKeys(bv,['a','b']),['capEnds','uvMetersPerRepeat']);
+ assert.deepEqual(m.batchGraphParameterKeys(bv,['s','a']),[]);
+ const batch=m.planBatchGraphParameter(batchFixture,['b','a'],'uvMetersPerRepeat',8);
+ assert.deepEqual(batch.changes,[{id:'a',before:3,after:8},{id:'b',before:4,after:8}]);
+ assert.equal(m.parseGraph(batch.json).map.get('a').width,2);
+ assert.equal(m.parseGraph(batch.json).map.get('b').radius,2);
+ assert.deepEqual(core.parseGeometryGraph(batch.json).nodes.map(n=>n.id),m.parseGraph(batch.json).ordered.map(n=>n.id));
+ assert.equal(m.planBatchGraphParameter(batch.json,['a','b'],'uvMetersPerRepeat',8).json,batch.json);
+ assert.equal(m.planBatchGraphParameter(batchFixture,['a','b'],'capEnds',true).changes.length,2);
+ assert.throws(()=>m.planBatchGraphParameter(batchFixture,['a','b'],'width',5),/same batch parameter/);
+ assert.throws(()=>m.planBatchGraphParameter(batchFixture,['a','b'],'uvMetersPerRepeat',0),/out of range/);
+ const clips=JSON.stringify({version:2,output:'o1',nodes:[{id:'s',type:'spline'},
+  {id:'c1',type:'clip',input:'s',clipEnd:.9},{id:'c2',type:'clip',input:'s',clipEnd:.4},
+  {id:'r1',type:'ribbon',input:'c1'},{id:'r2',type:'ribbon',input:'c2'},
+  {id:'o1',type:'output',input:'r1'},{id:'o2',type:'output',input:'r2'}]});
+ assert.throws(()=>m.planBatchGraphParameter(clips,['c1','c2'],'clipStart',.5),/c2:/);
+ assert.equal(m.parseGraph(clips).map.get('c1').clipStart,undefined);
+ const taperGraph=JSON.stringify({version:2,output:'o1',nodes:[{id:'s',type:'spline'},
+  {id:'w1',type:'width',input:'s',midMultiplier:2},{id:'w2',type:'width',input:'s',midMultiplier:3},
+  {id:'r1',type:'ribbon',input:'w1'},{id:'r2',type:'ribbon',input:'w2'},
+  {id:'o1',type:'output',input:'r1'},{id:'o2',type:'output',input:'r2'}]});
+ const taperBatch=m.planBatchGraphParameter(taperGraph,['w1','w2'],'midMultiplier',null);
+ assert.equal(taperBatch.changes.length,2);
+ assert.equal(m.parseGraph(taperBatch.json).map.get('w1').midMultiplier,undefined);
  const sizeCam={width:6600,height:410},screenCam={x:400,y:20,width:300,height:220};
  assert.deepEqual(m.graphCameraViewport(screenCam,.5),{x:800,y:40,width:600,height:440});
  assert.deepEqual(m.graphCameraScroll(sizeCam,screenCam,.5,{x:1100,y:260}),{x:400,y:0});

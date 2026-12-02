@@ -100,3 +100,8 @@ Click một card để chọn primary; Ctrl/Cmd/Shift-click để thêm/bỏ car
 ## Phase 4.2c-edit4 — Align & Distribute
 
 Chọn tối thiểu hai card, chọn Align left/center X/right/top/center Y/bottom, nhấn Arrange group. Căn theo min/max/midpoint của bounding box selection (card cùng kích thước); trục còn lại và card ngoài nhóm giữ nguyên. Distribute horizontally/vertically yêu cầu tối thiểu ba card, giữ hai endpoint và chia đều khoảng cách, tie-break theo ID; nếu span không đủ card size + 8 graph units mỗi khoảng thì từ chối, hãy kéo endpoint ra xa trước. Alignment có thể tạo overlap nếu các card cùng hàng/cột; xem Layout Diagnostics. No-op không ghi, thao tác hợp lệ một native graphLayoutJson commit; không đổi geometry, selection hoặc camera. Shared asset/draft, multi-component dump và drag active bị khóa. Native acceptance pending.
+
+
+## Phase 4.2c-edit5 — Batch Parameter Editing
+
+Chọn ít nhất hai node, mở Batch Parameter Editing. Dropdown chỉ chứa scalar parameter chung, có kiểm tra Width Keys/Profile Keys mode; loại slot và profileSlot để tránh đổi asset binding. Nhập JSON number, true/false hoặc null để reset optional mid/end multiplier. Preview Batch liệt kê từng node trước/sau (unset là không có field serialized); Apply Batch tính lại và commit một graphJson nếu toàn bộ hợp lệ. Preview bị vô hiệu khi graph, selection, property dump, shared draft hoặc input đổi. Không thay đổi layout, topology, source slots hoặc selection; no-op/invalid không ghi. Shared read-only, multi-component, drag/busy bị khóa; shared draft chỉ thay dữ liệu draft. Chưa batch chỉnh nested key arrays hoặc xóa node; native Undo/Redo acceptance pending.

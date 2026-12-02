@@ -315,6 +315,42 @@ function planPasteGraphBranch(view,text,mappingText){
   if(json.length>16384)throw Error('Paste Branch exceeds the graph JSON size limit.');
   return {json,outputId:remap.get(branch.graph.output),addedCount:added.length,bindings};
 }
+function supportsGraphParameter(node,key){
+  return !!node&&TYPES[node.type].params.includes(key)&&
+    !(node.type==='extrude'&&node.profileKeys&&['profileSlot','profileShape'].includes(key))&&
+    !(key==='profileInterpolation'&&!node.profileKeys)&&
+    !(node.type==='width'&&node.widthKeys&&['multiplier','midMultiplier','endMultiplier'].includes(key));
+}
+function batchGraphParameterKeys(view,ids){
+  if(!Array.isArray(ids)||ids.length<2||ids.length>32||new Set(ids).size!==ids.length||
+     !ids.every(id=>safeId(id)&&view.map.has(id)))return [];
+  const nodes=ids.map(id=>view.map.get(id));
+  // Source/profile binding slots remain explicit single-node actions.
+  return TYPES[nodes[0].type].params.filter(key=>!['slot','profileSlot'].includes(key)&&
+    nodes.every(n=>supportsGraphParameter(n,key))).sort();
+}
+function planBatchGraphParameter(json,ids,key,value){
+  const view=parseGraph(json);
+  if(!batchGraphParameterKeys(view,ids).includes(key))
+    throw Error('All selected nodes must support the same batch parameter.');
+  let next=json;
+  const changes=[];
+  // Pure intermediate strings only; no caller-visible mutation until every
+  // selected node passes the existing single-node and graph validators.
+  for(const id of ids.slice().sort()){
+    const before=parseGraph(next).map.get(id)[key];
+    let edited;
+    try{edited=applyGraphEdit(next,'param',{id,key,value});}
+    catch(error){throw Error(id+': '+String(error?.message||error));}
+    const after=parseGraph(edited).map.get(id)[key];
+    if(before!==after){
+      changes.push({id,before:before??null,after:after??null});
+      next=edited;
+    }
+  }
+  if(next.length>16384)throw Error('Batch parameter edit exceeds graph JSON size limit.');
+  return {json:next,changes,key};
+}
 function applyGraphEdit(json,action,details={}) {
   const view=parseGraph(json),{graph,map}=view;
   if(action==='duplicate-output-branch')return planDuplicateOutputBranch(view,details.fromOutputId||graph.output).json;
@@ -595,11 +631,7 @@ function applyGraphEdit(json,action,details={}) {
     }
   }else if(action==='param'){
     const target=find(details.id),key=details.key;
-    if(!target||!TYPES[target.type].params.includes(key)||
-      (target.type==='extrude'&&target.profileKeys&&['profileSlot','profileShape'].includes(key))||
-      (key==='profileInterpolation'&&!target.profileKeys)||
-      target.type==='width'&&target.widthKeys&&
-      ['multiplier','midMultiplier','endMultiplier'].includes(key))
+    if(!supportsGraphParameter(target,key))
       throw Error('Selected node does not support '+key+'.');
     let value=details.value;
     if(target.type==='width'&&['midMultiplier','endMultiplier'].includes(key)&&
@@ -1077,8 +1109,7 @@ function renderNodeParameters(graphJson,id){
   const {map}=parseGraph(graphJson),n=map.get(id);
   if(!n)return '<div>Select a node to edit its parameters.</div>';
   const info=TYPES[n.type];
-  const rows=info.params.filter(key=>!(key==='profileInterpolation'&&!n.profileKeys)&&!(n.type==='extrude'&&n.profileKeys&&['profileSlot','profileShape'].includes(key))&&!(n.type==='width'&&n.widthKeys&&
-    ['multiplier','midMultiplier','endMultiplier'].includes(key))).map(key=>{
+  const rows=info.params.filter(key=>supportsGraphParameter(n,key)).map(key=>{
     const value=n[key]??(key==='capEnds'?false:LIMITS[key][2]);
     if(key==='capEnds')
       return '<label>'+escapeHtml(key)+' <input type="checkbox" data-graph-param="'+key+'"'+
@@ -1147,4 +1178,5 @@ module.exports={TYPES,LIMITS,STAGE,inputPorts,inputLinks,parseGraph,validateGrap
   MINIMAP,graphMinimapTransform,graphMinimapNavigate,renderGraphMinimap,FOCUS_MODES,graphFocus,graphFocusBounds,
   GRAPH_ZOOM,clampGraphZoom,graphCameraViewport,graphCameraScroll,fitGraphCamera,graphDragDelta,
   BRANCH_CLIPBOARD_SCHEMA,exportGraphBranch,parseGraphBranch,parseBranchSlotMapping,planPasteGraphBranch,
+  supportsGraphParameter,batchGraphParameterKeys,planBatchGraphParameter,
   GROUP_ARRANGEMENTS,arrangeGraphNodes,parseLayout,moveGraphNode,moveGraphNodes,cleanGraphLayout,renderGraphCanvas,renderNodeParameters};
