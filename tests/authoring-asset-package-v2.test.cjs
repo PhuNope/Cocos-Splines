@@ -1,0 +1,59 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+const {normalizeReference,scanSerializedReferences,collectAssetPackage,writeAssetPackage}=require('../src/SplineAuthoringAssetPackage');
+const uuid='12345678-1234-4123-8123-123456789abc',dep='22222222-2222-4222-8222-222222222222',missing='33333333-3333-4333-8333-333333333333';
+assert.equal(normalizeReference(uuid),uuid);
+assert.equal(normalizeReference('00AAAAAAAAAAAAAAAAAAAA'),'00000000-0000-0000-0000-000000000000');
+assert.equal(normalizeReference('00000AAAAAAAAAAAAAAAAAA'),'00000000-0000-0000-0000-000000000000');
+assert.equal(normalizeReference('bad'),null);
+const scan=scanSerializedReferences(JSON.stringify([{__uuid__:uuid},{nested:{__uuid__:dep}},{__uuid__:uuid},{__uuid__:'bad'},{text:missing}]));
+assert.deepEqual(scan.refs.sort(),[uuid,dep].sort());assert.deepEqual(scan.unknown,['bad']);
+
+(async()=>{
+ const Module=require('node:module'),original=Module._load;
+ const modulePath=require.resolve('../src/SplineAuthoringAssetPackage');
+ const interopPath=require.resolve('../src/SplineJsonInterop');
+ const fixture={version:12,roots:[]};
+ const stub={parseSplineAuthoringGroupJSON:()=>fixture,serializeSplineAuthoringGroupJSON:()=>JSON.stringify(fixture)+'\n',
+ collectPortableAssetReferences:()=>[{uuid,type:'cc.Prefab',label:'Prefab'}],createPortableAssetMapping:()=>({entries:[]})};
+ delete require.cache[modulePath];
+ Module._load=function(id,parent,...args){if(parent?.filename===modulePath&&id==='./SplineJsonInterop')return stub;return original.call(this,id,parent,...args);};
+ let workflow;try{workflow=require(modulePath);}finally{Module._load=original;}
+ const project=fs.mkdtempSync(path.join(os.tmpdir(),'spl-package-')),root=path.join(project,'assets');
+ try{
+   fs.mkdirSync(root);
+   const prefab=path.join(root,'A.prefab'),material=path.join(root,'B.mtl');
+   fs.writeFileSync(prefab,JSON.stringify([{__uuid__:dep},{__uuid__:missing}]));
+   fs.writeFileSync(prefab+'.meta',JSON.stringify({uuid}));
+   fs.writeFileSync(material,JSON.stringify({__uuid__:uuid}));
+   fs.writeFileSync(material+'.meta',JSON.stringify({uuid:dep}));
+   const entries=new Map([[uuid,{type:'cc.Prefab',file:prefab}],[dep,{type:'cc.Material',file:material}]]);
+   const request=async(_channel,method,id)=>{
+     const x=entries.get(id);if(!x)return null;
+     if(method==='query-asset-info')return {uuid:id,type:x.type};
+     if(method==='query-url')return 'db://assets/'+path.basename(x.file);
+     if(method==='query-path')return x.file;
+     throw Error('Unexpected request '+method);
+   };
+   const plan=await workflow.collectAssetPackage('{}',{project,request});
+   assert.equal(plan.files.size,2);assert.equal(plan.manifest.entries.length,2);
+   assert.equal(plan.manifest.complete,false);assert.equal(plan.manifest.unresolved[0].uuid,missing);
+   assert.equal(plan.manifest.files[0].sha256.length,64);
+   const target=path.join(project,'bundle.spline-package');
+   const result=workflow.writeAssetPackage(target,plan,{project});
+   assert.equal(result.files,2);assert.equal(fs.readFileSync(path.join(target,'assets/A.prefab'),'utf8'),fs.readFileSync(prefab,'utf8'));
+   assert.equal(JSON.parse(fs.readFileSync(path.join(target,'manifest.json'),'utf8')).format,'cocos-splines/asset-package');
+   assert.throws(()=>workflow.writeAssetPackage(target,plan,{project}));
+   assert.throws(()=>workflow.writeAssetPackage(path.join(root,'bad.spline-package'),plan,{project}));
+   fs.appendFileSync(prefab,' ');assert.throws(()=>workflow.writeAssetPackage(path.join(project,'changed.spline-package'),plan,{project}),/changed/);
+   fs.writeFileSync(prefab,JSON.stringify([{__uuid__:dep},{__uuid__:missing}]));
+   const fresh=await workflow.collectAssetPackage('{}',{project,request});
+   let guards=0;
+   assert.throws(()=>workflow.writeAssetPackage(path.join(project,'failed.spline-package'),fresh,{project,guard(){if(++guards===4)throw Error('test abort');}}),/test abort/);
+   assert.equal(fs.existsSync(path.join(project,'failed.spline-package')),false);
+   fs.writeFileSync(prefab+'.meta',JSON.stringify({uuid:dep}));
+   await assert.rejects(()=>workflow.collectAssetPackage('{}',{project,request}),/UUID mismatch/);
+   entries.delete(uuid);await assert.rejects(()=>workflow.collectAssetPackage('{}',{project,request}),/Required asset/);
+ }finally{fs.rmSync(project,{recursive:true,force:true});delete require.cache[modulePath];}
+ console.log('AUTHORING ASSET PACKAGE V2 PASS');
+})().catch(e=>{console.error(e);process.exitCode=1;});

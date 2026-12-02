@@ -2271,6 +2271,19 @@ const methods={
             return {ok:true,json,...groupAuthoringStats(r.model)};
         }catch(error){return alertError('export-spline-authoring-group-json',error);}
     },
+    async exportSplineAuthoringAssetPackage(input){
+        try{
+            const project=Editor.Project?.path;
+            if(!project||typeof Editor.Dialog?.save!=='function')throw Error('Native Save dialog unavailable.');
+            const guard=()=>{if(Editor.Project?.path!==project)throw Error('Project changed during package export.');};
+            const workflow=require('./SplineAuthoringAssetPackage');
+            const plan=await workflow.collectAssetPackage(input,{project,request:(...args)=>Editor.Message.request(...args),guard});
+            const choice=await Editor.Dialog.save({title:'Choose NEW .spline-package folder (partial dependency coverage)',path:path.join(project,'spline-assets.spline-package'),filters:[{name:'Spline package folder',extensions:['spline-package']}]});
+            if(choice?.canceled||!choice?.filePath)return {ok:false,canceled:true};
+            guard();
+            return {ok:true,...workflow.writeAssetPackage(choice.filePath,plan,{project,guard}),complete:false};
+        }catch(error){return alertError('export-spline-authoring-asset-package',error);}
+    },
     async inspectSplineAuthoringGroupAssets(input,mappingText=''){
         try{
             const interop=require('./SplineJsonInterop'),source=parseSplineAuthoringGroupJSON(input);

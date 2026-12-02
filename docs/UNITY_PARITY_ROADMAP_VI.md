@@ -135,7 +135,8 @@ Deterministic sampling/cache, nearest point, spline data, noise layers, connecto
 - [x] Phase 3.7b4j3a — opt-in Group V14 local Geometry Graph Mesh/Profile assets, ordered typed slots, required source checks, read-only runtime input validation, deferred binding and regression fixtures.
 - [x] Phase 3.7b4j3b — opt-in Group V15 shared Geometry/Population Graph JsonAssets, independent local text, active-source validation, bounded content comparison, guarded deferred binding and regression fixtures.
 - [x] Phase 3.7b4j4a — explicit cross-project typed UUID mapping for V12–V15, Inspector prepare/check, strict partial mapping, collision guards, remapped preflight/readback and regression fixtures.
-- [ ] Phase 3.7b4j4b — asset file/content migration or dependency packaging; explicit mapping does not copy assets.
+- [x] Phase 3.7b4j4b1 — bounded source asset package folder, direct AssetDB resolution, explicit serialized UUID traversal, source/meta SHA-256 manifest, no-overwrite export and regression fixture; dependency coverage explicitly partial.
+- [ ] Phase 3.7b4j4b2 — dependency package verification/import planning, destination collision checks and native asset install; full dependency coverage remains open.
 - [ ] Native Creator group readback, typed-array/reference serialization, event markers, Junction links, TrafficController and renderer settings, automatic Road sources, Geometry Graph outputs, Population templates/Prefab and Material assets, Mesh/Profile inputs, shared Graph assets, handle refs, Undo/Redo and Prefab isolation; Prefab-aware migration remains separate.
 - [ ] Native Creator Editor 3.8.8 Undo/Redo, Prefab/save-reopen acceptance and full CI verification remain pending.
 
