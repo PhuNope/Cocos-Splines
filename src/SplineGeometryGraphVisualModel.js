@@ -968,6 +968,31 @@ function moveGraphNodes(layoutJson,graphJson,ids,dx,dy){
   for(const id of ids)layout[id]={x:layout[id].x+x,y:layout[id].y+y};
   return JSON.stringify(layout);
 }
+// All cards have identical dimensions. Align within the selection's
+// existing bounding box; distribute in coordinate order with stable ID ties.
+const GROUP_ARRANGEMENTS=Object.freeze(['left','center-x','right','top','center-y','bottom','distribute-x','distribute-y']);
+function arrangeGraphNodes(layoutJson,graphJson,ids,mode){
+  if(!GROUP_ARRANGEMENTS.includes(mode))throw Error('Invalid Graph arrangement.');
+  const distribute=mode.startsWith('distribute-');
+  if(!Array.isArray(ids)||ids.length<(distribute?3:2)||ids.length>32||
+     new Set(ids).size!==ids.length||!ids.every(safeId))
+    throw Error(distribute?'Distribution requires at least three distinct nodes.':'Alignment requires at least two distinct nodes.');
+  const layout=parseLayout(layoutJson,graphJson);
+  if(ids.some(id=>!Object.hasOwn(layout,id)))throw Error('Unknown Graph group node.');
+  const axis=['left','center-x','right','distribute-x'].includes(mode)?'x':'y';
+  const order=ids.slice().sort((a,b)=>layout[a][axis]-layout[b][axis]||(a<b?-1:a>b?1:0));
+  const lo=layout[order[0]][axis],hi=layout[order.at(-1)][axis];
+  const step=(hi-lo)/(order.length-1),extent=axis==='x'?STAGE.cardWidth:STAGE.cardHeight;
+  if(distribute&&step<extent+8)throw Error('Not enough span for distribution without overlap; spread the endpoints first.');
+  let changed=false;
+  for(let i=0;i<order.length;i++){
+    const id=order[i],old=layout[id][axis];
+    const value=distribute?(i===0?lo:i===order.length-1?hi:lo+step*i):
+      ['left','top'].includes(mode)?lo:['right','bottom'].includes(mode)?hi:(lo+hi)/2;
+    if(old!==value){layout[id]={...layout[id],[axis]:value};changed=true;}
+  }
+  return changed?JSON.stringify(layout):layoutJson;
+}
 function cleanGraphLayout(layoutJson,graphJson){
   return JSON.stringify(parseLayout(layoutJson,graphJson));
 }
@@ -1122,4 +1147,4 @@ module.exports={TYPES,LIMITS,STAGE,inputPorts,inputLinks,parseGraph,validateGrap
   MINIMAP,graphMinimapTransform,graphMinimapNavigate,renderGraphMinimap,FOCUS_MODES,graphFocus,graphFocusBounds,
   GRAPH_ZOOM,clampGraphZoom,graphCameraViewport,graphCameraScroll,fitGraphCamera,graphDragDelta,
   BRANCH_CLIPBOARD_SCHEMA,exportGraphBranch,parseGraphBranch,parseBranchSlotMapping,planPasteGraphBranch,
-  parseLayout,moveGraphNode,moveGraphNodes,cleanGraphLayout,renderGraphCanvas,renderNodeParameters};
+  GROUP_ARRANGEMENTS,arrangeGraphNodes,parseLayout,moveGraphNode,moveGraphNodes,cleanGraphLayout,renderGraphCanvas,renderNodeParameters};

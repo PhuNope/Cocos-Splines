@@ -350,6 +350,26 @@ try{
  assert.throws(()=>m.moveGraphNodes(groupLayout,source,['missing'],1,1),/group node/);
  assert(m.renderGraphCanvas(source,groupLayout,'source',null,'all',['source','ribbon']).includes('spl-vg-card group-selected" data-node="ribbon"'));
  assert(m.renderGraphMinimap(m.parseGraph(source),groupBefore,'source',{width:300,height:220},'all',['source','ribbon']).includes('spl-vg-mini-node group-selected'));
+ const arranged=m.parseLayout(m.arrangeGraphNodes(groupLayout,source,['source','ribbon'],'center-x'),source);
+ assert.deepEqual(arranged.source,{x:105,y:20});assert.deepEqual(arranged.ribbon,{x:105,y:120});
+ assert.deepEqual(arranged.output,groupBefore.output);
+ for(const [mode,axis,value] of [['left','x',10],['right','x',200],['top','y',20],['bottom','y',120],['center-y','y',70]]){
+  const p=m.parseLayout(m.arrangeGraphNodes(groupLayout,source,['ribbon','source'],mode),source);
+  assert.equal(p.source[axis],value);assert.equal(p.ribbon[axis],value);
+  assert.deepEqual(p.output,groupBefore.output);
+ }
+ const dist=m.parseLayout(m.arrangeGraphNodes(groupLayout,source,['output','source','ribbon'],'distribute-x'),source);
+ assert.equal(dist.source.x,10);assert.equal(dist.ribbon.x,255);assert.equal(dist.output.x,500);
+ assert.equal(dist.ribbon.y,120);
+ assert.equal(m.arrangeGraphNodes(JSON.stringify(dist),source,['source','ribbon','output'],'distribute-x'),JSON.stringify(dist));
+ const vertical=JSON.stringify({source:{x:10,y:10},ribbon:{x:200,y:120},output:{x:500,y:410}});
+ const vp=m.parseLayout(m.arrangeGraphNodes(vertical,source,['output','source','ribbon'],'distribute-y'),source);
+ assert.equal(vp.ribbon.y,210);assert.equal(vp.source.y,10);assert.equal(vp.output.y,410);
+ assert.throws(()=>m.arrangeGraphNodes(groupLayout,source,['source','ribbon','output'],'distribute-y'),/Not enough span/);
+ assert.throws(()=>m.arrangeGraphNodes(groupLayout,source,['source','ribbon'],'distribute-x'),/three distinct/);
+ assert.throws(()=>m.arrangeGraphNodes(groupLayout,source,['source','missing'],'left'),/Unknown/);
+ assert.throws(()=>m.arrangeGraphNodes(groupLayout,source,['source','source'],'left'),/two distinct/);
+ assert.throws(()=>m.arrangeGraphNodes(groupLayout,source,['source','ribbon'],'bad'),/arrangement/);
  const sizeCam={width:6600,height:410},screenCam={x:400,y:20,width:300,height:220};
  assert.deepEqual(m.graphCameraViewport(screenCam,.5),{x:800,y:40,width:600,height:440});
  assert.deepEqual(m.graphCameraScroll(sizeCam,screenCam,.5,{x:1100,y:260}),{x:400,y:0});

@@ -107,6 +107,8 @@ const template=base.template+[
  '<button type="button" class="spl-btn spl-vg-fit-focus" disabled>Fit focus</button>',
  '<button type="button" class="spl-btn spl-vg-select-all" disabled>Select all</button>',
  '<button type="button" class="spl-btn spl-vg-clear-group" disabled>Clear group</button>',
+ '<select class="spl-vg-arrange-mode" aria-label="Arrange selected nodes" disabled><option value="left">Align left</option><option value="center-x">Align center X</option><option value="right">Align right</option><option value="top">Align top</option><option value="center-y">Align center Y</option><option value="bottom">Align bottom</option><option value="distribute-x">Distribute horizontally</option><option value="distribute-y">Distribute vertically</option></select>',
+ '<button type="button" class="spl-btn spl-vg-arrange" disabled>Arrange group</button>',
  '</div>',
  '<div class="spl-vg-viewport" tabindex="0" aria-label="Scrollable typed node graph">',
  '<div class="spl-vg-camera"><div class="spl-vg-stage" role="group" aria-label="Geometry graph nodes"></div></div>',
@@ -173,6 +175,7 @@ const style=base.style+[
 '.spl-vg-wire{stroke-width:2.5;stroke:#64a8cf;opacity:.9}',
 '.spl-vg-wire-mesh{stroke:#dbad69}',
 '.spl-vg-card{position:absolute;width:144px;height:90px;border-radius:7px;box-sizing:border-box;border:1px solid #436477;background:#263746;color:#d2e9f0;box-shadow:0 2px 8px rgba(0,0,0,.24);overflow:hidden;user-select:none}',
+'.spl-vg-arrange-mode{max-width:100%;color:inherit;background:#263746;border:1px solid #53728a;border-radius:4px;padding:3px}',
 '.spl-vg-group-summary{font-size:11px;margin:4px 0}',
 '.spl-vg-card.group-selected{border-color:#d7b86c;box-shadow:0 0 0 1px #d7b86c}',
 '.spl-vg-card.group-selected.focus-muted{opacity:.85}',
@@ -239,7 +242,7 @@ const $={...base.$,
   vgAddOutput:'.spl-vg-add-output',vgDuplicateBranch:'.spl-vg-duplicate-branch',vgCopyBranch:'.spl-vg-copy-branch',vgBranchText:'.spl-vg-branch-text',vgBranchMap:'.spl-vg-branch-map',vgPreviewPaste:'.spl-vg-preview-paste',vgPasteBranch:'.spl-vg-paste-branch',vgBranchStatus:'.spl-vg-branch-status',vgAddSplineOutput:'.spl-vg-add-spline-output',
   vgDefaultOutput:'.spl-vg-default-output',
   vgRemoveOutput:'.spl-vg-remove-output',
-  vgRemove:'.spl-vg-remove',vgAuto:'.spl-vg-auto-layout',vgJump:'.spl-vg-jump',vgFocusMode:'.spl-vg-focus-mode',vgFocusCenter:'.spl-vg-focus-center',vgFocusSummary:'.spl-vg-focus-summary',vgSelectAll:'.spl-vg-select-all',vgClearGroup:'.spl-vg-clear-group',vgGroupSummary:'.spl-vg-group-summary',vgCamera:'.spl-vg-camera',vgZoomOut:'.spl-vg-zoom-out',vgZoomReset:'.spl-vg-zoom-reset',vgZoomIn:'.spl-vg-zoom-in',vgFitGraph:'.spl-vg-fit-graph',vgFitFocus:'.spl-vg-fit-focus'};
+  vgRemove:'.spl-vg-remove',vgAuto:'.spl-vg-auto-layout',vgJump:'.spl-vg-jump',vgFocusMode:'.spl-vg-focus-mode',vgFocusCenter:'.spl-vg-focus-center',vgFocusSummary:'.spl-vg-focus-summary',vgSelectAll:'.spl-vg-select-all',vgClearGroup:'.spl-vg-clear-group',vgGroupSummary:'.spl-vg-group-summary',vgArrangeMode:'.spl-vg-arrange-mode',vgArrange:'.spl-vg-arrange',vgCamera:'.spl-vg-camera',vgZoomOut:'.spl-vg-zoom-out',vgZoomReset:'.spl-vg-zoom-reset',vgZoomIn:'.spl-vg-zoom-in',vgFitGraph:'.spl-vg-fit-graph',vgFitFocus:'.spl-vg-fit-focus'};
 function status(panel,message,isError=false){
   panel._vgStatusError=!!isError;
   if(!panel.$?.vgStatus)return;
@@ -484,8 +487,16 @@ function normalizeGraphSelection(panel,view){
   if(!view?.map.has(panel._vgSelected)){setGraphSelection(panel,null);return;}
   setGraphSelection(panel,panel._vgSelected,graphGroupIds(panel).filter(id=>view.map.has(id)));
 }
+function groupLayoutAllowed(panel){
+  return !!panel._vgMinimapState&&!panel._vgShared&&!panel._vgSharedBusy&&!panel._vgTextureMulti&&!panel._vgDrag;
+}
 function renderGroupControls(panel,view){
   const ids=graphGroupIds(panel);
+  const mode=panel.$?.vgArrangeMode?.value||'left';
+  const canArrange=!!view&&!panel._vgShared&&!panel._vgSharedBusy&&!panel._vgTextureMulti&&!panel._vgDrag&&ids.length>=2;
+  if(panel.$?.vgArrangeMode)panel.$.vgArrangeMode.disabled=!canArrange;
+  if(panel.$?.vgArrange)panel.$.vgArrange.disabled=!canArrange||!graph.GROUP_ARRANGEMENTS.includes(mode)||
+    (mode.startsWith('distribute-')&&ids.length<3);
   if(panel.$?.vgSelectAll)panel.$.vgSelectAll.disabled=!view||!!panel._vgDrag;
   if(panel.$?.vgClearGroup)panel.$.vgClearGroup.disabled=!view||ids.length<2||!!panel._vgDrag;
   if(panel.$?.vgGroupSummary)panel.$.vgGroupSummary.textContent=view?
@@ -976,6 +987,7 @@ const inspector={
   ready(){
     base.ready.call(this);
     setGraphSelection(this,null);this._vgPending=null;this._vgDrag=null;
+    if(this.$?.vgArrangeMode)this.$.vgArrangeMode.value='left';
     this._vgRendered=false;this._vgPreviewLayout=null;this._vgMinimapState=null;this._vgFocusMode='all';this._vgZoom=1;
     this._vgBranchPreview=null;
     if(this.$?.vgBranchMap)this.$.vgBranchMap.value=DEFAULT_BRANCH_MAPPING;
@@ -1780,6 +1792,15 @@ const inspector={
     this.$?.vgJump?.addEventListener('change',event=>{
       try{focusGraphNode(this,event?.target?.value??this.$.vgJump.value);}
       catch(error){status(this,String(error?.message||error),true);}
+    });
+    this.$?.vgArrangeMode?.addEventListener('change',()=>renderGroupControls(this,this._vgMinimapState?.view));
+    this.$?.vgArrange?.addEventListener('click',()=>{
+      if(!groupLayoutAllowed(this))return;
+      try{
+        const next=graph.arrangeGraphNodes(this._vgLayoutJson,this._vgGraphJson,graphGroupIds(this),this.$.vgArrangeMode.value);
+        if(next===this._vgLayoutJson){status(this,'Selected nodes are already arranged.');return;}
+        commitLayout(this,next);
+      }catch(error){status(this,String(error?.message||error),true);}
     });
     this.$?.vgSelectAll?.addEventListener('click',()=>{
       const view=this._vgMinimapState?.view;if(!view||this._vgDrag)return;

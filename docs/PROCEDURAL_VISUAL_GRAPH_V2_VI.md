@@ -95,3 +95,8 @@ Mở Branch Copy / Paste trong Visual Geometry Graph. Chọn output hoặc node,
 ## Phase 4.2c-edit3 — Multi-node Selection & Group Movement
 
 Click một card để chọn primary; Ctrl/Cmd/Shift-click để thêm/bỏ card, Select all để chọn toàn bộ, Clear group giữ primary. Primary dùng cho parameter, branch và socket actions; group dùng cho layout, không phải batch edit geometry. Kéo header của card trong nhóm hoặc dùng mũi tên (8 graph units, Shift 24); kéo card ngoài nhóm bắt đầu nhóm mới. Common translation clamp giữ khoảng cách tương đối tại biên stage; zoom-aware delta, pointercancel không ghi. Một native graphLayoutJson commit khi thả, graphJson giữ nguyên. Canvas/minimap highlight nhóm, trạng thái selection không serialize; graph thay đổi hoặc close sẽ bỏ nhóm. Shared read-only/draft và multi-component dump không được move. Native Creator hit testing, pointer capture và Undo/Redo acceptance pending.
+
+
+## Phase 4.2c-edit4 — Align & Distribute
+
+Chọn tối thiểu hai card, chọn Align left/center X/right/top/center Y/bottom, nhấn Arrange group. Căn theo min/max/midpoint của bounding box selection (card cùng kích thước); trục còn lại và card ngoài nhóm giữ nguyên. Distribute horizontally/vertically yêu cầu tối thiểu ba card, giữ hai endpoint và chia đều khoảng cách, tie-break theo ID; nếu span không đủ card size + 8 graph units mỗi khoảng thì từ chối, hãy kéo endpoint ra xa trước. Alignment có thể tạo overlap nếu các card cùng hàng/cột; xem Layout Diagnostics. No-op không ghi, thao tác hợp lệ một native graphLayoutJson commit; không đổi geometry, selection hoặc camera. Shared asset/draft, multi-component dump và drag active bị khóa. Native acceptance pending.
