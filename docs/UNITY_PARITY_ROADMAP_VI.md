@@ -105,7 +105,8 @@ Deterministic sampling/cache, nearest point, spline data, noise layers, connecto
 - [x] Limits: 200 KB text, 256 segments; reject SVG transform/geometry collections instead of silently distorting; pure and mocked Editor regression tests.
 - [x] Phase 3.7a1 — SVG A/a elliptical arc endpoint-to-center conversion, rotated/relative/repeated/compact flags, radius correction and degenerates, <=45° tangent-matched cubic approximation, strict limits and math/Editor regression tests.
 - [x] Phase 3.7a2 — bounded multi-path SVG group import, restricted markup scanner (svg/g/path), preflight all paths, independent XY2D containers in one sibling group, shared coordinate units, one snapshot and group cleanup on failure; pure/Editor regressions.
-- [ ] Native Cocos Creator 3.8.8 XY2D spline geometry, prefab and native Undo acceptance; future SVG multi-subpath import, transform flattening and JSON export.
+- [x] Phase 3.7a3 — shared contour parser for multi-subpath M/m and post-Z continuation, true SVG current-point continuity, smooth tangent resets, independent open/closed spline roots with path/subpath origin naming, aggregate bounds and pure/Editor regression tests.
+- [ ] Native Cocos Creator 3.8.8 XY2D spline geometry, prefab and native Undo acceptance; future SVG transform flattening, basic shape conversion and JSON export.
 
 ### Phase 3.7b — Versioned Cocos JSON Geometry Round-trip (preview)
 

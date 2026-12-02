@@ -86,14 +86,19 @@ function extractSvgPaths(input){
 function parseSvgPaths(input,scale=1){
     const paths=extractSvgPaths(input);
     let knots=0,segments=0;
-    const splines=paths.map((d,i)=>{
-        let data;
-        try{data=parseSvg(d,scale);}catch(error){throw Error('SVG path '+(i+1)+': '+String(error?.message||error));}
-        knots+=data.knots.length;segments+=data.segments;
-        if(knots>MAX_BATCH_KNOTS||segments>MAX_SEGMENTS)throw Error('SVG group exceeds 256 total knots or cubic segments.');
-        return data;
-    });
-    return {splines,knots,segments};
+    const splines=[],origins=[];
+    for(let i=0;i<paths.length;i++){
+        let parts;
+        try{parts=parseSvgSubpaths(paths[i],scale,true);}catch(error){throw Error('SVG path '+(i+1)+': '+String(error?.message||error));}
+        for(let j=0;j<parts.length;j++){
+            const data=parts[j];
+            knots+=data.knots.length;segments+=data.segments;
+            if(knots>MAX_BATCH_KNOTS||segments>MAX_SEGMENTS)throw Error('SVG group exceeds 256 total knots or cubic segments.');
+            if(splines.length>=MAX_PATHS)throw Error('SVG group exceeds 32 drawable subpaths.');
+            splines.push(data);origins.push({pathIndex:i,subpathIndex:j});
+        }
+    }
+    return {splines,origins,sourcePaths:paths.length,knots,segments};
 }
 function tokenize(d){
     const out=[];let i=0,cmd='',arg=0;
@@ -159,16 +164,34 @@ function arcCubics(a,d,rx,ry,rotation,large,sweep){
     return segments;
 }
 function parseSvg(input,scale=1){
+    return parseSvgSubpaths(extractPath(input),scale,false)[0];
+}
+/** Keep one SVG current point across M/m and closepath boundaries; reset
+ * smooth-curve history at every new contour. Never stitch separate contours.
+ */
+function parseSvgSubpaths(d,scale=1,allowMultiple=true){
     if(!Number.isFinite(scale)||scale<=0||scale>1e4)
         throw Error('SVG units per pixel must be > 0 and <= 10000.');
-    const t=tokenize(extractPath(input)),commands=/^[a-z]$/i;
-    let i=0,cmd=null,current=point(0,0),start=null,lastC=null,lastQ=null,previous='',closed=false;
-    const segments=[];
+    if(typeof d!=='string'||!d.trim()||d.length>MAX_SOURCE)throw Error('Invalid SVG path data.');
+    const t=tokenize(d);
+    let i=0,cmd=null,current=point(0,0),start=null,lastC=null,lastQ=null,previous='',afterClose=false;
+    let segments=[],totalSegments=0,totalKnots=0;
+    const splines=[];
+    const finish=closed=>{
+        if(!start||segments.length<1)throw Error('SVG subpath requires at least one drawable segment.');
+        if(splines.length>=MAX_PATHS)throw Error('SVG path exceeds 32 drawable subpaths.');
+        const data=segmentsToSpline(start,segments,closed,scale);
+        totalKnots+=data.knots.length;
+        if(allowMultiple&&totalKnots>MAX_BATCH_KNOTS)throw Error('SVG path exceeds 256 total knots.');
+        splines.push(data);
+        start=null;segments=[];lastC=null;lastQ=null;
+    };
     const numeric=()=>typeof t[i]==='number';
     const read=()=>{if(!numeric())throw Error('SVG command has missing coordinates.');return t[i++];};
     const xy=relative=>{const p=point(read(),read());return relative?add(current,p):p;};
     const push=(a,b,c,d,kind)=>{
-        if(segments.length>=MAX_SEGMENTS)throw Error('SVG exceeds 256 cubic segments.');
+        if(totalSegments>=MAX_SEGMENTS)throw Error('SVG exceeds 256 cubic segments.');
+        totalSegments++;
         segments.push({a,b,c,d});
         current=d;previous=kind;
     };
@@ -177,19 +200,25 @@ function parseSvg(input,scale=1){
         if(!cmd)throw Error('SVG command expected.');
         const upper=cmd.toUpperCase(),relative=cmd!==upper;
         if(upper==='Z'){
-            if(!start||closed)throw Error('Invalid SVG close-path.');
+            if(!start)throw Error('Invalid SVG close-path.');
             if(!equal(current,start))
                 push(current,lerp(current,start,1/3),lerp(current,start,2/3),start,'L');
-            current=start;closed=true;lastC=null;lastQ=null;cmd=null;previous='Z';
-            if(i<t.length)throw Error('Multiple SVG subpaths are unsupported.');
-            break;
+            current=start;finish(true);cmd=null;previous='Z';afterClose=true;
+            if(!allowMultiple&&i<t.length)throw Error('Multiple SVG subpaths are unsupported.');
+            continue;
         }
         if(upper==='M'){
-            if(start)throw Error('Multiple SVG subpaths are unsupported.');
-            current=xy(relative);start=current;lastC=null;lastQ=null;previous='M';
+            if(!allowMultiple&&(start||splines.length))throw Error('Multiple SVG subpaths are unsupported.');
+            if(start)finish(false);
+            current=xy(relative);start=current;lastC=null;lastQ=null;previous='M';afterClose=false;
             cmd=relative?'l':'L';continue;
         }
-        if(!start)throw Error('SVG path must begin with M or m.');
+        if(!start){
+            if(!allowMultiple||!afterClose)throw Error('SVG path must begin with M or m.');
+            // SVG permits a drawing command directly after Z; it begins
+            // a new contour at the just-closed contour's initial point.
+            start=current;afterClose=false;lastC=null;lastQ=null;previous='M';
+        }
         if(!numeric())throw Error('SVG command has no coordinate arguments.');
         const a=current;
         if(upper==='L'||upper==='H'||upper==='V'){
@@ -220,7 +249,11 @@ function parseSvg(input,scale=1){
             throw Error('Unsupported SVG path command '+upper+'.');
         }
     }
-    if(!start||segments.length<1)throw Error('SVG path requires at least one drawable segment.');
+    if(start)finish(false);
+    if(!splines.length)throw Error('SVG path requires at least one drawable segment.');
+    return splines;
+}
+function segmentsToSpline(start,segments,closed,scale){
     // Closed splines have one Knot per segment. Open splines have one extra end Knot.
     const safe=n=>{if(!finite(n))throw Error('Scaled SVG geometry exceeds ±1e7 local units.');return n;};
     const toLocal=p=>({x:safe(p.x*scale),y:safe(-p.y*scale),z:0});
@@ -271,4 +304,4 @@ function exportSvg(data){
     if(svg.length>MAX_SOURCE)throw Error('SVG export exceeds 200 KB.');
     return svg;
 }
-module.exports={parseSvg,parseSvgPaths,extractSvgPaths,exportSvg,extractPath,tokenize,arcCubics,MAX_SEGMENTS,MAX_PATHS,MAX_BATCH_KNOTS};
+module.exports={parseSvg,parseSvgPaths,parseSvgSubpaths,extractSvgPaths,exportSvg,extractPath,tokenize,arcCubics,MAX_SEGMENTS,MAX_PATHS,MAX_BATCH_KNOTS};

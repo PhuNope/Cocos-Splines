@@ -2015,7 +2015,10 @@ const methods={
                 if(r===false||r?.ok===false)throw Error('Cannot create '+type+' on '+uuid);
             };
             for(let i=0;i<data.splines.length;i++){
-                const spline=data.splines[i],root=await makeNode(group,'SVG Path '+String(i+1).padStart(2,'0'));
+                const spline=data.splines[i],origin=data.origins[i];
+                const label='SVG Path '+String(origin.pathIndex+1).padStart(2,'0');
+                const hasMultiple=data.origins.some(o=>o.pathIndex===origin.pathIndex&&o.subpathIndex>0);
+                const root=await makeNode(group,label+(hasMultiple?' · Subpath '+String(origin.subpathIndex+1).padStart(2,'0'):''));
                 roots.push(root);
                 await addChecked(root,'Splines.SplineContainer');
                 await property(root,0,'dimension',1,'Enum',false);
@@ -2036,7 +2039,7 @@ const methods={
             try{selectOnly(group);}catch(error){console.warn('[Cocos Splines] SVG group selection skipped:',error);}
             for(const root of roots)try{await invokeScene('refreshPreview',root);}
             catch(error){console.warn('[Cocos Splines] SVG group preview refresh skipped:',error);}
-            return {ok:true,root:group,roots,paths:roots.length,knots:data.knots,segments:data.segments};
+            return {ok:true,root:group,roots,paths:roots.length,sourcePaths:data.sourcePaths,origins:data.origins,knots:data.knots,segments:data.segments};
         }catch(error){
             if(group&&!committed){
                 try{

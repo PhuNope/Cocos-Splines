@@ -400,7 +400,7 @@ module.exports={
             this._svgGroupBusy=true;
             try{
                 const r=await callEditor(this,'import-svg-group',this.$.svg.value,scale);
-                if(r?.ok){show(this,'Imported '+r.paths+' SVG paths / '+r.knots+' knots into a new group.');await refresh(this);}
+                if(r?.ok){show(this,'Imported '+r.paths+' splines from '+(r.sourcePaths??r.paths)+' SVG paths / '+r.knots+' knots into a new group.');await refresh(this);}
             }finally{this._svgGroupBusy=false;}
         });
         this.$.svgExport.addEventListener('click',async()=>{

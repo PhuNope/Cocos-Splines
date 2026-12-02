@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict');
 const path=require('node:path');
-const {parseSvg,parseSvgPaths,extractSvgPaths,exportSvg,arcCubics,MAX_SEGMENTS}=require('../src/SplineSvgConverter');
+const {parseSvg,parseSvgPaths,parseSvgSubpaths,extractSvgPaths,exportSvg,arcCubics,MAX_SEGMENTS}=require('../src/SplineSvgConverter');
 const approx=(a,b,eps=1e-7)=>assert(Math.abs(a-b)<eps,a+' differs from '+b);
 const simple=parseSvg('M 0 0 L 30 0 L 30 10');
 assert.equal(simple.closed,false);
@@ -120,10 +120,42 @@ for(const bad of [
  '<svg><g><path d="M 0 0 L 1 1"/></svg>',
  '<svg><path d="M 0 0 L 1 1"/></svg><svg/>',
  '<svg><path d="M 0 0 L 1 1"><path d="M 2 2 L 3 3"/></path></svg>',
- '<svg><path d="M 0 0 L 1 1 M 2 2 L 3 3"/></svg>',
+ '<svg><path d="M 0 0 L 1 1 M 2 2"/></svg>',
  '<svg>'+('<path d="M 0 0 L 1 1"/>').repeat(33)+'</svg>',
  '<svg>'+('<path d="M 0 0 '+('L 1 1 ').repeat(128)+'"/>').repeat(2)+'</svg>'
 ])assert.throws(()=>parseSvgPaths(bad),'Reject '+bad.slice(0,80));
+// Each SVG contour is independent, but relative moveto uses the true
+// previous SVG current point, including the start after a closepath.
+const compound='M 10 20 L 20 20 m 5 5 l 10 0 0 10 z m 5 0 a 5 5 0 0 1 5 5';
+const contours=parseSvgPaths(compound);
+assert.equal(contours.sourcePaths,1);assert.equal(contours.splines.length,3);
+assert.deepEqual(contours.origins,[{pathIndex:0,subpathIndex:0},{pathIndex:0,subpathIndex:1},{pathIndex:0,subpathIndex:2}]);
+assert.deepEqual(contours.splines.map(p=>p.closed),[false,true,false]);
+assert.equal(contours.splines[1].knots[0].position.x,25);
+assert.equal(contours.splines[1].knots[0].position.y,-25);
+assert.equal(contours.splines[2].knots[0].position.x,30);
+assert.equal(contours.splines[2].knots[0].position.y,-25);
+assert.equal(contours.splines[2].knots.at(-1).position.x,35);
+assert.equal(contours.splines[2].knots.at(-1).position.y,-30);
+assert.throws(()=>parseSvg(compound),/Multiple SVG subpaths/);
+const afterClose=parseSvgSubpaths('M 1 2 L 4 2 L 4 5 Z l 3 4');
+assert.equal(afterClose.length,2);assert.equal(afterClose[0].closed,true);
+assert.equal(afterClose[1].knots[0].position.x,1);assert.equal(afterClose[1].knots[0].position.y,-2);
+assert.equal(afterClose[1].knots[1].position.x,4);assert.equal(afterClose[1].knots[1].position.y,-6);
+const reset=parseSvgSubpaths('M 0 0 C 1 2 3 4 5 6 M 10 10 S 12 14 15 16 M 20 20 Q 22 24 25 26 M 30 30 T 35 36');
+assert.equal(reset.length,4);
+assert.equal(reset[1].knots[0].tangentOut.x,0);
+approx(reset[1].knots[0].tangentOut.y,0);
+assert.equal(reset[3].knots[0].tangentOut.x,0);
+const mixed=parseSvgPaths('<svg><path d="M 0 0 L 1 1 M 2 2 L 3 3"/><path d="m 5 6 7 8"/></svg>');
+assert.equal(mixed.sourcePaths,2);assert.equal(mixed.splines.length,3);
+assert.deepEqual(mixed.origins,[{pathIndex:0,subpathIndex:0},{pathIndex:0,subpathIndex:1},{pathIndex:1,subpathIndex:0}]);
+assert.equal(mixed.splines[2].knots[0].position.x,5);
+assert.equal(mixed.splines[2].knots[1].position.x,12);
+for(const bad of ['M 0 0 M 1 1 L 2 2','M 0 0 L 1 1 M 2 2','M 0 0 Z','M 0 0 L 1 1 Z Z','L 1 1',
+ 'M 0 0 L 1 1 '+('M 0 0 L 1 1 ').repeat(32),
+ 'M 0 0 '+('L 1 1 ').repeat(128)+'M 2 2 '+('L 3 3 ').repeat(128)])
+ assert.throws(()=>parseSvgPaths(bad));
 const calls=[];
 let selection=['selected-spline'],created=0,failPosition=false,failPositionAfter=0,removed=0,shots=0;
 global.Editor={
@@ -200,6 +232,17 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
     assert.equal(result.ok,false);assert.equal(removed,beforeGroupRemoved+1);
     assert.equal(shots,beforeGroupShots+1);
     assert.equal(calls.filter(x=>x[0]==='remove-node').at(-1)[1].uuid,'svg-node-'+(invalidCount+1));
+    selection=['selected-spline'];
+    const subpathShots=shots;
+    result=await methods.importSVGGroup('<svg><path d="M 0 0 L 1 1 M 2 2 L 3 3"/><path d="M 5 6 L 7 8"/></svg>');
+    assert(result.ok,result.error);assert.equal(result.paths,3);assert.equal(result.sourcePaths,2);
+    assert.equal(shots,subpathShots+1);
+    assert.deepEqual(calls.filter(x=>x[0]==='create-node'&&x[1].parent===result.root).map(x=>x[1].name),
+        ['SVG Path 01 · Subpath 01','SVG Path 01 · Subpath 02','SVG Path 02']);
+    selection=['selected-spline'];
+    const invalidSubpathCount=created;
+    result=await methods.importSVGGroup('M 0 0 L 1 1 M 2 2');
+    assert.equal(result.ok,false);assert.equal(created,invalidSubpathCount);assert.equal(shots,subpathShots+1);
     const manifest=require('../package.json').contributions.messages;
     assert.deepEqual(manifest['import-svg-group'].methods,['importSVGGroup']);
     assert.deepEqual(manifest['import-svg'].methods,['importSVG']);
