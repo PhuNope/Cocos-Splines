@@ -186,11 +186,11 @@ function restoreAuthoringSplineReference(wrapperUuid,nodeUuid,type,targetUuid,bi
             while(parent&&parent!==wrapper&&++depth<=16)parent=parent.parent;
             return parent===wrapper;
         };
-        if(binding==='obstacleColliders'){
-            if(type!=='Splines.SplineObjectController'||!Array.isArray(targetUuid)||!targetUuid.length||targetUuid.length>64||targetUuid.some(id=>typeof id!=='string'||!id))throw Error('Invalid obstacle target table.');
+        if(['obstacleColliders','surfaceColliders'].includes(binding)){
+            if(type!=='Splines.SplineObjectController'||!Array.isArray(targetUuid)||!targetUuid.length||targetUuid.length>64||targetUuid.some(id=>typeof id!=='string'||!id))throw Error('Invalid Collider target table.');
             const targets=targetUuid.map(resolve);
-            if(!inside(node)||!targets.every(inside))throw Error('Obstacle binding is outside authoring transaction wrapper.');
-            require('./SplineJsonInterop').restorePortableObstacles(node,targets,classOf);
+            if(!inside(node)||!targets.every(inside))throw Error('Collider binding is outside authoring transaction wrapper.');
+            require('./SplineJsonInterop').restorePortableColliderSlots(node,targets,classOf,binding);
             return {ok:true};
         }
         if(binding==='conflictRoadSources'){

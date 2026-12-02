@@ -737,6 +737,37 @@ assert.throws(()=>assertAuthoringGroupParity(groupV19,changed19),/obstacle readb
 const restored19={...populationComp,obstacleColliders:[]};
 assert(restorePortableObstacles({components:[restored19]},[capsuleNode19,boxNode18,sphereNode19,capsuleNode19],classOfRecord));
 assert.deepEqual(restored19.obstacleColliders,[capsule19,box18,sphere19,capsule19]);
+// V20: shared primitive references, independent ordered surface slots and density masks.
+const beforeSurface20=populationComp.populationGraphJson,surfaceGraph20=JSON.parse(beforeSurface20);
+const prefab20=surfaceGraph20.nodes.find(n=>n.type==='prefab');
+const surface20={id:'Surface20',type:'surface',input:prefab20.input,targetDensities:[.2,.7,1],densitySeed:23};
+surfaceGraph20.nodes.splice(surfaceGraph20.nodes.indexOf(prefab20),0,surface20);prefab20.input=surface20.id;
+populationComp.populationGraphJson=JSON.stringify(surfaceGraph20);
+populationComp.obstacleColliders=[box18,capsule19];populationComp.surfaceColliders=[sphere19,capsule19,box18];
+assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,19));
+const groupV20=captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,20),groupV20Text=serializeSplineAuthoringGroupJSON(groupV20);
+const flat20=[];const flatten20=n=>{flat20.push(n);n.children.forEach(flatten20);};groupV20.roots.forEach(flatten20);
+const sphereIndex20=flat20.findIndex(n=>n.name==='Sphere V19'),capsuleIndex20=flat20.findIndex(n=>n.name==='Capsule V19'),boxIndex20=flat20.findIndex(n=>n.name==='Obstacle V18');
+const pop20=groupV20.roots[0].children[0].children[0].components[0];
+assert.deepEqual(pop20.surfaceIndices,[sphereIndex20,capsuleIndex20,boxIndex20]);assert.deepEqual(pop20.obstacleIndices,[boxIndex20,capsuleIndex20]);
+assert.equal(flat20.filter(n=>n.components.some(c=>c.type==='cc.BoxCollider')).length,1);
+assert(assertAuthoringGroupParity(groupV20,JSON.parse(groupV20Text)));
+for(const slots of [[],[sphereIndex20],[boxIndex20,boxIndex20,capsuleIndex20],[0,boxIndex20,capsuleIndex20],[128,boxIndex20,capsuleIndex20]]){
+ const bad=JSON.parse(groupV20Text);bad.roots[0].children[0].children[0].components[0].surfaceIndices=slots;assert.throws(()=>parseSplineAuthoringGroupJSON(JSON.stringify(bad)));
+}
+const changed20=JSON.parse(groupV20Text);changed20.roots[0].children[0].children[0].components[0].surfaceIndices.reverse();
+assert.throws(()=>assertAuthoringGroupParity(groupV20,changed20),/surface readback mismatch/);
+box18.enabled=false;capsule19.enabled=false;
+assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,20),/enabled Collider/);box18.enabled=true;capsule19.enabled=true;
+const {restorePortableColliderSlots}=require('../src/SplineJsonInterop');
+const restored20={...populationComp,surfaceColliders:[],obstacleColliders:[]},owner20={components:[restored20]};
+assert.throws(()=>restorePortableColliderSlots(owner20,[sphereNode19],classOfRecord,'surfaceColliders'),/enabled Collider/);
+assert.throws(()=>restorePortableColliderSlots(owner20,[boxNode18],classOfRecord,'prefabs'),/Unsupported/);
+assert(restorePortableColliderSlots(owner20,[sphereNode19,capsuleNode19,boxNode18],classOfRecord,'surfaceColliders'));
+assert.deepEqual(restored20.surfaceColliders,[sphere19,capsule19,box18]);assert.deepEqual(restored20.obstacleColliders,[]);
+assert.throws(()=>restorePortableColliderSlots(owner20,[boxNode18],classOfRecord,'surfaceColliders'),/empty array/);
+populationComp.surfaceColliders=[];populationComp.populationGraphJson=beforeSurface20;populationComp.obstacleColliders=[capsule19,box18,sphere19,capsule19];
+assert.equal(serializeSplineAuthoringGroupJSON(captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,19)),groupV19Text);
 parentBranch17.children.splice(-2);
 populationComp.obstacleColliders=[box18,box18];
 assert.equal(serializeSplineAuthoringGroupJSON(captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,18)),groupV18Text);
@@ -766,7 +797,7 @@ global.Editor={
      if(payload.method==='querySpline')return {found:true,rootUuid:'source',parentUuid:'parent',knots:[]};
      if(payload.method==='queryJsonGeometry')return {ok:true,...scene};
      if(payload.method==='querySplineAuthoringGroup'){
-       const model=JSON.parse(payload.args[1]===19?groupV19Text:payload.args[1]===18?groupV18Text:payload.args[1]===17?groupV17Text:payload.args[1]===16?groupV16Text:payload.args[1]===15?(mappedReadback?JSON.stringify(mappedGroup):groupV15Text):payload.args[1]===14?groupV14Text:payload.args[1]===13?groupV13Text:payload.args[1]===12?groupV12Text:payload.args[1]===11?groupV11Text:payload.args[1]===10?groupV10Text:payload.args[1]===9?groupV9Text:payload.args[1]===8?groupV8Text:payload.args[1]===7?groupV7Text:payload.args[1]===6?groupV6Text:payload.args[1]===5?groupV5Text:payload.args[1]===4?groupV4Text:payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
+       const model=JSON.parse(payload.args[1]===20?groupV20Text:payload.args[1]===19?groupV19Text:payload.args[1]===18?groupV18Text:payload.args[1]===17?groupV17Text:payload.args[1]===16?groupV16Text:payload.args[1]===15?(mappedReadback?JSON.stringify(mappedGroup):groupV15Text):payload.args[1]===14?groupV14Text:payload.args[1]===13?groupV13Text:payload.args[1]===12?groupV12Text:payload.args[1]===11?groupV11Text:payload.args[1]===10?groupV10Text:payload.args[1]===9?groupV9Text:payload.args[1]===8?groupV8Text:payload.args[1]===7?groupV7Text:payload.args[1]===6?groupV6Text:payload.args[1]===5?groupV5Text:payload.args[1]===4?groupV4Text:payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
        if(failPortableReadback&&model.version===2)model.roots[0].children[0].components[0].settings.threshold=999;
        if(failGroupReadback)model.roots[0].children[1].authoring.knots[0].mode=4;
        return {ok:true,model};
@@ -1129,6 +1160,19 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
   const binding19=primitiveCalls19.find(c=>c.method==='execute-scene-script'&&c.payload.method==='restoreAuthoringSplineReference'&&c.payload.args[4]==='obstacleColliders');
   assert(binding19);assert.deepEqual(binding19.payload.args[3],[capsuleId19,boxId19,sphereId19,capsuleId19]);
   for(const [type,id] of [['cc.SphereCollider',sphereId19],['cc.CapsuleCollider',capsuleId19]])assert(primitiveCalls19.some(c=>c.method==='create-component'&&c.payload.component===type&&c.payload.uuid===id));
+  selected=['source'];
+  const surfaceStart20=commands.length,surfaceFirst20=next,surfaceShots20=snapshots,surfaceRemoved20=removed;
+  result=await methods.exportSplineAuthoringGroupJSON(20);assert(result.ok,result.error);assert.equal(result.json,groupV20Text);
+  result=await methods.importSplineAuthoringGroupJSON(groupV20Text);assert(result.ok,result.error);assert.equal(snapshots,surfaceShots20+1);
+  const surfaceCalls20=commands.slice(surfaceStart20),created20=surfaceCalls20.filter(c=>c.method==='create-node');
+  const id20=name=>{const i=created20.findIndex(c=>c.payload.name===name);assert(i>=0);return 'new-'+(surfaceFirst20+i+1);};
+  const surfaceBind20=surfaceCalls20.find(c=>c.method==='execute-scene-script'&&c.payload.method==='restoreAuthoringSplineReference'&&c.payload.args[4]==='surfaceColliders');
+  const obstacleBind20=surfaceCalls20.find(c=>c.method==='execute-scene-script'&&c.payload.method==='restoreAuthoringSplineReference'&&c.payload.args[4]==='obstacleColliders');
+  assert(surfaceBind20&&obstacleBind20);
+  assert.deepEqual(surfaceBind20.payload.args[3],[id20('Sphere V19'),id20('Capsule V19'),id20('Obstacle V18')]);
+  assert.deepEqual(obstacleBind20.payload.args[3],[id20('Obstacle V18'),id20('Capsule V19')]);
+  selected=['source'];failReferenceRestore=true;
+  result=await methods.importSplineAuthoringGroupJSON(groupV20Text);assert.equal(result.ok,false);assert.equal(removed,surfaceRemoved20+1);assert.equal(snapshots,surfaceShots20+1);failReferenceRestore=false;
   const cfg=require('../package.json').contributions.messages;
   assert.deepEqual(cfg['inspect-spline-authoring-group-assets'].methods,['inspectSplineAuthoringGroupAssets']);
   assert.deepEqual(cfg['import-spline-authoring-group-json'].methods,['importSplineAuthoringGroupJSON']);
@@ -1142,6 +1186,7 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
   assert(panel.template.includes('value="17"'),'Inspector missing V17 option');
   assert(panel.template.includes('value="18"'),'Inspector missing V18 option');
   assert(panel.template.includes('value="19"'),'Inspector missing V19 option');
+  assert(panel.template.includes('value="20"'),'Inspector missing V20 option');
   for(const selector of ['spl-native-json','spl-native-json-import','spl-native-json-export','spl-author-json','spl-author-json-import','spl-author-json-export','spl-author-group-json','spl-author-group-import','spl-author-group-export','spl-author-group-components','spl-author-group-mapping','spl-author-group-check-assets'])
     assert(panel.template.includes(selector),'Inspector missing JSON control '+selector);
   assert(commands.filter(c=>c.method==='remove-node').every(c=>c.payload.uuid!=='source'),
