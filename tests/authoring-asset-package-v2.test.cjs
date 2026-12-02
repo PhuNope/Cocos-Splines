@@ -70,6 +70,63 @@ assert.deepEqual(scan.refs.sort(),[uuid,dep].sort());assert.deepEqual(scan.unkno
    fs.writeFileSync(path.join(destRoot,'b.MTL'),'case alias');
    review=await workflow.planAssetPackageImport(verified,{project:dest,request:indexed});assert.equal(review.counts.conflict,2);
    const manifestFile=path.join(target,'manifest.json'),manifestRaw=fs.readFileSync(manifestFile);
+   // Simulate AssetDB indexing only after refresh. Existing files are never rewritten.
+   const installDest=path.join(project,'install-destination'),installRoot=path.join(installDest,'assets');
+   fs.mkdirSync(installRoot,{recursive:true});
+   let indexedAfterRefresh=false,refreshes=0,failRefresh=false,wrongType=false;
+   const installRequest=async(_channel,method,id)=>{
+     if(method==='refresh-asset'){
+       refreshes++;indexedAfterRefresh=true;
+       if(failRefresh){failRefresh=false;throw Error('simulated refresh failure');}
+       return true;
+     }
+     if(id===missing&&method==='query-asset-info')return {uuid:missing,type:'cc.Texture2D'};
+     const rows=[[uuid,'A.prefab','cc.Prefab'],[dep,'B.mtl','cc.Material']];
+     for(const [asset,name,type] of rows){
+       if(!indexedAfterRefresh||!fs.existsSync(path.join(installRoot,name)))continue;
+       if(method==='query-uuid'&&id==='db://assets/'+name)return asset;
+       if(method==='query-url'&&id===asset)return 'db://assets/'+name;
+       if(method==='query-asset-info'&&id===asset)return {uuid:asset,type:wrongType?'cc.Wrong':type};
+     }
+     return null;
+   };
+   const installOptions={project:installDest,request:installRequest};
+   const approval=await workflow.planAssetPackageImport(verified,installOptions);
+   assert.equal(approval.canPrepareInstall,true);
+   fs.writeFileSync(path.join(installRoot,'A.prefab'),'collision after approval');
+   await assert.rejects(()=>workflow.installVerifiedAssetPackage(manifestFile,approval,installOptions),/conflicts|changed/);
+   assert.equal(fs.readFileSync(path.join(installRoot,'A.prefab'),'utf8'),'collision after approval');
+   fs.unlinkSync(path.join(installRoot,'A.prefab'));
+   failRefresh=true;
+   await assert.rejects(()=>workflow.installVerifiedAssetPackage(manifestFile,approval,installOptions),/rolled back/);
+   assert.deepEqual(fs.readdirSync(installRoot),[]);
+   wrongType=true;
+   await assert.rejects(()=>workflow.installVerifiedAssetPackage(manifestFile,approval,installOptions),/readback failed/);
+   assert.deepEqual(fs.readdirSync(installRoot),[]);wrongType=false;
+   const installed=await workflow.installVerifiedAssetPackage(manifestFile,approval,installOptions);
+   assert.equal(installed.installed,2);assert.equal(installed.reused,0);
+   assert.deepEqual(installed.plan.counts,{new:0,reuse:2,conflict:0});
+   assert.equal(fs.readFileSync(path.join(installRoot,'A.prefab'),'utf8'),fs.readFileSync(prefab,'utf8'));
+   const oldRefreshes=refreshes,reuseApproval=await workflow.planAssetPackageImport(verified,installOptions);
+   const reused=await workflow.installVerifiedAssetPackage(manifestFile,reuseApproval,installOptions);
+   assert.equal(reused.installed,0);assert.equal(reused.reused,2);assert.equal(refreshes,oldRefreshes);
+   // One pre-existing asset remains untouched when the other asset fails install.
+   fs.unlinkSync(path.join(installRoot,'B.mtl'));fs.unlinkSync(path.join(installRoot,'B.mtl.meta'));
+   const partialApproval=await workflow.planAssetPackageImport(verified,installOptions);
+   assert.deepEqual(partialApproval.counts,{new:1,reuse:1,conflict:0});
+   failRefresh=true;
+   await assert.rejects(()=>workflow.installVerifiedAssetPackage(manifestFile,partialApproval,installOptions),/rolled back/);
+   assert.deepEqual(fs.readdirSync(installRoot).sort(),['A.prefab','A.prefab.meta']);
+   // Simulate another writer changing a newly installed file while refreshing.
+   const changedRequest=async(...args)=>{
+     if(args[1]==='refresh-asset'&&fs.existsSync(path.join(installRoot,'B.mtl'))){
+       fs.appendFileSync(path.join(installRoot,'B.mtl'),' external edit');throw Error('refresh interrupted');
+     }
+     return installRequest(...args);
+   };
+   await assert.rejects(()=>workflow.installVerifiedAssetPackage(manifestFile,partialApproval,{...installOptions,request:changedRequest}),/rollback incomplete/);
+   assert(fs.readFileSync(path.join(installRoot,'B.mtl'),'utf8').endsWith(' external edit'));
+   assert(fs.existsSync(path.join(installRoot,'B.mtl.meta')));
    const corrupt=JSON.parse(manifestRaw);corrupt.files[0].path='assets/../outside.prefab';
    fs.writeFileSync(manifestFile,JSON.stringify(corrupt));assert.throws(()=>workflow.readVerifiedAssetPackage(manifestFile),/path/i);
    fs.writeFileSync(manifestFile,manifestRaw);

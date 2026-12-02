@@ -1,5 +1,5 @@
 'use strict';
-/** Bounded source package export and read-only verification/planning. No asset-db writes or scene mutation. */
+/** Bounded source package export, verification and explicit source/meta installation. No scene mutation. */
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {parseSplineAuthoringGroupJSON,serializeSplineAuthoringGroupJSON,collectPortableAssetReferences,createPortableAssetMapping,parsePortableAssetMapping}=require('./SplineJsonInterop');
 const FORMAT='cocos-splines/asset-package',MAX_ASSETS=512,MAX_BYTES=128*1024*1024,MAX_FILE=64*1024*1024,MAX_SCAN=8*1024*1024;
@@ -368,5 +368,137 @@ async function planAssetPackageImport(verified,{project,request,guard=()=>{}}){
         groupVersion:verified.manifest.groupVersion,complete:false,counts,items,dependencies,warnings:verified.manifest.warnings,
         canPrepareInstall:counts.conflict===0&&dependencies.every(d=>d.status!=='missing')};
 }
-module.exports={FORMAT,normalizeReference,scanSerializedReferences,collectAssetPackage,writeAssetPackage,packageAssetPath,validateAssetPackageManifest,readVerifiedAssetPackage,planAssetPackageImport};
+function assertInstallPlanUnchanged(expected,current){
+    if(!expected?.canPrepareInstall||!current?.canPrepareInstall)
+        throw Error('Package installation requires no detected conflicts or missing dependencies.');
+    if(JSON.stringify(expected)!==JSON.stringify(current))throw Error('Package or destination plan changed; review again.');
+}
+// Only paths created by this call are eligible for cleanup. Never remove a
+// replaced/modified file, even if it is under the transaction's directory.
+function sameInstalledStat(a,b){
+    return a.dev===b.dev&&a.ino===b.ino&&a.size===b.size&&a.mtimeMs===b.mtimeMs&&a.ctimeMs===b.ctimeMs;
+}
+async function installVerifiedAssetPackage(manifestFile,approvedPlan,{project,request,guard=()=>{}}){
+    guard();
+    const verified=readVerifiedAssetPackage(manifestFile);
+    const fresh=await planAssetPackageImport(verified,{project,request,guard});
+    assertInstallPlanUnchanged(approvedPlan,fresh);
+    const root=path.resolve(project,'assets'),createdFiles=[],createdDirs=[];
+    const newItems=fresh.items.filter(item=>item.status==='new');
+    if(!newItems.length)return {installed:0,reused:fresh.counts.reuse,plan:fresh,complete:false,authoring:serializeSplineAuthoringGroupJSON(verified.model),mapping:JSON.stringify(createPortableAssetMapping(verified.model),null,2)};
+    const assertRoot=()=>{
+        guard();
+        const stat=fs.lstatSync(root);
+        if(!stat.isDirectory()||stat.isSymbolicLink()||fs.realpathSync(root)!==root)throw Error('Destination asset root changed.');
+    };
+    const originalRoot=fs.lstatSync(root);
+    const assertRootIdentity=()=>{
+        assertRoot();
+        const stat=fs.lstatSync(root);
+        if(stat.dev!==originalRoot.dev||stat.ino!==originalRoot.ino)throw Error('Destination asset root identity changed.');
+    };
+    const ensureParent=relative=>{
+        assertRootIdentity();
+        let cursor=root;
+        for(const part of relative.split('/').slice(1,-1)){
+            const matches=fs.readdirSync(cursor).filter(n=>n.toLowerCase()===part.toLowerCase());
+            const next=path.join(cursor,part);
+            if(matches.length){
+                if(matches.length!==1||matches[0]!==part)throw Error('Destination directory alias collision: '+relative);
+                const st=fs.lstatSync(next);
+                if(!st.isDirectory()||st.isSymbolicLink())throw Error('Destination directory changed: '+relative);
+            }else{
+                fs.mkdirSync(next);
+                const st=fs.lstatSync(next);
+                createdDirs.push({file:next,dev:st.dev,ino:st.ino});
+            }
+            cursor=next;
+        }
+    };
+    const write=(relative,bytes)=>{
+        ensureParent(relative);
+        const dest=inspectDestinationPath(root,relative);
+        if(dest.exists||dest.conflict)throw Error('Destination appeared during install: '+relative);
+        const file=path.join(root,...relative.split('/').slice(1));
+        const fd=fs.openSync(file,'wx',0o644);
+        const record={file,relative,stat:null};
+        createdFiles.push(record);
+        try{fs.writeFileSync(fd,bytes);}
+        finally{
+            try{record.stat=fs.fstatSync(fd);}finally{fs.closeSync(fd);}
+        }
+    };
+    const refresh=async()=>{
+        guard();
+        const result=await request('asset-db','refresh-asset','db://assets');
+        guard();
+        if(result===false)throw Error('AssetDB refresh rejected.');
+    };
+    try{
+        // Recheck the complete path pair before creating either file, write meta
+        // first and source immediately after it without yielding to JS.
+        for(const item of newItems){
+            assertRootIdentity();
+            const file=verified.files.get(item.path);
+            if(!file||sha(file.bytesData)!==file.sha256||sha(file.metaData)!==file.metaSha256)throw Error('Verified package snapshot changed.');
+            for(const relative of [item.path,item.path+'.meta']){
+                const dest=inspectDestinationPath(root,relative);
+                if(dest.exists||dest.conflict)throw Error('Destination appeared during install: '+relative);
+            }
+            write(item.path+'.meta',file.metaData);
+            write(item.path,file.bytesData);
+        }
+        await refresh();
+        // Do not accept importers that changed UUIDs or rewrote source/meta bytes.
+        const after=await planAssetPackageImport(verified,{project,request,guard});
+        if(!after.canPrepareInstall||after.counts.new!==0||after.counts.reuse!==verified.files.size)
+            throw Error('AssetDB post-install UUID/type/content readback failed.');
+        return {installed:newItems.length,reused:fresh.counts.reuse,plan:after,complete:false,authoring:serializeSplineAuthoringGroupJSON(verified.model),mapping:JSON.stringify(createPortableAssetMapping(verified.model),null,2)};
+    }catch(error){
+        const cleanup=[];
+        // Rollback only unchanged transaction-owned pairs. A changed member
+        // preserves both files for manual recovery rather than orphaning an asset.
+        let rootSafe=true;
+        try{
+            const st=fs.lstatSync(root);
+            rootSafe=st.isDirectory()&&!st.isSymbolicLink()&&fs.realpathSync(root)===root&&st.dev===originalRoot.dev&&st.ino===originalRoot.ino;
+        }catch{rootSafe=false;}
+        const groups=new Map();
+        for(const record of createdFiles){
+            const key=record.relative.endsWith('.meta')?record.relative.slice(0,-5):record.relative;
+            if(!groups.has(key))groups.set(key,[]);
+            groups.get(key).push(record);
+        }
+        for(const [key,records] of [...groups].reverse()){
+            try{
+                if(!rootSafe)throw Error('Destination root changed.');
+                for(const record of records){
+                    const found=inspectDestinationPath(root,record.relative);
+                    if(!found.exists||found.conflict||!record.stat||!sameInstalledStat(record.stat,fs.lstatSync(found.file)))throw Error('File changed or disappeared.');
+                }
+                for(const record of records.slice().reverse())fs.unlinkSync(record.file);
+            }catch{cleanup.push(key);}
+        }
+        // Creator may have generated directory metadata during refresh. Do not
+        // delete it: it was not created by this call. Retain nonempty directories.
+        for(const dir of createdDirs.slice().reverse()){
+            try{
+                if(!rootSafe)throw Error('Destination root changed.');
+                const st=fs.lstatSync(dir.file);
+                if(st.isSymbolicLink()||!st.isDirectory()||st.dev!==dir.dev||st.ino!==dir.ino||fs.realpathSync(dir.file)!==dir.file)
+                    throw Error('Directory identity changed.');
+                // A native directory .meta is an external write; preserve its directory too.
+                if(fs.existsSync(dir.file+'.meta'))throw Error('Native directory metadata exists.');
+                fs.rmdirSync(dir.file);
+            }catch{cleanup.push(slash(path.relative(root,dir.file))+'/');}
+        }
+        if(createdFiles.length||createdDirs.length){
+            try{await refresh();}catch{cleanup.push('AssetDB refresh required');}
+        }
+        if(cleanup.length)throw Error(String(error?.message||error)+'; rollback incomplete; review: '+cleanup.slice(0,16).join(', ')+(cleanup.length>16?' …':''));
+        throw Error(String(error?.message||error)+(createdFiles.length?' (new files rolled back)':''));
+    }
+}
+module.exports={FORMAT,normalizeReference,scanSerializedReferences,collectAssetPackage,writeAssetPackage,packageAssetPath,validateAssetPackageManifest,readVerifiedAssetPackage,planAssetPackageImport,assertInstallPlanUnchanged,installVerifiedAssetPackage};
+
 

@@ -237,6 +237,7 @@
       },
       "import-spline-authoring-json": {"methods": ["importSplineAuthoringJSON"]},
       "export-spline-authoring-json": {"methods": ["exportSplineAuthoringJSON"]},
+      "install-spline-authoring-asset-package": {"methods": ["installSplineAuthoringAssetPackage"]},
       "inspect-spline-authoring-asset-package": {"methods": ["inspectSplineAuthoringAssetPackage"]},
       "export-spline-authoring-asset-package": {"methods": ["exportSplineAuthoringAssetPackage"]},
       "inspect-spline-authoring-group-assets": {"methods": ["inspectSplineAuthoringGroupAssets"]},

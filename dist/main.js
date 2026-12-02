@@ -17,6 +17,7 @@ const {writeNewProfileAsset}=require('./SplineGeometryProfileExport');
 const {buildBakedModel,buildPbrGlb,buildAllPbrGlb,buildPbrLodPackage,preflightPbrLodPackage,writeNewPbrLodPackage,writeNewBakedMesh}=require('./SplineGeometryMeshBake');
 const {readLodPackage,resolveLodPrefabs,assertLodPrefabsCurrent,createLodGroupWorkflow,formatLodDiagnostics,formatLodAudit,refreshLodBaselineWorkflow,formatSceneLodHealth}=require('./SplinePbrLodGroup');
 let lodGroupBusy=false;
+let authoringAssetInstallBusy=false;
 const {validateTextureOptions,buildBakedTexture,writeNewBakedTexture,buildPbrTextureSet,writeNewPbrTextureSet}=require('./SplineGeometryTexturePng');
 const {validatePbrExport}=require('./SplinePbrExportValidation');
 const {createLodSourceProof,compareLodSourceProof}=require('./SplinePbrLodProvenance');
@@ -2297,6 +2298,30 @@ const methods={
             const plan=await workflow.planAssetPackageImport(verified,{project,request:(...args)=>Editor.Message.request(...args),guard});
             return {ok:true,plan,message:'Read-only package verification complete. No project files changed.'};
         }catch(error){return alertError('inspect-spline-authoring-asset-package',error);}
+    },
+    async installSplineAuthoringAssetPackage(){
+        if(authoringAssetInstallBusy)return alertError('install-spline-authoring-asset-package',Error('Another package installation is in progress.'));
+        authoringAssetInstallBusy=true;
+        try{
+            const project=Editor.Project?.path;
+            if(!project||typeof Editor.Dialog?.select!=='function'||typeof Editor.Dialog?.info!=='function')throw Error('Native Open/Confirm dialog unavailable.');
+            const guard=()=>{if(Editor.Project?.path!==project)throw Error('Project changed during package installation.');};
+            const choice=await Editor.Dialog.select({title:'Select trusted package manifest.json to install assets',path:project,filters:[{name:'Package manifest',extensions:['json']}]});
+            if(choice?.canceled||!choice?.filePaths?.[0])return {ok:false,canceled:true};
+            guard();
+            const file=choice.filePaths[0],workflow=require('./SplineAuthoringAssetPackage'),options={project,request:(...args)=>Editor.Message.request(...args),guard};
+            const approved=await workflow.planAssetPackageImport(workflow.readVerifiedAssetPackage(file),options);
+            if(!approved.canPrepareInstall)throw Error('Package has conflicts or missing dependencies. Use Verify Package / Plan Import first.');
+            const answer=await Editor.Dialog.info('Install verified source assets into this project?',{
+                title:'Install Asset Package',detail:approved.counts.new+' new source/meta pairs; '+approved.counts.reuse+' reused.\nDestination: '+path.join(project,'assets')+
+                    '\nDependency coverage is partial. Install only trusted packages. Existing assets will not be overwritten. No Scene is imported. Review the manifest and back up the project first.',
+                buttons:['Install verified assets','Cancel'],default:1,cancel:1});
+            if(answer?.response!==0)return {ok:false,canceled:true};
+            guard();
+            const result=await workflow.installVerifiedAssetPackage(file,approved,options);
+            return {ok:true,...result,message:'Asset installation verified. Import the authoring group separately.'};
+        }catch(error){return alertError('install-spline-authoring-asset-package',error);}
+        finally{authoringAssetInstallBusy=false;}
     },
     async inspectSplineAuthoringGroupAssets(input,mappingText=''){
         try{
