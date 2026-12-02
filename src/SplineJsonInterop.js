@@ -228,6 +228,7 @@ function assertAuthoringParity(expected,actual){
 // Explicit portable component catalog. No arbitrary class construction,
 // callbacks or asset references. V6 adds authored Junction links.
 const {parseGraph,parseLayout,STAGE}=require('./SplineGeometryGraphVisualModel');
+const {parse:parsePopulationGraphTemplate}=require('./SplinePopulationGraphVisualModel');
 const RENDER_RANGE={startProgress:['Float',0,1],endProgress:['Float',0,1],rangeMode:['Enum',0,2],startDistance:['Float',0,1e7],endDistance:['Float',0,1e7],capEnds:['Boolean'],rebuildOnChange:['Boolean'],showMeshGizmos:['Boolean'],gizmoEdgeLimit:['Integer',24,1200]};
 const PORTABLE_COMPONENTS=Object.freeze({
     'Splines.SplineLengthMonitor':{fields:{threshold:['Float',0,1e7],tolerance:['Float',.000001,1e7],autoCheck:['Boolean']},
@@ -245,7 +246,24 @@ const PORTABLE_COMPONENTS=Object.freeze({
     'Splines.SplineTrafficController':{minVersion:7,fields:{allRedSeconds:['Float',.05,300],adaptiveTraffic:['Boolean'],minGreenSeconds:['Float',.05,3600],maxGreenSeconds:['Float',.05,3600],maxDemandWaitSeconds:['Float',.05,3600],conflictProbeTolerance:['Float',.01,20],conflictProbeLookahead:['Float',1,200],conflictProbeIgnoreOrigin:['Float',0,200],conflictUseRoadWidths:['Boolean'],conflictAutoRoadWidths:['Boolean'],conflictVerticalTolerance:['Float',.01,100]},empty:['phases','conflicts','conflictRoadSources','conflictRoadHalfWidths']},
     'Splines.SplineRoad':{minVersion:8,fields:{...RENDER_RANGE,width:['Float',.05,1e7],endWidth:['Float',-1e7,1e7],shoulderWidth:['Float',0,1e7],shoulderDrop:['Float',0,1e7],curbWidth:['Float',0,1e7],curbHeight:['Float',0,1e7],thickness:['Float',0,1e7],samplesPerCurve:['Integer',2,128],cornerMode:['Enum',0,1],cornerTrimSafety:['Float',.5,.99],uvMetersPerRepeat:['Float',.001,1e7],uvDirection:['Enum',0,1],uvWidthTiles:['Float',.001,1e7],uvReverseAcross:['Boolean'],uvReverseLength:['Boolean'],uvOffsetU:['Float',-1e7,1e7],uvOffsetV:['Float',-1e7,1e7],asphaltColor:['Color']},empty:[]},
     'Splines.SplineExtrude':{minVersion:8,fields:{...RENDER_RANGE,radius:['Float',.001,1e7],endRadius:['Float',-1e7,1e7],sides:['Integer',3,64],segmentsPerCurve:['Integer',3,128],flipNormals:['Boolean'],uvTiling:['Float',.001,1e7]},empty:[]},
-    'Splines.SplineGeometryGraphRenderer':{minVersion:10,fields:{graphJson:['String',16384],graphLayoutJson:['String',8192],outputId:['String',40],outputOrder:['String',200],renderAllOutputs:['Boolean'],samplesPerCurve:['Integer',2,64],sourceSubMesh:['Integer',0,3],sourceSubMeshB:['Integer',0,3],sourceSubMeshC:['Integer',0,3],rebuildOnChange:['Boolean'],showMeshGizmos:['Boolean'],gizmoEdgeLimit:['Integer',24,1200],generateTangents:['Boolean'],runtimeChunking:['Boolean'],chunkTriangles:['Integer',256,8192],lodNearDistance:['Float',1,80000],lodFarDistance:['Float',2,100000]},empty:['conformColliders']}
+    'Splines.SplineGeometryGraphRenderer':{minVersion:10,fields:{graphJson:['String',16384],graphLayoutJson:['String',8192],outputId:['String',40],outputOrder:['String',200],renderAllOutputs:['Boolean'],samplesPerCurve:['Integer',2,64],sourceSubMesh:['Integer',0,3],sourceSubMeshB:['Integer',0,3],sourceSubMeshC:['Integer',0,3],rebuildOnChange:['Boolean'],showMeshGizmos:['Boolean'],gizmoEdgeLimit:['Integer',24,1200],generateTangents:['Boolean'],runtimeChunking:['Boolean'],chunkTriangles:['Integer',256,8192],lodNearDistance:['Float',1,80000],lodFarDistance:['Float',2,100000]},empty:['conformColliders']},
+    'Splines.SplineObjectController':{minVersion:11,fields:{
+        usePopulationGraph:['Boolean'],populationGraphJson:['String',16384],graphSamplesPerCurve:['Integer',2,64],
+        graphTerrainRevision:['Integer',0,2147483647],graphMaterialRevision:['Integer',0,2147483647],
+        usePrefabWeights:['Boolean'],method:['Enum',0,1],count:['Integer',1,2048],spacing:['Float',.001,1e7],
+        startProgress:['Float',0,1],endProgress:['Float',0,1],offset:['Vector3',-1e7,1e7],randomPosition:['Vector3',-1e7,1e7],
+        randomRotation:['Vector3',-1e7,1e7],randomScale:['Float',0,1],scaleMultiplier:['Float',.01,1e7],seed:['Integer',-2147483648,2147483647],
+        enablePopulationRules:['Boolean'],density:['Float',0,1],minWorldSpacing:['Float',0,10000],
+        avoidPeerPopulation:['Boolean'],occupancyPriority:['Integer',0,32767],sharedOccupancyRadius:['Float',0,100],
+        publishPrefabFootprints:['Boolean'],peerOccupancyClearance:['Float',0,10000],avoidObstacleColliders:['Boolean'],
+        obstacleClearance:['Float',0,10000],usePreciseObstacleShapes:['Boolean'],placementFootprintRadius:['Float',0,100],
+        autoPrefabFootprint:['Boolean'],useMeshColliderBVH:['Boolean'],conformToSurface:['Boolean'],
+        surfaceRayHeight:['Float',0,10000],surfaceRayDepth:['Float',0,10000],surfaceOffset:['Float',-1000,1000],
+        minSurfaceNormalY:['Float',0,1],skipMissingSurface:['Boolean'],alignToSurfaceNormal:['Boolean'],alignToSpline:['Boolean'],
+        includeEndPoint:['Boolean'],rebuildOnChange:['Boolean'],spawnOnStart:['Boolean'],showPlacementGizmos:['Boolean'],
+        placementGizmoLimit:['Integer',8,256],placementGizmoSize:['Float',.02,2],showPlacementFootprints:['Boolean'],
+        useObjectPool:['Boolean'],poolCapacity:['Integer',0,2048]},
+        empty:['prefabs','prefabWeights','graphTerrainNodes','graphMaterialNodes','densityKeys','exclusions','occupancyPeerNodes','occupancySnapshotNodes','occupancySnapshotRadii','obstacleColliders','surfaceColliders']}
 });
 // V3 adds typed, bounded value arrays; the V2 scalar record is unchanged.
 const PORTABLE_ARRAYS=Object.freeze({
@@ -264,11 +282,34 @@ const PORTABLE_ARRAYS=Object.freeze({
     'Splines.SplineTrafficController':{
         phases:{type:'Splines.SplineTrafficPhase',min:1,max:32,fields:{greenExits:['IntegerArray',0,63],greenSeconds:['Float',.05,3600],yellowSeconds:['Float',0,300]}},
         conflicts:{type:'Splines.SplineTrafficConflict',max:1024,fields:{firstExit:['Integer',0,63],secondExit:['Integer',0,63]}},
-        conflictRoadHalfWidths:{primitive:true,max:64,range:[0,100]}}
+        conflictRoadHalfWidths:{primitive:true,max:64,range:[0,100]}},
+    'Splines.SplineObjectController':{
+        densityKeys:{type:'Splines.SplinePopulationDensityKey',max:64,fields:{progress:['Float',0,1],density:['Float',0,1]}},
+        exclusions:{type:'Splines.SplinePopulationExclusion',max:64,fields:{startProgress:['Float',0,1],endProgress:['Float',0,1]}}}
 });
 const TRAFFIC='Splines.SplineTrafficController',JUNCTION='Splines.SplineJunction';
 const ROAD='Splines.SplineRoad',EXTRUDE='Splines.SplineExtrude',MODIFIERS='Splines.SplineModifiers';
-const GRAPH='Splines.SplineGeometryGraphRenderer';
+const GRAPH='Splines.SplineGeometryGraphRenderer',POPULATION='Splines.SplineObjectController';
+const hasSplineSlots=type=>type===GRAPH||type===POPULATION;
+function validatePortablePopulation(settings){
+    if(!settings.usePopulationGraph)throw Error('V11 requires Population Graph mode.');
+    if(settings.spawnOnStart)throw Error('Population template requires Spawn On Start disabled until Prefabs are assigned.');
+    for(const flag of ['usePrefabWeights','avoidPeerPopulation','avoidObstacleColliders','conformToSurface'])
+        if(settings[flag])throw Error('Unsupported Population template dependency mode: '+flag);
+    const plan=parsePopulationGraphTemplate(settings.populationGraphJson);
+    for(const n of plan.nodes)if(['surface','terrainDensity','materialDensity','obstacle','sharedOccupancy'].includes(n.type))
+        throw Error('Population template graph requires unsupported Scene dependencies: '+n.type);
+    return plan.nodes.filter(n=>n.type==='spline').map(n=>n.slot??0);
+}
+function assertPortablePopulationDependencies(component){
+    for(const field of ['parentNode','populationGraphAsset','modifiers','noise','spawnedRoot'])
+        if(component[field]!=null)throw Error('Unsupported Population template dependency: '+field);
+}
+function portableVector(value,min,max){
+    exactKeys(value,['x','y','z'],'portable Vec3');
+    if(!Object.values(value).every(n=>typeof n==='number'&&Number.isFinite(n)&&n>=min&&n<=max))throw Error('Invalid portable Vec3.');
+    return {x:value.x,y:value.y,z:value.z};
+}
 const rendererComponent=type=>type===ROAD||type===EXTRUDE||type===GRAPH;
 function validatePortableGraph(settings){
     const view=parseGraph(settings.graphJson);
@@ -360,6 +401,7 @@ function parsePortableArrays(type,arrays){
             return value;
         });
     }
+    if(type===POPULATION&&new Set(result.densityKeys.map(k=>k.progress)).size!==result.densityKeys.length)throw Error('Duplicate population density key progress.');
     if(type==='Splines.SplineEventTrack'&&new Set(result.markers.map(m=>m.id)).size!==result.markers.length)
         throw Error('Duplicate event marker ID.');
     if(type==='Splines.SplineSpeedProfile'){
@@ -444,10 +486,10 @@ function restorePortableSplineReference(node,target,type,classOf,binding){
     if(type==='Splines.SplineJunction'||!Object.hasOwn(PORTABLE_COMPONENTS,type)||!node||!target||node.isValid===false||target.isValid===false)
         throw Error('Invalid portable spline binding.');
     const owners=(node.components||[]).filter(c=>classOf(c)===type);
-    if(binding!==undefined&&!((binding==='modifiers'&&type===ROAD)||(['splineB','splineC'].includes(binding)&&type===GRAPH)))throw Error('Unsupported portable binding field.');
+    if(binding!==undefined&&!((binding==='modifiers'&&type===ROAD)||(['splineB','splineC'].includes(binding)&&type===GRAPH)||(['graphSplineB','graphSplineC'].includes(binding)&&type===POPULATION)))throw Error('Unsupported portable binding field.');
     const traffic=type===TRAFFIC,field=binding??(traffic?'junction':'spline');
     const sources=(target.components||[]).filter(c=>classOf(c)===(field==='modifiers'?MODIFIERS:traffic?JUNCTION:'Splines.SplineContainer'));
-    if(owners.length!==1||sources.length!==1||owners[0].isValid===false||sources[0].isValid===false||(['spline','splineB','splineC'].includes(field)&&sources[0].enabled===false))
+    if(owners.length!==1||sources.length!==1||owners[0].isValid===false||sources[0].isValid===false||(['spline','splineB','splineC','graphSplineB','graphSplineC'].includes(field)&&sources[0].enabled===false))
         throw Error(traffic?'Requires one valid Traffic Controller and target Junction.':'Requires one valid portable component and one enabled target spline.');
     const owner=owners[0],source=sources[0];
     if(!(field in owner)||owner[field]!==null&&owner[field]!==undefined)
@@ -458,14 +500,14 @@ function restorePortableSplineReference(node,target,type,classOf,binding){
 }
 function portableComponentFields(type){
     if(!Object.hasOwn(PORTABLE_COMPONENTS,type))throw Error('Unsupported portable component type.');
-    return Object.entries(PORTABLE_COMPONENTS[type].fields).map(([key,[dumpType]])=>({key,dumpType:dumpType==='Color'?'cc.Color':dumpType}));
+    return Object.entries(PORTABLE_COMPONENTS[type].fields).map(([key,[dumpType]])=>({key,dumpType:dumpType==='Color'?'cc.Color':dumpType==='Vector3'?'cc.Vec3':dumpType}));
 }
 function parsePortableComponents(list,version=2){
-    if(![2,3,4,5,6,7,8,9,10].includes(version))throw Error('Unsupported portable record version.');
-    if(!Array.isArray(list)||list.length>(version>=10?11:version>=8?10:version>=7?8:version>=6?7:version>=5?6:4))throw Error('Too many portable components per Node.');
+    if(![2,3,4,5,6,7,8,9,10,11].includes(version))throw Error('Unsupported portable record version.');
+    if(!Array.isArray(list)||list.length>(version>=11?12:version>=10?11:version>=8?10:version>=7?8:version>=6?7:version>=5?6:4))throw Error('Too many portable components per Node.');
     const seen=new Set();
     return list.map(c=>{
-        exactKeys(c,['type','enabled','settings',...(version>=3?['arrays']:[]),...(version>=4?['splineIndex']:[]),...(version>=7&&c?.type===TRAFFIC?['junctionIndex']:[]),...(version>=8&&c?.type===ROAD?['modifierIndex']:[]),...(version>=9&&c?.type===TRAFFIC?['roadIndices']:[]),...(version>=10&&c?.type===GRAPH?['splineBIndex','splineCIndex']:[])],'portable component');
+        exactKeys(c,['type','enabled','settings',...(version>=3?['arrays']:[]),...(version>=4?['splineIndex']:[]),...(version>=7&&c?.type===TRAFFIC?['junctionIndex']:[]),...(version>=8&&c?.type===ROAD?['modifierIndex']:[]),...(version>=9&&c?.type===TRAFFIC?['roadIndices']:[]),...(version>=10&&hasSplineSlots(c?.type)?['splineBIndex','splineCIndex']:[])],'portable component');
         if(typeof c.type!=='string'||!Object.hasOwn(PORTABLE_COMPONENTS,c.type)||seen.has(c.type)||
            typeof c.enabled!=='boolean'||version<(PORTABLE_COMPONENTS[c.type].minVersion||2))throw Error('Invalid or duplicate portable component.');
         seen.add(c.type);
@@ -475,6 +517,7 @@ function parsePortableComponents(list,version=2){
         for(const [key,[kind,min,max]] of Object.entries(spec)){
             const v=c.settings[key];
             if(kind==='Color'){settings[key]=portableColor(v);continue;}
+            if(kind==='Vector3'){settings[key]=portableVector(v,min,max);continue;}
             if(kind==='String'){if(typeof v!=='string'||v.length>min)throw Error('Invalid '+c.type+'.'+key);settings[key]=v;continue;}
             if(kind==='Boolean'?typeof v!=='boolean':
                 typeof v!=='number'||!Number.isFinite(v)||v<min||v>max||
@@ -486,9 +529,9 @@ function parsePortableComponents(list,version=2){
             throw Error('Invalid portable spline index.');
         if(networkComponent(c.type)&&c.splineIndex!==null)throw Error('Network component must not use a direct spline index.');
         if(c.type===ROAD&&c.modifierIndex!==null&&(!Number.isInteger(c.modifierIndex)||c.modifierIndex<0||c.modifierIndex>=128))throw Error('Invalid portable Modifier index.');
-        if(c.type===GRAPH){
+        if(hasSplineSlots(c.type)){
             for(const key of ['splineBIndex','splineCIndex'])if(c[key]!==null&&(!Number.isInteger(c[key])||c[key]<0||c[key]>=32))throw Error('Invalid portable Graph spline slot.');
-            const slots=validatePortableGraph(settings);
+            const slots=c.type===GRAPH?validatePortableGraph(settings):validatePortablePopulation(settings);
             if(slots.includes(1)&&c.splineBIndex===null||slots.includes(2)&&c.splineCIndex===null)throw Error('Missing portable Graph spline slot.');
         }
         if(c.type===TRAFFIC){
@@ -498,7 +541,7 @@ function parsePortableComponents(list,version=2){
             if(settings.conflictProbeIgnoreOrigin>=settings.conflictProbeLookahead)throw Error('Invalid traffic probe origin distance.');
             if(settings.adaptiveTraffic&&settings.minGreenSeconds>settings.maxGreenSeconds)throw Error('Invalid adaptive traffic min/max Green.');
         }
-        return {type:c.type,enabled:c.enabled,settings,...(version>=3?{arrays:parsePortableArrays(c.type,c.arrays)}:{}),...(version>=4?{splineIndex:c.splineIndex}:{}),...(c.type===TRAFFIC?{junctionIndex:c.junctionIndex}:{}),...(c.type===ROAD?{modifierIndex:c.modifierIndex}:{}),...(version>=9&&c.type===TRAFFIC?{roadIndices:c.roadIndices.slice()}:{}),...(c.type===GRAPH?{splineBIndex:c.splineBIndex,splineCIndex:c.splineCIndex}:{})};
+        return {type:c.type,enabled:c.enabled,settings,...(version>=3?{arrays:parsePortableArrays(c.type,c.arrays)}:{}),...(version>=4?{splineIndex:c.splineIndex}:{}),...(c.type===TRAFFIC?{junctionIndex:c.junctionIndex}:{}),...(c.type===ROAD?{modifierIndex:c.modifierIndex}:{}),...(version>=9&&c.type===TRAFFIC?{roadIndices:c.roadIndices.slice()}:{}),...(hasSplineSlots(c.type)?{splineBIndex:c.splineBIndex,splineCIndex:c.splineCIndex}:{})};
     });
 }
 function capturePortableComponents(node,classOf,version=2,splineIndexOf,junctionIndexOf,modifierIndexOf,roadIndexOf){
@@ -519,6 +562,11 @@ function capturePortableComponents(node,classOf,version=2,splineIndexOf,junction
             assertPortableGraphDependencies(component);
             if(component.splineB!=null)splineBIndex=splineIndexOf(component.splineB);
             if(component.splineC!=null)splineCIndex=splineIndexOf(component.splineC);
+        }
+        if(type===POPULATION){
+            assertPortablePopulationDependencies(component);
+            if(component.graphSplineB!=null)splineBIndex=splineIndexOf(component.graphSplineB);
+            if(component.graphSplineC!=null)splineCIndex=splineIndexOf(component.graphSplineC);
         }
         let modifierIndex=null;
         if(rendererComponent(type))assertPortableRenderer(node,component,type,classOf);
@@ -543,7 +591,7 @@ function capturePortableComponents(node,classOf,version=2,splineIndexOf,junction
         const settings={},arrays={};
         for(const [key,[kind]] of Object.entries(spec.fields)){
             const v=component[key];
-            settings[key]=kind==='Color'?portableColor({r:v?.r,g:v?.g,b:v?.b,a:v?.a}):v;
+            settings[key]=kind==='Color'?portableColor({r:v?.r,g:v?.g,b:v?.b,a:v?.a}):kind==='Vector3'?{x:v?.x,y:v?.y,z:v?.z}:v;
         }
         for(const [key,arraySpec] of Object.entries(arraySpecs)){
             const source=component[key];
@@ -562,7 +610,7 @@ function capturePortableComponents(node,classOf,version=2,splineIndexOf,junction
                 return record;
             });
         }
-        list.push({type,enabled:component.enabled,settings,...(version>=3?{arrays}:{}),...(version>=4?{splineIndex}:{}),...(type===TRAFFIC?{junctionIndex}:{}),...(type===ROAD?{modifierIndex}:{}),...(version>=9&&type===TRAFFIC?{roadIndices}:{}),...(type===GRAPH?{splineBIndex,splineCIndex}:{})});
+        list.push({type,enabled:component.enabled,settings,...(version>=3?{arrays}:{}),...(version>=4?{splineIndex}:{}),...(type===TRAFFIC?{junctionIndex}:{}),...(type===ROAD?{modifierIndex}:{}),...(version>=9&&type===TRAFFIC?{roadIndices}:{}),...(hasSplineSlots(type)?{splineBIndex,splineCIndex}:{})});
     }
     return parsePortableComponents(list,version);
 }
@@ -574,7 +622,7 @@ function comparePortableComponents(a,b,label){
         if(c.roadIndices&&(c.roadIndices.length!==d.roadIndices.length||c.roadIndices.some((v,k)=>v!==d.roadIndices[k])))throw Error('Portable Road source readback mismatch: '+label);
         for(const [key,[kind]] of Object.entries(PORTABLE_COMPONENTS[c.type].fields)){
             const x=c.settings[key],y=d.settings[key];
-            if(kind==='Color'?['r','g','b','a'].some(k=>x[k]!==y[k]):kind==='Float'?Math.abs(x-y)>2e-6+2e-7*Math.max(Math.abs(x),Math.abs(y)):x!==y)
+            if(kind==='Color'?['r','g','b','a'].some(k=>x[k]!==y[k]):kind==='Vector3'?['x','y','z'].some(k=>Math.abs(x[k]-y[k])>2e-6+2e-7*Math.max(Math.abs(x[k]),Math.abs(y[k]))):kind==='Float'?Math.abs(x-y)>2e-6+2e-7*Math.max(Math.abs(x),Math.abs(y)):x!==y)
                 throw Error('Portable component readback mismatch: '+label+'.'+key);
         }
         if(c.arrays){
@@ -636,8 +684,8 @@ function validatePortableTraffic(c,linkCount){
 }
 function parseAuthoringGroupModel(model){
     exactKeys(model,['format','version','space','roots'],'authoring group');
-    if(model.format!==AUTHORING_GROUP_FORMAT||![1,2,3,4,5,6,7,8,9,10].includes(model.version)||model.space!=='parent-local')
-        throw Error('Expected cocos-splines/authoring-group v1–v10 in parent-local space.');
+    if(model.format!==AUTHORING_GROUP_FORMAT||![1,2,3,4,5,6,7,8,9,10,11].includes(model.version)||model.space!=='parent-local')
+        throw Error('Expected cocos-splines/authoring-group v1–v11 in parent-local space.');
     if(!Array.isArray(model.roots)||!model.roots.length||model.roots.length>MAX_GROUP_NODES)
         throw Error('Authoring group requires nonempty roots.');
     const portable=model.version>=2;
@@ -665,6 +713,11 @@ function parseAuthoringGroupModel(model){
         const localJunction=components.find(c=>c.type===JUNCTION);
         if(localJunction)junctionRecords.push(localJunction);
         for(const c of components){
+            if(c.type===POPULATION){
+                const slots=validatePortablePopulation(c.settings);
+                if(slots.includes(0)&&c.splineIndex===null&&!parentSpline)throw Error('Population template requires an internal slot A spline or direct spline parent.');
+                for(const key of ['splineBIndex','splineCIndex'])if(c[key]!==null)referenceIndices.push(c[key]);
+            }
             if(c.type===TRAFFIC){trafficRecords.push({c,localJunction});recordCount+=c.roadIndices?.length||0;}
             if(model.version>=4&&c.splineIndex!==null)referenceIndices.push(c.splineIndex);
             if(c.type==='Splines.SplineJunction')for(const link of c.arrays.connections)referenceIndices.push(link.splineIndex);
@@ -729,7 +782,7 @@ function groupAuthoringStats(model){
     checked.roots.forEach(walk);return {nodes,splines,knots,...(checked.version>=2?{components}:{})};
 }
 function captureSplineAuthoringGroup(ids,resolve,classOf,includeComponents=false){
-    if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8,9,10].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–10.');
+    if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8,9,10,11].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–11.');
     const version=typeof includeComponents==='number'?includeComponents:includeComponents?2:1;
     if(!Array.isArray(ids)||!ids.length||ids.length>MAX_GROUP_NODES||
        new Set(ids).size!==ids.length||!ids.every(id=>typeof id==='string'&&id))
@@ -831,7 +884,7 @@ function captureSplineAuthoringGroup(ids,resolve,classOf,includeComponents=false
         const remap=n=>{
             for(const c of n.components){
                 if(c.splineIndex!==null)c.splineIndex=indices[c.splineIndex];
-                if(c.type===GRAPH)for(const key of ['splineBIndex','splineCIndex'])if(c[key]!==null)c[key]=indices[c[key]];
+                if(hasSplineSlots(c.type))for(const key of ['splineBIndex','splineCIndex'])if(c[key]!==null)c[key]=indices[c[key]];
                 if(c.type===JUNCTION)for(const link of c.arrays.connections)link.splineIndex=indices[link.splineIndex];
                 if(c.type===TRAFFIC&&c.junctionIndex!==null)c.junctionIndex=junctionTargets[c.junctionIndex];
                 if(c.type===ROAD&&c.modifierIndex!==null)c.modifierIndex=modifierTargets[c.modifierIndex];

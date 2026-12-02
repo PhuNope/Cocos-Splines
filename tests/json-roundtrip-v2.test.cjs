@@ -429,6 +429,43 @@ assert(restorePortableSplineReference({components:[freshGraph]},newB,graphType,c
 assert(restorePortableSplineReference({components:[freshGraph]},newA,graphType,classOfRecord,'splineC'));assert.equal(freshGraph.splineC,freshA);
 assert.throws(()=>restorePortableSplineReference({components:[freshGraph]},newA,graphType,classOfRecord,'splineB'),/empty splineB/);
 root.children.shift();
+// V11: local Population Graph template, no Prefab or Scene dependencies, no spawn.
+const populationType='Splines.SplineObjectController';
+class DensityKey{constructor(){Object.assign(this,{kind:'Splines.SplinePopulationDensityKey',progress:.5,density:.4});}}
+class Exclusion{constructor(){Object.assign(this,{kind:'Splines.SplinePopulationExclusion',startProgress:.2,endProgress:.3});}}
+constructors['Splines.SplinePopulationDensityKey']=DensityKey;constructors['Splines.SplinePopulationExclusion']=Exclusion;
+const populationGraph={version:1,nodes:[
+ {id:'Source',type:'spline',slot:1},{id:'Scatter',type:'jitter',input:'Source',count:32,seed:29,jitter:.8},
+ {id:'Density',type:'density',input:'Scatter',density:.6,seed:17,densityKeys:[{progress:0,density:1},{progress:1,density:0}]},
+ {id:'Mask',type:'textureDensity',input:'Density',texture:{width:2,height:1,values:[1,.4],minU:0,maxU:10,minV:0,maxV:10}},
+ {id:'Prefab',type:'prefab',input:'Mask',weights:[1,3],seed:6},{id:'Output',type:'output',input:'Prefab'}],output:'Output'};
+const populationComp={kind:populationType,enabled:true,spline:null,graphSplineB:sideSpline,graphSplineC:mainSpline,
+ usePopulationGraph:true,populationGraphJson:JSON.stringify(populationGraph),graphSamplesPerCurve:16,graphTerrainRevision:0,graphMaterialRevision:0,
+ usePrefabWeights:false,method:0,count:12,spacing:2,startProgress:0,endProgress:1,offset:{x:1,y:2,z:3},randomPosition:{x:0,y:0,z:0},randomRotation:{x:0,y:30,z:0},randomScale:.2,scaleMultiplier:1,seed:12345,
+ enablePopulationRules:true,density:.8,minWorldSpacing:1,avoidPeerPopulation:false,occupancyPriority:0,sharedOccupancyRadius:0,publishPrefabFootprints:false,peerOccupancyClearance:0,avoidObstacleColliders:false,obstacleClearance:0,usePreciseObstacleShapes:false,placementFootprintRadius:0,autoPrefabFootprint:false,useMeshColliderBVH:false,conformToSurface:false,surfaceRayHeight:10,surfaceRayDepth:50,surfaceOffset:0,minSurfaceNormalY:.3,skipMissingSurface:true,alignToSurfaceNormal:false,alignToSpline:true,includeEndPoint:true,rebuildOnChange:false,spawnOnStart:false,showPlacementGizmos:false,placementGizmoLimit:96,placementGizmoSize:.12,showPlacementFootprints:false,useObjectPool:true,poolCapacity:64,
+ prefabs:[],prefabWeights:[],graphTerrainNodes:[],graphMaterialNodes:[],densityKeys:[new DensityKey()],exclusions:[new Exclusion()],occupancyPeerNodes:[],occupancySnapshotNodes:[],occupancySnapshotRadii:[],obstacleColliders:[],surfaceColliders:[],parentNode:null,populationGraphAsset:null,modifiers:null,noise:null,spawnedRoot:null};
+const populationNode={...asTransform(nodeTransform),name:'Population',parent:root,children:[],components:[populationComp]};
+root.children.unshift(populationNode);
+const groupV11=captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,11),groupV11Text=serializeSplineAuthoringGroupJSON(groupV11);
+const popV11=groupV11.roots[0].children[0].children[0].components[0];
+assert.equal(groupV11.version,11);assert.equal(popV11.type,populationType);assert.equal(popV11.splineIndex,null);assert.equal(popV11.splineBIndex,1);assert.equal(popV11.splineCIndex,0);
+assert.equal(popV11.settings.populationGraphJson,populationComp.populationGraphJson);assert.deepEqual(popV11.settings.offset,{x:1,y:2,z:3});
+assert.equal(popV11.arrays.densityKeys[0].density,.4);assert.equal(popV11.settings.spawnOnStart,false);
+assert.equal(assertAuthoringGroupParity(groupV11,JSON.parse(groupV11Text)),true);
+assert.equal(groupAuthoringStats(captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,10)).components,4);
+for(const change of [c=>c.splineBIndex=null,c=>c.splineCIndex=2,c=>c.settings.spawnOnStart=true,c=>c.settings.usePopulationGraph=false,c=>c.settings.conformToSurface=true,c=>c.settings.offset.x=1e8,c=>c.settings.offset.extra=1,c=>c.settings.populationGraphJson='{}',c=>c.arrays.densityKeys.push(c.arrays.densityKeys[0]),c=>{const g=JSON.parse(c.settings.populationGraphJson);g.nodes.splice(4,0,{id:'Surface',type:'surface',input:'Mask'});g.nodes.find(n=>n.id==='Prefab').input='Surface';c.settings.populationGraphJson=JSON.stringify(g);}]) {
+ const bad=JSON.parse(groupV11Text);change(bad.roots[0].children[0].children[0].components[0]);assert.throws(()=>parseSplineAuthoringGroupJSON(JSON.stringify(bad)));
+}
+populationComp.prefabs=[{}];assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,11),/must be empty/);populationComp.prefabs=[];
+populationComp.spawnedRoot={};assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,11),/dependency/);populationComp.spawnedRoot=null;
+populationComp.graphSplineB={...sideSpline};assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,11),/outside/);populationComp.graphSplineB=sideSpline;
+const freshPopulation={...populationComp,graphSplineB:null,graphSplineC:null,densityKeys:[],exclusions:[]};
+assert(restorePortableSplineReference({components:[freshPopulation]},newB,populationType,classOfRecord,'graphSplineB'));assert.equal(freshPopulation.graphSplineB,freshB);
+assert(restorePortableSplineReference({components:[freshPopulation]},newA,populationType,classOfRecord,'graphSplineC'));
+assert(restorePortableArrays({components:[freshPopulation]},populationType,popV11.arrays,fakeCC,classOfRecord));assert(freshPopulation.densityKeys[0] instanceof DensityKey);assert(freshPopulation.exclusions[0] instanceof Exclusion);
+const changedPop=JSON.parse(groupV11Text);changedPop.roots[0].children[0].children[0].components[0].settings.offset.y++;
+assert.throws(()=>assertAuthoringGroupParity(groupV11,changedPop),/Portable component readback mismatch/);
+root.children.shift();
 const commands=[];let selected=['source'],next=0,removed=0,snapshots=0;
 let failWrite=false,failSnapshot=false,failRefresh=false,failAuthorReadback=false,failGroupReadback=false,failPortableReadback=false,failTypedRestore=false,failReferenceRestore=false,failJunctionRestore=false,failTrafficRestore=false,failRoadSources=false,failGraphRebuild=false;
 const portableByNode=new Map();
@@ -441,7 +478,7 @@ global.Editor={
      if(payload.method==='querySpline')return {found:true,rootUuid:'source',parentUuid:'parent',knots:[]};
      if(payload.method==='queryJsonGeometry')return {ok:true,...scene};
      if(payload.method==='querySplineAuthoringGroup'){
-       const model=JSON.parse(payload.args[1]===10?groupV10Text:payload.args[1]===9?groupV9Text:payload.args[1]===8?groupV8Text:payload.args[1]===7?groupV7Text:payload.args[1]===6?groupV6Text:payload.args[1]===5?groupV5Text:payload.args[1]===4?groupV4Text:payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
+       const model=JSON.parse(payload.args[1]===11?groupV11Text:payload.args[1]===10?groupV10Text:payload.args[1]===9?groupV9Text:payload.args[1]===8?groupV8Text:payload.args[1]===7?groupV7Text:payload.args[1]===6?groupV6Text:payload.args[1]===5?groupV5Text:payload.args[1]===4?groupV4Text:payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
        if(failPortableReadback&&model.version===2)model.roots[0].children[0].components[0].settings.threshold=999;
        if(failGroupReadback)model.roots[0].children[1].authoring.knots[0].mode=4;
        return {ok:true,model};
@@ -470,7 +507,7 @@ global.Editor={
    }
    if(method==='create-node')return 'new-'+(++next);
    if(method==='create-component'){
-     if([monitor.type,modifier.type,noise.type,speed.type,triggerType,trackType,junctionType,trafficType,roadType,extrudeType,graphType].includes(payload.component)){
+     if([monitor.type,modifier.type,noise.type,speed.type,triggerType,trackType,junctionType,trafficType,roadType,extrudeType,graphType,populationType].includes(payload.component)){
        const list=portableByNode.get(payload.uuid)||[];list.push(payload.component);portableByNode.set(payload.uuid,list);
      }
      return true;
@@ -684,6 +721,17 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
   assert(rebuildCall);assert.equal(rebuildCall.payload.args[0],result.root);assert.equal(rebuildCall.payload.args[1],graphCalls[0].payload.args[1]);assert(commands.indexOf(rebuildCall)>commands.indexOf(graphCalls[2]));
   selected=['source'];failGraphRebuild=true;
   result=await methods.importSplineAuthoringGroupJSON(groupV10Text);assert.equal(result.ok,false);assert.match(result.error,/Graph rebuild failed/);assert.equal(removed,graphRemoved+1);assert.equal(snapshots,graphShots+1);failGraphRebuild=false;
+  selected=['source'];
+  const popShots=snapshots,popRemoved=removed,popStart=commands.length;
+  result=await methods.exportSplineAuthoringGroupJSON(11);assert(result.ok,result.error);assert.equal(result.json,groupV11Text);
+  result=await methods.importSplineAuthoringGroupJSON(groupV11Text);assert(result.ok,result.error);assert.equal(result.components,5);assert.equal(snapshots,popShots+1);
+  const popCalls=commands.slice(popStart);
+  const popRefs=popCalls.filter(c=>c.method==='execute-scene-script'&&c.payload.method==='restoreAuthoringSplineReference'&&c.payload.args[2]===populationType);
+  assert.equal(popRefs.length,2);assert(popRefs.some(c=>c.payload.args[4]==='graphSplineB'));assert(popRefs.some(c=>c.payload.args[4]==='graphSplineC'));
+  assert(popCalls.some(c=>c.method==='set-property'&&c.payload.path.endsWith('.spawnOnStart')&&c.payload.dump.value===false));
+  assert(!popCalls.some(c=>c.method==='execute-scene-script'&&/spawnPopulation|respawn/i.test(c.payload.method)));
+  selected=['source'];failReferenceRestore=true;
+  result=await methods.importSplineAuthoringGroupJSON(groupV11Text);assert.equal(result.ok,false);assert.equal(removed,popRemoved+1);assert.equal(snapshots,popShots+1);failReferenceRestore=false;
   const cfg=require('../package.json').contributions.messages;
   assert.deepEqual(cfg['import-spline-authoring-group-json'].methods,['importSplineAuthoringGroupJSON']);
   assert.deepEqual(cfg['export-spline-authoring-group-json'].methods,['exportSplineAuthoringGroupJSON']);

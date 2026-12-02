@@ -2245,7 +2245,7 @@ const methods={
     },
     async exportSplineAuthoringGroupJSON(includeComponents=false){
         try{
-            if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8,9,10].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–10.');
+            if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8,9,10,11].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–11.');
             const ids=selected().slice();
             const r=await invokeScene('querySplineAuthoringGroup',ids,includeComponents);
             if(!r?.ok)throw Error(r?.error||'Cannot capture authoring group.');
@@ -2286,6 +2286,7 @@ const methods={
                         for(const [key,field] of [['splineBIndex','splineB'],['splineCIndex','splineC']])if(c[key]!==null)pendingReferences.push({id,type:c.type,index:c[key],field});
                         if(c.enabled)pendingGraphs.push(id);
                     }
+                    if(c.type==='Splines.SplineObjectController')for(const [key,field] of [['splineBIndex','graphSplineB'],['splineCIndex','graphSplineC']])if(c[key]!==null)pendingReferences.push({id,type:c.type,index:c[key],field});
                     if(c.type==='Splines.SplineJunction')pendingJunctions.push({id,arrays:c.arrays});
                     if(c.type==='Splines.SplineTrafficController'&&c.junctionIndex!==null)pendingTraffic.push({id,index:c.junctionIndex});
                     if(c.type==='Splines.SplineModifiers')modifierRoots.push(id);
