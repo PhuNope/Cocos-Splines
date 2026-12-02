@@ -239,7 +239,8 @@ const PORTABLE_COMPONENTS=Object.freeze({
         gizmoReverse:['Boolean'],gizmoSamples:['Integer',8,96],gizmoMarkerSize:['Float',.02,2]},empty:['keys','zones']},
     'Splines.SplineTrigger':{minVersion:5,fields:{positionMode:['Enum',0,2],progress:['Float',0,1],distance:['Float',0,1e7],direction:['Enum',0,2],workOnce:['Boolean'],oncePerFollower:['Boolean']},empty:['onCross']},
     'Splines.SplineEventTrack':{minVersion:5,fields:{showGizmos:['Boolean'],gizmoMarkerSize:['Float',.02,2]},empty:['markers','onCross']},
-    'Splines.SplineJunction':{minVersion:6,fields:{},empty:['connections','onReach','onSwitch']}
+    'Splines.SplineJunction':{minVersion:6,fields:{},empty:['connections','onReach','onSwitch']},
+    'Splines.SplineTrafficController':{minVersion:7,fields:{allRedSeconds:['Float',.05,300],adaptiveTraffic:['Boolean'],minGreenSeconds:['Float',.05,3600],maxGreenSeconds:['Float',.05,3600],maxDemandWaitSeconds:['Float',.05,3600],conflictProbeTolerance:['Float',.01,20],conflictProbeLookahead:['Float',1,200],conflictProbeIgnoreOrigin:['Float',0,200],conflictUseRoadWidths:['Boolean'],conflictAutoRoadWidths:['Boolean'],conflictVerticalTolerance:['Float',.01,100]},empty:['phases','conflicts','conflictRoadSources','conflictRoadHalfWidths']}
 });
 // V3 adds typed, bounded value arrays; the V2 scalar record is unchanged.
 const PORTABLE_ARRAYS=Object.freeze({
@@ -254,8 +255,14 @@ const PORTABLE_ARRAYS=Object.freeze({
     'Splines.SplineEventTrack':{markers:{type:'Splines.SplineEventMarker',max:256,empty:['onCross'],fields:{
         id:['String',1,128],enabled:['Boolean'],positionMode:['Integer',0,2],progress:['Float',0,1],distance:['Float',0,1e7],direction:['Integer',0,2],repeat:['Integer',0,2],fireOnStart:['Boolean'],fireOnLoopEntry:['Boolean'],fireOnJunctionEntry:['Boolean']}}},
     'Splines.SplineJunction':{connections:{type:'Splines.SplineJunctionLink',min:2,max:64,splineReference:true,fields:{
-        splineIndex:['Integer',0,31],positionMode:['Integer',0,2],progress:['Float',0,1],distance:['Float',0,1e7],maxFollowers:['Integer',0,2147483647],trafficSignal:['Integer',0,2],exitDirection:['Integer',0,2]}}}
+        splineIndex:['Integer',0,31],positionMode:['Integer',0,2],progress:['Float',0,1],distance:['Float',0,1e7],maxFollowers:['Integer',0,2147483647],trafficSignal:['Integer',0,2],exitDirection:['Integer',0,2]}}},
+    'Splines.SplineTrafficController':{
+        phases:{type:'Splines.SplineTrafficPhase',min:1,max:32,fields:{greenExits:['IntegerArray',0,63],greenSeconds:['Float',.05,3600],yellowSeconds:['Float',0,300]}},
+        conflicts:{type:'Splines.SplineTrafficConflict',max:1024,fields:{firstExit:['Integer',0,63],secondExit:['Integer',0,63]}},
+        conflictRoadHalfWidths:{primitive:true,max:64,range:[0,100]}}
 });
+const TRAFFIC='Splines.SplineTrafficController',JUNCTION='Splines.SplineJunction';
+const networkComponent=type=>type===TRAFFIC||type===JUNCTION;
 function portableArraySpecs(type){
     if(!Object.hasOwn(PORTABLE_COMPONENTS,type))throw Error('Unsupported portable component type.');
     return PORTABLE_ARRAYS[type]||{};
@@ -267,12 +274,19 @@ function parsePortableArrays(type,arrays){
     for(const [key,spec] of Object.entries(specs)){
         const list=arrays[key];
         if(!Array.isArray(list)||list.length<(spec.min||0)||list.length>spec.max)throw Error(type+'.'+key+' requires '+(spec.min||0)+'–'+spec.max+' typed records.');
+        if(spec.primitive){
+            if(!list.every(n=>typeof n==='number'&&Number.isFinite(n)&&n>=spec.range[0]&&n<=spec.range[1]))throw Error('Invalid manual road half width.');
+            result[key]=list.slice();continue;
+        }
         result[key]=list.map((record,i)=>{
             exactKeys(record,Object.keys(spec.fields),type+'.'+key+'['+i+']');
             const value={};
             for(const [field,[kind,min,max]] of Object.entries(spec.fields)){
                 const v=record[field],valid=n=>typeof n==='number'&&Number.isFinite(n)&&n>=min&&n<=max;
-                if(kind==='String'){
+                if(kind==='IntegerArray'){
+                    if(!Array.isArray(v)||!v.length||v.length>64||!v.every(n=>valid(n)&&Number.isInteger(n))||new Set(v).size!==v.length)throw Error('Invalid/duplicate traffic phase exit index.');
+                    value[field]=v.slice();
+                }else if(kind==='String'){
                     if(typeof v!=='string'||!v.trim()||v.length<min||v.length>max)throw Error('Invalid typed string '+key+'.'+field);
                     value[field]=v;
                 }else if(kind==='Vec3'){
@@ -311,7 +325,7 @@ function restorePortableArrays(node,type,arrays,cc,classOf,splineTargets){
     }else if(splineTargets!==undefined)throw Error('Unexpected spline target table.');
     for(const [key,spec] of Object.entries(specs)){
         if(!Array.isArray(component[key])||component[key].length)throw Error('Typed restoration requires an empty new '+key+' array.');
-        if(!checked[key].length){prepared[key]=[];continue;}
+        if(spec.primitive||!checked[key].length){prepared[key]=checked[key].slice();continue;}
         const Ctor=cc.js?.getClassByName?.(spec.type);
         if(typeof Ctor!=='function'||typeof cc.Vec3!=='function')throw Error('Serialized value class unavailable: '+spec.type);
         prepared[key]=checked[key].map(record=>{
@@ -328,7 +342,7 @@ function restorePortableArrays(node,type,arrays,cc,classOf,splineTargets){
                     if(item.spline!==sources[0])throw Error('Junction spline binding failed.');
                 }else{
                     if(!(field in item))throw Error('Missing serialized value field '+field);
-                    item[field]=kind==='Vec3'?new cc.Vec3(...record[field]):record[field];
+                    item[field]=kind==='Vec3'?new cc.Vec3(...record[field]):kind==='IntegerArray'?record[field].slice():record[field];
                 }
             }
             return item;
@@ -345,14 +359,15 @@ function restorePortableSplineReference(node,target,type,classOf){
     if(type==='Splines.SplineJunction'||!Object.hasOwn(PORTABLE_COMPONENTS,type)||!node||!target||node.isValid===false||target.isValid===false)
         throw Error('Invalid portable spline binding.');
     const owners=(node.components||[]).filter(c=>classOf(c)===type);
-    const sources=(target.components||[]).filter(c=>classOf(c)==='Splines.SplineContainer');
-    if(owners.length!==1||sources.length!==1||owners[0].isValid===false||sources[0].isValid===false||sources[0].enabled===false)
-        throw Error('Requires one valid portable component and one enabled target spline.');
+    const traffic=type===TRAFFIC,field=traffic?'junction':'spline';
+    const sources=(target.components||[]).filter(c=>classOf(c)===(traffic?JUNCTION:'Splines.SplineContainer'));
+    if(owners.length!==1||sources.length!==1||owners[0].isValid===false||sources[0].isValid===false||(!traffic&&sources[0].enabled===false))
+        throw Error(traffic?'Requires one valid Traffic Controller and target Junction.':'Requires one valid portable component and one enabled target spline.');
     const owner=owners[0],source=sources[0];
-    if(!('spline' in owner)||owner.spline!==null&&owner.spline!==undefined)
-        throw Error('Portable reference restoration requires an empty spline field.');
-    owner.spline=source;
-    if(owner.spline!==source)throw Error('Portable spline binding readback failed.');
+    if(!(field in owner)||owner[field]!==null&&owner[field]!==undefined)
+        throw Error('Portable reference restoration requires an empty '+field+' field.');
+    owner[field]=source;
+    if(owner[field]!==source)throw Error('Portable reference binding readback failed.');
     return true;
 }
 function portableComponentFields(type){
@@ -360,11 +375,11 @@ function portableComponentFields(type){
     return Object.entries(PORTABLE_COMPONENTS[type].fields).map(([key,[dumpType]])=>({key,dumpType}));
 }
 function parsePortableComponents(list,version=2){
-    if(![2,3,4,5,6].includes(version))throw Error('Unsupported portable record version.');
-    if(!Array.isArray(list)||list.length>(version>=6?7:version>=5?6:4))throw Error('Too many portable components per Node.');
+    if(![2,3,4,5,6,7].includes(version))throw Error('Unsupported portable record version.');
+    if(!Array.isArray(list)||list.length>(version>=7?8:version>=6?7:version>=5?6:4))throw Error('Too many portable components per Node.');
     const seen=new Set();
     return list.map(c=>{
-        exactKeys(c,['type','enabled','settings',...(version>=3?['arrays']:[]),...(version>=4?['splineIndex']:[])],'portable component');
+        exactKeys(c,['type','enabled','settings',...(version>=3?['arrays']:[]),...(version>=4?['splineIndex']:[]),...(version>=7&&c?.type===TRAFFIC?['junctionIndex']:[])],'portable component');
         if(typeof c.type!=='string'||!Object.hasOwn(PORTABLE_COMPONENTS,c.type)||seen.has(c.type)||
            typeof c.enabled!=='boolean'||version<(PORTABLE_COMPONENTS[c.type].minVersion||2))throw Error('Invalid or duplicate portable component.');
         seen.add(c.type);
@@ -381,11 +396,17 @@ function parsePortableComponents(list,version=2){
         if(version>=3&&c.type==='Splines.SplineNoise'&&settings.seed===-2147483648)throw Error('Noise global seed exceeds runtime range.');
         if(version>=4&&c.splineIndex!==null&&(!Number.isInteger(c.splineIndex)||c.splineIndex<0||c.splineIndex>=32))
             throw Error('Invalid portable spline index.');
-        if(c.type==='Splines.SplineJunction'&&c.splineIndex!==null)throw Error('Junction uses per-link spline indices only.');
-        return {type:c.type,enabled:c.enabled,settings,...(version>=3?{arrays:parsePortableArrays(c.type,c.arrays)}:{}),...(version>=4?{splineIndex:c.splineIndex}:{})};
+        if(networkComponent(c.type)&&c.splineIndex!==null)throw Error('Network component must not use a direct spline index.');
+        if(c.type===TRAFFIC){
+            if(c.junctionIndex!==null&&(!Number.isInteger(c.junctionIndex)||c.junctionIndex<0||c.junctionIndex>=128))throw Error('Invalid portable Junction index.');
+            if(settings.conflictAutoRoadWidths)throw Error('Automatic Road references are not portable.');
+            if(settings.conflictProbeIgnoreOrigin>=settings.conflictProbeLookahead)throw Error('Invalid traffic probe origin distance.');
+            if(settings.adaptiveTraffic&&settings.minGreenSeconds>settings.maxGreenSeconds)throw Error('Invalid adaptive traffic min/max Green.');
+        }
+        return {type:c.type,enabled:c.enabled,settings,...(version>=3?{arrays:parsePortableArrays(c.type,c.arrays)}:{}),...(version>=4?{splineIndex:c.splineIndex}:{}),...(c.type===TRAFFIC?{junctionIndex:c.junctionIndex}:{})};
     });
 }
-function capturePortableComponents(node,classOf,version=2,splineIndexOf){
+function capturePortableComponents(node,classOf,version=2,splineIndexOf,junctionIndexOf){
     const list=[];
     for(const component of node.components||[]){
         const type=classOf(component);
@@ -398,6 +419,11 @@ function capturePortableComponents(node,classOf,version=2,splineIndexOf){
                 throw Error(type+' has an explicit spline reference; portable reference remapping is not supported in this schema.');
             splineIndex=splineIndexOf(component.spline);
         }
+        let junctionIndex=null;
+        if(type===TRAFFIC&&component.junction!=null){
+            if(typeof junctionIndexOf!=='function')throw Error('Junction reference remapping unavailable.');
+            junctionIndex=junctionIndexOf(component.junction);
+        }
         const arraySpecs=version>=3?portableArraySpecs(type):{};
         for(const field of spec.empty)if(!Object.hasOwn(arraySpecs,field)&&(!Array.isArray(component[field])||component[field].length))
             throw Error(type+'.'+field+' must be empty for scalar-only portable export.');
@@ -406,6 +432,7 @@ function capturePortableComponents(node,classOf,version=2,splineIndexOf){
         for(const [key,arraySpec] of Object.entries(arraySpecs)){
             const source=component[key];
             if(!Array.isArray(source)||source.length<(arraySpec.min||0)||source.length>arraySpec.max)throw Error('Invalid typed array '+type+'.'+key);
+            if(arraySpec.primitive){arrays[key]=source.slice();continue;}
             arrays[key]=source.map(item=>{
                 if(!item||classOf(item)!==arraySpec.type)throw Error('Unexpected typed record class '+arraySpec.type);
                 for(const field of arraySpec.empty||[])if(!Array.isArray(item[field])||item[field].length)throw Error(type+'.'+key+'.'+field+' must be empty for portable export.');
@@ -419,7 +446,7 @@ function capturePortableComponents(node,classOf,version=2,splineIndexOf){
                 return record;
             });
         }
-        list.push({type,enabled:component.enabled,settings,...(version>=3?{arrays}:{}),...(version>=4?{splineIndex}:{})});
+        list.push({type,enabled:component.enabled,settings,...(version>=3?{arrays}:{}),...(version>=4?{splineIndex}:{}),...(type===TRAFFIC?{junctionIndex}:{})});
     }
     return parsePortableComponents(list,version);
 }
@@ -427,7 +454,7 @@ function comparePortableComponents(a,b,label){
     if(a.length!==b.length)throw Error('Portable component readback mismatch: '+label);
     a.forEach((c,i)=>{
         const d=b[i];
-        if(c.type!==d.type||c.enabled!==d.enabled||c.splineIndex!==d.splineIndex)throw Error('Portable component readback mismatch: '+label);
+        if(c.type!==d.type||c.enabled!==d.enabled||c.splineIndex!==d.splineIndex||c.junctionIndex!==d.junctionIndex)throw Error('Portable component readback mismatch: '+label);
         for(const [key,[kind]] of Object.entries(PORTABLE_COMPONENTS[c.type].fields)){
             const x=c.settings[key],y=d.settings[key];
             if(kind==='Float'?Math.abs(x-y)>2e-6+2e-7*Math.max(Math.abs(x),Math.abs(y)):x!==y)
@@ -446,9 +473,12 @@ function comparePortableComponents(a,b,label){
             for(const [key,spec] of Object.entries(portableArraySpecs(c.type))){
                 const x=c.arrays[key],y=d.arrays[key];
                 if(x.length!==y.length)throw Error('Portable typed array readback mismatch: '+label+'.'+key);
+                if(spec.primitive){same(x,y,label+'.'+key);continue;}
                 x.forEach((record,j)=>{for(const [field,[kind]] of Object.entries(spec.fields)){
                     const path=label+'.'+key+'.'+j+'.'+field;
-                    if(kind==='Integer'||kind==='Boolean'){
+                    if(kind==='IntegerArray'){
+                        if(record[field].length!==y[j][field].length||record[field].some((v,k)=>v!==y[j][field][k]))throw Error('Portable typed array readback mismatch: '+path);
+                    }else if(kind==='Integer'||kind==='Boolean'){
                         if(record[field]!==y[j][field])throw Error('Portable typed array readback mismatch: '+path);
                     }else same(record[field],y[j][field],path);
                 }});
@@ -465,15 +495,37 @@ function groupName(name){
         throw Error('Group node name must be 1–128 characters without control characters.');
     return name;
 }
+// Mirrors the authored bounds of Core/SplineTrafficCycle and adaptive validation.
+function validatePortableTraffic(c,linkCount){
+    const {phases,conflicts,conflictRoadHalfWidths:widths}=c.arrays,s=c.settings;
+    if(widths.length&&widths.length!==linkCount||s.conflictUseRoadWidths&&widths.length!==linkCount)
+        throw Error('Manual road half widths must match Junction link count.');
+    const pairs=new Set();
+    for(const {firstExit:a,secondExit:b} of conflicts){
+        if(a>=linkCount||b>=linkCount||a===b)throw Error('Invalid traffic conflict pair.');
+        pairs.add(Math.min(a,b)+':'+Math.max(a,b));
+    }
+    let loop=0;
+    for(const p of phases){
+        if(p.greenExits.some(i=>i>=linkCount))throw Error('Traffic phase exit index outside Junction.');
+        const members=new Set(p.greenExits);
+        for(const pair of pairs){
+            const [a,b]=pair.split(':').map(Number);
+            if(members.has(a)&&members.has(b))throw Error('Conflicting traffic exits cannot be Green in the same phase.');
+        }
+        loop+=p.greenSeconds+p.yellowSeconds+s.allRedSeconds;
+    }
+    if(loop>120000)throw Error('Traffic cycle duration exceeds safe limit.');
+}
 function parseAuthoringGroupModel(model){
     exactKeys(model,['format','version','space','roots'],'authoring group');
-    if(model.format!==AUTHORING_GROUP_FORMAT||![1,2,3,4,5,6].includes(model.version)||model.space!=='parent-local')
-        throw Error('Expected cocos-splines/authoring-group v1–v6 in parent-local space.');
+    if(model.format!==AUTHORING_GROUP_FORMAT||![1,2,3,4,5,6,7].includes(model.version)||model.space!=='parent-local')
+        throw Error('Expected cocos-splines/authoring-group v1–v7 in parent-local space.');
     if(!Array.isArray(model.roots)||!model.roots.length||model.roots.length>MAX_GROUP_NODES)
         throw Error('Authoring group requires nonempty roots.');
     const portable=model.version>=2;
     let nodes=0,splines=0,knots=0,componentCount=0,recordCount=0;
-    const referenceIndices=[];
+    const referenceIndices=[],junctionRecords=[],trafficRecords=[];
     const walk=(n,depth,parentSpline=false)=>{
         if(depth>MAX_GROUP_DEPTH||++nodes>MAX_GROUP_NODES)
             throw Error('Authoring group hierarchy exceeds depth 16 or 128 nodes.');
@@ -481,13 +533,16 @@ function parseAuthoringGroupModel(model){
         const isSpline=n.kind==='spline';
         exactKeys(n,['name','kind',isSpline?'authoring':'localTransform','children',...(portable?['components']:[])],'group node');
         const components=portable?parsePortableComponents(n.components,model.version):[];
+        const localJunction=components.find(c=>c.type===JUNCTION);
+        if(localJunction)junctionRecords.push(localJunction);
         for(const c of components){
+            if(c.type===TRAFFIC)trafficRecords.push({c,localJunction});
             if(model.version>=4&&c.splineIndex!==null)referenceIndices.push(c.splineIndex);
             if(c.type==='Splines.SplineJunction')for(const link of c.arrays.connections)referenceIndices.push(link.splineIndex);
             for(const list of Object.values(c.arrays||{}))recordCount+=list.length;
         }
         if(recordCount>1024)throw Error('Authoring group exceeds 1024 typed component records.');
-        if(components.some(c=>c.type!=='Splines.SplineJunction')&&!isSpline&&!parentSpline)throw Error('Portable components require a spline root or its direct child.');
+        if(components.some(c=>!networkComponent(c.type))&&!isSpline&&!parentSpline)throw Error('Portable components require a spline root or its direct child.');
         componentCount+=components.length;if(componentCount>128)throw Error('Authoring group exceeds 128 portable components.');
         if(!Array.isArray(n.children)||n.children.length>MAX_GROUP_NODES)
             throw Error('Invalid group children.');
@@ -504,6 +559,14 @@ function parseAuthoringGroupModel(model){
     const roots=model.roots.map(r=>walk(r,1));
     if(!splines)throw Error('Authoring group has no splines.');
     if(referenceIndices.some(index=>index>=splines))throw Error('Portable spline index is outside the authoring group.');
+    const owners=new Set();
+    for(const {c,localJunction} of trafficRecords){
+        const target=c.junctionIndex===null?localJunction:junctionRecords[c.junctionIndex];
+        if(!target)throw Error('Traffic Controller requires an internal Junction.');
+        if(c.enabled&&owners.has(target))throw Error('Multiple enabled Traffic Controllers target the same Junction.');
+        if(c.enabled)owners.add(target);
+        validatePortableTraffic(c,target.arrays.connections.length);
+    }
     return {format:AUTHORING_GROUP_FORMAT,version:model.version,space:'parent-local',roots};
 }
 function parseSplineAuthoringGroupJSON(input){
@@ -525,7 +588,7 @@ function groupAuthoringStats(model){
     checked.roots.forEach(walk);return {nodes,splines,knots,...(checked.version>=2?{components}:{})};
 }
 function captureSplineAuthoringGroup(ids,resolve,classOf,includeComponents=false){
-    if(typeof includeComponents!=='boolean'&&![3,4,5,6].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–6.');
+    if(typeof includeComponents!=='boolean'&&![3,4,5,6,7].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–7.');
     const version=typeof includeComponents==='number'?includeComponents:includeComponents?2:1;
     if(!Array.isArray(ids)||!ids.length||ids.length>MAX_GROUP_NODES||
        new Set(ids).size!==ids.length||!ids.every(id=>typeof id==='string'&&id))
@@ -536,11 +599,17 @@ function captureSplineAuthoringGroup(ids,resolve,classOf,includeComponents=false
     if(selected.some(n=>n.parent!==parent))throw Error('Select one group or Nodes sharing the same parent.');
     const ordered=parent.children.filter(n=>selected.includes(n));
     if(ordered.length!==selected.length)throw Error('Selection hierarchy changed.');
-    const visited=new Set(),splineIndices=new Map(),references=[];let scanned=0,splines=0,knots=0;
+    const visited=new Set(),splineIndices=new Map(),references=[],junctionIndices=new Map(),junctionReferences=[];let scanned=0,splines=0,knots=0;
     const referenceIndex=target=>{
         if(!target||target.isValid===false||classOf(target)!=='Splines.SplineContainer')throw Error('Invalid explicit spline reference.');
         let index=references.indexOf(target);
         if(index===-1){index=references.length;references.push(target);}
+        return index;
+    };
+    const junctionIndex=target=>{
+        if(!target||target.isValid===false||classOf(target)!==JUNCTION)throw Error('Invalid explicit Junction reference.');
+        let index=junctionReferences.indexOf(target);
+        if(index===-1){index=junctionReferences.length;junctionReferences.push(target);}
         return index;
     };
     const walk=(node,depth,parentSpline=false)=>{
@@ -562,8 +631,13 @@ function captureSplineAuthoringGroup(ids,resolve,classOf,includeComponents=false
             }
             if(knots>MAX_KNOTS)throw Error('Authoring group exceeds 256 total Knots.');
         }
-        const components=includeComponents?capturePortableComponents(node,classOf,version,referenceIndex):[];
-        if(components.some(c=>c.type!=='Splines.SplineJunction')&&!authored&&!parentSpline)throw Error('Portable components require a spline root or its direct child.');
+        const components=includeComponents?capturePortableComponents(node,classOf,version,referenceIndex,junctionIndex):[];
+        if(version>=7&&components.some(c=>c.type===JUNCTION)){
+            const target=node.components.find(c=>classOf(c)===JUNCTION);
+            if(junctionIndices.has(target))throw Error('Duplicate Junction component in source group.');
+            junctionIndices.set(target,junctionIndices.size);
+        }
+        if(components.some(c=>!networkComponent(c.type))&&!authored&&!parentSpline)throw Error('Portable components require a spline root or its direct child.');
         const children=(node.children||[]).map(c=>walk(c,depth+1,!!authored)).filter(Boolean);
         if(!authored&&!children.length&&!components.length)return null;
         const name=groupName(node.name),extra=includeComponents?{components}:{};
@@ -579,10 +653,15 @@ function captureSplineAuthoringGroup(ids,resolve,classOf,includeComponents=false
                 throw Error('Explicit spline reference is outside the authoring group.');
             return splineIndices.get(target);
         });
+        const junctionTargets=junctionReferences.map(target=>{
+            if(!junctionIndices.has(target))throw Error('Explicit Junction reference is outside the authoring group.');
+            return junctionIndices.get(target);
+        });
         const remap=n=>{
             for(const c of n.components){
                 if(c.splineIndex!==null)c.splineIndex=indices[c.splineIndex];
-                if(c.type==='Splines.SplineJunction')for(const link of c.arrays.connections)link.splineIndex=indices[link.splineIndex];
+                if(c.type===JUNCTION)for(const link of c.arrays.connections)link.splineIndex=indices[link.splineIndex];
+                if(c.type===TRAFFIC&&c.junctionIndex!==null)c.junctionIndex=junctionTargets[c.junctionIndex];
             }
             n.children.forEach(remap);
         };

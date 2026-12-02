@@ -307,8 +307,42 @@ assert.deepEqual(newJunction.connections.map(l=>l.spline),[freshB,freshA,freshB]
 assert.notEqual(newJunction.connections[0].spline,sideSpline);
 assert.throws(()=>restorePortableArrays(newJunctionNode,junctionType,junctionV6.arrays,fakeCC,classOfRecord,[newA,newB]),/empty new/);
 groupNode.children.shift();root.components.pop();childConfig.components.pop();
+// V7 traffic configuration: separate controller, forward reference, and implicit same-node binding.
+class TrafficPhase{constructor(){Object.assign(this,{kind:'Splines.SplineTrafficPhase',greenExits:[],greenSeconds:8,yellowSeconds:2});}}
+class TrafficConflict{constructor(){Object.assign(this,{kind:'Splines.SplineTrafficConflict',firstExit:0,secondExit:1});}}
+constructors['Splines.SplineTrafficPhase']=TrafficPhase;constructors['Splines.SplineTrafficConflict']=TrafficConflict;
+const trafficType='Splines.SplineTrafficController';
+const phaseA=Object.assign(new TrafficPhase(),{greenExits:[2,0],greenSeconds:5});
+const phaseB=Object.assign(new TrafficPhase(),{greenExits:[1],greenSeconds:7,yellowSeconds:0});
+const trafficComp={kind:trafficType,enabled:true,junction:junctionComp,phases:[phaseA,phaseB],conflicts:[new TrafficConflict()],allRedSeconds:1,adaptiveTraffic:true,minGreenSeconds:2,maxGreenSeconds:12,maxDemandWaitSeconds:20,conflictProbeTolerance:.75,conflictProbeLookahead:20,conflictProbeIgnoreOrigin:1,conflictUseRoadWidths:true,conflictAutoRoadWidths:false,conflictRoadSources:[],conflictRoadHalfWidths:[1,2,3],conflictVerticalTolerance:.75};
+const trafficNode={...asTransform(nodeTransform),name:'Traffic',parent:groupNode,children:[],components:[trafficComp]};
+groupNode.children.unshift(trafficNode,junctionNode);root.components.push(triggerComp);childConfig.components.push(trackComp);
+const groupV7=captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,7),groupV7Text=serializeSplineAuthoringGroupJSON(groupV7);
+const trafficV7=groupV7.roots[0].children[0].components[0];
+assert.equal(groupV7.version,7);assert.equal(groupAuthoringStats(groupV7).components,8);
+assert.equal(trafficV7.junctionIndex,0);assert.equal(trafficV7.splineIndex,null);
+assert.deepEqual(trafficV7.arrays.phases[0].greenExits,[2,0]);assert.deepEqual(trafficV7.arrays.conflictRoadHalfWidths,[1,2,3]);
+assert.equal(assertAuthoringGroupParity(groupV7,JSON.parse(groupV7Text)),true);
+assert.equal(serializeSplineAuthoringGroupJSON(captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,6)),groupV6Text);
+for(const change of [c=>c.junctionIndex=1,c=>c.junctionIndex=null,c=>c.arrays.phases[0].greenExits=[0,1],c=>c.arrays.phases[0].greenExits=[0,0],c=>c.arrays.phases[0].greenExits=[3],c=>c.arrays.phases=[],c=>c.arrays.conflicts[0].secondExit=0,c=>c.settings.allRedSeconds=0,c=>c.settings.maxGreenSeconds=1,c=>c.settings.conflictAutoRoadWidths=true,c=>c.arrays.conflictRoadHalfWidths=[1],c=>c.arrays.conflictRoadHalfWidths[0]=-1]){
+ const bad=JSON.parse(groupV7Text);change(bad.roots[0].children[0].components[0]);assert.throws(()=>parseSplineAuthoringGroupJSON(JSON.stringify(bad)));
+}
+const wrongTraffic=JSON.parse(groupV7Text);wrongTraffic.roots[0].children[0].components[0].arrays.phases[0].greenExits.reverse();
+assert.throws(()=>assertAuthoringGroupParity(groupV7,wrongTraffic),/typed array readback mismatch/);
+trafficComp.junction={...junctionComp};assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,7),/outside/);trafficComp.junction=junctionComp;
+trafficComp.conflictRoadSources=[{}];assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,7),/must be empty/);trafficComp.conflictRoadSources=[];
+const implicit={...trafficComp,junction:null,enabled:false};junctionNode.components.push(implicit);
+const implicitGroup=captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,7);assert.equal(implicitGroup.roots[0].children[1].components[1].junctionIndex,null);
+implicit.enabled=true;assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,7),/Multiple enabled/);junctionNode.components.pop();
+const freshTraffic={...trafficComp,junction:null,phases:[],conflicts:[],conflictRoadHalfWidths:[]},freshTrafficNode={components:[freshTraffic]};
+assert(restorePortableArrays(freshTrafficNode,trafficType,trafficV7.arrays,fakeCC,classOfRecord));
+assert(freshTraffic.phases[0] instanceof TrafficPhase);assert(freshTraffic.conflicts[0] instanceof TrafficConflict);
+assert.notEqual(freshTraffic.phases[0].greenExits,trafficV7.arrays.phases[0].greenExits);
+assert(restorePortableSplineReference(freshTrafficNode,newJunctionNode,trafficType,classOfRecord));assert.equal(freshTraffic.junction,newJunction);
+assert.throws(()=>restorePortableSplineReference(freshTrafficNode,newJunctionNode,trafficType,classOfRecord),/empty junction/);
+groupNode.children.splice(0,2);root.components.pop();childConfig.components.pop();
 const commands=[];let selected=['source'],next=0,removed=0,snapshots=0;
-let failWrite=false,failSnapshot=false,failRefresh=false,failAuthorReadback=false,failGroupReadback=false,failPortableReadback=false,failTypedRestore=false,failReferenceRestore=false,failJunctionRestore=false;
+let failWrite=false,failSnapshot=false,failRefresh=false,failAuthorReadback=false,failGroupReadback=false,failPortableReadback=false,failTypedRestore=false,failReferenceRestore=false,failJunctionRestore=false,failTrafficRestore=false;
 const portableByNode=new Map();
 global.Editor={
  Selection:{getSelected:()=>selected,clear(){selected=[];},select(_kind,id){selected=[id];}},
@@ -319,13 +353,16 @@ global.Editor={
      if(payload.method==='querySpline')return {found:true,rootUuid:'source',parentUuid:'parent',knots:[]};
      if(payload.method==='queryJsonGeometry')return {ok:true,...scene};
      if(payload.method==='querySplineAuthoringGroup'){
-       const model=JSON.parse(payload.args[1]===6?groupV6Text:payload.args[1]===5?groupV5Text:payload.args[1]===4?groupV4Text:payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
+       const model=JSON.parse(payload.args[1]===7?groupV7Text:payload.args[1]===6?groupV6Text:payload.args[1]===5?groupV5Text:payload.args[1]===4?groupV4Text:payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
        if(failPortableReadback&&model.version===2)model.roots[0].children[0].components[0].settings.threshold=999;
        if(failGroupReadback)model.roots[0].children[1].authoring.knots[0].mode=4;
        return {ok:true,model};
      }
      if(payload.method==='queryAuthoringGroupWrapper')return {ok:true};
-     if(payload.method==='restoreAuthoringSplineReference')return failReferenceRestore?{ok:false,error:'Reference restore failed'}:{ok:true};
+     if(payload.method==='restoreAuthoringSplineReference'){
+       if(payload.args[2]===trafficType&&failTrafficRestore)return {ok:false,error:'Traffic reference restore failed'};
+       return failReferenceRestore?{ok:false,error:'Reference restore failed'}:{ok:true};
+     }
      if(payload.method==='restoreAuthoringComponentArrays'){
        if(payload.args[2]===junctionType&&failJunctionRestore)return {ok:false,error:'Junction restore failed'};
        return failTypedRestore?{ok:false,error:'Typed restore failed'}:{ok:true};
@@ -343,7 +380,7 @@ global.Editor={
    }
    if(method==='create-node')return 'new-'+(++next);
    if(method==='create-component'){
-     if([monitor.type,modifier.type,noise.type,speed.type,triggerType,trackType,junctionType].includes(payload.component)){
+     if([monitor.type,modifier.type,noise.type,speed.type,triggerType,trackType,junctionType,trafficType].includes(payload.component)){
        const list=portableByNode.get(payload.uuid)||[];list.push(payload.component);portableByNode.set(payload.uuid,list);
      }
      return true;
@@ -518,6 +555,17 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
   result=await methods.importSplineAuthoringGroupJSON(groupV6Text);
   assert.equal(result.ok,false);assert.match(result.error,/Junction restore failed/);
   assert.equal(removed,junctionRemoved+1);assert.equal(snapshots,junctionShots+1);failJunctionRestore=false;
+  selected=['source'];
+  const trafficShots=snapshots,trafficRemoved=removed,trafficStart=commands.length;
+  result=await methods.exportSplineAuthoringGroupJSON(7);assert(result.ok,result.error);assert.equal(result.json,groupV7Text);
+  result=await methods.importSplineAuthoringGroupJSON(groupV7Text);assert(result.ok,result.error);assert.equal(result.components,8);assert.equal(snapshots,trafficShots+1);
+  const trafficCalls=commands.slice(trafficStart).filter(c=>c.method==='execute-scene-script');
+  const trafficBinding=trafficCalls.find(c=>c.payload.method==='restoreAuthoringSplineReference'&&c.payload.args[2]===trafficType);
+  const restoredJunction=trafficCalls.find(c=>c.payload.method==='restoreAuthoringComponentArrays'&&c.payload.args[2]===junctionType);
+  assert(trafficBinding&&restoredJunction);assert.equal(trafficBinding.payload.args[3],restoredJunction.payload.args[1]);
+  assert(trafficCalls.indexOf(trafficBinding)>trafficCalls.indexOf(restoredJunction));
+  selected=['source'];failTrafficRestore=true;
+  result=await methods.importSplineAuthoringGroupJSON(groupV7Text);assert.equal(result.ok,false);assert.match(result.error,/Traffic reference restore failed/);assert.equal(removed,trafficRemoved+1);assert.equal(snapshots,trafficShots+1);failTrafficRestore=false;
   const cfg=require('../package.json').contributions.messages;
   assert.deepEqual(cfg['import-spline-authoring-group-json'].methods,['importSplineAuthoringGroupJSON']);
   assert.deepEqual(cfg['export-spline-authoring-group-json'].methods,['exportSplineAuthoringGroupJSON']);
