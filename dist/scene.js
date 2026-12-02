@@ -177,7 +177,7 @@ function restoreAuthoringComponentArrays(wrapperUuid,nodeUuid,type,arrays,spline
 }
 function restoreAuthoringSplineReference(wrapperUuid,nodeUuid,type,targetUuid,binding){
     try{
-        const wrapper=resolve(wrapperUuid),node=resolve(nodeUuid),target=resolve(targetUuid);
+        const wrapper=resolve(wrapperUuid),node=resolve(nodeUuid);
         if(!wrapper||wrapper.isValid===false||wrapper.name!=='Imported Authoring Group')
             throw Error('Invalid authoring transaction wrapper.');
         const inside=n=>{
@@ -186,6 +186,16 @@ function restoreAuthoringSplineReference(wrapperUuid,nodeUuid,type,targetUuid,bi
             while(parent&&parent!==wrapper&&++depth<=16)parent=parent.parent;
             return parent===wrapper;
         };
+        if(binding==='conflictRoadSources'){
+            if(type!=='Splines.SplineTrafficController'||!Array.isArray(targetUuid)||!targetUuid.length||targetUuid.length>64||targetUuid.some(id=>typeof id!=='string'||!id))throw Error('Invalid Road source target table.');
+            const targets=targetUuid.map(resolve);
+            if(!inside(node)||!targets.every(inside))throw Error('Road source binding is outside authoring transaction wrapper.');
+            const owner=(node.components||[]).find(c=>classOf(c)===type);
+            if(owner?.junction&&!inside(owner.junction.node))throw Error('Traffic Junction is outside authoring transaction wrapper.');
+            require('./SplineJsonInterop').restorePortableRoadSources(node,targets,classOf);
+            return {ok:true};
+        }
+        const target=resolve(targetUuid);
         if(!inside(node)||!inside(target))throw Error('Spline binding is outside authoring transaction wrapper.');
         require('./SplineJsonInterop').restorePortableSplineReference(node,target,type,classOf,binding);
         return {ok:true};

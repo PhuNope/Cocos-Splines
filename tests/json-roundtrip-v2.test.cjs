@@ -376,8 +376,38 @@ assert.equal(freshRoad.modifiers,freshModifier);assert.notEqual(freshRoad.modifi
 assert.throws(()=>restorePortableSplineReference({components:[freshRoad]},{components:[freshModifier]},roadType,classOfRecord,'modifiers'),/empty modifiers/);
 assert.throws(()=>restorePortableSplineReference({components:[freshRoad]},{components:[freshModifier]},roadType,classOfRecord,'material'),/Unsupported portable binding/);
 root.children.splice(0,2);groupNode.children.splice(0,2);root.components.pop();childConfig.components.pop();
+// V9 automatic Road sources: forward refs, repeated road, implicit source and exact per-exit order.
+const {restorePortableRoadSources}=require('../src/SplineJsonInterop');
+const road2={...roadComp,spline:null,modifiers:null,_mesh:null,_fallback:null};
+const road2Node={...asTransform(nodeTransform),name:'Main Road',parent:root,children:[],components:[road2,{kind:'cc.MeshRenderer',enabled:true,mesh:null,sharedMaterials:[]}]};
+groupNode.children.unshift(trafficNode,junctionNode);root.components.push(triggerComp);childConfig.components.push(trackComp);
+root.children.unshift(roadNode,tubeNode,road2Node);
+trafficComp.conflictAutoRoadWidths=true;trafficComp.conflictRoadSources=[roadComp,road2,roadComp];trafficComp.conflictRoadHalfWidths=[];
+const groupV9=captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,9),groupV9Text=serializeSplineAuthoringGroupJSON(groupV9);
+const trafficV9=groupV9.roots[0].children[0].components[0];
+assert.equal(groupV9.version,9);assert.equal(groupAuthoringStats(groupV9).components,11);
+assert.deepEqual(trafficV9.roadIndices,[0,1,0]);assert.deepEqual(trafficV9.arrays.conflictRoadHalfWidths,[]);
+assert.equal(assertAuthoringGroupParity(groupV9,JSON.parse(groupV9Text)),true);
+assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,8));
+for(const change of [c=>c.roadIndices=[],c=>c.roadIndices=[0,1],c=>c.roadIndices=[1,0,1],c=>c.roadIndices=[0,2,0],c=>c.roadIndices=[0,null,0],c=>delete c.roadIndices]){
+ const bad=JSON.parse(groupV9Text);change(bad.roots[0].children[0].components[0]);assert.throws(()=>parseSplineAuthoringGroupJSON(JSON.stringify(bad)));
+}
+const disabledRoad=JSON.parse(groupV9Text);disabledRoad.roots[0].children[2].children[0].components[0].enabled=false;
+assert.throws(()=>parseSplineAuthoringGroupJSON(JSON.stringify(disabledRoad)),/missing\/disabled/);
+trafficComp.conflictRoadSources=[roadComp,{...road2},roadComp];assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,9),/outside/);
+trafficComp.conflictRoadSources=[roadComp,road2,roadComp];
+const newRoadA={...roadComp,getSpline:()=>freshB},newRoadB={...road2,getSpline:()=>freshA};
+const aNode={components:[newRoadA]},bNode={components:[newRoadB]};
+const autoTraffic={...trafficComp,junction:newJunction,conflictRoadSources:[]},autoNode={components:[autoTraffic]};
+assert.throws(()=>restorePortableRoadSources(autoNode,[aNode,aNode,aNode],classOfRecord),/does not match/);
+assert.equal(autoTraffic.conflictRoadSources.length,0);
+assert(restorePortableRoadSources(autoNode,[aNode,bNode,aNode],classOfRecord));
+assert.deepEqual(autoTraffic.conflictRoadSources,[newRoadA,newRoadB,newRoadA]);assert.notEqual(autoTraffic.conflictRoadSources[0],roadComp);
+assert.throws(()=>restorePortableRoadSources(autoNode,[aNode,bNode,aNode],classOfRecord),/empty array/);
+trafficComp.conflictAutoRoadWidths=false;trafficComp.conflictRoadSources=[];trafficComp.conflictRoadHalfWidths=[1,2,3];
+root.children.splice(0,3);groupNode.children.splice(0,2);root.components.pop();childConfig.components.pop();
 const commands=[];let selected=['source'],next=0,removed=0,snapshots=0;
-let failWrite=false,failSnapshot=false,failRefresh=false,failAuthorReadback=false,failGroupReadback=false,failPortableReadback=false,failTypedRestore=false,failReferenceRestore=false,failJunctionRestore=false,failTrafficRestore=false;
+let failWrite=false,failSnapshot=false,failRefresh=false,failAuthorReadback=false,failGroupReadback=false,failPortableReadback=false,failTypedRestore=false,failReferenceRestore=false,failJunctionRestore=false,failTrafficRestore=false,failRoadSources=false;
 const portableByNode=new Map();
 global.Editor={
  Selection:{getSelected:()=>selected,clear(){selected=[];},select(_kind,id){selected=[id];}},
@@ -388,13 +418,14 @@ global.Editor={
      if(payload.method==='querySpline')return {found:true,rootUuid:'source',parentUuid:'parent',knots:[]};
      if(payload.method==='queryJsonGeometry')return {ok:true,...scene};
      if(payload.method==='querySplineAuthoringGroup'){
-       const model=JSON.parse(payload.args[1]===8?groupV8Text:payload.args[1]===7?groupV7Text:payload.args[1]===6?groupV6Text:payload.args[1]===5?groupV5Text:payload.args[1]===4?groupV4Text:payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
+       const model=JSON.parse(payload.args[1]===9?groupV9Text:payload.args[1]===8?groupV8Text:payload.args[1]===7?groupV7Text:payload.args[1]===6?groupV6Text:payload.args[1]===5?groupV5Text:payload.args[1]===4?groupV4Text:payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
        if(failPortableReadback&&model.version===2)model.roots[0].children[0].components[0].settings.threshold=999;
        if(failGroupReadback)model.roots[0].children[1].authoring.knots[0].mode=4;
        return {ok:true,model};
      }
      if(payload.method==='queryAuthoringGroupWrapper')return {ok:true};
      if(payload.method==='restoreAuthoringSplineReference'){
+       if(payload.args[4]==='conflictRoadSources'&&failRoadSources)return {ok:false,error:'Road source restore failed'};
        if(payload.args[2]===trafficType&&failTrafficRestore)return {ok:false,error:'Traffic reference restore failed'};
        return failReferenceRestore?{ok:false,error:'Reference restore failed'}:{ok:true};
      }
@@ -609,6 +640,16 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
   const modifierBinding=rendererCalls.find(c=>c.method==='execute-scene-script'&&c.payload.method==='restoreAuthoringSplineReference'&&c.payload.args[4]==='modifiers');
   assert(modifierBinding);assert.equal(modifierBinding.payload.args[2],roadType);
   assert(rendererCalls.some(c=>c.method==='set-property'&&c.payload.path.endsWith('.asphaltColor')&&c.payload.dump.value.r===20));
+  selected=['source'];
+  const roadShots=snapshots,roadRemoved=removed,roadStart=commands.length;
+  result=await methods.exportSplineAuthoringGroupJSON(9);assert(result.ok,result.error);assert.equal(result.json,groupV9Text);
+  result=await methods.importSplineAuthoringGroupJSON(groupV9Text);assert(result.ok,result.error);assert.equal(result.components,11);assert.equal(snapshots,roadShots+1);
+  const sourceCalls=commands.slice(roadStart).filter(c=>c.method==='execute-scene-script');
+  const sources=sourceCalls.find(c=>c.payload.method==='restoreAuthoringSplineReference'&&c.payload.args[4]==='conflictRoadSources');
+  assert(sources);assert.equal(sources.payload.args[3].length,3);assert.equal(sources.payload.args[3][0],sources.payload.args[3][2]);assert.notEqual(sources.payload.args[3][0],sources.payload.args[3][1]);
+  assert(sourceCalls.indexOf(sources)>sourceCalls.findIndex(c=>c.payload.args[4]==='modifiers'));
+  selected=['source'];failRoadSources=true;
+  result=await methods.importSplineAuthoringGroupJSON(groupV9Text);assert.equal(result.ok,false);assert.match(result.error,/Road source restore failed/);assert.equal(removed,roadRemoved+1);assert.equal(snapshots,roadShots+1);failRoadSources=false;
   const cfg=require('../package.json').contributions.messages;
   assert.deepEqual(cfg['import-spline-authoring-group-json'].methods,['importSplineAuthoringGroupJSON']);
   assert.deepEqual(cfg['export-spline-authoring-group-json'].methods,['exportSplineAuthoringGroupJSON']);

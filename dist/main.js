@@ -2245,7 +2245,7 @@ const methods={
     },
     async exportSplineAuthoringGroupJSON(includeComponents=false){
         try{
-            if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–8.');
+            if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8,9].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–9.');
             const ids=selected().slice();
             const r=await invokeScene('querySplineAuthoringGroup',ids,includeComponents);
             if(!r?.ok)throw Error(r?.error||'Cannot capture authoring group.');
@@ -2257,7 +2257,7 @@ const methods={
         if(knotEditBusy)return alertError('import-spline-authoring-group-json',Error('Another spline edit is in progress.'));
         knotEditBusy=true;
         let created=null,committed=false;
-        const splineRoots=[],pendingReferences=[],pendingJunctions=[],pendingTraffic=[],modifierRoots=[],pendingModifiers=[];
+        const splineRoots=[],pendingReferences=[],pendingJunctions=[],pendingTraffic=[],modifierRoots=[],pendingModifiers=[],roadRoots=[],pendingRoadSources=[];
         try{
             const data=parseSplineAuthoringGroupJSON(input),stats=groupAuthoringStats(data);
             await ensureClasses();
@@ -2285,7 +2285,11 @@ const methods={
                     if(c.type==='Splines.SplineJunction')pendingJunctions.push({id,arrays:c.arrays});
                     if(c.type==='Splines.SplineTrafficController'&&c.junctionIndex!==null)pendingTraffic.push({id,index:c.junctionIndex});
                     if(c.type==='Splines.SplineModifiers')modifierRoots.push(id);
-                    if(c.type==='Splines.SplineRoad'&&c.modifierIndex!==null)pendingModifiers.push({id,index:c.modifierIndex});
+                    if(c.type==='Splines.SplineRoad'){
+                        roadRoots.push(id);
+                        if(c.modifierIndex!==null)pendingModifiers.push({id,index:c.modifierIndex});
+                    }
+                    if(c.type==='Splines.SplineTrafficController'&&c.roadIndices?.length)pendingRoadSources.push({id,indices:c.roadIndices});
                 }
                 for(const child of n.children)await write(id,child);
                 return id;
@@ -2312,6 +2316,11 @@ const methods={
                 guard();
                 const result=await invokeScene('restoreAuthoringSplineReference',created,binding.id,'Splines.SplineRoad',modifierRoots[binding.index],'modifiers');
                 if(!result?.ok)throw Error(result?.error||'Cannot restore internal Modifier reference.');
+            }
+            for(const binding of pendingRoadSources){
+                guard();
+                const result=await invokeScene('restoreAuthoringSplineReference',created,binding.id,'Splines.SplineTrafficController',binding.indices.map(index=>roadRoots[index]),'conflictRoadSources');
+                if(!result?.ok)throw Error(result?.error||'Cannot restore internal Road sources.');
             }
             // Compare source tree and every resolved spline after creation.
             // Verify wrapper independently via its Scene transform query.
