@@ -2284,6 +2284,20 @@ const methods={
             return {ok:true,...workflow.writeAssetPackage(choice.filePath,plan,{project,guard}),complete:false};
         }catch(error){return alertError('export-spline-authoring-asset-package',error);}
     },
+    async inspectSplineAuthoringAssetPackage(){
+        try{
+            const project=Editor.Project?.path;
+            if(!project||typeof Editor.Dialog?.select!=='function')throw Error('Native Open dialog unavailable.');
+            const choice=await Editor.Dialog.select({title:'Select exported package manifest.json (read-only)',path:project,filters:[{name:'Package manifest',extensions:['json']}]});
+            if(choice?.canceled||!choice?.filePaths?.[0])return {ok:false,canceled:true};
+            const guard=()=>{if(Editor.Project?.path!==project)throw Error('Project changed during package review.');};
+            guard();
+            const workflow=require('./SplineAuthoringAssetPackage');
+            const verified=workflow.readVerifiedAssetPackage(choice.filePaths[0]);
+            const plan=await workflow.planAssetPackageImport(verified,{project,request:(...args)=>Editor.Message.request(...args),guard});
+            return {ok:true,plan,message:'Read-only package verification complete. No project files changed.'};
+        }catch(error){return alertError('inspect-spline-authoring-asset-package',error);}
+    },
     async inspectSplineAuthoringGroupAssets(input,mappingText=''){
         try{
             const interop=require('./SplineJsonInterop'),source=parseSplineAuthoringGroupJSON(input);

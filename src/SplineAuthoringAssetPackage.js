@@ -1,7 +1,7 @@
 'use strict';
-/** Bounded, source-only package export. No importer, asset-db writes or scene mutation. */
+/** Bounded source package export and read-only verification/planning. No asset-db writes or scene mutation. */
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
-const {parseSplineAuthoringGroupJSON,serializeSplineAuthoringGroupJSON,collectPortableAssetReferences,createPortableAssetMapping}=require('./SplineJsonInterop');
+const {parseSplineAuthoringGroupJSON,serializeSplineAuthoringGroupJSON,collectPortableAssetReferences,createPortableAssetMapping,parsePortableAssetMapping}=require('./SplineJsonInterop');
 const FORMAT='cocos-splines/asset-package',MAX_ASSETS=512,MAX_BYTES=128*1024*1024,MAX_FILE=64*1024*1024,MAX_SCAN=8*1024*1024;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:@[0-9a-f]{1,32})?$/;
 const EXT=new Set(['.prefab','.mtl','.json','.asset','.fbx','.gltf','.glb','.png','.jpg','.jpeg','.webp','.tga','.bmp','.hdr','.exr','.mesh','.ktx','.ktx2','.dds','.effect','.bin','.wav','.mp3','.ogg']);
@@ -188,4 +188,185 @@ function writeAssetPackage(folder,plan,{project,guard=()=>{}}){
         throw error;
     }
 }
-module.exports={FORMAT,normalizeReference,scanSerializedReferences,collectAssetPackage,writeAssetPackage};
+// Imported manifests are untrusted data. Validate paths on both POSIX and Windows,
+// including case-insensitive path aliases and file/directory prefix collisions.
+function packageAssetPath(value){
+    if(typeof value!=='string'||value.length>512||!value.startsWith('assets/')||/[\\:*?"<>|\x00-\x1f]/.test(value))throw Error('Invalid package asset path.');
+    const parts=value.split('/');
+    if(parts.length>24||parts.some(part=>!part||part==='.'||part==='..'||/[. ]$/.test(part)||/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part)))
+        throw Error('Unsafe package asset path.');
+    if(!EXT.has(path.extname(value).toLowerCase()))throw Error('Unsupported package asset extension.');
+    return value;
+}
+function exactRecord(v,keys,label){
+    if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).length!==keys.length||keys.some(k=>!Object.hasOwn(v,k)))
+        throw Error('Invalid '+label+' fields.');
+}
+const isUuid=u=>typeof u==='string'&&UUID.test(u);
+const isRootUuid=u=>isUuid(u)&&!u.includes('@');
+const isHash=h=>typeof h==='string'&&/^[0-9a-f]{64}$/.test(h);
+const boundedText=(s,n)=>typeof s==='string'&&s.length>0&&s.length<=n;
+function validateAssetPackageManifest(value,model){
+    exactRecord(value,['format','version','groupVersion','coverage','complete','required','entries','unresolved','warnings','authoringSha256','mappingSha256','files'],'package manifest');
+    if(value.format!==FORMAT||value.version!==1||value.groupVersion!==model.version||value.coverage!=='explicit-serialized-uuid-references-only'||value.complete!==false||
+       !isHash(value.authoringSha256)||!isHash(value.mappingSha256)||!Array.isArray(value.files)||!value.files.length||value.files.length>MAX_ASSETS||
+       !Array.isArray(value.entries)||!Array.isArray(value.unresolved)||value.entries.length+value.unresolved.length>MAX_ASSETS||
+       !Array.isArray(value.warnings)||value.warnings.length>512||!value.warnings.every(w=>boundedText(w,1024)))
+        throw Error('Invalid or unsupported package manifest.');
+    const direct=new Map(collectPortableAssetReferences(model).map(ref=>[ref.uuid,ref.type]));
+    if(!direct.size||value.required!==direct.size)throw Error('Package direct asset count mismatch.');
+    let total=0;
+    const files=new Map(),rootIds=new Set(),paths=new Map();
+    const addPath=(name,isFile)=>{
+        const key=name.toLowerCase(),prior=paths.get(key);
+        if(prior&&(prior.name!==name||prior.isFile||isFile))throw Error('Package path collision: '+name);
+        paths.set(key,{name,isFile});
+    };
+    for(const item of value.files){
+        exactRecord(item,['path','sourceUuid','bytes','sha256','metaBytes','metaSha256'],'package file');
+        const name=packageAssetPath(item.path);
+        if(!isRootUuid(item.sourceUuid)||rootIds.has(item.sourceUuid)||!Number.isInteger(item.bytes)||item.bytes<1||item.bytes>MAX_FILE||
+            !Number.isInteger(item.metaBytes)||item.metaBytes<1||item.metaBytes>MAX_SCAN||!isHash(item.sha256)||!isHash(item.metaSha256))
+            throw Error('Invalid package file metadata.');
+        total+=item.bytes+item.metaBytes;if(total>MAX_BYTES)throw Error('Package byte budget exceeded.');
+        for(const file of [name,name+'.meta']){
+            const parts=file.split('/');
+            for(let k=1;k<parts.length;k++)addPath(parts.slice(0,k).join('/'),false);
+            addPath(file,true);
+        }
+        files.set(name,item);rootIds.add(item.sourceUuid);
+    }
+    const entries=new Map(),linked=new Set();
+    for(const entry of value.entries){
+        exactRecord(entry,['uuid','type','sourceUuid','path','required','from'],'package asset entry');
+        if(!isUuid(entry.uuid)||entries.has(entry.uuid)||!boundedText(entry.type,100)||entry.sourceUuid!==entry.uuid.split('@')[0]||
+           !files.has(entry.path)||files.get(entry.path).sourceUuid!==entry.sourceUuid||entry.required!==direct.has(entry.uuid)||
+           (entry.required?(entry.from!==null||direct.get(entry.uuid)!==entry.type):!isUuid(entry.from)))
+            throw Error('Invalid package asset entry or file linkage.');
+        entries.set(entry.uuid,entry);linked.add(entry.path);
+    }
+    for(const [uuid] of direct)if(!entries.has(uuid))throw Error('Required asset absent from package: '+uuid);
+    if(linked.size!==files.size)throw Error('Unreferenced package source file.');
+    const unresolved=new Set();
+    for(const entry of value.unresolved){
+        exactRecord(entry,['uuid','from','reason'],'unresolved dependency');
+        if(!isUuid(entry.uuid)||entries.has(entry.uuid)||unresolved.has(entry.uuid)||!entries.has(entry.from)||!boundedText(entry.reason,512))
+            throw Error('Invalid unresolved package dependency.');
+        unresolved.add(entry.uuid);
+    }
+    // Every resolved transitive entry must lead back to a direct entry, no disconnected cycles.
+    for(const entry of entries.values()){
+        const seen=new Set();let current=entry;
+        while(!current.required){
+            if(seen.has(current.uuid)||!entries.has(current.from))throw Error('Disconnected package dependency.');
+            seen.add(current.uuid);current=entries.get(current.from);
+        }
+    }
+    return {files,entries,total,paths};
+}
+function readVerifiedAssetPackage(manifestFile){
+    if(typeof manifestFile!=='string'||!path.isAbsolute(manifestFile)||path.basename(manifestFile)!=='manifest.json')throw Error('Select package manifest.json.');
+    const folder=path.dirname(path.resolve(manifestFile)),st=fs.lstatSync(folder);
+    if(!st.isDirectory()||st.isSymbolicLink()||fs.realpathSync(folder)!==folder)throw Error('Package folder must be a real directory.');
+    const manifestBytes=readStable(folder,manifestFile,2*1024*1024);
+    let manifest;try{manifest=JSON.parse(manifestBytes.toString('utf8'));}catch{throw Error('Invalid package manifest JSON.');}
+    const authoring=readStable(folder,path.join(folder,'authoring-group.json'),800000),mapping=readStable(folder,path.join(folder,'asset-mapping.json'),800000);
+    const model=parseSplineAuthoringGroupJSON(authoring.toString('utf8'));
+    const checked=validateAssetPackageManifest(manifest,model);
+    if(sha(authoring)!==manifest.authoringSha256||sha(mapping)!==manifest.mappingSha256)throw Error('Package authoring or mapping checksum mismatch.');
+    const map=parsePortableAssetMapping(mapping.toString('utf8'),model);
+    if(map.entries.length!==manifest.required||map.entries.some(row=>row.sourceUuid!==row.targetUuid))throw Error('Source package mapping must be a complete identity mapping.');
+    const files=new Map();
+    for(const item of checked.files.values()){
+        const file=path.join(folder,item.path),bytes=readStable(folder,file,item.bytes),meta=readStable(folder,file+'.meta',item.metaBytes);
+        if(bytes.length!==item.bytes||meta.length!==item.metaBytes||sha(bytes)!==item.sha256||sha(meta)!==item.metaSha256)throw Error('Package asset checksum mismatch: '+item.path);
+        verifyMeta(meta,item.sourceUuid);
+        files.set(item.path,{...item,bytesData:bytes,metaData:meta});
+    }
+    // Ensure declared coverage matches actual serialized references; never trust a
+    // manifest that simply omits an observed dependency. Opaque sources stay partial.
+    const observed=new Set([...checked.entries.keys(),...manifest.unresolved.map(x=>x.uuid)]);
+    for(const item of files.values()){
+        const ext=path.extname(item.path).toLowerCase();
+        for(const [kind,data] of [[ext,item.bytesData],['.meta',item.metaData]]){
+            if(kind!=='.meta'&&!TEXT.has(kind)||data.length>MAX_SCAN)continue;
+            let scan;try{scan=scanSerializedReferences(data.toString('utf8'));}catch{continue;}
+            for(const uuid of scan.refs)if(!observed.has(uuid))throw Error('Undeclared serialized package dependency: '+uuid);
+        }
+    }
+    // Reject unlisted files/links; only manifest-listed sources may ever be installed.
+    const allowed=new Set(['manifest.json','authoring-group.json','asset-mapping.json',...Array.from(checked.paths.values(),x=>x.name)]);
+    const stack=[folder];let visited=0;
+    while(stack.length){
+        const dir=stack.pop();
+        for(const name of fs.readdirSync(dir)){
+            if(++visited>MAX_ASSETS*26+3)throw Error('Package directory entry budget exceeded.');
+            const file=path.join(dir,name),rel=slash(path.relative(folder,file)),stat=fs.lstatSync(file);
+            if(!allowed.has(rel)||stat.isSymbolicLink()||(!stat.isDirectory()&&!stat.isFile()))throw Error('Unexpected package file or link: '+rel);
+            if(stat.isDirectory())stack.push(file);
+        }
+    }
+    return {folder,manifest,model,files,total:checked.total,manifestSha256:sha(manifestBytes)};
+}
+function inspectDestinationPath(root,relative){
+    const parts=relative.split('/').slice(1);let cursor=root;
+    // Check exact spelling and aliases on case-sensitive hosts too.
+    for(let k=0;k<parts.length;k++){
+        const part=parts[k],matches=fs.readdirSync(cursor).filter(n=>n.toLowerCase()===part.toLowerCase());
+        if(!matches.length)return {exists:false};
+        if(matches.length!==1||matches[0]!==part)return {conflict:'case-insensitive path collision'};
+        cursor=path.join(cursor,part);
+        const stat=fs.lstatSync(cursor);
+        if(stat.isSymbolicLink()||(k===parts.length-1?!stat.isFile():!stat.isDirectory()))return {conflict:'linked or incompatible destination path'};
+    }
+    return {exists:true,file:cursor};
+}
+async function planAssetPackageImport(verified,{project,request,guard=()=>{}}){
+    if(typeof project!=='string'||!path.isAbsolute(project)||typeof request!=='function')throw Error('Destination project resolver unavailable.');
+    const root=path.resolve(project,'assets');
+    if(!fs.lstatSync(root).isDirectory()||fs.realpathSync(root)!==root)throw Error('Destination assets must be a real directory.');
+    if(verified.folder===root||within(root,verified.folder))throw Error('Move the package outside destination Project/assets.');
+    const fetch=async(method,uuid)=>{guard();const result=await request('asset-db',method,uuid);guard();return result;};
+    const items=[],byPath=new Map();
+    for(const entry of verified.manifest.entries){
+        if(!byPath.has(entry.path))byPath.set(entry.path,[]);
+        byPath.get(entry.path).push(entry);
+    }
+    for(const file of verified.files.values()){
+        const reasons=[],url='db://'+file.path;
+        const source=inspectDestinationPath(root,file.path),meta=inspectDestinationPath(root,file.path+'.meta');
+        if(source.conflict||meta.conflict)reasons.push(source.conflict||meta.conflict);
+        if(source.exists!==meta.exists)reasons.push('source/meta pair is incomplete');
+        const existingUuid=await fetch('query-uuid',url),rootInfo=await fetch('query-asset-info',file.sourceUuid);
+        if(existingUuid!=null&&existingUuid!==''&&existingUuid!==file.sourceUuid)reasons.push('path UUID collision');
+        if(rootInfo!=null){
+            if(rootInfo.uuid!==file.sourceUuid||await fetch('query-url',file.sourceUuid)!==url)reasons.push('source UUID already used at another path');
+        }
+        const exists=source.exists&&meta.exists;
+        if(exists&&!reasons.length){
+            try{
+                if(sha(readStable(root,source.file,file.bytes))!==file.sha256||sha(readStable(root,meta.file,file.metaBytes))!==file.metaSha256)
+                    reasons.push('existing source/meta content differs');
+            }catch{reasons.push('existing source/meta cannot be verified');}
+            if(existingUuid!==file.sourceUuid||rootInfo?.uuid!==file.sourceUuid)reasons.push('existing asset not indexed with expected UUID');
+        }else if(!exists&&(rootInfo!=null||existingUuid!=null&&existingUuid!==''))reasons.push('AssetDB record exists without matching source/meta pair');
+        for(const entry of byPath.get(file.path)||[]){
+            const info=entry.uuid===file.sourceUuid?rootInfo:await fetch('query-asset-info',entry.uuid);
+            if(exists&&(info?.uuid!==entry.uuid||info.type!==entry.type))reasons.push('existing asset/subasset has wrong UUID or type: '+entry.uuid);
+            if(!exists&&info!=null)reasons.push('asset/subasset UUID already indexed: '+entry.uuid);
+        }
+        items.push({path:file.path,sourceUuid:file.sourceUuid,status:reasons.length?'conflict':exists?'reuse':'new',reasons:[...new Set(reasons)]});
+    }
+    const dependencies=[];
+    for(const item of verified.manifest.unresolved){
+        const info=await fetch('query-asset-info',item.uuid);
+        dependencies.push({...item,status:info?.uuid===item.uuid?'present-unverified':'missing'});
+    }
+    guard();
+    const counts={new:0,reuse:0,conflict:0};for(const item of items)counts[item.status]++;
+    return {format:'cocos-splines/asset-package-plan',version:1,manifestSha256:verified.manifestSha256,
+        groupVersion:verified.manifest.groupVersion,complete:false,counts,items,dependencies,warnings:verified.manifest.warnings,
+        canPrepareInstall:counts.conflict===0&&dependencies.every(d=>d.status!=='missing')};
+}
+module.exports={FORMAT,normalizeReference,scanSerializedReferences,collectAssetPackage,writeAssetPackage,packageAssetPath,validateAssetPackageManifest,readVerifiedAssetPackage,planAssetPackageImport};
+

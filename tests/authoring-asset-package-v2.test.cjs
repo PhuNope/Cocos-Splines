@@ -15,7 +15,7 @@ assert.deepEqual(scan.refs.sort(),[uuid,dep].sort());assert.deepEqual(scan.unkno
  const interopPath=require.resolve('../src/SplineJsonInterop');
  const fixture={version:12,roots:[]};
  const stub={parseSplineAuthoringGroupJSON:()=>fixture,serializeSplineAuthoringGroupJSON:()=>JSON.stringify(fixture)+'\n',
- collectPortableAssetReferences:()=>[{uuid,type:'cc.Prefab',label:'Prefab'}],createPortableAssetMapping:()=>({entries:[]})};
+ collectPortableAssetReferences:()=>[{uuid,type:'cc.Prefab',label:'Prefab'}],createPortableAssetMapping:()=>({format:'cocos-splines/asset-mapping',version:1,entries:[{sourceUuid:uuid,targetUuid:uuid,type:'cc.Prefab'}]}),parsePortableAssetMapping:input=>JSON.parse(input)};
  delete require.cache[modulePath];
  Module._load=function(id,parent,...args){if(parent?.filename===modulePath&&id==='./SplineJsonInterop')return stub;return original.call(this,id,parent,...args);};
  let workflow;try{workflow=require(modulePath);}finally{Module._load=original;}
@@ -43,6 +43,39 @@ assert.deepEqual(scan.refs.sort(),[uuid,dep].sort());assert.deepEqual(scan.unkno
    const result=workflow.writeAssetPackage(target,plan,{project});
    assert.equal(result.files,2);assert.equal(fs.readFileSync(path.join(target,'assets/A.prefab'),'utf8'),fs.readFileSync(prefab,'utf8'));
    assert.equal(JSON.parse(fs.readFileSync(path.join(target,'manifest.json'),'utf8')).format,'cocos-splines/asset-package');
+   const verified=workflow.readVerifiedAssetPackage(path.join(target,'manifest.json'));
+   assert.equal(verified.files.size,2);
+   const dest=path.join(project,'destination'),destRoot=path.join(dest,'assets');fs.mkdirSync(destRoot,{recursive:true});
+   const noAssets=async()=>null;
+   let review=await workflow.planAssetPackageImport(verified,{project:dest,request:noAssets});
+   assert.deepEqual(review.counts,{new:2,reuse:0,conflict:0});assert.equal(review.canPrepareInstall,false);
+   assert.equal(fs.readdirSync(destRoot).length,0);
+   const info=async(_ch,method,id)=>{
+     if(id===missing&&method==='query-asset-info')return {uuid:missing,type:'cc.Texture2D'};
+     return null;
+   };
+   review=await workflow.planAssetPackageImport(verified,{project:dest,request:info});
+   assert.equal(review.canPrepareInstall,true);
+   fs.copyFileSync(prefab,path.join(destRoot,'A.prefab'));fs.copyFileSync(prefab+'.meta',path.join(destRoot,'A.prefab.meta'));
+   const indexed=async(_ch,method,id)=>{
+     if(method==='query-uuid'&&id==='db://assets/A.prefab')return uuid;
+     if(method==='query-asset-info'&&id===uuid)return {uuid,type:'cc.Prefab'};
+     if(method==='query-url'&&id===uuid)return 'db://assets/A.prefab';
+     return info(_ch,method,id);
+   };
+   review=await workflow.planAssetPackageImport(verified,{project:dest,request:indexed});
+   assert.deepEqual(review.counts,{new:1,reuse:1,conflict:0});
+   fs.appendFileSync(path.join(destRoot,'A.prefab'),' ');
+   review=await workflow.planAssetPackageImport(verified,{project:dest,request:indexed});assert.equal(review.counts.conflict,1);
+   fs.writeFileSync(path.join(destRoot,'b.MTL'),'case alias');
+   review=await workflow.planAssetPackageImport(verified,{project:dest,request:indexed});assert.equal(review.counts.conflict,2);
+   const manifestFile=path.join(target,'manifest.json'),manifestRaw=fs.readFileSync(manifestFile);
+   const corrupt=JSON.parse(manifestRaw);corrupt.files[0].path='assets/../outside.prefab';
+   fs.writeFileSync(manifestFile,JSON.stringify(corrupt));assert.throws(()=>workflow.readVerifiedAssetPackage(manifestFile),/path/i);
+   fs.writeFileSync(manifestFile,manifestRaw);
+   fs.writeFileSync(path.join(target,'unexpected.txt'),'extra');assert.throws(()=>workflow.readVerifiedAssetPackage(manifestFile),/Unexpected package/);fs.unlinkSync(path.join(target,'unexpected.txt'));
+   fs.appendFileSync(path.join(target,'assets/A.prefab'),' ');assert.throws(()=>workflow.readVerifiedAssetPackage(manifestFile),/budget|checksum/);
+   fs.copyFileSync(prefab,path.join(target,'assets/A.prefab'));
    assert.throws(()=>workflow.writeAssetPackage(target,plan,{project}));
    assert.throws(()=>workflow.writeAssetPackage(path.join(root,'bad.spline-package'),plan,{project}));
    fs.appendFileSync(prefab,' ');assert.throws(()=>workflow.writeAssetPackage(path.join(project,'changed.spline-package'),plan,{project}),/changed/);
