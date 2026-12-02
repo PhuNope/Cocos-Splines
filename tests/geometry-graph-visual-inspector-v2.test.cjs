@@ -219,6 +219,18 @@ assert.equal(zoomMoved.y,originalPosition.y+20);
 assert.equal(dump.value.graphJson.value,graphBeforeZoom);
 click('vgZoomReset');assert.equal(ui._vgZoom,1);
 assert.equal(commits.length,beforeZoom+1);
+// Deep duplicate is one graph-only native property commit.
+dump.value.graphJson.value=initial;dump.value.graphLayoutJson.value='{}';panel.update.call(ui,dump);
+const beforeDuplicate=commits.length,priorDup=model.parseGraph(initial);
+assert.equal(ui.$.vgDuplicateBranch.disabled,false);
+click('vgDuplicateBranch');
+assert.equal(commits.length,beforeDuplicate+1);
+assert.equal(commits.at(-1).key,'graphJson');
+const dupView=model.parseGraph(dump.value.graphJson.value);
+assert.equal(dupView.graph.version,2);assert.equal(dupView.graph.output,priorDup.graph.output);
+assert.equal(dupView.ordered.length,5);
+assert.equal(ui._vgSelected,priorDup.graph.output+'Copy');
+assert.equal(dump.value.graphLayoutJson.value,'{}');
 panel.close.call(ui);
 assert.equal(ui._vgZoom,1);assert.equal(ui.$.vgZoomIn.disabled,true);
 assert.equal(ui.$.vgLayoutDiagnostics.textContent,'');

@@ -91,6 +91,7 @@ const template=base.template+[
  '<button type="button" class="spl-btn spl-vg-attach-mesh">＋ Mesh Asset Input</button>',
  '<button type="button" class="spl-btn spl-vg-detach-mesh">✕ Mesh Asset Input</button>',
  '<button type="button" class="spl-btn spl-vg-add-output">＋ Output Branch</button>',
+ '<button type="button" class="spl-btn spl-vg-duplicate-branch" title="Copy processing nodes, share source slots">Duplicate Branch</button>',
  '<button type="button" class="spl-btn spl-vg-add-spline-output">＋ Spline Output</button>',
  '<button type="button" class="spl-btn spl-vg-default-output">Set Default Output</button>',
  '<button type="button" class="spl-btn spl-vg-remove-output">✕ Remove Output</button>',
@@ -218,7 +219,7 @@ const $={...base.$,
   vgSwitchGenerator:'.spl-vg-switch-generator',vgUseExtrude:'.spl-vg-use-extrude',
   vgUseDeform:'.spl-vg-use-deform',
   vgAttachMesh:'.spl-vg-attach-mesh',vgDetachMesh:'.spl-vg-detach-mesh',
-  vgAddOutput:'.spl-vg-add-output',vgAddSplineOutput:'.spl-vg-add-spline-output',
+  vgAddOutput:'.spl-vg-add-output',vgDuplicateBranch:'.spl-vg-duplicate-branch',vgAddSplineOutput:'.spl-vg-add-spline-output',
   vgDefaultOutput:'.spl-vg-default-output',
   vgRemoveOutput:'.spl-vg-remove-output',
   vgRemove:'.spl-vg-remove',vgAuto:'.spl-vg-auto-layout',vgJump:'.spl-vg-jump',vgFocusMode:'.spl-vg-focus-mode',vgFocusCenter:'.spl-vg-focus-center',vgFocusSummary:'.spl-vg-focus-summary',vgCamera:'.spl-vg-camera',vgZoomOut:'.spl-vg-zoom-out',vgZoomReset:'.spl-vg-zoom-reset',vgZoomIn:'.spl-vg-zoom-in',vgFitGraph:'.spl-vg-fit-graph',vgFitFocus:'.spl-vg-fit-focus'};
@@ -568,7 +569,7 @@ function render(panel){
     panel._vgShared?
       'Shared JsonAsset mode · canvas is read-only until Edit Shared Asset is started.':
       'Local graph · editable Visual Canvas';
-  for(const key of ['vgAddOffset','vgAddWidth','vgAddTransform','vgAddNoise','vgAddReverse','vgAddClip','vgAddResample','vgAddMergePath','vgAddMergeMesh','vgAddConform','vgSwitchGenerator','vgUseExtrude','vgUseDeform','vgAttachMesh','vgDetachMesh','vgAddOutput','vgAddSplineOutput','vgDefaultOutput','vgRemoveOutput','vgAuto','vgCopyLocal']){
+  for(const key of ['vgAddOffset','vgAddWidth','vgAddTransform','vgAddNoise','vgAddReverse','vgAddClip','vgAddResample','vgAddMergePath','vgAddMergeMesh','vgAddConform','vgSwitchGenerator','vgUseExtrude','vgUseDeform','vgAttachMesh','vgDetachMesh','vgAddOutput','vgDuplicateBranch','vgAddSplineOutput','vgDefaultOutput','vgRemoveOutput','vgAuto','vgCopyLocal']){
     const element=panel.$?.[key];
     if(element)element.disabled=busy||(
       key==='vgCopyLocal'?(!panel._vgShared||!!draft):
@@ -660,6 +661,17 @@ function render(panel){
       panel.$.vgAddOutput.disabled=sharedLocked||busy||
         view.outputs.length>=4||view.ordered.length>30||
         !['ribbon','tube','extrude','meshDeform','mergeMesh'].includes(finalGenerator?.type);
+    if(panel.$?.vgDuplicateBranch){
+      const button=panel.$.vgDuplicateBranch;
+      button.disabled=true;
+      if(!sharedLocked&&!busy&&!panel._vgDrag){
+        try{
+          const plan=graph.planDuplicateOutputBranch(view,activeOutput);
+          button.disabled=false;
+          button.title='Duplicate '+activeOutput+' · '+plan.copiedCount+' copied nodes · '+plan.sharedCount+' shared sources';
+        }catch(error){button.title=String(error?.message||error);}
+      }else button.title='Graph editing is locked.';
+    }
     if(panel.$?.vgAddSplineOutput)
       panel.$.vgAddSplineOutput.disabled=sharedLocked||busy||view.outputs.length>=4||
         view.ordered.length>29||view.ordered.filter(n=>n.type==='spline').length>=3||
@@ -705,6 +717,7 @@ function render(panel){
     if(panel.$?.vgJump){panel.$.vgJump.innerHTML='<option value="">Find node…</option>';panel.$.vgJump.disabled=true;}
     if(panel.$?.vgOrderSection)panel.$.vgOrderSection.hidden=true;
     if(panel.$.vgRemove)panel.$.vgRemove.disabled=true;
+    if(panel.$?.vgDuplicateBranch)panel.$.vgDuplicateBranch.disabled=true;
     status(panel,String(error?.message||error),true);
   }
 }
@@ -778,7 +791,7 @@ function editGraph(panel,action,details){
     const output=graph.applyGraphEdit(panel._vgGraphJson,action,details);
     if(!commitProperty(panel,'graphJson',output))return;
     panel._vgPending=null;panel._vgPreviewLayout=null;
-    if(action==='insert'||action==='add-output'||action==='add-spline-output'||action==='add-merge-path'||action==='add-merge-mesh'){
+    if(action==='insert'||action==='add-output'||action==='add-spline-output'||action==='duplicate-output-branch'||action==='add-merge-path'||action==='add-merge-mesh'){
       const next=graph.parseGraph(output);
       const created=next.ordered.find(n=>!prior.map.has(n.id)&&
         (action==='insert'||(action==='add-merge-path'?n.type==='mergePath':action==='add-merge-mesh'?n.type==='mergeMesh':n.type==='output')));
@@ -1597,6 +1610,13 @@ const inspector={
       editGraph(this,'add-output',{
         fromOutputId:activeOutputId(view,this._vgSelected),
       });
+    });
+    this.$?.vgDuplicateBranch?.addEventListener('click',()=>{
+      if(this._vgDrag||this._vgSharedBusy||this._vgShared&&!this._vgSharedDraft)return;
+      try{
+        const view=graph.parseGraph(this._vgGraphJson);
+        editGraph(this,'duplicate-output-branch',{fromOutputId:activeOutputId(view,this._vgSelected)});
+      }catch(error){status(this,String(error?.message||error),true);}
     });
     this.$?.vgAddSplineOutput?.addEventListener('click',()=>{
       if(this._vgSharedBusy||this._vgShared&&!this._vgSharedDraft)return;

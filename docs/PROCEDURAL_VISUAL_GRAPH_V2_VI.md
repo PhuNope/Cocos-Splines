@@ -80,3 +80,8 @@ Chọn node hoặc Find Node, chọn All nodes / Upstream / Downstream / Depende
 ## Phase 4.2c-layout5 — Canvas Zoom & Fit
 
 Dùng − / % / + để zoom theo bước 1.25, reset về 100%, Fit graph hoặc Fit focus (bounding box node của nhánh đang highlight). Camera tạm thời 2.5–200%, fit tối đa 100%, 16 px padding khi có thể; nếu chạm min zoom thì báo chưa fit hết. Cuộn, minimap, Find Node, Center Focus chuyển đổi giữa screen pixels và graph units; drag node chia cả pointer delta và scroll delta cho zoom tại lúc bắt đầu kéo. Zoom bị khóa trong khi kéo, commit layout một lần khi thả. Không serialize camera, không đổi graphJson/layout khi zoom/fit, không rebuild geometry hoặc tạo Undo. Tỷ lệ rất nhỏ dùng để overview, reset để sửa socket/parameter. Native Creator 3.8.8 CSS transform, clipping, scrollbar, hit testing và undo acceptance pending.
+
+
+## Phase 4.2c-edit1 — Duplicate Branch
+
+Chọn node/Output và nhấn Duplicate Branch. Nguồn là active output (ưu tiên default khi node dùng chung), sao chép toàn bộ DAG upstream gồm path modifiers, mesh generators, merge nodes và Output, mỗi node xử lý đúng một lần; giữ nguyên Spline/Mesh Asset source slot nodes, profile/material asset bindings. Mọi named input được remap, tham số lồng nhau được deep copy. Graph chuyển V2 nếu cần, giữ nguyên default Output và renderer Output selection, tự chọn Output mới trong canvas; graphLayoutJson không bị ghi, node mới dùng cơ chế bố trí tránh card đã lưu. Giới hạn 32 nodes, 4 outputs, 16384 ký tự graph JSON; từ chối upstream Output lồng và graph không hợp lệ. Một native graphJson commit (hoặc shared draft edit chưa save). Không tự tạo asset hay mesh vật lý. Native Undo/Redo, shared draft save/reload acceptance pending.

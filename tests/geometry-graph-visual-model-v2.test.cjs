@@ -279,6 +279,41 @@ try{
  const fpos=m.parseLayout('{}',focusGraph),bounds=m.graphFocusBounds(fpos,branch);
  assert(bounds.width>=m.STAGE.cardWidth);assert(bounds.height>=m.STAGE.cardHeight);
  assert(m.renderGraphMinimap(fv,fpos,'a',{width:300,height:220},'dependencies').includes('focus-muted'));
+ const duplicated=m.planDuplicateOutputBranch(fv,'outA');
+ assert.equal(duplicated.copiedCount,4);assert.equal(duplicated.sharedCount,2);
+ assert.equal(duplicated.outputId,'outACopy');
+ const dv=m.parseGraph(duplicated.json);
+ assert.equal(dv.graph.output,'outA');assert.equal(dv.graph.version,2);
+ assert.equal(dv.map.get('mergeCopy').input,'aCopy');
+ assert.equal(dv.map.get('mergeCopy').meshInputB,'cCopy');
+ assert.equal(dv.map.get('aCopy').input,'s');
+ assert.equal(dv.map.get('cCopy').input,'other');
+ assert.equal(dv.map.get('outACopy').input,'mergeCopy');
+ assert.deepEqual(core.parseGeometryGraph(duplicated.json).nodes.map(n=>n.id),dv.ordered.map(n=>n.id));
+ assert.deepEqual(m.parseGraph(m.applyGraphEdit(duplicated.json,'remove-output',{id:duplicated.outputId})).graph,fv.graph);
+ const second=m.planDuplicateOutputBranch(dv,'outA');
+ assert.equal(second.outputId,'outACopy1');
+ assert.throws(()=>m.planDuplicateOutputBranch(m.parseGraph(second.json),'outA'),/four Outputs/);
+ const nested=JSON.stringify({version:1,output:'out',nodes:[
+   {id:'s',type:'spline'},{id:'asset',type:'meshAsset'},
+   {id:'w',type:'width',input:'s',widthKeys:[{progress:0,multiplier:1},{progress:1,multiplier:2}]},
+   {id:'d',type:'meshDeform',input:'w',meshInput:'asset'},
+   {id:'out',type:'output',input:'d'}]});
+ const nestedCopy=m.applyGraphEdit(nested,'duplicate-output-branch',{fromOutputId:'out'});
+ const nv=m.parseGraph(nestedCopy);
+ assert.equal(nv.map.get('dCopy').meshInput,'asset');
+ assert.equal(nv.map.get('dCopy').input,'wCopy');
+ assert.deepEqual(nv.map.get('wCopy').widthKeys,nv.map.get('w').widthKeys);
+ nv.map.get('wCopy').widthKeys[0].multiplier=9;
+ assert.equal(nv.map.get('w').widthKeys[0].multiplier,1);
+ assert.equal(nv.ordered.filter(n=>n.type==='meshAsset').length,1);
+ const longId='a'.repeat(40);
+ const longGraph=JSON.stringify({version:1,output:'out',nodes:[{id:'s',type:'spline'},{id:longId,type:'ribbon',input:'s'},{id:'out',type:'output',input:longId}]});
+ assert(m.parseGraph(m.applyGraphEdit(longGraph,'duplicate-output-branch')).ordered.every(n=>n.id.length<=40));
+ const fullBranch={version:1,output:'out',nodes:[{id:'s',type:'spline'}]};
+ for(let i=0;i<15;i++)fullBranch.nodes.push({id:'p'+i,type:'offset',input:i?'p'+(i-1):'s'});
+ fullBranch.nodes.push({id:'r',type:'ribbon',input:'p14'},{id:'out',type:'output',input:'r'});
+ assert.throws(()=>m.planDuplicateOutputBranch(m.validateGraph(fullBranch),'out'),/32 node/);
  const sizeCam={width:6600,height:410},screenCam={x:400,y:20,width:300,height:220};
  assert.deepEqual(m.graphCameraViewport(screenCam,.5),{x:800,y:40,width:600,height:440});
  assert.deepEqual(m.graphCameraScroll(sizeCam,screenCam,.5,{x:1100,y:260}),{x:400,y:0});

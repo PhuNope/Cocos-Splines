@@ -214,8 +214,48 @@ function parseGraph(json){
   return validateGraph(value);
 }
 const formatGraph=graph=>JSON.stringify(graph,null,2);
+/** Plan a deep copy of one output's reachable processing DAG. Physical
+ * source slots are shared; each processing node is cloned exactly once.
+ * Reject chained Outputs rather than silently increasing output count.
+ */
+function planDuplicateOutputBranch(view,outputId){
+  if(view.map.get(outputId)?.type!=='output')throw Error('Select an existing Output to duplicate.');
+  if(view.outputs.length>=4)throw Error('Duplicate Branch requires at most four Outputs.');
+  const live=new Set();
+  const visit=id=>{
+    if(live.has(id))return;
+    const n=view.map.get(id);
+    if(!n)throw Error('Missing branch dependency.');
+    if(n.type==='output'&&id!==outputId)throw Error('Cannot duplicate a branch containing an upstream Output.');
+    live.add(id);
+    for(const l of inputLinks(n))visit(l.sourceId);
+  };
+  visit(outputId);
+  const ordered=view.ordered.filter(n=>live.has(n.id));
+  const shared=ordered.filter(n=>n.type==='spline'||n.type==='meshAsset');
+  const copied=ordered.filter(n=>n.type!=='spline'&&n.type!=='meshAsset');
+  if(view.ordered.length+copied.length>32)throw Error('Duplicate Branch exceeds the 32 node limit.');
+  const used=new Set(view.map.keys()),remap=new Map(shared.map(n=>[n.id,n.id]));
+  for(const n of copied){
+    const prefix=n.id.slice(0,30)+'Copy';
+    let id=prefix,i=1;
+    while(used.has(id))id=prefix+String(i++);
+    used.add(id);remap.set(n.id,id);
+  }
+  const nodes=copied.map(n=>{
+    const result=clone(n);result.id=remap.get(n.id);
+    for(const l of inputLinks(n))result[l.port.key]=remap.get(l.sourceId);
+    return result;
+  });
+  const next={...clone(view.graph),version:2,nodes:[...clone(view.graph.nodes),...nodes]};
+  validateGraph(next);
+  const json=formatGraph(next);
+  if(json.length>16384)throw Error('Duplicate Branch exceeds the graph JSON size limit.');
+  return {json,outputId:remap.get(outputId),copiedCount:copied.length,sharedCount:shared.length};
+}
 function applyGraphEdit(json,action,details={}) {
-  const {graph,map}=parseGraph(json);
+  const view=parseGraph(json),{graph,map}=view;
+  if(action==='duplicate-output-branch')return planDuplicateOutputBranch(view,details.fromOutputId||graph.output).json;
   const next=clone(graph);
   const find=id=>next.nodes.find(n=>n.id===id);
   const unique=prefix=>{
@@ -998,7 +1038,7 @@ function renderNodeParameters(graphJson,id){
     (n.type==='width'?renderWidthKeyControls(n):n.type==='extrude'?renderProfileKeyControls(n)+renderProfileMaterialControls(n):'');
 }
 module.exports={TYPES,LIMITS,STAGE,inputPorts,inputLinks,parseGraph,validateGraph,applyGraphEdit,
-  autoGraphLayout,graphLayoutCrossings,diagnoseGraphLayout,formatGraphLayoutDiagnostics,graphCanvasSize,graphOutputIdsForNode,activeGraphOutputId,
+  autoGraphLayout,graphLayoutCrossings,diagnoseGraphLayout,formatGraphLayoutDiagnostics,graphCanvasSize,graphOutputIdsForNode,activeGraphOutputId,planDuplicateOutputBranch,
   MINIMAP,graphMinimapTransform,graphMinimapNavigate,renderGraphMinimap,FOCUS_MODES,graphFocus,graphFocusBounds,
   GRAPH_ZOOM,clampGraphZoom,graphCameraViewport,graphCameraScroll,fitGraphCamera,graphDragDelta,
   parseLayout,moveGraphNode,cleanGraphLayout,renderGraphCanvas,renderNodeParameters};
