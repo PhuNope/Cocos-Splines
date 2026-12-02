@@ -351,10 +351,58 @@ function planBatchGraphParameter(json,ids,key,value){
   if(next.length>16384)throw Error('Batch parameter edit exceeds graph JSON size limit.');
   return {json:next,changes,key};
 }
+const REMOVABLE_GRAPH_TYPES=Object.freeze(['offset','transform','noise','reverse','clip','resample','conform','mergePath','mergeMesh','width']);
+function planBatchGraphRemoval(json,ids){
+  const view=parseGraph(json);
+  if(!Array.isArray(ids)||ids.length<2||ids.length>32||new Set(ids).size!==ids.length||
+     !ids.every(id=>safeId(id)&&view.map.has(id)))throw Error('Select at least two distinct existing nodes.');
+  const removed=new Set(ids);
+  for(const id of ids.slice().sort())if(!REMOVABLE_GRAPH_TYPES.includes(view.map.get(id).type))
+    throw Error('Protected node '+id+': only path modifiers and merge nodes may be removed.');
+  const next=clone(view.graph);
+  const bypass=id=>{
+    const visited=new Set();
+    while(removed.has(id)){
+      if(visited.has(id))throw Error('Invalid removal bypass cycle.');
+      visited.add(id);
+      id=view.map.get(id).input;
+    }
+    return id;
+  };
+  const rewired=[];
+  next.nodes=next.nodes.filter(n=>!removed.has(n.id));
+  for(const n of next.nodes)for(const l of inputLinks(n)){
+    if(!removed.has(l.sourceId))continue;
+    const id=bypass(l.sourceId),source=view.map.get(id);
+    if(!source||TYPES[source.type].output!==l.port.type)
+      throw Error('Cannot repair typed input '+n.id+'.'+l.port.key+'.');
+    n[l.port.key]=id;
+    rewired.push({target:n.id,port:l.port.key,from:l.sourceId,to:id});
+  }
+  // Keep all outputs and every dependency they still consume. Orphaned
+  // secondary merge branches are reported explicitly, never silently saved.
+  const map=new Map(next.nodes.map(n=>[n.id,n])),live=new Set();
+  const mark=id=>{
+    if(live.has(id))return;
+    const n=map.get(id);if(!n)throw Error('Missing dependency after removal.');
+    live.add(id);for(const l of inputLinks(n))mark(l.sourceId);
+  };
+  for(const id of view.outputs)mark(id);
+  const pruned=next.nodes.filter(n=>!live.has(n.id)).map(n=>n.id).sort();
+  next.nodes=next.nodes.filter(n=>live.has(n.id));
+  validateGraph(next);
+  const result=formatGraph(next);
+  parseGraph(result);
+  return {json:result,removed:ids.slice().sort(),pruned,
+    rewired:rewired.filter(r=>live.has(r.target)).sort((a,b)=>{
+      const x=a.target+'|'+a.port,y=b.target+'|'+b.port;return x<y?-1:x>y?1:0;
+    })};
+}
 function applyGraphEdit(json,action,details={}) {
   const view=parseGraph(json),{graph,map}=view;
   if(action==='duplicate-output-branch')return planDuplicateOutputBranch(view,details.fromOutputId||graph.output).json;
   if(action==='paste-output-branch')return planPasteGraphBranch(view,details.text,details.mapping).json;
+  if(action==='batch-remove')return planBatchGraphRemoval(json,details.ids).json;
   const next=clone(graph);
   const find=id=>next.nodes.find(n=>n.id===id);
   const unique=prefix=>{
@@ -494,7 +542,7 @@ function applyGraphEdit(json,action,details={}) {
     target.input=id;next.nodes.push(created);
   }else if(action==='remove'){
     const id=details.id,target=find(id);
-    if(!target||!['offset','transform','noise','reverse','clip','resample','conform','mergePath','mergeMesh','width'].includes(target.type))
+    if(!target||!REMOVABLE_GRAPH_TYPES.includes(target.type))
       throw Error('Cannot delete required Spline, Ribbon or Output node.');
     for(const node of next.nodes)for(const link of inputLinks(node))
       if(link.sourceId===id)node[link.port.key]=target.input;
@@ -1178,5 +1226,5 @@ module.exports={TYPES,LIMITS,STAGE,inputPorts,inputLinks,parseGraph,validateGrap
   MINIMAP,graphMinimapTransform,graphMinimapNavigate,renderGraphMinimap,FOCUS_MODES,graphFocus,graphFocusBounds,
   GRAPH_ZOOM,clampGraphZoom,graphCameraViewport,graphCameraScroll,fitGraphCamera,graphDragDelta,
   BRANCH_CLIPBOARD_SCHEMA,exportGraphBranch,parseGraphBranch,parseBranchSlotMapping,planPasteGraphBranch,
-  supportsGraphParameter,batchGraphParameterKeys,planBatchGraphParameter,
+  supportsGraphParameter,batchGraphParameterKeys,planBatchGraphParameter,REMOVABLE_GRAPH_TYPES,planBatchGraphRemoval,
   GROUP_ARRANGEMENTS,arrangeGraphNodes,parseLayout,moveGraphNode,moveGraphNodes,cleanGraphLayout,renderGraphCanvas,renderNodeParameters};

@@ -399,6 +399,33 @@ try{
  const taperBatch=m.planBatchGraphParameter(taperGraph,['w1','w2'],'midMultiplier',null);
  assert.equal(taperBatch.changes.length,2);
  assert.equal(m.parseGraph(taperBatch.json).map.get('w1').midMultiplier,undefined);
+ const removalFixture=JSON.stringify({version:2,output:'outA',nodes:[
+  {id:'s',type:'spline'},{id:'other',type:'spline',slot:1},
+  {id:'off',type:'offset',input:'s'},{id:'w',type:'width',input:'off'},
+  {id:'a',type:'ribbon',input:'w'},{id:'b',type:'tube',input:'w'},
+  {id:'c',type:'ribbon',input:'other'},{id:'merge',type:'mergeMesh',input:'a',meshInputB:'c'},
+  {id:'outA',type:'output',input:'merge'},{id:'outB',type:'output',input:'b'}]});
+ const rp=m.planBatchGraphRemoval(removalFixture,['w','off','merge']);
+ assert.deepEqual(rp.removed,['merge','off','w']);
+ assert.deepEqual(rp.pruned,['c','other']);
+ assert.deepEqual(rp.rewired,[{target:'a',port:'input',from:'w',to:'s'},
+  {target:'b',port:'input',from:'w',to:'s'},{target:'outA',port:'input',from:'merge',to:'a'}]);
+ const rv=m.parseGraph(rp.json);
+ assert.deepEqual(rv.outputs,['outA','outB']);assert.equal(rv.graph.output,'outA');
+ assert.deepEqual(core.parseGeometryGraph(rp.json).nodes.map(n=>n.id),rv.ordered.map(n=>n.id));
+ assert.equal(m.planBatchGraphRemoval(removalFixture,['merge','off','w']).json,rp.json);
+ assert.throws(()=>m.planBatchGraphRemoval(removalFixture,['w','a']),/Protected node/);
+ assert.throws(()=>m.planBatchGraphRemoval(removalFixture,['w','w']),/distinct/);
+ assert.throws(()=>m.planBatchGraphRemoval(removalFixture,['w','missing']),/existing/);
+ const retained=JSON.parse(removalFixture);retained.nodes.find(n=>n.id==='outB').input='c';
+ retained.nodes=retained.nodes.filter(n=>n.id!=='b');
+ const keep=m.planBatchGraphRemoval(JSON.stringify(retained),['merge','off']);
+ assert.deepEqual(keep.pruned,[]);assert(m.parseGraph(keep.json).map.has('c'));
+ const collapse=JSON.stringify({version:1,output:'out',nodes:[
+  {id:'s',type:'spline'},{id:'a',type:'offset',input:'s'},{id:'b',type:'width',input:'s'},
+  {id:'merge',type:'mergePath',input:'a',pathInputB:'b'},{id:'r',type:'ribbon',input:'merge'},
+  {id:'out',type:'output',input:'r'}]});
+ assert.throws(()=>m.planBatchGraphRemoval(collapse,['a','b']),/distinct input/);
  const sizeCam={width:6600,height:410},screenCam={x:400,y:20,width:300,height:220};
  assert.deepEqual(m.graphCameraViewport(screenCam,.5),{x:800,y:40,width:600,height:440});
  assert.deepEqual(m.graphCameraScroll(sizeCam,screenCam,.5,{x:1100,y:260}),{x:400,y:0});

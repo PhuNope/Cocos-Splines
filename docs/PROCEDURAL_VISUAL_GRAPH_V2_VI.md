@@ -105,3 +105,8 @@ Chọn tối thiểu hai card, chọn Align left/center X/right/top/center Y/bot
 ## Phase 4.2c-edit5 — Batch Parameter Editing
 
 Chọn ít nhất hai node, mở Batch Parameter Editing. Dropdown chỉ chứa scalar parameter chung, có kiểm tra Width Keys/Profile Keys mode; loại slot và profileSlot để tránh đổi asset binding. Nhập JSON number, true/false hoặc null để reset optional mid/end multiplier. Preview Batch liệt kê từng node trước/sau (unset là không có field serialized); Apply Batch tính lại và commit một graphJson nếu toàn bộ hợp lệ. Preview bị vô hiệu khi graph, selection, property dump, shared draft hoặc input đổi. Không thay đổi layout, topology, source slots hoặc selection; no-op/invalid không ghi. Shared read-only, multi-component, drag/busy bị khóa; shared draft chỉ thay dữ liệu draft. Chưa batch chỉnh nested key arrays hoặc xóa node; native Undo/Redo acceptance pending.
+
+
+## Phase 4.2c-edit6 — Batch Node Removal & Connection Repair
+
+Chọn ít nhất hai path modifiers hoặc merge nodes, mở Batch Node Removal, Preview Removal. Tất cả consumer ports được bypass theo primary input của node bị xóa (qua nhiều node liên tiếp), kiểm tra typed ports và graph topology. Preview liệt kê selected removal, additional unreachable nodes và từng wire repair. Với Merge Path/Mesh, nhánh B chỉ bị prune nếu không còn Output nào sử dụng; mọi Output/default Output được giữ. Từ chối nếu selection gồm protected source/generator/output hoặc repair tạo duplicate input/cycle/invalid graph. Remove Selected Nodes tính lại plan, một native graphJson commit/shared draft; không ghi layout hay asset bindings, không xóa physical assets. Preview stale bị khóa, selection được clear sau thành công. Native acceptance pending.

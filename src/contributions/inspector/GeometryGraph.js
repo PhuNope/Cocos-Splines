@@ -128,6 +128,10 @@ const template=base.template+[
  '<div class="spl-vg-toolbar"><select class="spl-vg-batch-key" aria-label="Common parameter" disabled></select><input class="spl-vg-batch-value" maxlength="64" placeholder="New value" aria-label="Batch parameter value" disabled></div>',
  '<div class="spl-vg-toolbar"><button type="button" class="spl-btn spl-vg-batch-preview" disabled>Preview Batch</button><button type="button" class="spl-btn spl-vg-batch-apply" disabled>Apply Batch</button></div>',
  '<div class="spl-vg-batch-status" role="status" aria-live="polite"></div></details>',
+ '<details class="spl-vg-batch-remove-panel"><summary>Batch Node Removal</summary>',
+ '<div class="spl-vg-note">Remove selected path modifiers or merge nodes. Repair through primary inputs; unreachable secondary branches are listed in preview. Outputs, generators and source nodes cannot be directly selected for removal.</div>',
+ '<div class="spl-vg-toolbar"><button type="button" class="spl-btn spl-vg-remove-preview" disabled>Preview Removal</button><button type="button" class="spl-btn spl-vg-remove-apply" disabled>Remove Selected Nodes</button></div>',
+ '<div class="spl-vg-remove-status" role="status" aria-live="polite"></div></details>',
  '<div class="spl-vg-focus-summary" role="status" aria-live="polite"></div>',
  '<div class="spl-vg-layout-diagnostics" role="status" aria-live="polite"></div>',
  '<div class="spl-vg-properties" aria-live="polite">Select a node to edit its parameters.</div>',
@@ -181,6 +185,8 @@ const style=base.style+[
 '.spl-vg-wire-mesh{stroke:#dbad69}',
 '.spl-vg-card{position:absolute;width:144px;height:90px;border-radius:7px;box-sizing:border-box;border:1px solid #436477;background:#263746;color:#d2e9f0;box-shadow:0 2px 8px rgba(0,0,0,.24);overflow:hidden;user-select:none}',
 '.spl-vg-arrange-mode{max-width:100%;color:inherit;background:#263746;border:1px solid #53728a;border-radius:4px;padding:3px}',
+'.spl-vg-batch-remove-panel{margin:6px 0;font-size:11px}',
+'.spl-vg-remove-status{white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px;margin:4px 0}',
 '.spl-vg-batch-panel{margin:6px 0;font-size:11px}',
 '.spl-vg-batch-key,.spl-vg-batch-value{max-width:100%;min-width:0;background:#263746;color:inherit;border:1px solid #53728a;border-radius:4px;padding:3px}',
 '.spl-vg-batch-status{white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px;margin:4px 0}',
@@ -250,7 +256,7 @@ const $={...base.$,
   vgAddOutput:'.spl-vg-add-output',vgDuplicateBranch:'.spl-vg-duplicate-branch',vgCopyBranch:'.spl-vg-copy-branch',vgBranchText:'.spl-vg-branch-text',vgBranchMap:'.spl-vg-branch-map',vgPreviewPaste:'.spl-vg-preview-paste',vgPasteBranch:'.spl-vg-paste-branch',vgBranchStatus:'.spl-vg-branch-status',vgAddSplineOutput:'.spl-vg-add-spline-output',
   vgDefaultOutput:'.spl-vg-default-output',
   vgRemoveOutput:'.spl-vg-remove-output',
-  vgRemove:'.spl-vg-remove',vgAuto:'.spl-vg-auto-layout',vgJump:'.spl-vg-jump',vgFocusMode:'.spl-vg-focus-mode',vgFocusCenter:'.spl-vg-focus-center',vgFocusSummary:'.spl-vg-focus-summary',vgSelectAll:'.spl-vg-select-all',vgClearGroup:'.spl-vg-clear-group',vgGroupSummary:'.spl-vg-group-summary',vgBatchKey:'.spl-vg-batch-key',vgBatchValue:'.spl-vg-batch-value',vgBatchPreview:'.spl-vg-batch-preview',vgBatchApply:'.spl-vg-batch-apply',vgBatchStatus:'.spl-vg-batch-status',vgArrangeMode:'.spl-vg-arrange-mode',vgArrange:'.spl-vg-arrange',vgCamera:'.spl-vg-camera',vgZoomOut:'.spl-vg-zoom-out',vgZoomReset:'.spl-vg-zoom-reset',vgZoomIn:'.spl-vg-zoom-in',vgFitGraph:'.spl-vg-fit-graph',vgFitFocus:'.spl-vg-fit-focus'};
+  vgRemove:'.spl-vg-remove',vgAuto:'.spl-vg-auto-layout',vgJump:'.spl-vg-jump',vgFocusMode:'.spl-vg-focus-mode',vgFocusCenter:'.spl-vg-focus-center',vgFocusSummary:'.spl-vg-focus-summary',vgSelectAll:'.spl-vg-select-all',vgClearGroup:'.spl-vg-clear-group',vgGroupSummary:'.spl-vg-group-summary',vgBatchKey:'.spl-vg-batch-key',vgBatchValue:'.spl-vg-batch-value',vgBatchPreview:'.spl-vg-batch-preview',vgBatchApply:'.spl-vg-batch-apply',vgBatchStatus:'.spl-vg-batch-status',vgRemovePreview:'.spl-vg-remove-preview',vgRemoveApply:'.spl-vg-remove-apply',vgRemoveStatus:'.spl-vg-remove-status',vgArrangeMode:'.spl-vg-arrange-mode',vgArrange:'.spl-vg-arrange',vgCamera:'.spl-vg-camera',vgZoomOut:'.spl-vg-zoom-out',vgZoomReset:'.spl-vg-zoom-reset',vgZoomIn:'.spl-vg-zoom-in',vgFitGraph:'.spl-vg-fit-graph',vgFitFocus:'.spl-vg-fit-focus'};
 function status(panel,message,isError=false){
   panel._vgStatusError=!!isError;
   if(!panel.$?.vgStatus)return;
@@ -530,9 +536,28 @@ function refreshBatchControls(panel,view){
     clearBatchPreview(panel,'Selection, graph or value changed. Preview again.');
   if(!enabled&&panel.$?.vgBatchApply)panel.$.vgBatchApply.disabled=true;
 }
+function clearRemovalPreview(panel,message=''){
+  panel._vgRemovalPreview=null;
+  if(panel.$?.vgRemoveApply)panel.$.vgRemoveApply.disabled=true;
+  if(panel.$?.vgRemoveStatus)panel.$.vgRemoveStatus.textContent=message;
+}
+function removalPreviewMatches(panel,p){
+  return !!p&&batchEditAllowed(panel)&&p.graphJson===panel._vgGraphJson&&
+    p.dump===panel._splineDump&&p.draft===panel._vgSharedDraft&&p.selection===batchSelectionSignature(panel);
+}
+function refreshRemovalControls(panel,view){
+  const ids=graphGroupIds(panel);
+  const enabled=!!view&&!panel._vgDrag&&!panel._vgSharedBusy&&!panel._vgTextureMulti&&
+    (!panel._vgShared||!!panel._vgSharedDraft)&&ids.length>=2&&
+    ids.every(id=>graph.REMOVABLE_GRAPH_TYPES.includes(view.map.get(id)?.type));
+  if(panel.$?.vgRemovePreview)panel.$.vgRemovePreview.disabled=!enabled;
+  if(panel._vgRemovalPreview&&(!enabled||!removalPreviewMatches(panel,panel._vgRemovalPreview)))
+    clearRemovalPreview(panel,'Graph or selection changed. Preview again.');
+  if(!enabled&&panel.$?.vgRemoveApply)panel.$.vgRemoveApply.disabled=true;
+}
 function renderGroupControls(panel,view){
   const ids=graphGroupIds(panel);
-  refreshBatchControls(panel,view);
+  refreshBatchControls(panel,view);refreshRemovalControls(panel,view);
   const mode=panel.$?.vgArrangeMode?.value||'left';
   const canArrange=!!view&&!panel._vgShared&&!panel._vgSharedBusy&&!panel._vgTextureMulti&&!panel._vgDrag&&ids.length>=2;
   if(panel.$?.vgArrangeMode)panel.$.vgArrangeMode.disabled=!canArrange;
@@ -1030,7 +1055,7 @@ const inspector={
     setGraphSelection(this,null);this._vgPending=null;this._vgDrag=null;
     if(this.$?.vgArrangeMode)this.$.vgArrangeMode.value='left';
     this._vgRendered=false;this._vgPreviewLayout=null;this._vgMinimapState=null;this._vgFocusMode='all';this._vgZoom=1;
-    this._vgBranchPreview=null;this._vgBatchPreview=null;
+    this._vgBranchPreview=null;this._vgBatchPreview=null;this._vgRemovalPreview=null;
     if(this.$?.vgBranchMap)this.$.vgBranchMap.value=DEFAULT_BRANCH_MAPPING;
     this._vgShared=false;this._vgAssetIdentity=null;this._vgRequestToken=0;
     this._vgSharedDraft=null;this._vgSharedReview=null;this._vgSharedBusy=false;
@@ -1834,6 +1859,35 @@ const inspector={
       try{focusGraphNode(this,event?.target?.value??this.$.vgJump.value);}
       catch(error){status(this,String(error?.message||error),true);}
     });
+    this.$?.vgRemovePreview?.addEventListener('click',()=>{
+      clearRemovalPreview(this);
+      if(!batchEditAllowed(this))return;
+      try{
+        const plan=graph.planBatchGraphRemoval(this._vgGraphJson,graphGroupIds(this));
+        this._vgRemovalPreview={graphJson:this._vgGraphJson,dump:this._splineDump,
+          draft:this._vgSharedDraft,selection:batchSelectionSignature(this)};
+        this.$.vgRemoveApply.disabled=false;
+        this.$.vgRemoveStatus.textContent=[
+          'Selected removal: '+plan.removed.join(', '),
+          'Additional unreachable nodes: '+(plan.pruned.join(', ')||'none'),
+          'Repaired wires: '+plan.rewired.length,
+          ...plan.rewired.map(r=>r.target+'.'+r.port+': '+r.from+' → '+r.to),
+          'All existing Outputs and default Output are preserved. Review before applying.'
+        ].join('\n');
+      }catch(error){clearRemovalPreview(this,String(error?.message||error));}
+    });
+    this.$?.vgRemoveApply?.addEventListener('click',()=>{
+      const p=this._vgRemovalPreview;
+      if(!removalPreviewMatches(this,p)){clearRemovalPreview(this,'Graph or selection changed. Preview again.');return;}
+      clearRemovalPreview(this);
+      try{
+        const plan=graph.planBatchGraphRemoval(this._vgGraphJson,graphGroupIds(this));
+        if(!commitProperty(this,'graphJson',plan.json))return;
+        setGraphSelection(this,null);this._vgPending=null;this._vgPreviewLayout=null;
+        render(this);
+        clearRemovalPreview(this,'Removed '+plan.removed.length+' selected and '+plan.pruned.length+' unreachable nodes.');
+      }catch(error){clearRemovalPreview(this,String(error?.message||error));}
+    });
     this.$?.vgBatchKey?.addEventListener('change',()=>clearBatchPreview(this,'Preview required.'));
     this.$?.vgBatchValue?.addEventListener('input',()=>clearBatchPreview(this,'Preview required.'));
     this.$?.vgBatchPreview?.addEventListener('click',()=>{
@@ -2076,7 +2130,7 @@ const inspector={
   close(){
     invalidatePbrHistory(this);invalidatePbrValidation(this);
     base.close.call(this);
-    clearBranchPreview(this);clearBatchPreview(this);
+    clearBranchPreview(this);clearBatchPreview(this);clearRemovalPreview(this);
     if(this.$?.vgBatchValue)this.$.vgBatchValue.value='';
     if(this.$?.vgBranchText)this.$.vgBranchText.value='';
     if(this.$?.vgBranchMap)this.$.vgBranchMap.value=DEFAULT_BRANCH_MAPPING;
