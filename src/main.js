@@ -214,7 +214,7 @@ async function writePortableComponents(id,components,guard,wrapper){
             if(!Object.hasOwn(values,key))throw Error('Missing portable property '+c.type+'.'+key);
             await property(id,index,key,c.settings[key],values[key]?.type||dumpType,false);
         }
-        if(c.arrays&&Object.values(c.arrays).some(list=>list.length)){
+        if(c.type!=='Splines.SplineJunction'&&c.arrays&&Object.values(c.arrays).some(list=>list.length)){
             const result=await invokeScene('restoreAuthoringComponentArrays',wrapper,id,c.type,c.arrays);
             if(!result?.ok)throw Error(result?.error||'Cannot restore typed component arrays.');
         }
@@ -2245,7 +2245,7 @@ const methods={
     },
     async exportSplineAuthoringGroupJSON(includeComponents=false){
         try{
-            if(typeof includeComponents!=='boolean'&&![3,4,5].includes(includeComponents))throw Error('Portable component option must be Boolean, 3, 4 or 5.');
+            if(typeof includeComponents!=='boolean'&&![3,4,5,6].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–6.');
             const ids=selected().slice();
             const r=await invokeScene('querySplineAuthoringGroup',ids,includeComponents);
             if(!r?.ok)throw Error(r?.error||'Cannot capture authoring group.');
@@ -2257,7 +2257,7 @@ const methods={
         if(knotEditBusy)return alertError('import-spline-authoring-group-json',Error('Another spline edit is in progress.'));
         knotEditBusy=true;
         let created=null,committed=false;
-        const splineRoots=[],pendingReferences=[];
+        const splineRoots=[],pendingReferences=[],pendingJunctions=[];
         try{
             const data=parseSplineAuthoringGroupJSON(input),stats=groupAuthoringStats(data);
             await ensureClasses();
@@ -2280,7 +2280,10 @@ const methods={
                     await writeAuthoringSpline(id,n.authoring,guard);splineRoots.push(id);
                 }else await writeAuthoringTransform(id,n.localTransform);
                 await writePortableComponents(id,n.components||[],guard,created);
-                if(data.version>=4)for(const c of n.components)if(c.splineIndex!==null)pendingReferences.push({id,type:c.type,index:c.splineIndex});
+                if(data.version>=4)for(const c of n.components){
+                    if(c.splineIndex!==null)pendingReferences.push({id,type:c.type,index:c.splineIndex});
+                    if(c.type==='Splines.SplineJunction')pendingJunctions.push({id,arrays:c.arrays});
+                }
                 for(const child of n.children)await write(id,child);
                 return id;
             };
@@ -2291,6 +2294,11 @@ const methods={
                 guard();
                 const result=await invokeScene('restoreAuthoringSplineReference',created,binding.id,binding.type,splineRoots[binding.index]);
                 if(!result?.ok)throw Error(result?.error||'Cannot restore internal spline reference.');
+            }
+            for(const binding of pendingJunctions){
+                guard();
+                const result=await invokeScene('restoreAuthoringComponentArrays',created,binding.id,'Splines.SplineJunction',binding.arrays,splineRoots);
+                if(!result?.ok)throw Error(result?.error||'Cannot restore Junction connections.');
             }
             // Compare source tree and every resolved spline after creation.
             // Verify wrapper independently via its Scene transform query.

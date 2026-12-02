@@ -76,10 +76,10 @@ const template=`<div class="spl-inspector spl-container-inspector">
     <textarea class="spl-native-json spl-author-json" rows="6" spellcheck="false" placeholder='{"format":"cocos-splines/authoring","version":1,...}'></textarea>
     <div class="spl-btns"><button type="button" class="spl-btn spl-author-json-import">Import Authoring JSON</button><button type="button" class="spl-btn spl-author-json-export">Export Authoring JSON</button></div>
   </details>
-  <details class="spl-section"><summary>Spline Authoring Group JSON (V1–V5)</summary>
+  <details class="spl-section"><summary>Spline Authoring Group JSON (V1–V6)</summary>
     <div class="spl-info">Select sibling splines or a group. Preserves spline-bearing hierarchy and authored geometry; unrelated children/components are not copied.</div>
-    <label>Export schema <select class="spl-author-group-components"><option value="1">V1 · Geometry &amp; authoring</option><option value="2">V2 · Scalar components</option><option value="3">V3 · Typed keys / layers / zones</option><option value="4">V4 · Internal spline references</option><option value="5">V5 · Trigger / Event Track</option></select></label>
-    <div class="spl-info">V5 adds Trigger and Event Track markers. External references and EventHandler callbacks are unsupported.</div>
+    <label>Export schema <select class="spl-author-group-components"><option value="1">V1 · Geometry &amp; authoring</option><option value="2">V2 · Scalar components</option><option value="3">V3 · Typed keys / layers / zones</option><option value="4">V4 · Internal spline references</option><option value="5">V5 · Trigger / Event Track</option><option value="6">V6 · Junction Network</option></select></label>
+    <div class="spl-info">V6 adds Junction connections, capacity and signals. External references and EventHandler callbacks are unsupported.</div>
     <textarea class="spl-native-json spl-author-group-json" rows="6" spellcheck="false" placeholder='{"format":"cocos-splines/authoring-group","version":1,...}'></textarea>
     <div class="spl-btns"><button type="button" class="spl-btn spl-author-group-import">Import Authoring Group JSON</button><button type="button" class="spl-btn spl-author-group-export">Export Authoring Group JSON</button></div>
   </details>
@@ -413,7 +413,7 @@ module.exports={
             if(r?.ok){show(this,'Imported '+r.splines+' splines / '+r.knots+' Knots; group readback verified.');await refresh(this);}
         });
         this.$.authorGroupExport?.addEventListener('click',async()=>{
-            const r=await callEditor(this,'export-spline-authoring-group-json',this.$.authorGroupComponents?.value==='5'?5:this.$.authorGroupComponents?.value==='4'?4:this.$.authorGroupComponents?.value==='3'?3:this.$.authorGroupComponents?.value==='2');
+            const r=await callEditor(this,'export-spline-authoring-group-json',this.$.authorGroupComponents?.value==='6'?6:this.$.authorGroupComponents?.value==='5'?5:this.$.authorGroupComponents?.value==='4'?4:this.$.authorGroupComponents?.value==='3'?3:this.$.authorGroupComponents?.value==='2');
             if(r?.ok){this.$.authorGroupJson.value=r.json;this.$.authorGroupJson.focus();this.$.authorGroupJson.select();show(this,'Exported '+r.splines+' authored splines.');}
         });
         this.$.svgImport.addEventListener('click',async()=>{

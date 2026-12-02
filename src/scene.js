@@ -151,15 +151,27 @@ function querySvgGeometry(rootUuid){
 }
 /** Read-only, versioned JSON export of the exact natural cubic geometry.
  * Transforms are local to the root's parent, never absolute World coordinates. */
-function restoreAuthoringComponentArrays(wrapperUuid,nodeUuid,type,arrays){
+function restoreAuthoringComponentArrays(wrapperUuid,nodeUuid,type,arrays,splineUuids){
     try{
         const wrapper=resolve(wrapperUuid),node=resolve(nodeUuid);
         if(!wrapper||!node||wrapper===node||wrapper.isValid===false||wrapper.name!=='Imported Authoring Group')
             throw Error('Invalid authoring transaction wrapper.');
-        let parent=node.parent,depth=0;
-        while(parent&&parent!==wrapper&&++depth<=16)parent=parent.parent;
-        if(parent!==wrapper)throw Error('Component is outside authoring transaction wrapper.');
-        require('./SplineJsonInterop').restorePortableArrays(node,type,arrays,require('cc'),classOf);
+        const inside=n=>{
+            if(!n||n===wrapper||n.isValid===false)return false;
+            let parent=n.parent,depth=0;
+            while(parent&&parent!==wrapper&&++depth<=16)parent=parent.parent;
+            return parent===wrapper;
+        };
+        if(!inside(node))throw Error('Component is outside authoring transaction wrapper.');
+        let targets;
+        if(type==='Splines.SplineJunction'){
+            if(!Array.isArray(splineUuids)||!splineUuids.length||splineUuids.length>32||
+                new Set(splineUuids).size!==splineUuids.length||splineUuids.some(id=>typeof id!=='string'||!id))
+                throw Error('Invalid Junction spline target table.');
+            targets=splineUuids.map(resolve);
+            if(!targets.every(inside))throw Error('Junction target is outside authoring transaction wrapper.');
+        }else if(splineUuids!==undefined)throw Error('Unexpected spline target table.');
+        require('./SplineJsonInterop').restorePortableArrays(node,type,arrays,require('cc'),classOf,targets);
         return {ok:true};
     }catch(error){return {ok:false,error:String(error?.message||error)};}
 }
