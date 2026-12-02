@@ -650,6 +650,34 @@ assert.throws(()=>restorePortableSplineReference(freshPopNode16,newParent16,popu
 assert.throws(()=>restorePortableSplineReference({components:[freshRoad]},newParent16,roadType,classOfRecord,'parentNode'),/Unsupported portable binding/);
 const changed16=JSON.parse(groupV16Text);changed16.roots[0].children[0].children[0].components[0].parentNodeIndex=1;
 assert.throws(()=>assertAuthoringGroupParity(groupV16,changed16),/readback mismatch/);
+// V17 retains referenced empty leaves and their ancestor path, not unrelated nodes.
+const parentBranch17={...asTransform(nodeTransform),name:'Parent branch V17',parent:groupNode,children:[],components:[]};
+const parentLeaf17={...asTransform(nodeTransform),name:'Empty target V17',parent:parentBranch17,children:[],components:[]};
+const unusedLeaf17={name:'Unused V17',parent:parentBranch17,children:[],components:[]};
+parentBranch17.children=[unusedLeaf17,parentLeaf17];groupNode.children.push(parentBranch17);
+populationComp.parentNode=parentLeaf17;
+assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,16),/outside/);
+const groupV17=captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,17),groupV17Text=serializeSplineAuthoringGroupJSON(groupV17);
+const parentRecord17=groupV17.roots[0].children.at(-1);
+assert.equal(parentRecord17.name,'Parent branch V17');
+assert.deepEqual(parentRecord17.children.map(n=>n.name),['Empty target V17']);
+assert.deepEqual(parentRecord17.children[0].localTransform,nodeTransform);
+const nodes17=[];const preorder17=n=>{nodes17.push(n);n.children.forEach(preorder17);};groupV17.roots.forEach(preorder17);
+const p17=groupV17.roots[0].children[0].children[0].components[0];
+assert.equal(p17.parentNodeIndex,nodes17.indexOf(parentRecord17.children[0]));
+assert.equal(assertAuthoringGroupParity(groupV17,JSON.parse(groupV17Text)),true);
+const orphan17=JSON.parse(groupV17Text);orphan17.roots[0].children[0].children[0].components[0].parentNodeIndex=0;
+assert.throws(()=>parseSplineAuthoringGroupJSON(JSON.stringify(orphan17)),/explicit Population parent/);
+const old17=JSON.parse(groupV17Text);old17.version=16;
+assert.throws(()=>parseSplineAuthoringGroupJSON(JSON.stringify(old17)),/Empty non-spline/);
+parentLeaf17.components=[{kind:'cc.Camera'}];
+assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,17),/genuinely empty/);
+parentLeaf17.components=[];
+populationComp.parentNode={...parentLeaf17};
+assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,17),/outside/);
+populationComp.parentNode=parentLeaf17;
+assert.throws(()=>captureSplineAuthoringGroup(['A'],resolveGroup,classOfRecord,17),/outside/);
+groupNode.children.pop();
 Object.assign(populationComp,{modifiers:null,noise:null,parentNode:null});
 assert.equal(serializeSplineAuthoringGroupJSON(captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,11)),groupV11Text);
 root.children.shift();
@@ -673,7 +701,7 @@ global.Editor={
      if(payload.method==='querySpline')return {found:true,rootUuid:'source',parentUuid:'parent',knots:[]};
      if(payload.method==='queryJsonGeometry')return {ok:true,...scene};
      if(payload.method==='querySplineAuthoringGroup'){
-       const model=JSON.parse(payload.args[1]===16?groupV16Text:payload.args[1]===15?(mappedReadback?JSON.stringify(mappedGroup):groupV15Text):payload.args[1]===14?groupV14Text:payload.args[1]===13?groupV13Text:payload.args[1]===12?groupV12Text:payload.args[1]===11?groupV11Text:payload.args[1]===10?groupV10Text:payload.args[1]===9?groupV9Text:payload.args[1]===8?groupV8Text:payload.args[1]===7?groupV7Text:payload.args[1]===6?groupV6Text:payload.args[1]===5?groupV5Text:payload.args[1]===4?groupV4Text:payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
+       const model=JSON.parse(payload.args[1]===17?groupV17Text:payload.args[1]===16?groupV16Text:payload.args[1]===15?(mappedReadback?JSON.stringify(mappedGroup):groupV15Text):payload.args[1]===14?groupV14Text:payload.args[1]===13?groupV13Text:payload.args[1]===12?groupV12Text:payload.args[1]===11?groupV11Text:payload.args[1]===10?groupV10Text:payload.args[1]===9?groupV9Text:payload.args[1]===8?groupV8Text:payload.args[1]===7?groupV7Text:payload.args[1]===6?groupV6Text:payload.args[1]===5?groupV5Text:payload.args[1]===4?groupV4Text:payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
        if(failPortableReadback&&model.version===2)model.roots[0].children[0].components[0].settings.threshold=999;
        if(failGroupReadback)model.roots[0].children[1].authoring.knots[0].mode=4;
        return {ok:true,model};
@@ -1005,6 +1033,15 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
   for(const field of ['modifiers','noise','parentNode'])assert(depCalls.some(c=>c.payload.args[4]===field));
   selected=['source'];failReferenceRestore=true;
   result=await methods.importSplineAuthoringGroupJSON(groupV16Text);assert.equal(result.ok,false);assert.equal(removed,depRemoved+1);assert.equal(snapshots,depShots+1);failReferenceRestore=false;
+  selected=['source'];
+  const emptyStart17=commands.length,emptyFirst17=next,emptyShots17=snapshots;
+  result=await methods.exportSplineAuthoringGroupJSON(17);assert(result.ok,result.error);assert.equal(result.json,groupV17Text);
+  result=await methods.importSplineAuthoringGroupJSON(groupV17Text);assert(result.ok,result.error);assert.equal(snapshots,emptyShots17+1);
+  const emptyCalls17=commands.slice(emptyStart17),created17=emptyCalls17.filter(c=>c.method==='create-node');
+  const targetCreate17=created17.findIndex(c=>c.payload.name==='Empty target V17');
+  assert(targetCreate17>=0);assert(!created17.some(c=>c.payload.name==='Unused V17'));
+  const parentBind17=emptyCalls17.find(c=>c.method==='execute-scene-script'&&c.payload.method==='restoreAuthoringSplineReference'&&c.payload.args[4]==='parentNode');
+  assert(parentBind17);assert.equal(parentBind17.payload.args[3],'new-'+(emptyFirst17+targetCreate17+1));
   const cfg=require('../package.json').contributions.messages;
   assert.deepEqual(cfg['inspect-spline-authoring-group-assets'].methods,['inspectSplineAuthoringGroupAssets']);
   assert.deepEqual(cfg['import-spline-authoring-group-json'].methods,['importSplineAuthoringGroupJSON']);
@@ -1015,6 +1052,7 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
   assert.deepEqual(cfg['import-spline-json'].methods,['importSplineJSON']);
   assert.deepEqual(cfg['export-spline-json'].methods,['exportSplineJSON']);
   const panel=require('../dist/contributions/inspector/Container.js');
+  assert(panel.template.includes('value="17"'),'Inspector missing V17 option');
   for(const selector of ['spl-native-json','spl-native-json-import','spl-native-json-export','spl-author-json','spl-author-json-import','spl-author-json-export','spl-author-group-json','spl-author-group-import','spl-author-group-export','spl-author-group-components','spl-author-group-mapping','spl-author-group-check-assets'])
     assert(panel.template.includes(selector),'Inspector missing JSON control '+selector);
   assert(commands.filter(c=>c.method==='remove-node').every(c=>c.payload.uuid!=='source'),

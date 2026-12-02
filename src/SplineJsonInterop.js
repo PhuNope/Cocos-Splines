@@ -693,7 +693,7 @@ function portableComponentFields(type){
     return Object.entries(PORTABLE_COMPONENTS[type].fields).map(([key,[dumpType]])=>({key,dumpType:dumpType==='Color'?'cc.Color':dumpType==='Vector3'?'cc.Vec3':dumpType}));
 }
 function parsePortableComponents(list,version=2){
-    if(![2,3,4,5,6,7,8,9,10,11,12,13,14,15,16].includes(version))throw Error('Unsupported portable record version.');
+    if(![2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17].includes(version))throw Error('Unsupported portable record version.');
     if(!Array.isArray(list)||list.length>(version>=11?12:version>=10?11:version>=8?10:version>=7?8:version>=6?7:version>=5?6:4))throw Error('Too many portable components per Node.');
     const seen=new Set();
     return list.map(c=>{
@@ -913,16 +913,17 @@ function validatePortableTraffic(c,linkCount){
 }
 function parseAuthoringGroupModel(model){
     exactKeys(model,['format','version','space','roots'],'authoring group');
-    if(model.format!==AUTHORING_GROUP_FORMAT||![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16].includes(model.version)||model.space!=='parent-local')
-        throw Error('Expected cocos-splines/authoring-group v1–v16 in parent-local space.');
+    if(model.format!==AUTHORING_GROUP_FORMAT||![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17].includes(model.version)||model.space!=='parent-local')
+        throw Error('Expected cocos-splines/authoring-group v1–v17 in parent-local space.');
     if(!Array.isArray(model.roots)||!model.roots.length||model.roots.length>MAX_GROUP_NODES)
         throw Error('Authoring group requires nonempty roots.');
     const portable=model.version>=2;
     let nodes=0,splines=0,knots=0,componentCount=0,recordCount=0;
-    const referenceIndices=[],junctionRecords=[],trafficRecords=[],modifierRecords=[],noiseRecords=[],populationRecords=[],roadRecords=[],roadSources=[];
+    const referenceIndices=[],junctionRecords=[],trafficRecords=[],modifierRecords=[],noiseRecords=[],populationRecords=[],roadRecords=[],roadSources=[],emptyNodeIndices=[];
     const walk=(n,depth,parentSpline=false,parentSplineIndex=null)=>{
         if(depth>MAX_GROUP_DEPTH||++nodes>MAX_GROUP_NODES)
             throw Error('Authoring group hierarchy exceeds depth 16 or 128 nodes.');
+        const nodeIndex=nodes-1;
         if(!obj(n)||!['group','spline'].includes(n.kind))throw Error('Invalid authoring group node.');
         const isSpline=n.kind==='spline',localSplineIndex=isSpline?splines:parentSplineIndex;
         exactKeys(n,['name','kind',isSpline?'authoring':'localTransform','children',...(portable?['components']:[])],'group node');
@@ -967,7 +968,10 @@ function parseAuthoringGroupModel(model){
         if(isSpline){
             splines++;knots+=payload.knots.length;
             if(splines>MAX_GROUP_SPLINES||knots>MAX_KNOTS)throw Error('Authoring group exceeds 32 splines or 256 total Knots.');
-        }else if(!n.children.length&&!components.length)throw Error('Empty non-spline group node.');
+        }else if(!n.children.length&&!components.length){
+            if(model.version<17)throw Error('Empty non-spline group node.');
+            emptyNodeIndices.push(nodeIndex);
+        }
         const children=n.children.map(c=>walk(c,depth+1,isSpline,isSpline?localSplineIndex:null));
         const extra=portable?{components}:{};
         return isSpline?{name,kind:'spline',authoring:payload,children,...extra}:{name,kind:'group',localTransform:payload,children,...extra};
@@ -978,6 +982,8 @@ function parseAuthoringGroupModel(model){
     if([...roadRecords,...populationRecords].some(c=>c.modifierIndex!==null&&!modifierRecords[c.modifierIndex]))throw Error('Portable Modifier index is outside the authoring group.');
     if(populationRecords.some(c=>c.noiseIndex!==null&&!noiseRecords[c.noiseIndex]))throw Error('Portable Noise index is outside the authoring group.');
     if(populationRecords.some(c=>c.parentNodeIndex!==null&&c.parentNodeIndex>=nodes))throw Error('Portable Population parent Node index is outside the authoring group.');
+    const parentIndices=new Set(populationRecords.map(c=>c.parentNodeIndex));
+    if(emptyNodeIndices.some(index=>!parentIndices.has(index)))throw Error('Empty group node must be an explicit Population parent Node target.');
     const owners=new Set();
     for(const {c,localJunction} of trafficRecords){
         const target=c.junctionIndex===null?localJunction:junctionRecords[c.junctionIndex];
@@ -1096,7 +1102,7 @@ function groupAuthoringStats(model){
     checked.roots.forEach(walk);return {nodes,splines,knots,...(checked.version>=2?{components}:{})};
 }
 function captureSplineAuthoringGroup(ids,resolve,classOf,includeComponents=false){
-    if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8,9,10,11,12,13,14,15,16].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–16.');
+    if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8,9,10,11,12,13,14,15,16,17].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–17.');
     const version=typeof includeComponents==='number'?includeComponents:includeComponents?2:1;
     if(!Array.isArray(ids)||!ids.length||ids.length>MAX_GROUP_NODES||
        new Set(ids).size!==ids.length||!ids.every(id=>typeof id==='string'&&id))
@@ -1144,6 +1150,13 @@ function captureSplineAuthoringGroup(ids,resolve,classOf,includeComponents=false
         if(index===-1){index=nodeReferences.length;nodeReferences.push(target);}
         return index;
     };
+    const makeRecord=(node,authored,components,children)=>{
+        const name=groupName(node.name),extra=includeComponents?{components}:{};
+        const record=authored?{name,kind:'spline',authoring:authored,children,...extra}:{name,kind:'group',localTransform:{position:fromVec(node.position,'group position'),
+            rotation:fromQuat(node.rotation,'group rotation'),scale:fromVec(node.scale,'group scale')},children,...extra};
+        if(version>=16)recordNodes.set(record,node);
+        return record;
+    };
     const walk=(node,depth,parentSpline=false)=>{
         if(!node||node.isValid===false||visited.has(node)||++scanned>4096||depth>64)
             throw Error('Invalid or oversized source hierarchy.');
@@ -1186,14 +1199,28 @@ function captureSplineAuthoringGroup(ids,resolve,classOf,includeComponents=false
         }
         if(components.some(c=>!networkComponent(c.type))&&!authored&&!parentSpline)throw Error('Portable components require a spline root or its direct child.');
         const children=(node.children||[]).map(c=>walk(c,depth+1,!!authored)).filter(Boolean);
+        // V17 delays pruning until all forward parent references are known.
+        // Unrelated nodes are not serialized or required to have valid TRS.
+        if(version>=17)return {node,authored,components,children};
         if(!authored&&!children.length&&!components.length)return null;
-        const name=groupName(node.name),extra=includeComponents?{components}:{};
-        const record=authored?{name,kind:'spline',authoring:authored,children,...extra}:{name,kind:'group',localTransform:{position:fromVec(node.position,'group position'),
-            rotation:fromQuat(node.rotation,'group rotation'),scale:fromVec(node.scale,'group scale')},children,...extra};
-        if(version>=16)recordNodes.set(record,node);
-        return record;
+        return makeRecord(node,authored,components,children);
     };
-    const roots=ordered.map(n=>walk(n,1));
+    const scannedRoots=ordered.map(n=>walk(n,1));
+    const requiredParents=new Set(nodeReferences);
+    const retain=entry=>{
+        if(!entry)return null;
+        const {node,authored,components}=entry;
+        const children=entry.children.map(retain).filter(Boolean);
+        if(!authored&&!components.length&&!children.length){
+            if(!requiredParents.has(node))return null;
+            // This slice admits only genuinely empty leaves, not objects
+            // whose unsupported components/children would be silently lost.
+            if((node.components||[]).length||(node.children||[]).length)
+                throw Error('Population parent target must be a genuinely empty Node or an already supported authoring node.');
+        }
+        return makeRecord(node,authored,components,children);
+    };
+    const roots=version>=17?scannedRoots.map(retain):scannedRoots;
     if(roots.some(n=>!n))throw Error('Every selected root must contain supported spline authoring data.');
     if(version>=4){
         const indices=references.map(target=>{
