@@ -203,6 +203,11 @@
           "importSVG"
         ]
       },
+      "import-svg-group": {
+        "methods": [
+          "importSVGGroup"
+        ]
+      },
       "export-svg": {
         "methods": [
           "exportSVG"

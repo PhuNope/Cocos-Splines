@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict');
 const path=require('node:path');
-const {parseSvg,exportSvg,arcCubics,MAX_SEGMENTS}=require('../src/SplineSvgConverter');
+const {parseSvg,parseSvgPaths,extractSvgPaths,exportSvg,arcCubics,MAX_SEGMENTS}=require('../src/SplineSvgConverter');
 const approx=(a,b,eps=1e-7)=>assert(Math.abs(a-b)<eps,a+' differs from '+b);
 const simple=parseSvg('M 0 0 L 30 0 L 30 10');
 assert.equal(simple.closed,false);
@@ -103,8 +103,29 @@ assert.throws(()=>parseSvg('M 0 0 L 10 0',0));
 assert.throws(()=>parseSvg('M 0 0 L 10 0',1e8));
 assert.throws(()=>parseSvg('M 0 0 L 1 1 '.repeat(MAX_SEGMENTS+1)));
 assert.throws(()=>exportSvg({dimension:0,knots:simple.knots}));
+const multi='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><g id="a" fill="none"><path d="M 0 0 L 20 0"/><g><path d="M 10 0 A 10 10 0 0 1 0 10"/></g></g><path d="M 20 20 L 30 20 L 30 30 Z"></path></svg>';
+const grouped=parseSvgPaths(multi,.5);
+assert.equal(grouped.splines.length,3);assert.equal(grouped.knots,8);
+assert.equal(grouped.splines[2].closed,true);
+approx(grouped.splines[2].knots[0].position.x,10);
+approx(grouped.splines[2].knots[0].position.y,-10);
+assert.equal(parseSvgPaths('M 0 0 L 1 1').splines.length,1);
+assert.throws(()=>parseSvg(multi),/exactly one/);
+for(const bad of [
+ '<svg><path d="M 0 0 L 1 1"/><path d="M 0 0 L 2"/></svg>',
+ '<svg><g transform="translate(1)"><path d="M 0 0 L 1 1"/></g></svg>',
+ '<svg><path d="M 0 0 L 1 1" style="display:none"/></svg>',
+ '<svg><path d="M 0 0 L 1 1" fill="url(#x)"/></svg>',
+ '<svg><path d="M 0 0 L 1 1" d="M 2 2 L 3 3"/></svg>',
+ '<svg><g><path d="M 0 0 L 1 1"/></svg>',
+ '<svg><path d="M 0 0 L 1 1"/></svg><svg/>',
+ '<svg><path d="M 0 0 L 1 1"><path d="M 2 2 L 3 3"/></path></svg>',
+ '<svg><path d="M 0 0 L 1 1 M 2 2 L 3 3"/></svg>',
+ '<svg>'+('<path d="M 0 0 L 1 1"/>').repeat(33)+'</svg>',
+ '<svg>'+('<path d="M 0 0 '+('L 1 1 ').repeat(128)+'"/>').repeat(2)+'</svg>'
+])assert.throws(()=>parseSvgPaths(bad),'Reject '+bad.slice(0,80));
 const calls=[];
-let selection=['selected-spline'],created=0,failPosition=false,removed=0,shots=0;
+let selection=['selected-spline'],created=0,failPosition=false,failPositionAfter=0,removed=0,shots=0;
 global.Editor={
  Selection:{getSelected(){return selection;},clear(){selection=[];},select(_type,id){selection=[id];}},
  Message:{request:async (channel,method,payload)=>{
@@ -123,6 +144,7 @@ global.Editor={
        tangentsInKnotSpace:{type:'Boolean'}
    }}]};
    if(method==='set-property'){
+     if(payload.path==='position'&&failPositionAfter>0&&--failPositionAfter===0)return false;
      if(failPosition&&payload.path==='position'){failPosition=false;return false;}
      return true;
    }
@@ -161,11 +183,29 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
     assert.equal(result.ok,false);
     assert.equal(removed,1,'Partial import must clean created root');
     assert.equal(shots,previous,'Partial import must not snapshot');
+    selection=['selected-spline'];
+    const beforeGroup=created,beforeGroupShots=shots,beforeGroupRemoved=removed;
+    result=await methods.importSVGGroup(multi,.5);
+    assert(result.ok,result.error);assert.equal(result.paths,3);assert.equal(result.knots,8);
+    assert.equal(shots,beforeGroupShots+1);
+    assert.equal(created,beforeGroup+12); // group + 3 spline roots + 8 knots
+    assert.equal(result.roots.length,3);assert.equal(selection[0],result.root);
+    assert(calls.filter(x=>x[0]==='create-node'&&x[1].parent===result.root).length===3);
+    selection=['selected-spline'];
+    const invalidCount=created;
+    result=await methods.importSVGGroup('<svg><path d="M 0 0 L 1 1"/><path d="M 0 0 L 2"/></svg>');
+    assert.equal(result.ok,false);assert.equal(created,invalidCount);assert.equal(shots,beforeGroupShots+1);
+    failPositionAfter=3; // fail in second path, remove group including first
+    result=await methods.importSVGGroup(multi);
+    assert.equal(result.ok,false);assert.equal(removed,beforeGroupRemoved+1);
+    assert.equal(shots,beforeGroupShots+1);
+    assert.equal(calls.filter(x=>x[0]==='remove-node').at(-1)[1].uuid,'svg-node-'+(invalidCount+1));
     const manifest=require('../package.json').contributions.messages;
+    assert.deepEqual(manifest['import-svg-group'].methods,['importSVGGroup']);
     assert.deepEqual(manifest['import-svg'].methods,['importSVG']);
     assert.deepEqual(manifest['export-svg'].methods,['exportSVG']);
     const panel=require('../dist/contributions/inspector/Container.js');
-    for(const selector of ['spl-svg','spl-svg-scale','spl-svg-import','spl-svg-export'])
+    for(const selector of ['spl-svg','spl-svg-scale','spl-svg-import','spl-svg-import-group','spl-svg-export'])
       assert(panel.template.includes(selector),'Missing SVG Inspector control '+selector);
     console.log('SVG CONVERTER V2 PASS: cubic/line/relative/closed/scale/roundtrip, Editor import/export, rollback.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

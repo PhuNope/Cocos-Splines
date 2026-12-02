@@ -1,6 +1,6 @@
 'use strict';
 const NAME='cocos-splines';
-const {parseSvg,exportSvg}=require('./SplineSvgConverter');
+const {parseSvg,parseSvgPaths,exportSvg}=require('./SplineSvgConverter');
 const {parseSplineJSON,serializeSplineJSON}=require('./SplineJsonInterop');
 const {installSplineExamples}=require('./SplineExampleInstaller');
 const path=require('node:path');
@@ -1995,6 +1995,58 @@ const methods={
                 catch(cleanupError){console.error('[Cocos Splines] SVG import cleanup failed:',cleanupError);}
             }
             return alertError('import-svg',error);
+        }
+    },
+    /** Explicit group import: preflight every path before Scene writes. */
+    async importSVGGroup(input,unitsPerPixel=1){
+        let group=null,committed=false;
+        const roots=[];
+        try{
+            const data=parseSvgPaths(input,unitsPerPixel);
+            await ensureClasses();
+            const selection=selected();
+            if(selection.length!==1)throw Error('Select one spline or parent Node before SVG group import.');
+            const current=selection[0],active=await invokeScene('querySpline',current);
+            const parent=active?.found?active.parentUuid:current;
+            if(selected().length!==1||selected()[0]!==current)throw Error('Selection changed during SVG preflight.');
+            group=await makeNode(parent,'Imported SVG Paths');
+            const addChecked=async(uuid,type)=>{
+                const r=await Editor.Message.request('scene','create-component',{uuid,component:type});
+                if(r===false||r?.ok===false)throw Error('Cannot create '+type+' on '+uuid);
+            };
+            for(let i=0;i<data.splines.length;i++){
+                const spline=data.splines[i],root=await makeNode(group,'SVG Path '+String(i+1).padStart(2,'0'));
+                roots.push(root);
+                await addChecked(root,'Splines.SplineContainer');
+                await property(root,0,'dimension',1,'Enum',false);
+                for(let j=0;j<spline.knots.length;j++){
+                    const knot=spline.knots[j],id=await makeNode(root,'Knot '+String(j).padStart(3,'0'));
+                    await addChecked(id,'Splines.SplineKnot');
+                    await setNodeSerialized(id,'position','cc.Vec3',knot.position);
+                    await setKnotValue(id,'mode',4,'Enum');
+                    await setKnotValue(id,'tangentIn',knot.tangentIn,'cc.Vec3');
+                    await setKnotValue(id,'tangentOut',knot.tangentOut,'cc.Vec3');
+                    await setKnotValue(id,'tangentsInKnotSpace',false,'Boolean');
+                }
+                await property(root,0,'closed',spline.closed,'Boolean',false);
+            }
+            if(selected().length!==1||selected()[0]!==current)throw Error('Selection changed during SVG import.');
+            await snapshot();committed=true;
+            // Post-commit presentation must not report a successful import as a rollback.
+            try{selectOnly(group);}catch(error){console.warn('[Cocos Splines] SVG group selection skipped:',error);}
+            for(const root of roots)try{await invokeScene('refreshPreview',root);}
+            catch(error){console.warn('[Cocos Splines] SVG group preview refresh skipped:',error);}
+            return {ok:true,root:group,roots,paths:roots.length,knots:data.knots,segments:data.segments};
+        }catch(error){
+            if(group&&!committed){
+                try{
+                    const result=await Editor.Message.request('scene','remove-node',{uuid:group,snapshot:false});
+                    if(result===false||result?.ok===false)throw Error('Scene rejected group cleanup.');
+                }catch(cleanupError){
+                    return alertError('import-svg-group',Error(String(error?.message||error)+'; cleanup failed for '+group+': '+String(cleanupError?.message||cleanupError)));
+                }
+            }
+            return alertError('import-svg-group',error);
         }
     },
     async exportSVG(){

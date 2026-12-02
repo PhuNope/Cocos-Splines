@@ -19,7 +19,7 @@ Toạ độ export là **container-local**, không bao gồm translate/rotate/sc
 
 - Chỉ một đường `<path>` hoặc chuỗi path `d`: M/m, L/l, H/h, V/v, C/c, S/s, Q/q, T/t, A/a, Z/z.
 - A/a: ellipse xoay, large-arc/sweep flags, relative/repeated arguments và compact flags; hiệu chỉnh bán kính nhỏ theo SVG, zero radius → line, cùng endpoint → bỏ arc. Chia arc thành cubic Bézier tối đa 45°/đoạn, giữ endpoint và tiếp tuyến; không phải ellipse chính xác hay certified error bound. Negative radii/flags sai hoặc hình học vượt giới hạn bị từ chối.
-- Không hỗ trợ transform, nhiều subpath, group geometry, hình cơ bản, ảnh, CSS/gradient hoặc refer external resource. Hãy convert to path và flatten transform bằng công cụ SVG trước khi import.
+- Import một spline vẫn chỉ nhận một path. **Import SVG Paths as Group** nhận tối đa 32 path trong svg/g lồng nhau (16 cấp), tối đa 256 Knot và 256 cubic segments tổng cộng. Mỗi path giữ nguyên thứ tự và tọa độ, được tạo thành một SplineContainer XY2D riêng. Chỉ hỗ trợ SVG/g/path với attributes geometry/presentation giới hạn; không áp dụng fill/stroke, viewBox viewport mapping, display hoặc CSS. Không hỗ trợ transform, nhiều subpath trong một d, hình cơ bản, ảnh, gradient hoặc external resource. Hãy convert to path và flatten transform bằng công cụ SVG trước khi import.
 - Các giá trị NaN/Infinity, số ngoài giới hạn, đường dẫn trên 256 segment hoặc văn bản lớn hơn 200 KB bị từ chối.
 - Input được **phân tích như text**; không render XML, tải URL hay thực thi script.
 - Nếu import lỗi trong quá trình tạo Node, extension thử xoá root mới. Với lỗi Scene IPC, Undo/Redo và Prefab overrides trong Cocos Creator 3.8.8 vẫn cần kiểm tra thủ công.
@@ -36,3 +36,8 @@ Toạ độ export là **container-local**, không bao gồm translate/rotate/sc
 - [ ] Đảm bảo selection, Gizmos, refreshPreview và asset-db hoạt động khi extension Cocos-Gizmos v3 được bật.
 
 **Không tạo release/tag khi chưa được yêu cầu.** Xem `docs/UNITY_PARITY_ROADMAP_VI.md` để theo dõi các bước sau.
+
+
+## Phase 3.7a2 — Multiple Path Group Import
+
+Chọn một SplineContainer hoặc parent Node. Dán SVG chứa nhiều `<path>` (có thể trong `<g>` không transform), nhấn **Import SVG Paths as Group**. Tất cả path được parse/validate trước Scene writes, tạo `Imported SVG Paths` với `SVG Path 01`, `SVG Path 02`...; không tự nối các path. Cùng parent-local units, Y flip, Broken tangent và closed/open riêng. Một snapshot sau khi tất cả hoàn thành; nếu lỗi trước snapshot, thử remove toàn bộ group và báo rõ nếu cleanup thất bại. Selection guard trước tạo và commit; không chứng nhận native Scene-switch race/Undo/Redo. Single-path import/export không đổi. Native checklist: import group 3 path gồm line/arc/closed, so sánh tọa độ tương đối, Undo/Redo một lần, save/reopen; thử invalid path thứ hai không tạo group.

@@ -30,6 +30,71 @@ function extractPath(input){
         throw Error('SVG <path> requires a plain, non-entity d attribute.');
     return attr[2];
 }
+const MAX_PATHS=32,MAX_BATCH_KNOTS=256;
+// Deliberately restricted XML grammar; no DOM, entities, DTD, CSS or URI
+// resolution. Parse quoted attributes before interpreting tag boundaries.
+function extractSvgPaths(input){
+    if(typeof input!=='string'||!input.trim()||input.length>MAX_SOURCE)
+        throw Error('SVG document must be nonempty and at most 200 KB.');
+    const raw=input.trim();
+    if(!raw.startsWith('<'))return [raw];
+    const tag=/<(\/?)(svg|g|path)((?:\s+[A-Za-z_][\w:.-]*\s*=\s*(?:"[^"<>&]*"|'[^'<>&]*'))*)\s*(\/?)>/y;
+    const attr=/\s+([A-Za-z_][\w:.-]*)\s*=\s*(?:"([^"<>&]*)"|'([^'<>&]*)')/gy;
+    const presentation=new Set(['id','fill','fill-rule','fill-opacity','stroke','stroke-width','stroke-linecap','stroke-linejoin','stroke-miterlimit','stroke-opacity','stroke-dasharray','stroke-dashoffset','opacity']);
+    const rootAttrs=new Set(['xmlns','viewBox','width','height','version','preserveAspectRatio']);
+    const stack=[],paths=[];let i=0,rootSeen=false,rootClosed=false;
+    while(i<raw.length){
+        while(i<raw.length&&/\s/.test(raw[i]))i++;
+        if(i===raw.length)break;
+        tag.lastIndex=i;const match=tag.exec(raw);
+        if(!match)throw Error('Unsupported or malformed SVG markup at offset '+i+'. Only svg, g and path are supported.');
+        i=tag.lastIndex;
+        const [,closing,name,attributes,selfClosing]=match;
+        if(rootClosed)throw Error('Unexpected content after SVG root.');
+        if(closing){
+            if(attributes||selfClosing||stack.pop()!==name)throw Error('Mismatched SVG closing tag.');
+            if(name==='svg')rootClosed=true;
+            continue;
+        }
+        if(!rootSeen){
+            if(name!=='svg'||selfClosing)throw Error('Expected an SVG document root.');
+            rootSeen=true;
+        }else if(name==='svg'||!stack.length||stack.at(-1)==='path')
+            throw Error('Invalid SVG element nesting.');
+        if(stack.length>=16)throw Error('SVG group nesting exceeds 16 levels.');
+        const values=new Map();
+        attr.lastIndex=0;let part;
+        while((part=attr.exec(attributes))){
+            const key=part[1],value=part[2]??part[3];
+            if(values.has(key))throw Error('Duplicate SVG attribute '+key+'.');
+            if(!(presentation.has(key)||(name==='svg'&&rootAttrs.has(key))||(name==='path'&&key==='d'))||
+                /url\s*\(/i.test(value))throw Error('Unsupported SVG attribute '+key+'; flatten transforms and remove references/styles first.');
+            values.set(key,value);
+        }
+        if(values.has('xmlns')&&values.get('xmlns')!=='http://www.w3.org/2000/svg')throw Error('Invalid SVG namespace.');
+        if(name==='path'){
+            const d=values.get('d');
+            if(!d?.trim())throw Error('SVG path requires a nonempty d attribute.');
+            paths.push(d);
+            if(paths.length>MAX_PATHS)throw Error('SVG group exceeds 32 paths.');
+        }
+        if(!selfClosing)stack.push(name);
+    }
+    if(!rootSeen||!rootClosed||stack.length||!paths.length)throw Error('SVG document requires a closed root and at least one path.');
+    return paths;
+}
+function parseSvgPaths(input,scale=1){
+    const paths=extractSvgPaths(input);
+    let knots=0,segments=0;
+    const splines=paths.map((d,i)=>{
+        let data;
+        try{data=parseSvg(d,scale);}catch(error){throw Error('SVG path '+(i+1)+': '+String(error?.message||error));}
+        knots+=data.knots.length;segments+=data.segments;
+        if(knots>MAX_BATCH_KNOTS||segments>MAX_SEGMENTS)throw Error('SVG group exceeds 256 total knots or cubic segments.');
+        return data;
+    });
+    return {splines,knots,segments};
+}
 function tokenize(d){
     const out=[];let i=0,cmd='',arg=0;
     const re=/\s*,?\s*([MmLlHhVvCcSsQqTtAaZz]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)/y;
@@ -206,4 +271,4 @@ function exportSvg(data){
     if(svg.length>MAX_SOURCE)throw Error('SVG export exceeds 200 KB.');
     return svg;
 }
-module.exports={parseSvg,exportSvg,extractPath,tokenize,arcCubics,MAX_SEGMENTS};
+module.exports={parseSvg,parseSvgPaths,extractSvgPaths,exportSvg,extractPath,tokenize,arcCubics,MAX_SEGMENTS,MAX_PATHS,MAX_BATCH_KNOTS};
