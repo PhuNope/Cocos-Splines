@@ -1,7 +1,7 @@
 'use strict';
 /**
  * Editor-independent, strict SVG path <-> spline cubic geometry adapter.
- * Never renders SVG or executes XML; unsupported transforms/arc paths fail closed.
+ * Never renders SVG or executes XML. Elliptical arcs become bounded cubic approximations.
  * SVG has Y-down; Cocos XY2D has Y-up. All units are container-local.
  */
 const MAX_SOURCE=200000, MAX_SEGMENTS=256, MAX_COORD=1e7;
@@ -31,20 +31,67 @@ function extractPath(input){
     return attr[2];
 }
 function tokenize(d){
-    const out=[];let i=0;
-    const re=/\s*,?\s*([MmLlHhVvCcSsQqTtZz]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)/y;
+    const out=[];let i=0,cmd='',arg=0;
+    const re=/\s*,?\s*([MmLlHhVvCcSsQqTtAaZz]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)/y;
+    const flag=/\s*,?\s*([01])/y;
     while(i<d.length){
         if(!d.slice(i).trim())break;
-        re.lastIndex=i;
-        const m=re.exec(d);
-        if(!m||m.index!==i)throw Error('Unsupported SVG path token at offset '+i+'.');
+        // Flags are single SVG grammar digits, even when adjacent to the
+        // next flag or coordinate (e.g. A 10 10 0 0110 0).
+        const scanner=cmd==='A'&&(arg%7===3||arg%7===4)?flag:re;
+        scanner.lastIndex=i;
+        const m=scanner.exec(d);
+        if(!m||m.index!==i)throw Error(scanner===flag?'SVG arc flag must be 0 or 1 at offset '+i+'.':'Unsupported SVG path token at offset '+i+'.');
         const v=m[1],isCommand=/^[a-z]$/i.test(v);
         const n=isCommand?v:Number(v);
         if(!isCommand&&!finite(n))throw Error('SVG path number is not finite or is outside ±1e7.');
-        out.push(n);i=re.lastIndex;
+        out.push(n);i=scanner.lastIndex;
+        if(isCommand){cmd=v.toUpperCase();arg=0;}else arg++;
         if(out.length>MAX_SEGMENTS*10+20)throw Error('SVG path has too many commands.');
     }
     return out;
+}
+/** SVG endpoint-to-center conversion followed by tangent-matched cubics.
+ * At most 45 degrees per cubic; arcs are approximations, not rational conics.
+ * Degenerate identical endpoints omit the arc; zero radius produces a line.
+ */
+function arcCubics(a,d,rx,ry,rotation,large,sweep){
+    if(![rx,ry,rotation].every(finite)||rx<0||ry<0||![0,1].includes(large)||![0,1].includes(sweep))
+        throw Error('Invalid SVG arc radii or flags.');
+    if(a.x===d.x&&a.y===d.y)return [];
+    if(rx===0||ry===0)return [{a,b:lerp(a,d,1/3),c:lerp(a,d,2/3),d}];
+    const phi=(rotation%360)*Math.PI/180,cp=Math.cos(phi),sp=Math.sin(phi);
+    const hx=(a.x-d.x)/2,hy=(a.y-d.y)/2;
+    const px=cp*hx+sp*hy,py=-sp*hx+cp*hy;
+    let u=px/rx,v=py/ry,r=Math.hypot(u,v);
+    if(!Number.isFinite(r)||r===0)throw Error('SVG arc is numerically unresolved.');
+    // Increase undersized radii uniformly as required by the SVG algorithm.
+    if(r>1){rx*=r;ry*=r;u/=r;v/=r;r=1;}
+    if(!Number.isFinite(rx)||!Number.isFinite(ry))throw Error('SVG arc radius correction overflow.');
+    const sign=large===sweep?-1:1,k=sign*Math.sqrt(Math.max(0,1-r*r));
+    const cnx=k*(v/r),cny=-k*(u/r);
+    const mx=(a.x+d.x)/2,my=(a.y+d.y)/2;
+    const cx=mx+cp*(rx*cnx)-sp*(ry*cny),cy=my+sp*(rx*cnx)+cp*(ry*cny);
+    const sx=u-cnx,sy=v-cny,ex=-u-cnx,ey=-v-cny;
+    const start=Math.atan2(sy,sx);
+    let delta=Math.atan2(sx*ey-sy*ex,sx*ex+sy*ey);
+    if(sweep&&delta<0)delta+=2*Math.PI;
+    if(!sweep&&delta>0)delta-=2*Math.PI;
+    if(!Number.isFinite(delta)||delta===0)throw Error('SVG arc sweep is numerically unresolved.');
+    const count=Math.min(8,Math.max(1,Math.ceil(Math.abs(delta)/(Math.PI/4)-1e-12)));
+    const step=delta/count;
+    const position=t=>point(cx+cp*rx*Math.cos(t)-sp*ry*Math.sin(t),cy+sp*rx*Math.cos(t)+cp*ry*Math.sin(t));
+    const derivative=t=>({x:-cp*rx*Math.sin(t)-sp*ry*Math.cos(t),y:-sp*rx*Math.sin(t)+cp*ry*Math.cos(t)});
+    const segments=[];let from=a;
+    for(let i=0;i<count;i++){
+        const t0=start+i*step,t1=start+(i+1)*step;
+        const to=i===count-1?d:position(t1),q0=derivative(t0),q1=derivative(t1);
+        const alpha=4/3*Math.tan(step/4);
+        segments.push({a:from,b:point(from.x+alpha*q0.x,from.y+alpha*q0.y),
+            c:point(to.x-alpha*q1.x,to.y-alpha*q1.y),d:to});
+        from=to;
+    }
+    return segments;
 }
 function parseSvg(input,scale=1){
     if(!Number.isFinite(scale)||scale<=0||scale>1e4)
@@ -99,8 +146,13 @@ function parseSvg(input,scale=1){
             const d=xy(relative);
             push(a,lerp(a,q,2/3),lerp(d,q,2/3),d,upper);
             lastQ=q;lastC=null;
+        }else if(upper==='A'){
+            const rx=read(),ry=read(),rotation=read(),large=read(),sweep=read(),d=xy(relative);
+            for(const s of arcCubics(a,d,rx,ry,rotation,large,sweep))
+                push(s.a,s.b,s.c,s.d,'A');
+            previous='A';lastC=null;lastQ=null;
         }else{
-            throw Error('Unsupported SVG path command '+upper+' (convert arcs to cubics).');
+            throw Error('Unsupported SVG path command '+upper+'.');
         }
     }
     if(!start||segments.length<1)throw Error('SVG path requires at least one drawable segment.');
@@ -154,4 +206,4 @@ function exportSvg(data){
     if(svg.length>MAX_SOURCE)throw Error('SVG export exceeds 200 KB.');
     return svg;
 }
-module.exports={parseSvg,exportSvg,extractPath,tokenize,MAX_SEGMENTS};
+module.exports={parseSvg,exportSvg,extractPath,tokenize,arcCubics,MAX_SEGMENTS};

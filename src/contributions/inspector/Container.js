@@ -74,7 +74,7 @@ const template=`<div class="spl-inspector spl-container-inspector">
   <details class="spl-section"><summary>SVG Path · Import / Export (2D)</summary>
 
     <div class="spl-btns spl-batch-inputs"><label>Units per SVG pixel <input class="spl-svg-scale" type="number" min="0.000001" max="10000" step="0.1" value="1" aria-label="SVG import units per pixel"></label></div>
-    <textarea class="spl-svg" rows="6" spellcheck="false" placeholder='M 0 0 C 50 0 50 80 100 80'></textarea>
+    <textarea class="spl-svg" rows="6" spellcheck="false" placeholder='M 0 0 C 50 0 50 80 100 80 or M 10 0 A 10 10 0 0 1 0 10'></textarea>
     <div class="spl-btns"><button type="button" class="spl-btn spl-svg-import">Import SVG as new XY2D Spline</button><button type="button" class="spl-btn spl-svg-export">Export selected spline to SVG text</button></div>
   </details><div class="spl-status" role="status"></div>
 </div>`;

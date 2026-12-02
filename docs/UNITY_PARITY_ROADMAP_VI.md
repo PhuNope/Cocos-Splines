@@ -102,8 +102,9 @@ Deterministic sampling/cache, nearest point, spline data, noise layers, connecto
 - [x] Strict single-path SVG d parser: M/L/H/V/C/S/Q/T/Z absolute/relative; convert lines/quadratics to exact cubic Bezier.
 - [x] Create NEW sibling XY2D spline from SVG, Y-down mapping, user units-per-pixel, Broken Knot tangents in parent-local space, closed Z seam; best-effort cleanup before snapshot on failure.
 - [x] Export XY2D/XZ2D from natural resolved Knot handles (supports AutoSmooth/Linear/Mirrored/Continuous/Broken), readonly Scene query; cubic path and viewBox text in Inspector.
-- [x] Limits: 200 KB text, 256 segments; reject SVG transform/arc/geometry collections instead of silently distorting; pure and mocked Editor regression tests.
-- [ ] Native Cocos Creator 3.8.8 XY2D spline geometry, prefab and native Undo acceptance; future SVG multiple-path import, arc conversion, transform flattening and JSON export.
+- [x] Limits: 200 KB text, 256 segments; reject SVG transform/geometry collections instead of silently distorting; pure and mocked Editor regression tests.
+- [x] Phase 3.7a1 — SVG A/a elliptical arc endpoint-to-center conversion, rotated/relative/repeated/compact flags, radius correction and degenerates, <=45° tangent-matched cubic approximation, strict limits and math/Editor regression tests.
+- [ ] Native Cocos Creator 3.8.8 XY2D spline geometry, prefab and native Undo acceptance; future SVG multiple-path import, transform flattening and JSON export.
 
 ### Phase 3.7b — Versioned Cocos JSON Geometry Round-trip (preview)
 

@@ -3,10 +3,10 @@
 const {style,callEditor}=require('./common');
 const NAME='cocos-splines';
 const fields=['closed','reversed','samplesPerCurve','dimension','showGizmos','showGizmosAlways','showTangentGizmos','gizmoSteps','gizmoColor'];
-const $={info:'.spl-info',knots:'.spl-knots',add:'.spl-add',refresh:'.spl-refresh',reverse:'.spl-reverse',status:'.spl-status',json:'.spl-json',import:'.spl-import',list:'.spl-knot-list',road:'.spl-create-road',trigger:'.spl-create-trigger',junction:'.spl-create-junction',positioner:'.spl-create-positioner',projector:'.spl-create-projector',length:'.spl-create-length',path2d:'.spl-create-2d-path',deform:'.spl-create-deform',modifiers:'.spl-create-modifiers',objectController:'.spl-create-objectcontroller',morph:'.spl-create-morph',bender:'.spl-create-bender',junctionMesh:'.spl-create-junctionmesh'};
+const $={info:'.spl-info',knots:'.spl-knots',add:'.spl-add',refresh:'.spl-refresh',reverse:'.spl-reverse',status:'.spl-status',json:'.spl-json',import:'.spl-import',nativeJson:'.spl-native-json',nativeJsonImport:'.spl-native-json-import',nativeJsonExport:'.spl-native-json-export',svg:'.spl-svg',svgImport:'.spl-svg-import',svgExport:'.spl-svg-export',svgScale:'.spl-svg-scale',list:'.spl-knot-list',road:'.spl-create-road',trigger:'.spl-create-trigger',junction:'.spl-create-junction',positioner:'.spl-create-positioner',projector:'.spl-create-projector',length:'.spl-create-length',path2d:'.spl-create-2d-path',deform:'.spl-create-deform',modifiers:'.spl-create-modifiers',noise:'.spl-create-noise',objectController:'.spl-create-objectcontroller',morph:'.spl-create-morph',bender:'.spl-create-bender',junctionMesh:'.spl-create-junctionmesh',gridStep:'.spl-grid-step',alignAxis:'.spl-align-axis',markAll:'.spl-mark-all',markNone:'.spl-mark-none',selectMarked:'.spl-select-marked',snapMarked:'.spl-snap-marked',alignMarked:'.spl-align-marked',distributeMarked:'.spl-distribute-marked',distributeArc:'.spl-distribute-arc',arcMetric:'.spl-arc-metric',resampleMode:'.spl-resample-mode',resampleTarget:'.spl-resample-target',resampleTolerance:'.spl-resample-tolerance',resampleSpace:'.spl-resample-space',resampleButton:'.spl-resample-create',coordinateSpace:'.spl-coordinate-space',moveX:'.spl-move-x',moveY:'.spl-move-y',moveZ:'.spl-move-z',moveMarked:'.spl-move-marked',surfaceTarget:'.spl-surface-target',surfaceRefresh:'.spl-surface-refresh',surfaceHeight:'.spl-surface-height',surfaceDrop:'.spl-surface-drop',surfaceSnap:'.spl-surface-snap',surfaceAlignNormal:'.spl-surface-align-normal',surfaceSmoothNormal:'.spl-surface-smooth-normal',surfaceCreaseAngle:'.spl-surface-crease-angle',surfaceWeldSeams:'.spl-surface-weld-seams'};
 for(const field of fields)$['p_'+field]='.spl-field-'+field;
 const template=`<div class="spl-inspector spl-container-inspector">
-  <div class="spl-header"><strong>∿ Spline Container</strong><p>Chỉnh toàn bộ đường cong trong Inspector. Kéo Knot bằng Move Gizmo (W) hoặc sửa tọa độ bên dưới.</p></div>
+  <div class="spl-header"><strong>∿ Spline Container</strong></div>
   <details class="spl-section" open><summary>Spline settings</summary>
     <ui-prop type="dump" class="spl-prop spl-field-closed"></ui-prop>
     <ui-prop type="dump" class="spl-prop spl-field-reversed"></ui-prop>
@@ -19,27 +19,68 @@ const template=`<div class="spl-inspector spl-container-inspector">
     <ui-prop type="dump" class="spl-prop spl-field-showTangentGizmos"></ui-prop>
     <ui-prop type="dump" class="spl-prop spl-field-gizmoSteps"></ui-prop>
     <ui-prop type="dump" class="spl-prop spl-field-gizmoColor"></ui-prop>
-    <p class="spl-note">Bật Cocos-Gizmos v2.0.3+. Chọn Knot sẽ luôn hiện tangent dù Show Tangent Gizmos tắt. Knot có handles: bật Edit Handles để luôn thấy đường + tangent khi chỉnh, không cần bật Show Gizmos Always.</p>
+
   </details>
   <div class="spl-info">Đang tải knots…</div>
-  <div class="spl-btns"><button type="button" class="spl-btn spl-add">＋ Add Knot</button><button type="button" class="spl-btn spl-refresh">↻ Refresh mesh</button><button type="button" class="spl-btn spl-reverse">⇄ Reverse direction</button></div>
+  <details class="spl-section" open><summary>Batch Knot Tools</summary>
+
+    <div class="spl-btns spl-batch-inputs"><label>Coordinate space <select class="spl-coordinate-space" aria-label="Knot coordinate space"><option value="local">Local (Container)</option><option value="world">World (3D only)</option></select></label></div>
+    <div class="spl-btns"><button type="button" class="spl-btn spl-mark-all">✓ Mark all</button><button type="button" class="spl-btn spl-mark-none">Clear marks</button><button type="button" class="spl-btn spl-select-marked">Select in Scene</button></div>
+    <div class="spl-btns spl-batch-inputs"><label>Grid step <input class="spl-grid-step" type="number" min="0.0001" max="1000000" step="0.25" value="1" aria-label="Grid step (local units)"></label><button type="button" class="spl-btn spl-snap-marked">Snap marked</button></div>
+    <div class="spl-btns spl-batch-inputs"><label>Axis <select class="spl-align-axis" aria-label="Align axis"><option value="x">X</option><option value="y">Y</option><option value="z">Z</option></select></label><button type="button" class="spl-btn spl-align-marked">Align marked</button><button type="button" class="spl-btn spl-distribute-marked" title="Evenly space at least three marked Knots on this axis, preserving extremes and other coordinates">Distribute marked</button></div>
+
+    <div class="spl-btns spl-batch-inputs"><label>ΔX <input class="spl-move-x" type="number" step="0.5" value="0" aria-label="Move delta X"></label><label>ΔY <input class="spl-move-y" type="number" step="0.5" value="0" aria-label="Move delta Y"></label><label>ΔZ <input class="spl-move-z" type="number" step="0.5" value="0" aria-label="Move delta Z"></label><button type="button" class="spl-btn spl-move-marked">Move marked</button></div>
+    <div class="spl-btns spl-batch-inputs"><label>Arc metric <select class="spl-arc-metric" aria-label="Arc distance metric"><option value="local">Local</option><option value="world">World</option></select></label><button type="button" class="spl-btn spl-distribute-arc">Distribute along Arc</button></div>
+
+    <div class="spl-surface-panel">
+
+      <div class="spl-btns spl-batch-inputs"><label>Surface target <select class="spl-surface-target" aria-label="Surface target mesh or collider"><option value="">Find scene surfaces…</option></select></label><button type="button" class="spl-btn spl-surface-refresh">Refresh meshes</button></div>
+      <p class="spl-note"><label><input class="spl-surface-align-normal" type="checkbox"> Align to normal</label></p>
+      <div class="spl-btns spl-batch-inputs"><label><input class="spl-surface-smooth-normal" type="checkbox" disabled> Smooth normals on shared mesh vertices</label><label><input class="spl-surface-weld-seams" type="checkbox" disabled> Weld UV-split positions for smoothing (1e-5 world units)</label><label>Crease angle (°) <input class="spl-surface-crease-angle" type="number" min="0" max="89" step="1" value="60" disabled aria-label="Surface normal smoothing crease angle"></label></div>
+      <div class="spl-btns spl-batch-inputs"><label>Start above <input class="spl-surface-height" type="number" step="1" min="0" max="1000000" value="10" aria-label="Surface cast height"></label><label>Cast depth <input class="spl-surface-drop" type="number" step="1" min="0.01" max="1000000" value="100" aria-label="Surface max drop"></label><button type="button" class="spl-btn spl-surface-snap">Snap to Surface</button></div>
+    </div>
+  </details>
+  <details class="spl-section"><summary>Resample Spline · new copy</summary>
+
+     <div class="spl-btns spl-batch-inputs">
+       <label>Mode <select class="spl-resample-mode" aria-label="Resample mode"><option value="count">Knot count</option><option value="spacing">Max spacing</option><option value="simplify">Simplify (remove redundant Knots)</option></select></label>
+       <label>Target <input type="number" class="spl-resample-target" aria-label="Resample target" min="2" max="128" step="1" value="12"></label>
+       <label>Max error <input type="number" class="spl-resample-tolerance" aria-label="Maximum resample deviation" min="0.0001" max="10000" step="0.05" value="0.25"></label>
+       <label>Arc metric <select class="spl-resample-space" aria-label="Resample distance metric"><option value="local">Local</option><option value="world">World</option></select></label>
+       <button type="button" class="spl-btn spl-resample-create">Create resampled copy</button>
+     </div>
+
+   </details>
+   <div class="spl-btns"><button type="button" class="spl-btn spl-add">＋ Add Knot</button><button type="button" class="spl-btn spl-refresh">↻ Refresh mesh</button><button type="button" class="spl-btn spl-reverse">⇄ Reverse direction</button></div>
   <details class="spl-section" open><summary>Road · Trigger · Junction</summary>
-    <p class="spl-note">Dựng road mesh bằng Inspector, không cần code. Gắn Trigger để nhận event; Junction dùng để nối nhiều Spline.</p>
+
     <div class="spl-btns"><button type="button" class="spl-btn spl-create-2d-path">＋ Add 2D Path</button><button type="button" class="spl-btn spl-create-deform">＋ Add Mesh Deform</button></div>
     <div class="spl-btns"><button type="button" class="spl-btn spl-create-positioner">＋ Positioner</button><button type="button" class="spl-btn spl-create-projector">＋ Projector</button><button type="button" class="spl-btn spl-create-length">＋ Length Monitor</button></div>
-    <div class="spl-btns"><button type="button" class="spl-btn spl-create-modifiers">＋ Modifiers</button><button type="button" class="spl-btn spl-create-objectcontroller">＋ Object Controller</button></div>
+    <div class="spl-btns"><button type="button" class="spl-btn spl-create-modifiers">＋ Modifiers</button><button type="button" class="spl-btn spl-create-noise">＋ Noise Layers</button><button type="button" class="spl-btn spl-create-objectcontroller">＋ Object Controller</button></div>
     <div class="spl-btns"><button type="button" class="spl-btn spl-create-morph">＋ Morph</button></div>
     <div class="spl-btns"><button type="button" class="spl-btn spl-create-road">＋ Add Road</button><button type="button" class="spl-btn spl-create-trigger">＋ Add Trigger</button><button type="button" class="spl-btn spl-create-junction">＋ Add Junction</button></div>
   </details>
   <details class="spl-section" open><summary>Bezier knots · chỉnh trực tiếp</summary><div class="spl-knot-list spl-knots"></div></details>
   <details class="spl-section"><summary>Import Unity Splines JSON</summary>
-    <p class="spl-note">Dán JSON từ UnitySplineJsonExporter.cs. Tạo spline mới cùng cấp với spline đang chọn, không ghi đè knot cũ.</p>
+
     <textarea class="spl-json" rows="5" spellcheck="false" placeholder='{"closed":false,"knots":[...]}'></textarea>
     <div class="spl-btns"><button type="button" class="spl-btn spl-import">Import as new spline</button></div>
+  </details>
+  <details class="spl-section"><summary>Cocos Splines JSON</summary>
+
+    <textarea class="spl-native-json" rows="6" spellcheck="false" placeholder='{"format":"cocos-splines/geometry","version":1,...}'></textarea>
+    <div class="spl-btns"><button type="button" class="spl-btn spl-native-json-import">Import JSON as new Spline</button><button type="button" class="spl-btn spl-native-json-export">Export selected Spline JSON</button></div>
+  </details>
+  <details class="spl-section"><summary>SVG Path · Import / Export (2D)</summary>
+
+    <div class="spl-btns spl-batch-inputs"><label>Units per SVG pixel <input class="spl-svg-scale" type="number" min="0.000001" max="10000" step="0.1" value="1" aria-label="SVG import units per pixel"></label></div>
+    <textarea class="spl-svg" rows="6" spellcheck="false" placeholder='M 0 0 C 50 0 50 80 100 80 or M 10 0 A 10 10 0 0 1 0 10'></textarea>
+    <div class="spl-btns"><button type="button" class="spl-btn spl-svg-import">Import SVG as new XY2D Spline</button><button type="button" class="spl-btn spl-svg-export">Export selected spline to SVG text</button></div>
   </details><div class="spl-status" role="status"></div>
 </div>`;
 const ownStyle=style+`
 .spl-info{font-size:11px;opacity:.85;margin:9px 0}
+.spl-native-json{width:100%;box-sizing:border-box;min-height:85px;background:var(--color-normal-fill-emphasis,#202c38);color:inherit;border:1px solid #4b6678;border-radius:4px;padding:7px;resize:vertical}
 .spl-json{width:100%;box-sizing:border-box;min-height:70px;background:var(--color-normal-fill-emphasis,#202c38);color:inherit;border:1px solid #4b6678;border-radius:4px;padding:7px;resize:vertical}
 .spl-knots{display:flex;flex-direction:column;gap:6px;min-width:0}
 .spl-knot{padding:6px 7px;border:1px solid var(--color-border-normal,#415162);background:rgba(60,110,146,.07);border-radius:5px;min-width:0}
@@ -51,6 +92,14 @@ const ownStyle=style+`
 .spl-knot-grid input,.spl-knot-grid select{background:var(--color-normal-fill-emphasis,#202c38);color:inherit;border:1px solid #536471;border-radius:4px;padding:4px 3px;font-size:11px}
 .spl-knot-grid input:disabled{opacity:.5;cursor:not-allowed}.spl-knot-grid input:focus{outline:1px solid #6baac9}
 .spl-knot .spl-btn{padding:3px 6px;font-size:10px}
+.spl-mark{display:inline-flex;align-items:center;gap:4px;margin-left:7px;font-size:10px;font-weight:400;color:var(--color-normal,#aebbc5)}
+.spl-mark input{margin:0;cursor:pointer}
+.spl-batch-inputs{align-items:center}
+.spl-batch-inputs label{display:flex;align-items:center;gap:5px;font-size:11px}
+.spl-batch-inputs input,.spl-batch-inputs select{width:80px;background:var(--color-normal-fill-emphasis,#202c38);color:inherit;border:1px solid #536471;border-radius:4px;padding:4px}
+.spl-surface-panel{margin-top:8px;padding-top:8px;border-top:1px solid var(--color-border-normal,#415162)}
+.spl-surface-target{min-width:135px;max-width:230px}
+
 `;
 function createButton(label,action,cls=''){
     const b=document.createElement('button');b.type='button';b.className='spl-btn '+cls;b.textContent=label;b.addEventListener('click',action);return b;
@@ -96,11 +145,25 @@ function renderKnots(panel,data){
     // Never destroy focused native numeric inputs mid-edit.
     if(panel._editing)return;
     const host=panel.$.knots;host.replaceChildren();
+    const valid=new Set(data.knots.map(k=>k.uuid));
+    for(const id of panel._marked)if(!valid.has(id))panel._marked.delete(id);
     if(!data.knots.length){host.textContent='Spline chưa có knot. Nhấn Add Knot.';return;}
     for(const knot of data.knots){
         const details=document.createElement('details');details.className='spl-knot';
         details.open=panel._openedKnots?.has(knot.uuid)||false;
-        const summary=document.createElement('summary');summary.textContent=`${knot.index+1}. ${knot.name}`;details.append(summary);
+        const summary=document.createElement('summary');summary.textContent=`${knot.index+1}. ${knot.name} `;
+        const markLabel=document.createElement('label');markLabel.className='spl-mark';
+        const checkbox=document.createElement('input');checkbox.type='checkbox';
+        checkbox.checked=panel._marked.has(knot.uuid);
+        checkbox.setAttribute('aria-label','Mark '+knot.name+' for batch editing');
+        checkbox.addEventListener('click',event=>event.stopPropagation());
+        checkbox.addEventListener('change',()=>{
+            if(checkbox.checked)panel._marked.add(knot.uuid);
+            else panel._marked.delete(knot.uuid);
+        });
+        markLabel.addEventListener('click',event=>event.stopPropagation());
+        markLabel.append(checkbox,document.createTextNode('Mark'));
+        summary.append(markLabel);details.append(summary);
         details.addEventListener('toggle',()=>{if(!panel._openedKnots)panel._openedKnots=new Set();if(details.open)panel._openedKnots.add(knot.uuid);else panel._openedKnots.delete(knot.uuid);});
         const buttons=document.createElement('div');buttons.className='spl-btns';
         buttons.append(createButton('◎ Select',()=>void callEditor(panel,'select-knot-id',knot.uuid)));
@@ -140,15 +203,34 @@ async function refresh(panel){
     try{
         const s=await Editor.Message.request(NAME,'get-spline');
         if(panel._closed||token!==panel._requestToken)return;
-        if(!s||!s.found){panel.$.info.textContent=s?.message||s?.error||'Chọn một SplineContainer';panel.$.knots.textContent='';return;}
+        if(!s||!s.found){panel._splineData=null;panel.$.info.textContent=s?.message||s?.error||'Chọn một SplineContainer';panel.$.knots.textContent='';return;}
+        if(panel._surfaceRoot!==s.rootUuid){panel._surfaceRoot=null;
+            panel.$.surfaceTarget.replaceChildren();const option=document.createElement('option');
+            option.value='';option.textContent='Click Refresh meshes';panel.$.surfaceTarget.append(option);}
+        panel._splineData=s;
         panel.$.info.textContent=`${s.knots.length} knots · ${s.segments} curves · ${Number(s.length).toFixed(2)} units`;
+        const hiddenAxis=s.dimension===1?'z':s.dimension===2?'y':null;
+        const space=panel.$.coordinateSpace;
+        for(const option of space.options)option.disabled=option.value==='world'&&s.dimension!==0;
+        if(s.dimension!==0&&space.value==='world')space.value='local';
+        panel.$.surfaceSnap.disabled=s.dimension!==0;
+        panel.$.distributeArc.disabled=s.knots.length<3;
+        panel.$.resampleButton.disabled=s.knots.length<2;
+        for(const axis of ['x','y','z']){
+            const entry=panel.$['move'+axis.toUpperCase()];
+            entry.disabled=axis===hiddenAxis;
+            if(entry.disabled)entry.value='0';
+        }
+        const axis=panel.$.alignAxis;
+        for(const option of axis.options)option.disabled=option.value===hiddenAxis;
+        if(axis.value===hiddenAxis)axis.value='x';
         renderKnots(panel,s);
     }catch(e){if(!panel._closed&&token===panel._requestToken)show(panel,String(e?.message||e),true);}
 }
 module.exports={
     template,style:ownStyle,$,
     ready(){
-        this._closed=false;this._openedKnots=new Set();this._editing=false;
+        this._closed=false;this._openedKnots=new Set();this._marked=new Set();this._editing=false;this._splineData=null;this._surfaceRoot=null;
         // Only native input widgets should block a list redraw; buttons such as
         // Select/Split still need the list to refresh immediately after clicking.
         const isInput=el=>el&&typeof el.matches==='function'&&el.matches('input,select,textarea');
@@ -156,7 +238,7 @@ module.exports={
         this.$.knots.addEventListener('focusout',e=>{
             if(isInput(e.target)){this._editing=false;void refresh(this);}
         });
-        for(const [key,msg] of [['modifiers','create-modifiers'],['objectController','create-object-controller'],
+        for(const [key,msg] of [['modifiers','create-modifiers'],['noise','create-noise-layers'],['objectController','create-object-controller'],
             ['morph','create-morph']]){
             this.$[key].addEventListener('click',()=>void callEditor(this,msg));
         }
@@ -168,15 +250,158 @@ module.exports={
         this.$.positioner.addEventListener('click',async()=>{const r=await callEditor(this,'create-positioner');if(r?.ok)show(this,'Đã thêm Spline Positioner.');});
         this.$.projector.addEventListener('click',async()=>{const r=await callEditor(this,'create-projector');if(r?.ok)show(this,'Đã thêm Spline Projector.');});
         this.$.length.addEventListener('click',async()=>{const r=await callEditor(this,'create-length-monitor');if(r?.ok)show(this,'Đã thêm Spline Length Monitor.');});
+        const chosen=()=>Array.from(this._marked);
+        const batch=async(message,...args)=>{
+            if(!chosen().length){show(this,'Mark at least one Knot in the list.',true);return;}
+            const result=await callEditor(this,message,chosen(),...args);
+            if(result?.ok){show(this,result.message||'Updated.');await refresh(this);}
+        };
+        this.$.markAll.addEventListener('click',()=>{
+            if(!this._splineData)return;
+            this._marked=new Set(this._splineData.knots.map(k=>k.uuid));
+            renderKnots(this,this._splineData);
+        });
+        this.$.markNone.addEventListener('click',()=>{
+            this._marked.clear();
+            if(this._splineData)renderKnots(this,this._splineData);
+        });
+        this.$.selectMarked.addEventListener('click',()=>void batch('select-knot-ids'));
+        const space=()=>this.$.coordinateSpace.value;
+        this.$.snapMarked.addEventListener('click',()=>{
+            const step=Number(this.$.gridStep.value);
+            if(!Number.isFinite(step)||step<=0||step>1e6)return show(this,'Grid step must be > 0 and <= 1000000.',true);
+            void batch('snap-selected-knots',step,space());
+        });
+        this.$.alignMarked.addEventListener('click',()=>void batch('align-selected-knots',this.$.alignAxis.value,space()));
+        this.$.distributeMarked.addEventListener('click',()=>{
+            if(chosen().length<3)return show(this,'Mark at least three Knots to distribute.',true);
+            void batch('distribute-selected-knots',this.$.alignAxis.value,space());
+        });
+        this.$.resampleMode.addEventListener('change',()=>{
+            const count=this.$.resampleMode.value==='count';
+            const simplify=this.$.resampleMode.value==='simplify';
+            this.$.resampleTarget.disabled=simplify;
+            this.$.resampleTarget.min=count?'2':'0.0001';
+            this.$.resampleTarget.max=count?'128':'1000000';
+            this.$.resampleTarget.step=count?'1':'0.25';
+            this.$.resampleTarget.value=count?'12':'1';
+        });
+        this.$.resampleButton.addEventListener('click',async()=>{
+            if(!this._splineData?.found)return show(this,'Select a SplineContainer first.',true);
+            const mode=this.$.resampleMode.value;
+            const target=Number(this.$.resampleTarget.value);
+            const tolerance=Number(this.$.resampleTolerance.value);
+            if(mode!=='simplify'&&(!Number.isFinite(target)||target<=0||(mode==='count'&&!Number.isInteger(target))))
+                return show(this,'Enter a positive target (integer Knot count).',true);
+            if(!Number.isFinite(tolerance)||tolerance<0.0001||tolerance>10000)
+                return show(this,'Maximum deviation must be 0.0001–10000.',true);
+            const result=await callEditor(this,'resample-selected-spline',mode,target,tolerance,
+                this.$.resampleSpace.value);
+            if(result?.ok){
+                show(this,result.message||'Created a separate spline.');
+                await refresh(this);
+            }
+        });
+        this.$.distributeArc.addEventListener('click',()=>{
+            if(chosen().length<3)return show(this,'Mark at least three consecutive Knots.',true);
+            void batch('distribute-selected-knots-by-arc',this.$.arcMetric.value);
+        });
+        this.$.moveMarked.addEventListener('click',()=>{
+            const delta={x:Number(this.$.moveX.value),y:Number(this.$.moveY.value),z:Number(this.$.moveZ.value)};
+            if(Object.values(delta).some(n=>!Number.isFinite(n)||Math.abs(n)>1e6))
+                return show(this,'Move delta must contain finite values within ±1000000.',true);
+            void batch('move-selected-knots',delta,space());
+        });
+        const updateSurfaces=async()=>{
+            if(!this._splineData?.rootUuid)return show(this,'Select the SplineContainer first.',true);
+            const rootUuid=this._splineData.rootUuid;
+            const result=await callEditor(this,'list-surface-targets');
+            if(this._closed||this._splineData?.rootUuid!==rootUuid)return;
+            if(!result?.ok)return;
+            const selector=this.$.surfaceTarget,previous=selector.value;
+            selector.replaceChildren();
+            const none=document.createElement('option');
+            none.value='';none.textContent='Choose a target mesh…';selector.append(none);
+            for(const target of result.targets||[]){
+                const item=document.createElement('option');
+                item.value=target.kind+':'+target.uuid;
+                item.textContent=target.name+' ('+target.kind+') ['+target.uuid.slice(0,8)+']';
+                selector.append(item);
+            }
+            if(Array.from(selector.options).some(item=>item.value===previous))selector.value=previous;
+            this._surfaceRoot=rootUuid;
+            syncNormalOptions();
+            show(this,'Found '+(result.targets?.length||0)+' readable mesh surface(s).');
+        };
+        const syncNormalOptions=()=>{
+            const selected=this.$.surfaceTarget.value;
+            const collider=selected.startsWith('collider:');
+            const canSmooth=this.$.surfaceAlignNormal.checked&&!collider;
+            if(collider)this.$.surfaceSmoothNormal.checked=false;
+            this.$.surfaceSmoothNormal.disabled=!canSmooth;
+            this.$.surfaceCreaseAngle.disabled=!canSmooth||!this.$.surfaceSmoothNormal.checked;
+            this.$.surfaceWeldSeams.disabled=!canSmooth||!this.$.surfaceSmoothNormal.checked;
+        };
+        this.$.surfaceTarget.addEventListener('change',syncNormalOptions);
+        this.$.surfaceAlignNormal.addEventListener('change',syncNormalOptions);
+        this.$.surfaceSmoothNormal.addEventListener('change',syncNormalOptions);
+        syncNormalOptions();
+        this.$.surfaceRefresh.addEventListener('click',()=>void updateSurfaces());
+        this.$.surfaceSnap.addEventListener('click',()=>{
+            const value=this.$.surfaceTarget.value;
+            const colon=value.indexOf(':');
+            const kind=value.slice(0,colon),target=value.slice(colon+1);
+            const height=Number(this.$.surfaceHeight.value);
+            const maxDrop=Number(this.$.surfaceDrop.value);
+            if(!target||!['mesh','collider'].includes(kind))
+                return show(this,'Choose a MeshRenderer or Collider target.',true);
+            if(!Number.isFinite(height)||height<0||height>1e6||
+               !Number.isFinite(maxDrop)||maxDrop<=0||maxDrop>1e6)
+                return show(this,'Start above >= 0 and cast depth > 0; both <= 1000000.',true);
+            const creaseAngle=Number(this.$.surfaceCreaseAngle.value);
+            if(this.$.surfaceAlignNormal.checked&&this.$.surfaceSmoothNormal.checked &&
+               (!Number.isFinite(creaseAngle)||creaseAngle<0||creaseAngle>89))
+                return show(this,'Crease angle must be a finite number from 0 to 89 degrees.',true);
+            void batch('snap-selected-to-surface',target,height,maxDrop,
+                this.$.surfaceAlignNormal.checked,
+                this.$.surfaceAlignNormal.checked&&this.$.surfaceSmoothNormal.checked,
+                creaseAngle,kind,this.$.surfaceWeldSeams.checked);
+        });
         this.$.add.addEventListener('click',async()=>{const r=await callEditor(this,'add-knot');if(r?.ok)await refresh(this);});
         this.$.refresh.addEventListener('click',async()=>{const r=await callEditor(this,'refresh-preview');if(r?.ok){show(this,'Mesh đã cập nhật.');await refresh(this);}});
         this.$.reverse.addEventListener('click',async()=>{const r=await callEditor(this,'reverse-direction');if(r?.ok)await refresh(this);});
         this.$.import.addEventListener('click',async()=>{const r=await callEditor(this,'import-json',this.$.json.value);if(r?.ok){show(this,`Imported ${r.knots} knots.`);await refresh(this);}});
-        void refresh(this);
+        this.$.nativeJsonImport.addEventListener('click',async()=>{
+            const r=await callEditor(this,'import-spline-json',this.$.nativeJson.value);
+            if(r?.ok){show(this,'Imported '+r.knots+' JSON Knots into a new sibling Spline.');
+                await refresh(this);}
+        });
+        this.$.nativeJsonExport.addEventListener('click',async()=>{
+            const r=await callEditor(this,'export-spline-json');
+            if(r?.ok){
+                this.$.nativeJson.value=r.json;
+                this.$.nativeJson.focus();
+                this.$.nativeJson.select();
+                show(this,'Exported '+r.knots+' Knots. JSON text selected for copying.');
+            }
+        });
+        this.$.svgImport.addEventListener('click',async()=>{
+            const scale=Number(this.$.svgScale.value);
+            if(!Number.isFinite(scale)||scale<=0||scale>10000)
+                return show(this,'SVG units per pixel must be > 0 and <= 10000.',true);
+            const r=await callEditor(this,'import-svg',this.$.svg.value,scale);
+            if(r?.ok){show(this,'Imported '+r.knots+' SVG knots into a new XY2D spline.');await refresh(this);}
+        });
+        this.$.svgExport.addEventListener('click',async()=>{
+            const r=await callEditor(this,'export-svg');
+            if(r?.ok){this.$.svg.value=r.svg;this.$.svg.focus();this.$.svg.select();
+                show(this,'Exported '+r.knots+' knots. SVG text selected for copying.');}
+        });
+        void refresh(this).then(()=>updateSurfaces());
     },
     update(dump){
         for(const field of fields){const p=dump?.value?.[field],widget=this.$['p_'+field];if(p&&widget?.render)widget.render(p);}
         void refresh(this);
     },
-    close(){this._closed=true;this._requestToken=(this._requestToken||0)+1;},
+    close(){this._closed=true;this._marked?.clear();this._splineData=null;this._surfaceRoot=null;this._requestToken=(this._requestToken||0)+1;},
 };

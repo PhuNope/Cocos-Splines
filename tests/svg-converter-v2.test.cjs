@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict');
 const path=require('node:path');
-const {parseSvg,exportSvg,MAX_SEGMENTS}=require('../src/SplineSvgConverter');
+const {parseSvg,exportSvg,arcCubics,MAX_SEGMENTS}=require('../src/SplineSvgConverter');
 const approx=(a,b,eps=1e-7)=>assert(Math.abs(a-b)<eps,a+' differs from '+b);
 const simple=parseSvg('M 0 0 L 30 0 L 30 10');
 assert.equal(simple.closed,false);
@@ -40,8 +40,56 @@ const xz=exportSvg({dimension:2,closed:false,knots:[
   {position:{x:10,y:100,z:6},tangentIn:{x:-1,y:0,z:-2},tangentOut:{x:0,y:0,z:0}},
 ]});
 assert(xz.includes('M 0 -3 C 1 -5 9 -4 10 -6'));
+// Arc geometry: tangent-matched <=45-degree cubics and exact endpoints.
+const quarter=parseSvg('M 10 0 A 10 10 0 0 1 0 10');
+assert.equal(quarter.segments,2);assert.equal(quarter.knots.length,3);
+approx(quarter.knots[1].position.x,Math.SQRT1_2*10);
+approx(quarter.knots[1].position.y,-Math.SQRT1_2*10);
+approx(quarter.knots[2].position.x,0);approx(quarter.knots[2].position.y,-10);
+approx(quarter.knots[0].tangentOut.x,0);
+assert(quarter.knots[0].tangentOut.y<0);
+const circle=parseSvg('M 10 0 A 10 10 0 1 1 -10 0 A 10 10 0 1 1 10 0 Z');
+assert.equal(circle.closed,true);assert.equal(circle.knots.length,8);
+const relative=parseSvg('m 10 0 a 10 10 0 010 10'); // compact flags, x=0 relative
+assert.equal(relative.knots.at(-1).position.x,10);
+assert.equal(relative.knots.at(-1).position.y,-10);
+const compact=parseSvg('M 10 0 A 10 10 0 010 10');
+assert.deepEqual(compact,quarter);
+const corrected=parseSvg('M 0 0 A 1 1 0 0 1 20 0');
+assert.equal(corrected.segments,4);approx(corrected.knots[2].position.y,10);
+const degenerate=parseSvg('M 0 0 A 0 3 0 0 1 12 0 A 2 2 0 1 1 12 0 L 18 0');
+assert.equal(degenerate.segments,2);approx(degenerate.knots[0].tangentOut.x,4);
+const repeated=parseSvg('M 10 0 A 10 10 0 0 1 0 10 10 10 0 0 1 -10 0');
+assert.equal(repeated.segments,4);
+const smooth=parseSvg('M 10 0 A 10 10 0 0 1 0 10 S -5 15 -10 10');
+assert.deepEqual(smooth.knots[2].tangentOut,{x:0,y:-0,z:0});
+const rotate=Math.PI/6,rx=20,ry=7;
+const ep=t=>({x:rx*Math.cos(t)*Math.cos(rotate)-ry*Math.sin(t)*Math.sin(rotate),
+ y:rx*Math.cos(t)*Math.sin(rotate)+ry*Math.sin(t)*Math.cos(rotate)});
+const p0=ep(0),p1=ep(Math.PI/2);
+for(const large of [0,1])for(const sweep of [0,1]){
+ const segments=arcCubics(p0,p1,rx,ry,30,large,sweep);
+ assert.equal(segments[0].a,p0);assert.equal(segments.at(-1).d,p1);
+ assert.equal(segments.length,large?6:2);
+ // Check normalized ellipse radial deviation against independently computed
+ // expected centers for this known pair (origin or p0+p1).
+ const center=large===sweep?{x:p0.x+p1.x,y:p0.y+p1.y}:{x:0,y:0};
+ for(const seg of segments)for(let i=0;i<=32;i++){
+  const t=i/32,w=1-t;
+  const x=w*w*w*seg.a.x+3*w*w*t*seg.b.x+3*w*t*t*seg.c.x+t*t*t*seg.d.x-center.x;
+  const y=w*w*w*seg.a.y+3*w*w*t*seg.b.y+3*w*t*t*seg.c.y+t*t*t*seg.d.y-center.y;
+  approx(Math.hypot((x*Math.cos(rotate)+y*Math.sin(rotate))/rx,(-x*Math.sin(rotate)+y*Math.cos(rotate))/ry),1,5e-6);
+ }
+}
+const arcRoundtrip=parseSvg(exportSvg(circle));assert.equal(arcRoundtrip.knots.length,8);
+for(let i=0;i<8;i++)for(const key of ['position','tangentIn','tangentOut'])for(const axis of ['x','y','z'])
+ approx(arcRoundtrip.knots[i][key][axis],circle.knots[i][key][axis]);
+assert.throws(()=>parseSvg('M 0 0 '+('a 1 1 0 0 1 2 0 ').repeat(65)),/256 cubic/);
 const invalid=[
-  'M 0 0 A 10 10 0 1 1 20 0',
+  'M 0 0 A 10 10 0 2 1 20 0',
+  'M 0 0 A -10 10 0 0 1 20 0',
+  'M 0 0 A 10 10 0 0 1 20',
+  'M 0 0 A 10 10 0 0 1 0 0',
   'M 0 0 L 1',
   'M 0 0 L 1 1 M 2 2 L 3 3',
   '<svg transform="scale(2)"><path d="M 0 0 L 2 2"/></svg>',
@@ -101,8 +149,10 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
     assert(result.ok&&result.closed);
     assert.equal(shots,2);
     assert(calls.some(x=>x[0]==='set-property'&&x[1].path==='__comps__.0.closed'&&x[1].dump.value===true));
+    result=await methods.importSVG('M 10 0 A 10 10 0 0 1 0 10');
+    assert(result.ok,result.error);assert.equal(result.knots,3);assert.equal(shots,3);
     const count=created,previous=shots;
-    result=await methods.importSVG('M 0 0 A 5 5 0 0 0 1 1');
+    result=await methods.importSVG('M 0 0 A 5 5 0 2 0 1 1');
     assert.equal(result.ok,false);
     assert.equal(created,count,'Invalid paths must not create Nodes');
     assert.equal(shots,previous,'Invalid paths must not snapshot');

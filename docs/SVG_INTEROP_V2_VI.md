@@ -17,8 +17,9 @@ Toạ độ export là **container-local**, không bao gồm translate/rotate/sc
 
 ## Giới hạn và an toàn
 
-- Chỉ một đường `<path>` hoặc chuỗi path `d`: M/m, L/l, H/h, V/v, C/c, S/s, Q/q, T/t, Z/z.
-- Không hỗ trợ SVG arc `A/a`, transform, nhiều subpath, group geometry, hình cơ bản, ảnh, CSS/gradient hoặc refer external resource. Hãy convert to path và flatten transform bằng công cụ SVG trước khi import.
+- Chỉ một đường `<path>` hoặc chuỗi path `d`: M/m, L/l, H/h, V/v, C/c, S/s, Q/q, T/t, A/a, Z/z.
+- A/a: ellipse xoay, large-arc/sweep flags, relative/repeated arguments và compact flags; hiệu chỉnh bán kính nhỏ theo SVG, zero radius → line, cùng endpoint → bỏ arc. Chia arc thành cubic Bézier tối đa 45°/đoạn, giữ endpoint và tiếp tuyến; không phải ellipse chính xác hay certified error bound. Negative radii/flags sai hoặc hình học vượt giới hạn bị từ chối.
+- Không hỗ trợ transform, nhiều subpath, group geometry, hình cơ bản, ảnh, CSS/gradient hoặc refer external resource. Hãy convert to path và flatten transform bằng công cụ SVG trước khi import.
 - Các giá trị NaN/Infinity, số ngoài giới hạn, đường dẫn trên 256 segment hoặc văn bản lớn hơn 200 KB bị từ chối.
 - Input được **phân tích như text**; không render XML, tải URL hay thực thi script.
 - Nếu import lỗi trong quá trình tạo Node, extension thử xoá root mới. Với lỗi Scene IPC, Undo/Redo và Prefab overrides trong Cocos Creator 3.8.8 vẫn cần kiểm tra thủ công.
@@ -30,7 +31,8 @@ Toạ độ export là **container-local**, không bao gồm translate/rotate/sc
 - [ ] Export spline XY2D có Knot AutoSmooth và nhập lại vào một sibling; so sánh điểm cubic nội suy ở t = 0, 0.25, 0.5, 0.75, 1.
 - [ ] Export spline XZ2D; kiểm tra trục Z ánh xạ vào Y của SVG.
 - [ ] Undo một lần sau Import, redo, save/reopen Scene và thử Prefab instance.
-- [ ] Import SVG có `transform` và `A` phải lỗi, không tạo Node.
+- [ ] Import `M 10 0 A 10 10 0 0 1 0 10`, kiểm tra ba Knot XY2D, Y đảo dấu và tiếp tuyến; thử ellipse xoay, arc lớn, relative, closed circle hai arc.
+- [ ] Import SVG có `transform` hoặc arc flags sai phải lỗi, không tạo Node.
 - [ ] Đảm bảo selection, Gizmos, refreshPreview và asset-db hoạt động khi extension Cocos-Gizmos v3 được bật.
 
 **Không tạo release/tag khi chưa được yêu cầu.** Xem `docs/UNITY_PARITY_ROADMAP_VI.md` để theo dõi các bước sau.
