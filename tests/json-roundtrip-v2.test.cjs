@@ -205,8 +205,35 @@ for(const [type,bad] of [[modifier.type,{keys:[{...modArrays.keys[0],offset:[1,2
 const emptyTyped={components:[{...typedSpeed,keys:[],zones:[]}]};
 assert.throws(()=>restorePortableArrays(emptyTyped,speed.type,speedArrays,{...fakeCC,js:{getClassByName:n=>n==='Splines.SplineSpeedProfileZone'?null:constructors[n]}},classOfRecord),/unavailable/);
 assert.equal(emptyTyped.components[0].keys.length,0);assert.equal(emptyTyped.components[0].zones.length,0);
+// V4 uses pre-order spline indices, never node names or UUIDs.
+const {restorePortableSplineReference}=require('../src/SplineJsonInterop');
+otherRoot.components=[{...otherRoot.components[0]}];
+const mainSpline=root.components[0],sideSpline=otherRoot.components[0];
+monitorComp.spline=sideSpline;typedNoise.spline=mainSpline;typedSpeed.spline=sideSpline;
+const groupV4=captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,4);
+const groupV4Text=serializeSplineAuthoringGroupJSON(groupV4);
+const mainV4=groupV4.roots[0].children[0];
+assert.equal(mainV4.components[0].splineIndex,1);
+assert.equal(mainV4.components[1].splineIndex,null);
+assert.equal(mainV4.components[2].splineIndex,1);
+assert.equal(mainV4.children[0].components[0].splineIndex,0);
+assert.equal(assertAuthoringGroupParity(groupV4,JSON.parse(groupV4Text)),true);
+for(const value of [-1,2,1.5,'1',undefined]){
+ const bad=JSON.parse(groupV4Text);bad.roots[0].children[0].components[0].splineIndex=value;
+ assert.throws(()=>parseSplineAuthoringGroupJSON(JSON.stringify(bad)));
+}
+const wrongRef=JSON.parse(groupV4Text);wrongRef.roots[0].children[0].components[0].splineIndex=0;
+assert.throws(()=>assertAuthoringGroupParity(groupV4,wrongRef),/Portable component readback mismatch/);
+assert.throws(()=>captureSplineAuthoringGroup(['A'],resolveGroup,classOfRecord,4),/outside/);
+assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,3),/explicit spline reference/);
+const newMonitor={...monitorComp,spline:null},newTarget={...sideSpline};
+assert(restorePortableSplineReference({components:[newMonitor]},{components:[newTarget]},monitor.type,classOfRecord));
+assert.equal(newMonitor.spline,newTarget);assert.notEqual(newMonitor.spline,sideSpline);
+assert.throws(()=>restorePortableSplineReference({components:[newMonitor]},{components:[mainSpline]},monitor.type,classOfRecord),/empty spline field/);
+assert.throws(()=>restorePortableSplineReference({components:[{...newMonitor,spline:null}]},{components:[]},monitor.type,classOfRecord),/enabled target spline/);
+monitorComp.spline=null;typedNoise.spline=null;typedSpeed.spline=null;
 const commands=[];let selected=['source'],next=0,removed=0,snapshots=0;
-let failWrite=false,failSnapshot=false,failRefresh=false,failAuthorReadback=false,failGroupReadback=false,failPortableReadback=false,failTypedRestore=false;
+let failWrite=false,failSnapshot=false,failRefresh=false,failAuthorReadback=false,failGroupReadback=false,failPortableReadback=false,failTypedRestore=false,failReferenceRestore=false;
 const portableByNode=new Map();
 global.Editor={
  Selection:{getSelected:()=>selected,clear(){selected=[];},select(_kind,id){selected=[id];}},
@@ -217,12 +244,13 @@ global.Editor={
      if(payload.method==='querySpline')return {found:true,rootUuid:'source',parentUuid:'parent',knots:[]};
      if(payload.method==='queryJsonGeometry')return {ok:true,...scene};
      if(payload.method==='querySplineAuthoringGroup'){
-       const model=JSON.parse(payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
+       const model=JSON.parse(payload.args[1]===4?groupV4Text:payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
        if(failPortableReadback&&model.version===2)model.roots[0].children[0].components[0].settings.threshold=999;
        if(failGroupReadback)model.roots[0].children[1].authoring.knots[0].mode=4;
        return {ok:true,model};
      }
      if(payload.method==='queryAuthoringGroupWrapper')return {ok:true};
+     if(payload.method==='restoreAuthoringSplineReference')return failReferenceRestore?{ok:false,error:'Reference restore failed'}:{ok:true};
      if(payload.method==='restoreAuthoringComponentArrays')return failTypedRestore?{ok:false,error:'Typed restore failed'}:{ok:true};
      if(payload.method==='querySplineAuthoring'){
        const model=JSON.parse(authorText);
@@ -367,6 +395,21 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
   result=await methods.importSplineAuthoringGroupJSON(groupV3Text);
   assert.equal(result.ok,false);assert.match(result.error,/Typed restore failed/);
   assert.equal(removed,typedRemoved+1);assert.equal(snapshots,typedShots+1);failTypedRestore=false;
+  selected=['source'];
+  const refShots=snapshots,refRemoved=removed,refStart=commands.length;
+  result=await methods.exportSplineAuthoringGroupJSON(4);
+  assert(result.ok,result.error);assert.equal(result.json,groupV4Text);
+  result=await methods.importSplineAuthoringGroupJSON(groupV4Text);
+  assert(result.ok,result.error);assert.equal(snapshots,refShots+1);
+  const refCalls=commands.slice(refStart).filter(c=>c.method==='execute-scene-script'&&c.payload.method==='restoreAuthoringSplineReference');
+  assert.equal(refCalls.length,3);
+  assert(refCalls.every(c=>c.payload.args[0]===result.root&&c.payload.args[3]!==result.root));
+  assert.equal(refCalls[0].payload.args[3],refCalls[1].payload.args[3]);
+  assert.equal(refCalls[2].payload.args[3],refCalls[0].payload.args[1]);
+  selected=['source'];failReferenceRestore=true;
+  result=await methods.importSplineAuthoringGroupJSON(groupV4Text);
+  assert.equal(result.ok,false);assert.match(result.error,/Reference restore failed/);
+  assert.equal(removed,refRemoved+1);assert.equal(snapshots,refShots+1);failReferenceRestore=false;
   const cfg=require('../package.json').contributions.messages;
   assert.deepEqual(cfg['import-spline-authoring-group-json'].methods,['importSplineAuthoringGroupJSON']);
   assert.deepEqual(cfg['export-spline-authoring-group-json'].methods,['exportSplineAuthoringGroupJSON']);

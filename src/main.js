@@ -2245,7 +2245,7 @@ const methods={
     },
     async exportSplineAuthoringGroupJSON(includeComponents=false){
         try{
-            if(typeof includeComponents!=='boolean'&&includeComponents!==3)throw Error('Portable component option must be Boolean or 3.');
+            if(typeof includeComponents!=='boolean'&&![3,4].includes(includeComponents))throw Error('Portable component option must be Boolean, 3 or 4.');
             const ids=selected().slice();
             const r=await invokeScene('querySplineAuthoringGroup',ids,includeComponents);
             if(!r?.ok)throw Error(r?.error||'Cannot capture authoring group.');
@@ -2257,7 +2257,7 @@ const methods={
         if(knotEditBusy)return alertError('import-spline-authoring-group-json',Error('Another spline edit is in progress.'));
         knotEditBusy=true;
         let created=null,committed=false;
-        const splineRoots=[];
+        const splineRoots=[],pendingReferences=[];
         try{
             const data=parseSplineAuthoringGroupJSON(input),stats=groupAuthoringStats(data);
             await ensureClasses();
@@ -2280,14 +2280,21 @@ const methods={
                     await writeAuthoringSpline(id,n.authoring,guard);splineRoots.push(id);
                 }else await writeAuthoringTransform(id,n.localTransform);
                 await writePortableComponents(id,n.components||[],guard,created);
+                if(data.version===4)for(const c of n.components)if(c.splineIndex!==null)pendingReferences.push({id,type:c.type,index:c.splineIndex});
                 for(const child of n.children)await write(id,child);
                 return id;
             };
             const roots=[];
             for(const n of data.roots)roots.push(await write(created,n));
+            // Resolve after every target exists, including forward and self references.
+            for(const binding of pendingReferences){
+                guard();
+                const result=await invokeScene('restoreAuthoringSplineReference',created,binding.id,binding.type,splineRoots[binding.index]);
+                if(!result?.ok)throw Error(result?.error||'Cannot restore internal spline reference.');
+            }
             // Compare source tree and every resolved spline after creation.
             // Verify wrapper independently via its Scene transform query.
-            const readback=await invokeScene('querySplineAuthoringGroup',roots,data.version===3?3:data.version===2);
+            const readback=await invokeScene('querySplineAuthoringGroup',roots,data.version>=3?data.version:data.version===2);
             if(!readback?.ok)throw Error(readback?.error||'Authoring group readback failed.');
             assertAuthoringGroupParity(data,readback.model);
             const wrapper=await invokeScene('queryAuthoringGroupWrapper',created,roots);
