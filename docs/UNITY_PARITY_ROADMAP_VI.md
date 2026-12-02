@@ -121,7 +121,8 @@ Deterministic sampling/cache, nearest point, spline data, noise layers, connecto
 - [x] Phase 3.7b1 — separate opt-in authoring JSON v1 with Knot local transforms, modes/tension, raw tangents, direct handle transforms and rebuilt references, resolved cubic witness, strict allowlist and Scene readback before single snapshot; pure/Editor regressions. Geometry v1 unchanged.
 - [x] Phase 3.7b2 — separate authoring group JSON v1, same-parent selection/hierarchy capture, ordered local transforms and spline records, shared authoring writer, whole-tree readback and identity-wrapper rollback, Inspector text and exclusive file export, bounded pure/Editor regressions.
 - [x] Phase 3.7b3 — opt-in authoring group v2 portable scalar component configuration (LengthMonitor, Modifiers, Noise, SpeedProfile), exact class/field allowlist, implicit spline bindings only, strict empty array/reference guards, component script preflight, native dump writes and whole-group readback/rollback; v1 unchanged.
-- [ ] Phase 3.7b4 — portable typed key/layer/zone records and internal component reference remapping; Native Creator group readback, handle refs, Undo/Redo and Prefab isolation; Prefab-aware migration remains separate.
+- [x] Phase 3.7b4a — opt-in group V3 portable typed Modifier Keys, Noise Layers, SpeedProfile Keys/Zones, exact bounded schemas, registered class/Vec3 reconstruction in new group, typed readback and rollback, V1/V2 compatibility, pure/Editor regressions.
+- [ ] Phase 3.7b4b — internal component reference remapping; Native Creator group readback, typed-array serialization, handle refs, Undo/Redo and Prefab isolation; Prefab-aware migration remains separate.
 - [ ] Native Creator Editor 3.8.8 Undo/Redo, Prefab/save-reopen acceptance and full CI verification remain pending.
 
 ### Phase 3.8a — Deterministic Noise Layers for Prefab Population (v2 preview)

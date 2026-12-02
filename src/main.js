@@ -201,7 +201,7 @@ async function writeAuthoringSpline(root,data,guard){
     await property(root,0,'closed',data.closed,'Boolean',false);
     await property(root,0,'reversed',data.reversed,'Boolean',false);
 }
-async function writePortableComponents(id,components,guard){
+async function writePortableComponents(id,components,guard,wrapper){
     for(const c of components){
         guard();
         const r=await Editor.Message.request('scene','create-component',{uuid:id,component:c.type});
@@ -213,6 +213,10 @@ async function writePortableComponents(id,components,guard){
         for(const {key,dumpType} of portableComponentFields(c.type)){
             if(!Object.hasOwn(values,key))throw Error('Missing portable property '+c.type+'.'+key);
             await property(id,index,key,c.settings[key],values[key]?.type||dumpType,false);
+        }
+        if(c.arrays&&Object.values(c.arrays).some(list=>list.length)){
+            const result=await invokeScene('restoreAuthoringComponentArrays',wrapper,id,c.type,c.arrays);
+            if(!result?.ok)throw Error(result?.error||'Cannot restore typed component arrays.');
         }
         // Prefer actual native dump key. Default enabled=true needs no write.
         if(!c.enabled){
@@ -2241,7 +2245,7 @@ const methods={
     },
     async exportSplineAuthoringGroupJSON(includeComponents=false){
         try{
-            if(typeof includeComponents!=='boolean')throw Error('Portable component option must be Boolean.');
+            if(typeof includeComponents!=='boolean'&&includeComponents!==3)throw Error('Portable component option must be Boolean or 3.');
             const ids=selected().slice();
             const r=await invokeScene('querySplineAuthoringGroup',ids,includeComponents);
             if(!r?.ok)throw Error(r?.error||'Cannot capture authoring group.');
@@ -2275,7 +2279,7 @@ const methods={
                 if(n.kind==='spline'){
                     await writeAuthoringSpline(id,n.authoring,guard);splineRoots.push(id);
                 }else await writeAuthoringTransform(id,n.localTransform);
-                await writePortableComponents(id,n.components||[],guard);
+                await writePortableComponents(id,n.components||[],guard,created);
                 for(const child of n.children)await write(id,child);
                 return id;
             };
@@ -2283,7 +2287,7 @@ const methods={
             for(const n of data.roots)roots.push(await write(created,n));
             // Compare source tree and every resolved spline after creation.
             // Verify wrapper independently via its Scene transform query.
-            const readback=await invokeScene('querySplineAuthoringGroup',roots,data.version===2);
+            const readback=await invokeScene('querySplineAuthoringGroup',roots,data.version===3?3:data.version===2);
             if(!readback?.ok)throw Error(readback?.error||'Authoring group readback failed.');
             assertAuthoringGroupParity(data,readback.model);
             const wrapper=await invokeScene('queryAuthoringGroupWrapper',created,roots);
