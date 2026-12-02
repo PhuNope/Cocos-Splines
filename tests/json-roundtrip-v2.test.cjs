@@ -112,8 +112,38 @@ delete root.children[0].components[0].enabled;
 const knotWithHandles=root.children[1].components[0],savedHandle=knotWithHandles.tangentOutHandle;
 knotWithHandles.tangentOutHandle=knotWithHandles.tangentInHandle;assert.throws(()=>captureSplineAuthoring(root,c=>c.kind),/Shared/);
 knotWithHandles.tangentOutHandle=savedHandle;
+const {AUTHORING_GROUP_FORMAT,parseSplineAuthoringGroupJSON,serializeSplineAuthoringGroupJSON,
+ captureSplineAuthoringGroup,assertAuthoringGroupParity,groupAuthoringStats}=require('../src/SplineJsonInterop');
+const leaf=(name)=>({name,kind:'spline',authoring:author,children:[]});
+const groupModel={format:AUTHORING_GROUP_FORMAT,version:1,space:'parent-local',roots:[
+ {name:'Roads',kind:'group',localTransform:{...nodeTransform,position:[10,0,0]},children:[leaf('Main'),leaf('Side')]}]};
+const groupText=serializeSplineAuthoringGroupJSON(groupModel);
+assert.deepEqual(parseSplineAuthoringGroupJSON(groupText),groupModel);
+assert.deepEqual(groupAuthoringStats(groupModel),{nodes:3,splines:2,knots:6});
+assert.equal(assertAuthoringGroupParity(groupModel,JSON.parse(groupText)),true);
+const wrongGroup=JSON.parse(groupText);wrongGroup.roots[0].children.reverse();
+assert.throws(()=>assertAuthoringGroupParity(groupModel,wrongGroup),/group readback mismatch/);
+const mutateGroup=fn=>{const g=JSON.parse(groupText);fn(g);return JSON.stringify(g);};
+for(const bad of [mutateGroup(g=>g.roots[0].children=[]),mutateGroup(g=>g.roots[0].uuid='source'),
+ mutateGroup(g=>g.roots[0].children=Array(33).fill(leaf('X'))),
+ mutateGroup(g=>g.roots[0].name=''),mutateGroup(g=>g.roots[0].localTransform.rotation=[0,0,0,0]),
+ mutateGroup(g=>{let n=leaf('X');for(let i=0;i<17;i++)n={name:'G',kind:'group',localTransform:nodeTransform,children:[n]};g.roots=[n];})])
+ assert.throws(()=>parseSplineAuthoringGroupJSON(bad));
+const parentNode={children:[]},groupNode={...asTransform(groupModel.roots[0].localTransform),name:'Roads',uuid:'G',parent:parentNode,components:[],children:[]};
+parentNode.children=[groupNode];
+root.name='Main';root.uuid='A';root.parent=groupNode;
+const otherRoot={...root,name:'Side',uuid:'B',parent:groupNode,children:root.children}; // separate source copy for mock below
+// Duplicate the authored fixture using structured clone-free object construction.
+otherRoot.children=root.children.map(n=>{const c={...n,parent:otherRoot,children:[],components:[]};const k={...n.components[0]};
+ for(const field of ['tangentInHandle','tangentOutHandle'])if(k[field]){k[field]={...k[field],parent:c};c.children.push(k[field]);}
+ c.components=[k];return c;});
+groupNode.children=[root,otherRoot,{name:'Unrelated',components:[],children:[],parent:groupNode}];
+const resolveGroup=id=>({G:groupNode,A:root,B:otherRoot})[id];
+assert.deepEqual(captureSplineAuthoringGroup(['G'],resolveGroup,c=>c.kind),groupModel);
+assert.deepEqual(captureSplineAuthoringGroup(['B','A'],resolveGroup,c=>c.kind).roots.map(n=>n.name),['Main','Side']);
+assert.throws(()=>captureSplineAuthoringGroup(['G','A'],resolveGroup,c=>c.kind),/same parent/);
 const commands=[];let selected=['source'],next=0,removed=0,snapshots=0;
-let failWrite=false,failSnapshot=false,failRefresh=false,failAuthorReadback=false;
+let failWrite=false,failSnapshot=false,failRefresh=false,failAuthorReadback=false,failGroupReadback=false;
 global.Editor={
  Selection:{getSelected:()=>selected,clear(){selected=[];},select(_kind,id){selected=[id];}},
  Message:{request:async (channel,method,payload)=>{
@@ -122,6 +152,12 @@ global.Editor={
    if(method==='execute-scene-script'){
      if(payload.method==='querySpline')return {found:true,rootUuid:'source',parentUuid:'parent',knots:[]};
      if(payload.method==='queryJsonGeometry')return {ok:true,...scene};
+     if(payload.method==='querySplineAuthoringGroup'){
+       const model=JSON.parse(groupText);
+       if(failGroupReadback)model.roots[0].children[1].authoring.knots[0].mode=4;
+       return {ok:true,model};
+     }
+     if(payload.method==='queryAuthoringGroupWrapper')return {ok:true};
      if(payload.method==='querySplineAuthoring'){
        const model=JSON.parse(authorText);
        if(failAuthorReadback&&payload.args[0]!=='source')model.knots[1].mode=4;
@@ -208,13 +244,34 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
   const invalidAuthorNodes=next;
   result=await methods.importSplineAuthoringJSON(authorMutate(x=>x.knots[0].handleIn='source-uuid'));
   assert.equal(result.ok,false);assert.equal(next,invalidAuthorNodes);assert.equal(snapshots,authorSnapshots+1);
+  selected=['source'];
+  const groupNodes=next,groupShots=snapshots,groupRemoved=removed;
+  result=await methods.exportSplineAuthoringGroupJSON();
+  assert(result.ok,result.error);assert.equal(result.json,groupText);assert.equal(next,groupNodes);assert.equal(snapshots,groupShots);
+  result=await methods.importSplineAuthoringGroupJSON(groupText);
+  assert(result.ok,result.error);assert.equal(result.verified,true);assert.equal(result.splines,2);assert.equal(result.knots,6);
+  assert.equal(next,groupNodes+14); // wrapper + group + two authored spline trees
+  assert.equal(snapshots,groupShots+1);
+  const wrapperId=result.root;
+  const newGroup=commands.find(c=>c.method==='create-node'&&c.payload.parent===wrapperId);
+  assert.equal(newGroup.payload.name,'Roads');
+  selected=['source'];failGroupReadback=true;
+  const beforeFailure=next;
+  result=await methods.importSplineAuthoringGroupJSON(groupText);
+  assert.equal(result.ok,false);assert.match(result.error,/readback mismatch/);
+  assert.equal(removed,groupRemoved+1);assert.equal(snapshots,groupShots+1);
+  assert.equal(commands.filter(c=>c.method==='remove-node').at(-1).payload.uuid,'new-'+(beforeFailure+1));
+  failGroupReadback=false;
   const cfg=require('../package.json').contributions.messages;
+  assert.deepEqual(cfg['import-spline-authoring-group-json'].methods,['importSplineAuthoringGroupJSON']);
+  assert.deepEqual(cfg['export-spline-authoring-group-json'].methods,['exportSplineAuthoringGroupJSON']);
+  assert.deepEqual(cfg['save-spline-authoring-group-json'].methods,['saveSplineAuthoringGroupJSON']);
   assert.deepEqual(cfg['import-spline-authoring-json'].methods,['importSplineAuthoringJSON']);
   assert.deepEqual(cfg['export-spline-authoring-json'].methods,['exportSplineAuthoringJSON']);
   assert.deepEqual(cfg['import-spline-json'].methods,['importSplineJSON']);
   assert.deepEqual(cfg['export-spline-json'].methods,['exportSplineJSON']);
   const panel=require('../dist/contributions/inspector/Container.js');
-  for(const selector of ['spl-native-json','spl-native-json-import','spl-native-json-export','spl-author-json','spl-author-json-import','spl-author-json-export'])
+  for(const selector of ['spl-native-json','spl-native-json-import','spl-native-json-export','spl-author-json','spl-author-json-import','spl-author-json-export','spl-author-group-json','spl-author-group-import','spl-author-group-export'])
     assert(panel.template.includes(selector),'Inspector missing JSON control '+selector);
   assert(commands.filter(c=>c.method==='remove-node').every(c=>c.payload.uuid!=='source'),
     'Only newly constructed root may be removed');

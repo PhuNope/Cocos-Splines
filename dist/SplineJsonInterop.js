@@ -199,8 +199,7 @@ function captureSplineAuthoring(root,classOf){
 /** Compare authored properties and resolved cubic witness after Scene readback.
  * Allow Float32-scale roundoff and equivalent quaternion signs only.
  */
-function assertAuthoringParity(expected,actual){
-    const a=parseAuthoringModel(expected),b=parseAuthoringModel(actual);
+function compareAuthoringValue(x,y,label){
     const near=(x,y)=>Math.abs(x-y)<=2e-6+2e-7*Math.max(Math.abs(x),Math.abs(y));
     const compare=(x,y,label)=>{
         if(Array.isArray(x)){
@@ -215,11 +214,119 @@ function assertAuthoringParity(expected,actual){
             if(!near(x,y))throw Error('Authoring readback mismatch: '+label);
         }else if(x!==y)throw Error('Authoring readback mismatch: '+label);
     };
+    compare(x,y,label);
+}
+function assertAuthoringParity(expected,actual){
+    const a=parseAuthoringModel(expected),b=parseAuthoringModel(actual);
     if(a.knots.length!==b.knots.length)throw Error('Authoring readback mismatch: knot count');
     for(const key of Object.keys(a)){
-        if(key==='knots')a.knots.forEach((k,i)=>compare(k,b.knots[i],'knots.'+i));
-        else compare(a[key],b[key],key);
+        if(key==='knots')a.knots.forEach((k,i)=>compareAuthoringValue(k,b.knots[i],'knots.'+i));
+        else compareAuthoringValue(a[key],b[key],key);
     }
     return true;
 }
-module.exports={AUTHORING_FORMAT,parseAuthoringModel,parseSplineAuthoringJSON,serializeSplineAuthoringJSON,captureSplineAuthoring,assertAuthoringParity,FORMAT,VERSION,MAX_BYTES,MAX_KNOTS,parseModel,parseSplineJSON,serializeSplineJSON};
+const AUTHORING_GROUP_FORMAT='cocos-splines/authoring-group';
+const MAX_GROUP_SPLINES=32,MAX_GROUP_NODES=128,MAX_GROUP_DEPTH=16;
+const GROUP_WRAPPER='Imported Authoring Group';
+const identityTransform=()=>({position:[0,0,0],rotation:[0,0,0,1],scale:[1,1,1]});
+function groupName(name){
+    if(typeof name!=='string'||!name.trim()||name.length>128||/[\x00-\x1f\x7f]/.test(name))
+        throw Error('Group node name must be 1–128 characters without control characters.');
+    return name;
+}
+function parseAuthoringGroupModel(model){
+    exactKeys(model,['format','version','space','roots'],'authoring group');
+    if(model.format!==AUTHORING_GROUP_FORMAT||model.version!==1||model.space!=='parent-local')
+        throw Error('Expected cocos-splines/authoring-group v1 in parent-local space.');
+    if(!Array.isArray(model.roots)||!model.roots.length||model.roots.length>MAX_GROUP_NODES)
+        throw Error('Authoring group requires nonempty roots.');
+    let nodes=0,splines=0,knots=0;
+    const walk=(n,depth)=>{
+        if(depth>MAX_GROUP_DEPTH||++nodes>MAX_GROUP_NODES)
+            throw Error('Authoring group hierarchy exceeds depth 16 or 128 nodes.');
+        if(!obj(n)||!['group','spline'].includes(n.kind))throw Error('Invalid authoring group node.');
+        const isSpline=n.kind==='spline';
+        exactKeys(n,['name','kind',isSpline?'authoring':'localTransform','children'],'group node');
+        if(!Array.isArray(n.children)||n.children.length>MAX_GROUP_NODES)
+            throw Error('Invalid group children.');
+        const name=groupName(n.name);
+        const payload=isSpline?parseAuthoringModel(n.authoring):authorTransform(n.localTransform,'group transform');
+        if(isSpline){
+            splines++;knots+=payload.knots.length;
+            if(splines>MAX_GROUP_SPLINES||knots>MAX_KNOTS)throw Error('Authoring group exceeds 32 splines or 256 total Knots.');
+        }else if(!n.children.length)throw Error('Empty non-spline group node.');
+        const children=n.children.map(c=>walk(c,depth+1));
+        return isSpline?{name,kind:'spline',authoring:payload,children}:{name,kind:'group',localTransform:payload,children};
+    };
+    const roots=model.roots.map(r=>walk(r,1));
+    if(!splines)throw Error('Authoring group has no splines.');
+    return {format:AUTHORING_GROUP_FORMAT,version:1,space:'parent-local',roots};
+}
+function parseSplineAuthoringGroupJSON(input){
+    if(typeof input!=='string'||input.length<2||input.length>MAX_BYTES)
+        throw Error('Authoring group JSON text must be 2–200,000 characters.');
+    let model;try{model=JSON.parse(input);}catch(_){throw Error('Invalid authoring group JSON syntax.');}
+    return parseAuthoringGroupModel(model);
+}
+function serializeSplineAuthoringGroupJSON(model){
+    // Compact records leave room for more authored knots in the same budget.
+    const text=JSON.stringify(parseAuthoringGroupModel(model))+'\n';
+    if(text.length>MAX_BYTES)throw Error('Authoring group JSON exceeds 200,000 characters.');
+    return text;
+}
+function groupAuthoringStats(model){
+    const checked=parseAuthoringGroupModel(model);
+    let nodes=0,splines=0,knots=0;
+    const walk=n=>{nodes++;if(n.kind==='spline'){splines++;knots+=n.authoring.knots.length;}n.children.forEach(walk);};
+    checked.roots.forEach(walk);return {nodes,splines,knots};
+}
+function captureSplineAuthoringGroup(ids,resolve,classOf){
+    if(!Array.isArray(ids)||!ids.length||ids.length>MAX_GROUP_NODES||
+       new Set(ids).size!==ids.length||!ids.every(id=>typeof id==='string'&&id))
+        throw Error('Select distinct sibling group or spline Nodes.');
+    const selected=ids.map(id=>resolve(id));
+    if(selected.some(n=>!n||n.isValid===false||!n.parent))throw Error('Select valid non-Scene Nodes.');
+    const parent=selected[0].parent;
+    if(selected.some(n=>n.parent!==parent))throw Error('Select one group or Nodes sharing the same parent.');
+    const ordered=parent.children.filter(n=>selected.includes(n));
+    if(ordered.length!==selected.length)throw Error('Selection hierarchy changed.');
+    const visited=new Set();let scanned=0,splines=0,knots=0;
+    const walk=(node,depth)=>{
+        if(!node||node.isValid===false||visited.has(node)||++scanned>4096||depth>64)
+            throw Error('Invalid or oversized source hierarchy.');
+        visited.add(node);
+        const classes=(node.components||[]).map(classOf);
+        // Knot and handle subtrees are represented only by the authored
+        // spline record, not by independent hierarchy entries.
+        if(classes.includes('Splines.SplineKnot'))return null;
+        let authored=null;
+        if(classes.includes('Splines.SplineContainer')){
+            if(++splines>MAX_GROUP_SPLINES)throw Error('Authoring group exceeds 32 splines.');
+            authored=captureSplineAuthoring(node,classOf);knots+=authored.knots.length;
+            if(knots>MAX_KNOTS)throw Error('Authoring group exceeds 256 total Knots.');
+        }
+        const children=(node.children||[]).map(c=>walk(c,depth+1)).filter(Boolean);
+        if(!authored&&!children.length)return null;
+        const name=groupName(node.name);
+        if(authored)return {name,kind:'spline',authoring:authored,children};
+        return {name,kind:'group',localTransform:{position:fromVec(node.position,'group position'),
+            rotation:fromQuat(node.rotation,'group rotation'),scale:fromVec(node.scale,'group scale')},children};
+    };
+    const roots=ordered.map(n=>walk(n,1));
+    if(roots.some(n=>!n))throw Error('Every selected root must contain a spline.');
+    return parseAuthoringGroupModel({format:AUTHORING_GROUP_FORMAT,version:1,space:'parent-local',roots});
+}
+function assertAuthoringGroupParity(expected,actual){
+    const a=parseAuthoringGroupModel(expected),b=parseAuthoringGroupModel(actual);
+    const compare=(x,y,label)=>{
+        if(x.name!==y.name||x.kind!==y.kind||x.children.length!==y.children.length)
+            throw Error('Authoring group readback mismatch: '+label);
+        if(x.kind==='spline')assertAuthoringParity(x.authoring,y.authoring);
+        else compareAuthoringValue(x.localTransform,y.localTransform,label+'.localTransform');
+        x.children.forEach((child,i)=>compare(child,y.children[i],label+'.children.'+i));
+    };
+    if(a.roots.length!==b.roots.length)throw Error('Authoring group readback mismatch: root count');
+    a.roots.forEach((n,i)=>compare(n,b.roots[i],'roots.'+i));
+    return true;
+}
+module.exports={AUTHORING_GROUP_FORMAT,GROUP_WRAPPER,identityTransform,parseAuthoringGroupModel,parseSplineAuthoringGroupJSON,serializeSplineAuthoringGroupJSON,groupAuthoringStats,captureSplineAuthoringGroup,assertAuthoringGroupParity,AUTHORING_FORMAT,parseAuthoringModel,parseSplineAuthoringJSON,serializeSplineAuthoringJSON,captureSplineAuthoring,assertAuthoringParity,FORMAT,VERSION,MAX_BYTES,MAX_KNOTS,parseModel,parseSplineJSON,serializeSplineJSON};

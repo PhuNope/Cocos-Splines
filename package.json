@@ -18,6 +18,11 @@
     "menu": [
       {
         "path": "i18n:menu.extension/Cocos Splines",
+        "label": "Export Selected Spline Authoring Group JSON",
+        "message": "save-spline-authoring-group-json"
+      },
+      {
+        "path": "i18n:menu.extension/Cocos Splines",
         "label": "Export Selected Splines as SVG Group",
         "message": "save-svg-group"
       },
@@ -232,6 +237,9 @@
       },
       "import-spline-authoring-json": {"methods": ["importSplineAuthoringJSON"]},
       "export-spline-authoring-json": {"methods": ["exportSplineAuthoringJSON"]},
+      "import-spline-authoring-group-json": {"methods": ["importSplineAuthoringGroupJSON"]},
+      "export-spline-authoring-group-json": {"methods": ["exportSplineAuthoringGroupJSON"]},
+      "save-spline-authoring-group-json": {"methods": ["saveSplineAuthoringGroupJSON"]},
       "preview-animate": {
         "methods": [
           "previewAnimate"
