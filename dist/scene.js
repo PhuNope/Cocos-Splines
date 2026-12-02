@@ -281,6 +281,43 @@ async function restoreAuthoringMaterialAssets(wrapperUuid,nodeUuid,type,uuids){
         return {ok:true};
     }catch(error){return {ok:false,error:String(error?.message||error)};}
 }
+async function restoreAuthoringGraphInputAssets(wrapperUuid,nodeUuid,uuids){
+    try{
+        const {EDITOR_NOT_IN_PREVIEW}=require('cc/env');
+        if(!EDITOR_NOT_IN_PREVIEW)throw Error('Graph input authoring restore requires Edit Mode.');
+        const cc=require('cc'),interop=require('./SplineJsonInterop'),type='Splines.SplineGeometryGraphRenderer';
+        const expected=interop.parsePortableGraphInputUuids(uuids),fields=interop.GRAPH_INPUT_FIELDS;
+        if(!expected.some(uuid=>uuid!==null))throw Error('Empty Graph input restore request.');
+        const wrapper=resolve(wrapperUuid),node=resolve(nodeUuid);
+        const owners=(node?.components||[]).filter(c=>classOf(c)===type),owner=owners[0];
+        const guard=()=>{
+            if(!wrapper||wrapper.isValid===false||wrapper.name!==interop.GROUP_WRAPPER||!node||node===wrapper||node.isValid===false||
+                resolve(wrapperUuid)!==wrapper||resolve(nodeUuid)!==node||owners.length!==1||!owner||owner.isValid===false||
+                !node.components.includes(owner)||node.components.filter(c=>classOf(c)===type).length!==1||
+                fields.some(field=>!(field in owner)||owner[field]!=null))throw Error('Graph input owner changed during asset load.');
+            let parent=node.parent,depth=0;
+            while(parent&&parent!==wrapper&&++depth<=16)parent=parent.parent;
+            if(parent!==wrapper)throw Error('Graph input owner is outside authoring transaction wrapper.');
+        };
+        guard();
+        const cache=new Map(),assets=[];
+        for(let k=0;k<expected.length;k++){
+            const uuid=expected[k],AssetClass=k<3?cc.Mesh:cc.JsonAsset;
+            if(uuid===null){assets.push(null);continue;}
+            if(!cache.has(uuid)){
+                const asset=await new Promise((resolve,reject)=>cc.assetManager.loadAny(uuid,(error,value)=>error?reject(error):resolve(value)));
+                guard();
+                cache.set(uuid,asset);
+            }
+            const asset=cache.get(uuid);
+            if(!(asset instanceof AssetClass)||asset.isValid===false||asset.uuid!==uuid)throw Error('Required Graph input asset unavailable: '+uuid);
+            assets.push(asset);
+        }
+        guard();
+        interop.restorePortableGraphInputs(node,expected,assets,classOf);
+        return {ok:true};
+    }catch(error){return {ok:false,error:String(error?.message||error)};}
+}
 function rebuildPortableAuthoringGraph(wrapperUuid,nodeUuid){
     try{
         const wrapper=resolve(wrapperUuid),node=resolve(nodeUuid);
@@ -1207,5 +1244,5 @@ function queryTrafficConflicts(uuid){
     try{return {ok:true,...comp.diagnoseConflicts()};}
     catch(error){return {ok:false,error:String(error instanceof Error?error.message:error)};}
 }
-exports.methods={...junctionScene,snapshotGeometryGraphForBake,snapshotGeometryGraphAlbedoForBake,snapshotGeometryGraphTexturedAlbedoForBake,snapshotGeometryGraphConstantOrmForBake,snapshotGeometryGraphSampledOrmForBake,snapshotGeometryGraphEmissiveForBake,snapshotGeometryGraphNormalForBake,snapshotGeometryGraphPbrForBake,snapshotGeometryGraphAllPbrForBake,snapshotGeometryGraphPbrLodPackage,queryPbrAssignment,queryPbrRecordedSources,queryGeometryGraphAsset,queryGeometryProfileAsset,rebuildGeometryGraph,profileGeometryGraph,queryExampleGallery,queryPbrLodGroupScene,queryPbrLodAlignment,createPbrLodGroupHierarchy,validatePbrLodPackageHierarchy,verifyPbrLodGroupIntegrity,auditPbrLodGroupHierarchy,capturePbrLodCreationLifecycleScene,capturePbrLodSerializationHierarchy,inspectPbrLodTextureHierarchy,queryScenePbrLodHealth,revalidatePbrLodOriginalHierarchy,planPbrLodBaselineRefresh,commitPbrLodBaselineRefresh,rollbackPbrLodBaselineRefresh,queryTrafficConflicts,queryPlacementSummary,queryPopulationBatchSummary,respawnPopulationBatch,spawnPrefabs,executeTool,querySpline:query,querySvgGeometry,querySvgGroupGeometry,queryJsonGeometry,querySplineAuthoring,querySplineAuthoringGroup,queryAuthoringGroupWrapper,restoreAuthoringComponentArrays,restoreAuthoringSplineReference,restoreAuthoringPrefabAssets,restoreAuthoringMaterialAssets,rebuildPortableAuthoringGraph,queryKnotEditFrame,listSurfaceTargets,snapToSurfaceTarget,queryKnotOrientations,queryKnotBatchState,queryArcDistribution,queryResamplePlan,queryResampleValid,refreshPreview,rebuildRoad,rebuildComponent,describeHandles,queryAnimate:animate,previewAnimate,restoreAnimate,describeSplit,moveKnot,placeAfter};
+exports.methods={...junctionScene,snapshotGeometryGraphForBake,snapshotGeometryGraphAlbedoForBake,snapshotGeometryGraphTexturedAlbedoForBake,snapshotGeometryGraphConstantOrmForBake,snapshotGeometryGraphSampledOrmForBake,snapshotGeometryGraphEmissiveForBake,snapshotGeometryGraphNormalForBake,snapshotGeometryGraphPbrForBake,snapshotGeometryGraphAllPbrForBake,snapshotGeometryGraphPbrLodPackage,queryPbrAssignment,queryPbrRecordedSources,queryGeometryGraphAsset,queryGeometryProfileAsset,rebuildGeometryGraph,profileGeometryGraph,queryExampleGallery,queryPbrLodGroupScene,queryPbrLodAlignment,createPbrLodGroupHierarchy,validatePbrLodPackageHierarchy,verifyPbrLodGroupIntegrity,auditPbrLodGroupHierarchy,capturePbrLodCreationLifecycleScene,capturePbrLodSerializationHierarchy,inspectPbrLodTextureHierarchy,queryScenePbrLodHealth,revalidatePbrLodOriginalHierarchy,planPbrLodBaselineRefresh,commitPbrLodBaselineRefresh,rollbackPbrLodBaselineRefresh,queryTrafficConflicts,queryPlacementSummary,queryPopulationBatchSummary,respawnPopulationBatch,spawnPrefabs,executeTool,querySpline:query,querySvgGeometry,querySvgGroupGeometry,queryJsonGeometry,querySplineAuthoring,querySplineAuthoringGroup,queryAuthoringGroupWrapper,restoreAuthoringComponentArrays,restoreAuthoringSplineReference,restoreAuthoringPrefabAssets,restoreAuthoringMaterialAssets,restoreAuthoringGraphInputAssets,rebuildPortableAuthoringGraph,queryKnotEditFrame,listSurfaceTargets,snapToSurfaceTarget,queryKnotOrientations,queryKnotBatchState,queryArcDistribution,queryResamplePlan,queryResampleValid,refreshPreview,rebuildRoad,rebuildComponent,describeHandles,queryAnimate:animate,previewAnimate,restoreAnimate,describeSplit,moveKnot,placeAfter};
 exports.load=function(){};exports.unload=function(){};

@@ -863,6 +863,12 @@ export class SplineGeometryGraphRenderer extends Component {
             assets,activeProfileRevisions,this.gizmoEdgeLimit,this.graphConformSignature(plan),this.colliderSignature(),
             !EDITOR_NOT_IN_PREVIEW&&this.runtimeChunking?this.chunkTriangles:null,this.generateTangents]);
     }
+    /** Read-only validation for authoring import, even when this renderer is disabled. */
+    public validatePortableGraphInputs():void{
+        const plan=parseGeometryGraph(this.activeGraphJson());
+        this.graphMeshContext(plan);
+        this.graphProfileContext(plan);
+    }
     private graphMeshContext(plan:GeometryGraphPlan):
         Pick<GeometryGraphContext,'meshSource'|'meshRevision'|'meshSources'|'meshRevisions'>{
         const slots=[...new Set(plan.nodes.filter(n=>n.type==='meshAsset')

@@ -206,6 +206,7 @@ async function preflightPortablePrefabAssets(model,guard){
     const interop=require('./SplineJsonInterop');
     const refs=interop.collectPortablePrefabUuids(model).map(uuid=>({uuid,type:'cc.Prefab',label:'Prefab'}));
     if(model.version>=13)refs.push(...interop.collectPortableMaterialUuids(model).map(uuid=>({uuid,type:'cc.Material',label:'Material'})));
+    if(model.version>=14)refs.push(...interop.collectPortableGraphInputAssets(model));
     for(const {uuid,type,label} of refs){
         guard();
         const asset=await Editor.Message.request('asset-db','query-asset-info',uuid);
@@ -2257,7 +2258,7 @@ const methods={
     },
     async exportSplineAuthoringGroupJSON(includeComponents=false){
         try{
-            if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8,9,10,11,12,13].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–13.');
+            if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8,9,10,11,12,13,14].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–14.');
             const ids=selected().slice();
             const r=await invokeScene('querySplineAuthoringGroup',ids,includeComponents);
             if(!r?.ok)throw Error(r?.error||'Cannot capture authoring group.');
@@ -2272,7 +2273,7 @@ const methods={
         if(knotEditBusy)return alertError('import-spline-authoring-group-json',Error('Another spline edit is in progress.'));
         knotEditBusy=true;
         let created=null,committed=false;
-        const splineRoots=[],pendingReferences=[],pendingJunctions=[],pendingTraffic=[],modifierRoots=[],pendingModifiers=[],roadRoots=[],pendingRoadSources=[],pendingGraphs=[],pendingPrefabs=[],pendingMaterials=[];
+        const splineRoots=[],pendingReferences=[],pendingJunctions=[],pendingTraffic=[],modifierRoots=[],pendingModifiers=[],roadRoots=[],pendingRoadSources=[],pendingGraphs=[],pendingPrefabs=[],pendingMaterials=[],pendingGraphInputs=[];
         try{
             const data=parseSplineAuthoringGroupJSON(input),stats=groupAuthoringStats(data);
             await ensureClasses();
@@ -2302,6 +2303,7 @@ const methods={
                     if(c.materialUuids?.some(uuid=>uuid!==null))pendingMaterials.push({id,type:c.type,uuids:c.materialUuids});
                     if(c.type==='Splines.SplineGeometryGraphRenderer'){
                         for(const [key,field] of [['splineBIndex','splineB'],['splineCIndex','splineC']])if(c[key]!==null)pendingReferences.push({id,type:c.type,index:c[key],field});
+                        if(c.graphInputUuids?.some(uuid=>uuid!==null))pendingGraphInputs.push({id,uuids:c.graphInputUuids});
                         if(c.enabled)pendingGraphs.push(id);
                     }
                     if(c.type==='Splines.SplineObjectController'){
@@ -2357,6 +2359,11 @@ const methods={
                 guard();
                 const result=await invokeScene('restoreAuthoringMaterialAssets',created,binding.id,binding.type,binding.uuids);
                 if(!result?.ok)throw Error(result?.error||'Cannot restore Material assets.');
+            }
+            for(const binding of pendingGraphInputs){
+                guard();
+                const result=await invokeScene('restoreAuthoringGraphInputAssets',created,binding.id,binding.uuids);
+                if(!result?.ok)throw Error(result?.error||'Cannot restore Graph input assets.');
             }
             for(const id of pendingGraphs){
                 guard();
