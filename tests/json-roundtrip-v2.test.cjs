@@ -498,14 +498,51 @@ populationComp.prefabs=[];populationComp.spawnOnStart=false;
 assert.equal(serializeSplineAuthoringGroupJSON(captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,11)),groupV11Text);
 assert.deepEqual(captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,12).roots[0].children[0].children[0].components[0].prefabUuids,[]);
 root.children.shift();
+// V13 preserves explicit renderer Material slots and null gaps, not transient fallback materials.
+const {restorePortableMaterials,collectPortableMaterialUuids}=require('../src/SplineJsonInterop');
+const materialA={kind:'cc.Material',uuid:'11111111-1111-4111-8111-111111111111'};
+const materialB={kind:'cc.Material',uuid:'22222222-2222-4222-8222-222222222222'};
+roadComp.roadMaterial=materialA;roadRenderer.sharedMaterials=[materialA];
+tubeComp.material=materialB;
+Object.assign(graphComp,{material:materialB,materialB:null,materialC:materialA,materialD:materialB});
+graphNode.components[1].sharedMaterials=[materialB,null,materialA];
+root.children.unshift(roadNode,tubeNode,graphNode);
+const groupV13=captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,13),groupV13Text=serializeSplineAuthoringGroupJSON(groupV13);
+const r13=groupV13.roots[0].children[0].children;
+const roadV13=r13[0].components[0],tubeV13=r13[1].components[0],graphV13=r13[2].components[0];
+assert.deepEqual(roadV13.materialUuids,[materialA.uuid]);assert.deepEqual(tubeV13.materialUuids,[materialB.uuid]);
+assert.deepEqual(graphV13.materialUuids,[materialB.uuid,null,materialA.uuid,materialB.uuid]);
+assert.deepEqual(collectPortableMaterialUuids(groupV13),[materialA.uuid,materialB.uuid]);
+assert.equal(assertAuthoringGroupParity(groupV13,JSON.parse(groupV13Text)),true);
+assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,12));
+for(const value of [undefined,[],[materialA.uuid],[materialB.uuid,null,materialA.uuid,'db://assets/m.mtl'],[materialB.uuid,null,materialA.uuid,1]]){
+ const bad=JSON.parse(groupV13Text);bad.roots[0].children[0].children[2].components[0].materialUuids=value;
+ assert.throws(()=>parseSplineAuthoringGroupJSON(JSON.stringify(bad)));
+}
+const swappedMaterial=JSON.parse(groupV13Text);swappedMaterial.roots[0].children[0].children[2].components[0].materialUuids.reverse();
+swappedMaterial.roots[0].children[0].children[2].components[0].materialUuids[1]=materialB.uuid;
+assert.throws(()=>assertAuthoringGroupParity(groupV13,swappedMaterial),/Material slot readback mismatch/);
+roadRenderer.sharedMaterials=[materialB];assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,13),/Custom MeshRenderer materials/);roadRenderer.sharedMaterials=[materialA];
+roadComp.roadMaterial={...materialA,kind:'cc.Prefab'};roadRenderer.sharedMaterials=[];assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,13),/Invalid portable Material/);roadComp.roadMaterial=materialA;roadRenderer.sharedMaterials=[materialA];
+const destGraph={...graphComp,material:null,materialB:null,materialC:null,materialD:null},destGraphNode={components:[destGraph]};
+assert.throws(()=>restorePortableMaterials(destGraphNode,graphType,graphV13.materialUuids,[materialA,null,materialB,materialB],classOfRecord),/unavailable/);
+assert.equal(destGraph.material,null);assert.equal(destGraph.materialC,null);
+assert(restorePortableMaterials(destGraphNode,graphType,graphV13.materialUuids,[materialB,null,materialA,materialB],classOfRecord));
+assert.equal(destGraph.materialB,null);assert.equal(destGraph.materialD,materialB);assert.equal(destGraph.materialC,materialA);
+assert.throws(()=>restorePortableMaterials(destGraphNode,graphType,graphV13.materialUuids,[materialB,null,materialA,materialB],classOfRecord),/empty component slots/);
+roadComp.roadMaterial=null;roadRenderer.sharedMaterials=[roadComp._fallback];tubeComp.material=null;
+Object.assign(graphComp,{material:null,materialB:null,materialC:null,materialD:null});graphNode.components[1].sharedMaterials=[];
+root.children.splice(0,3);
 const commands=[];let selected=['source'],next=0,removed=0,snapshots=0;
-let failWrite=false,failSnapshot=false,failRefresh=false,failAuthorReadback=false,failGroupReadback=false,failPortableReadback=false,failTypedRestore=false,failReferenceRestore=false,failJunctionRestore=false,failTrafficRestore=false,failRoadSources=false,failGraphRebuild=false,failPrefabAsset=false,failPrefabRestore=false;
+let failWrite=false,failSnapshot=false,failRefresh=false,failAuthorReadback=false,failGroupReadback=false,failPortableReadback=false,failTypedRestore=false,failReferenceRestore=false,failJunctionRestore=false,failTrafficRestore=false,failRoadSources=false,failGraphRebuild=false,failPrefabAsset=false,failPrefabRestore=false,failMaterialAsset=false,failMaterialRestore=false;
 const portableByNode=new Map();
 global.Editor={
  Selection:{getSelected:()=>selected,clear(){selected=[];},select(_kind,id){selected=[id];}},
  Message:{request:async (channel,method,payload)=>{
    if(channel==='asset-db'&&method==='query-asset-info'){
-     commands.push({method,payload});return failPrefabAsset?null:{uuid:payload,type:'cc.Prefab'};
+     commands.push({method,payload});
+     if([materialA.uuid,materialB.uuid].includes(payload))return {uuid:payload,type:failMaterialAsset?'cc.Prefab':'cc.Material'};
+     return failPrefabAsset?null:{uuid:payload,type:'cc.Prefab'};
    }
    assert.equal(channel,'scene');commands.push({method,payload});
    if(method==='query-component-has-script')return true;
@@ -513,7 +550,7 @@ global.Editor={
      if(payload.method==='querySpline')return {found:true,rootUuid:'source',parentUuid:'parent',knots:[]};
      if(payload.method==='queryJsonGeometry')return {ok:true,...scene};
      if(payload.method==='querySplineAuthoringGroup'){
-       const model=JSON.parse(payload.args[1]===12?groupV12Text:payload.args[1]===11?groupV11Text:payload.args[1]===10?groupV10Text:payload.args[1]===9?groupV9Text:payload.args[1]===8?groupV8Text:payload.args[1]===7?groupV7Text:payload.args[1]===6?groupV6Text:payload.args[1]===5?groupV5Text:payload.args[1]===4?groupV4Text:payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
+       const model=JSON.parse(payload.args[1]===13?groupV13Text:payload.args[1]===12?groupV12Text:payload.args[1]===11?groupV11Text:payload.args[1]===10?groupV10Text:payload.args[1]===9?groupV9Text:payload.args[1]===8?groupV8Text:payload.args[1]===7?groupV7Text:payload.args[1]===6?groupV6Text:payload.args[1]===5?groupV5Text:payload.args[1]===4?groupV4Text:payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
        if(failPortableReadback&&model.version===2)model.roots[0].children[0].components[0].settings.threshold=999;
        if(failGroupReadback)model.roots[0].children[1].authoring.knots[0].mode=4;
        return {ok:true,model};
@@ -533,6 +570,7 @@ global.Editor={
        if(failAuthorReadback&&payload.args[0]!=='source')model.knots[1].mode=4;
        return {ok:true,model};
      }
+     if(payload.method==='restoreAuthoringMaterialAssets')return failMaterialRestore?{ok:false,error:'Material restore failed'}:{ok:true};
      if(payload.method==='restoreAuthoringPrefabAssets')return failPrefabRestore?{ok:false,error:'Prefab restore failed'}:{ok:true};
      if(payload.method==='rebuildPortableAuthoringGraph')return failGraphRebuild?{ok:false,error:'Graph rebuild failed'}:{ok:true};
      if(payload.method==='refreshPreview'){
@@ -781,6 +819,19 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
   assert(assetCalls.indexOf(restore)>assetCalls.findIndex(c=>c.method==='execute-scene-script'&&c.payload.args[4]==='graphSplineC'));
   selected=['source'];failPrefabRestore=true;
   result=await methods.importSplineAuthoringGroupJSON(groupV12Text);assert.equal(result.ok,false);assert.match(result.error,/Prefab restore failed/);assert.equal(removed,assetRemoved+1);assert.equal(snapshots,assetShots+1);failPrefabRestore=false;
+  selected=['source'];
+  const materialShots=snapshots,materialRemoved=removed,materialStart=commands.length,materialNodes=next;
+  result=await methods.exportSplineAuthoringGroupJSON(13);assert(result.ok,result.error);assert.equal(result.json,groupV13Text);
+  failMaterialAsset=true;
+  result=await methods.importSplineAuthoringGroupJSON(groupV13Text);assert.equal(result.ok,false);assert.match(result.error,/Required Material asset missing/);assert.equal(next,materialNodes);assert.equal(snapshots,materialShots);failMaterialAsset=false;
+  result=await methods.importSplineAuthoringGroupJSON(groupV13Text);assert(result.ok,result.error);assert.equal(result.components,7);assert.equal(snapshots,materialShots+1);
+  const matCalls=commands.slice(materialStart);
+  const matRestore=matCalls.filter(c=>c.method==='execute-scene-script'&&c.payload.method==='restoreAuthoringMaterialAssets');
+  assert.equal(matRestore.length,3);assert.deepEqual(matRestore.find(c=>c.payload.args[2]===graphType).payload.args[3],graphV13.materialUuids);
+  const graphRebuild=matCalls.find(c=>c.method==='execute-scene-script'&&c.payload.method==='rebuildPortableAuthoringGraph');
+  assert(matCalls.indexOf(graphRebuild)>matCalls.indexOf(matRestore[2]));
+  selected=['source'];failMaterialRestore=true;
+  result=await methods.importSplineAuthoringGroupJSON(groupV13Text);assert.equal(result.ok,false);assert.match(result.error,/Material restore failed/);assert.equal(removed,materialRemoved+1);assert.equal(snapshots,materialShots+1);failMaterialRestore=false;
   const cfg=require('../package.json').contributions.messages;
   assert.deepEqual(cfg['import-spline-authoring-group-json'].methods,['importSplineAuthoringGroupJSON']);
   assert.deepEqual(cfg['export-spline-authoring-group-json'].methods,['exportSplineAuthoringGroupJSON']);
