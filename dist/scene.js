@@ -201,6 +201,27 @@ function restoreAuthoringSplineReference(wrapperUuid,nodeUuid,type,targetUuid,bi
         return {ok:true};
     }catch(error){return {ok:false,error:String(error?.message||error)};}
 }
+function rebuildPortableAuthoringGraph(wrapperUuid,nodeUuid){
+    try{
+        const wrapper=resolve(wrapperUuid),node=resolve(nodeUuid);
+        if(!wrapper||wrapper.isValid===false||wrapper.name!=='Imported Authoring Group'||!node||node===wrapper||node.isValid===false)
+            throw Error('Invalid authoring graph transaction.');
+        const inside=n=>{
+            if(!n||n===wrapper||n.isValid===false)return false;
+            let parent=n.parent,depth=0;
+            while(parent&&parent!==wrapper&&++depth<=16)parent=parent.parent;
+            return parent===wrapper;
+        };
+        if(!inside(node))throw Error('Graph is outside authoring transaction wrapper.');
+        const graphs=(node.components||[]).filter(c=>classOf(c)==='Splines.SplineGeometryGraphRenderer');
+        if(graphs.length!==1||graphs[0].isValid===false||graphs[0].enabled===false||typeof graphs[0].rebuild!=='function')
+            throw Error('Requires one enabled Geometry Graph Renderer.');
+        const graph=graphs[0];
+        for(const source of [graph.spline,graph.splineB,graph.splineC])if(source&&!inside(source.node))throw Error('Graph source is outside authoring transaction wrapper.');
+        graph.rebuild();
+        return {ok:true};
+    }catch(error){return {ok:false,error:String(error?.message||error)};}
+}
 function queryAuthoringGroupWrapper(uuid,roots){
     try{
         const n=resolve(uuid);
@@ -1106,5 +1127,5 @@ function queryTrafficConflicts(uuid){
     try{return {ok:true,...comp.diagnoseConflicts()};}
     catch(error){return {ok:false,error:String(error instanceof Error?error.message:error)};}
 }
-exports.methods={...junctionScene,snapshotGeometryGraphForBake,snapshotGeometryGraphAlbedoForBake,snapshotGeometryGraphTexturedAlbedoForBake,snapshotGeometryGraphConstantOrmForBake,snapshotGeometryGraphSampledOrmForBake,snapshotGeometryGraphEmissiveForBake,snapshotGeometryGraphNormalForBake,snapshotGeometryGraphPbrForBake,snapshotGeometryGraphAllPbrForBake,snapshotGeometryGraphPbrLodPackage,queryPbrAssignment,queryPbrRecordedSources,queryGeometryGraphAsset,queryGeometryProfileAsset,rebuildGeometryGraph,profileGeometryGraph,queryExampleGallery,queryPbrLodGroupScene,queryPbrLodAlignment,createPbrLodGroupHierarchy,validatePbrLodPackageHierarchy,verifyPbrLodGroupIntegrity,auditPbrLodGroupHierarchy,capturePbrLodCreationLifecycleScene,capturePbrLodSerializationHierarchy,inspectPbrLodTextureHierarchy,queryScenePbrLodHealth,revalidatePbrLodOriginalHierarchy,planPbrLodBaselineRefresh,commitPbrLodBaselineRefresh,rollbackPbrLodBaselineRefresh,queryTrafficConflicts,queryPlacementSummary,queryPopulationBatchSummary,respawnPopulationBatch,spawnPrefabs,executeTool,querySpline:query,querySvgGeometry,querySvgGroupGeometry,queryJsonGeometry,querySplineAuthoring,querySplineAuthoringGroup,queryAuthoringGroupWrapper,restoreAuthoringComponentArrays,restoreAuthoringSplineReference,queryKnotEditFrame,listSurfaceTargets,snapToSurfaceTarget,queryKnotOrientations,queryKnotBatchState,queryArcDistribution,queryResamplePlan,queryResampleValid,refreshPreview,rebuildRoad,rebuildComponent,describeHandles,queryAnimate:animate,previewAnimate,restoreAnimate,describeSplit,moveKnot,placeAfter};
+exports.methods={...junctionScene,snapshotGeometryGraphForBake,snapshotGeometryGraphAlbedoForBake,snapshotGeometryGraphTexturedAlbedoForBake,snapshotGeometryGraphConstantOrmForBake,snapshotGeometryGraphSampledOrmForBake,snapshotGeometryGraphEmissiveForBake,snapshotGeometryGraphNormalForBake,snapshotGeometryGraphPbrForBake,snapshotGeometryGraphAllPbrForBake,snapshotGeometryGraphPbrLodPackage,queryPbrAssignment,queryPbrRecordedSources,queryGeometryGraphAsset,queryGeometryProfileAsset,rebuildGeometryGraph,profileGeometryGraph,queryExampleGallery,queryPbrLodGroupScene,queryPbrLodAlignment,createPbrLodGroupHierarchy,validatePbrLodPackageHierarchy,verifyPbrLodGroupIntegrity,auditPbrLodGroupHierarchy,capturePbrLodCreationLifecycleScene,capturePbrLodSerializationHierarchy,inspectPbrLodTextureHierarchy,queryScenePbrLodHealth,revalidatePbrLodOriginalHierarchy,planPbrLodBaselineRefresh,commitPbrLodBaselineRefresh,rollbackPbrLodBaselineRefresh,queryTrafficConflicts,queryPlacementSummary,queryPopulationBatchSummary,respawnPopulationBatch,spawnPrefabs,executeTool,querySpline:query,querySvgGeometry,querySvgGroupGeometry,queryJsonGeometry,querySplineAuthoring,querySplineAuthoringGroup,queryAuthoringGroupWrapper,restoreAuthoringComponentArrays,restoreAuthoringSplineReference,rebuildPortableAuthoringGraph,queryKnotEditFrame,listSurfaceTargets,snapToSurfaceTarget,queryKnotOrientations,queryKnotBatchState,queryArcDistribution,queryResamplePlan,queryResampleValid,refreshPreview,rebuildRoad,rebuildComponent,describeHandles,queryAnimate:animate,previewAnimate,restoreAnimate,describeSplit,moveKnot,placeAfter};
 exports.load=function(){};exports.unload=function(){};

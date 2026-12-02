@@ -406,8 +406,31 @@ assert.deepEqual(autoTraffic.conflictRoadSources,[newRoadA,newRoadB,newRoadA]);a
 assert.throws(()=>restorePortableRoadSources(autoNode,[aNode,bNode,aNode],classOfRecord),/empty array/);
 trafficComp.conflictAutoRoadWidths=false;trafficComp.conflictRoadSources=[];trafficComp.conflictRoadHalfWidths=[1,2,3];
 root.children.splice(0,3);groupNode.children.splice(0,2);root.components.pop();childConfig.components.pop();
+// V10: local multi-output geometry DAG, layout, and forward spline slot references.
+const graphType='Splines.SplineGeometryGraphRenderer';
+const authoredGraph={version:2,nodes:[{id:'A',type:'spline'},{id:'B',type:'spline',slot:1},{id:'C',type:'spline',slot:2},{id:'Ribbon',type:'ribbon',input:'A',width:3},{id:'Tube',type:'tube',input:'B',radius:.2},{id:'TubeC',type:'tube',input:'C',radius:.3},{id:'OutA',type:'output',input:'Ribbon'},{id:'OutB',type:'output',input:'Tube'},{id:'OutC',type:'output',input:'TubeC'}],output:'OutA'};
+const graphComp={kind:graphType,enabled:true,spline:mainSpline,splineB:sideSpline,splineC:mainSpline,graphJson:JSON.stringify(authoredGraph),graphLayoutJson:JSON.stringify({A:{x:50,y:100},OutB:{x:800,y:300}}),outputId:'OutB',outputOrder:'OutC,OutA,OutB',renderAllOutputs:true,samplesPerCurve:12,sourceSubMesh:0,sourceSubMeshB:0,sourceSubMeshC:0,rebuildOnChange:false,showMeshGizmos:true,gizmoEdgeLimit:300,generateTangents:true,runtimeChunking:true,chunkTriangles:1024,lodNearDistance:20,lodFarDistance:60,useGraphAsset:false,autoBindImportedMaterials:false,generateCollider:false,runtimeLod:false,pbrMaterialHistory:'',conformColliders:[],material:null};
+const graphNode={...asTransform(nodeTransform),name:'Graph',parent:root,children:[],components:[graphComp,{kind:'cc.MeshRenderer',enabled:true,mesh:null,sharedMaterials:[]}]};
+root.children.unshift(graphNode);
+const groupV10=captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,10),groupV10Text=serializeSplineAuthoringGroupJSON(groupV10);
+const graphV10=groupV10.roots[0].children[0].children[0].components[0];
+assert.equal(groupV10.version,10);assert.equal(graphV10.type,graphType);assert.equal(graphV10.splineIndex,0);assert.equal(graphV10.splineBIndex,1);assert.equal(graphV10.splineCIndex,0);
+assert.equal(graphV10.settings.graphJson,graphComp.graphJson);assert.equal(graphV10.settings.graphLayoutJson,graphComp.graphLayoutJson);assert.equal(graphV10.settings.outputOrder,'OutC,OutA,OutB');
+assert.equal(assertAuthoringGroupParity(groupV10,JSON.parse(groupV10Text)),true);
+assert.equal(groupAuthoringStats(captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,9)).components,4);
+for(const change of [c=>c.splineBIndex=null,c=>c.splineCIndex=2,c=>c.splineIndex=null,c=>c.settings.outputId='missing',c=>c.settings.outputOrder='OutA,OutA,OutC',c=>c.settings.graphLayoutJson='{"A":{"x":-1,"y":0}}',c=>c.settings.graphJson='{}',c=>c.settings.chunkTriangles=257,c=>{const g=JSON.parse(c.settings.graphJson);g.nodes.find(n=>n.id==='Ribbon').input='missing';c.settings.graphJson=JSON.stringify(g);}]){
+ const bad=JSON.parse(groupV10Text);change(bad.roots[0].children[0].children[0].components[0]);assert.throws(()=>parseSplineAuthoringGroupJSON(JSON.stringify(bad)));
+}
+graphComp.useGraphAsset=true;assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,10),/unsupported Geometry Graph mode/i);graphComp.useGraphAsset=false;
+graphComp.profileAssetA={};assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,10),/dependency/);graphComp.profileAssetA=null;
+graphComp.splineB={...sideSpline};assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,10),/outside/);graphComp.splineB=sideSpline;
+const freshGraph={...graphComp,splineB:null,splineC:null};
+assert(restorePortableSplineReference({components:[freshGraph]},newB,graphType,classOfRecord,'splineB'));assert.equal(freshGraph.splineB,freshB);
+assert(restorePortableSplineReference({components:[freshGraph]},newA,graphType,classOfRecord,'splineC'));assert.equal(freshGraph.splineC,freshA);
+assert.throws(()=>restorePortableSplineReference({components:[freshGraph]},newA,graphType,classOfRecord,'splineB'),/empty splineB/);
+root.children.shift();
 const commands=[];let selected=['source'],next=0,removed=0,snapshots=0;
-let failWrite=false,failSnapshot=false,failRefresh=false,failAuthorReadback=false,failGroupReadback=false,failPortableReadback=false,failTypedRestore=false,failReferenceRestore=false,failJunctionRestore=false,failTrafficRestore=false,failRoadSources=false;
+let failWrite=false,failSnapshot=false,failRefresh=false,failAuthorReadback=false,failGroupReadback=false,failPortableReadback=false,failTypedRestore=false,failReferenceRestore=false,failJunctionRestore=false,failTrafficRestore=false,failRoadSources=false,failGraphRebuild=false;
 const portableByNode=new Map();
 global.Editor={
  Selection:{getSelected:()=>selected,clear(){selected=[];},select(_kind,id){selected=[id];}},
@@ -418,7 +441,7 @@ global.Editor={
      if(payload.method==='querySpline')return {found:true,rootUuid:'source',parentUuid:'parent',knots:[]};
      if(payload.method==='queryJsonGeometry')return {ok:true,...scene};
      if(payload.method==='querySplineAuthoringGroup'){
-       const model=JSON.parse(payload.args[1]===9?groupV9Text:payload.args[1]===8?groupV8Text:payload.args[1]===7?groupV7Text:payload.args[1]===6?groupV6Text:payload.args[1]===5?groupV5Text:payload.args[1]===4?groupV4Text:payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
+       const model=JSON.parse(payload.args[1]===10?groupV10Text:payload.args[1]===9?groupV9Text:payload.args[1]===8?groupV8Text:payload.args[1]===7?groupV7Text:payload.args[1]===6?groupV6Text:payload.args[1]===5?groupV5Text:payload.args[1]===4?groupV4Text:payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
        if(failPortableReadback&&model.version===2)model.roots[0].children[0].components[0].settings.threshold=999;
        if(failGroupReadback)model.roots[0].children[1].authoring.knots[0].mode=4;
        return {ok:true,model};
@@ -438,6 +461,7 @@ global.Editor={
        if(failAuthorReadback&&payload.args[0]!=='source')model.knots[1].mode=4;
        return {ok:true,model};
      }
+     if(payload.method==='rebuildPortableAuthoringGraph')return failGraphRebuild?{ok:false,error:'Graph rebuild failed'}:{ok:true};
      if(payload.method==='refreshPreview'){
        if(failRefresh)throw Error('Preview unavailable');
        return {ok:true};
@@ -446,7 +470,7 @@ global.Editor={
    }
    if(method==='create-node')return 'new-'+(++next);
    if(method==='create-component'){
-     if([monitor.type,modifier.type,noise.type,speed.type,triggerType,trackType,junctionType,trafficType,roadType,extrudeType].includes(payload.component)){
+     if([monitor.type,modifier.type,noise.type,speed.type,triggerType,trackType,junctionType,trafficType,roadType,extrudeType,graphType].includes(payload.component)){
        const list=portableByNode.get(payload.uuid)||[];list.push(payload.component);portableByNode.set(payload.uuid,list);
      }
      return true;
@@ -650,6 +674,16 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
   assert(sourceCalls.indexOf(sources)>sourceCalls.findIndex(c=>c.payload.args[4]==='modifiers'));
   selected=['source'];failRoadSources=true;
   result=await methods.importSplineAuthoringGroupJSON(groupV9Text);assert.equal(result.ok,false);assert.match(result.error,/Road source restore failed/);assert.equal(removed,roadRemoved+1);assert.equal(snapshots,roadShots+1);failRoadSources=false;
+  selected=['source'];
+  const graphShots=snapshots,graphRemoved=removed,graphStart=commands.length;
+  result=await methods.exportSplineAuthoringGroupJSON(10);assert(result.ok,result.error);assert.equal(result.json,groupV10Text);
+  result=await methods.importSplineAuthoringGroupJSON(groupV10Text);assert(result.ok,result.error);assert.equal(result.components,5);assert.equal(snapshots,graphShots+1);
+  const graphCalls=commands.slice(graphStart).filter(c=>c.method==='execute-scene-script'&&c.payload.method==='restoreAuthoringSplineReference'&&c.payload.args[2]===graphType);
+  assert.equal(graphCalls.length,3);assert(graphCalls.some(c=>c.payload.args[4]==='splineB'));assert(graphCalls.some(c=>c.payload.args[4]==='splineC'));
+  const rebuildCall=commands.slice(graphStart).find(c=>c.method==='execute-scene-script'&&c.payload.method==='rebuildPortableAuthoringGraph');
+  assert(rebuildCall);assert.equal(rebuildCall.payload.args[0],result.root);assert.equal(rebuildCall.payload.args[1],graphCalls[0].payload.args[1]);assert(commands.indexOf(rebuildCall)>commands.indexOf(graphCalls[2]));
+  selected=['source'];failGraphRebuild=true;
+  result=await methods.importSplineAuthoringGroupJSON(groupV10Text);assert.equal(result.ok,false);assert.match(result.error,/Graph rebuild failed/);assert.equal(removed,graphRemoved+1);assert.equal(snapshots,graphShots+1);failGraphRebuild=false;
   const cfg=require('../package.json').contributions.messages;
   assert.deepEqual(cfg['import-spline-authoring-group-json'].methods,['importSplineAuthoringGroupJSON']);
   assert.deepEqual(cfg['export-spline-authoring-group-json'].methods,['exportSplineAuthoringGroupJSON']);

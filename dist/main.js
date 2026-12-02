@@ -2245,7 +2245,7 @@ const methods={
     },
     async exportSplineAuthoringGroupJSON(includeComponents=false){
         try{
-            if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8,9].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–9.');
+            if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8,9,10].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–10.');
             const ids=selected().slice();
             const r=await invokeScene('querySplineAuthoringGroup',ids,includeComponents);
             if(!r?.ok)throw Error(r?.error||'Cannot capture authoring group.');
@@ -2257,7 +2257,7 @@ const methods={
         if(knotEditBusy)return alertError('import-spline-authoring-group-json',Error('Another spline edit is in progress.'));
         knotEditBusy=true;
         let created=null,committed=false;
-        const splineRoots=[],pendingReferences=[],pendingJunctions=[],pendingTraffic=[],modifierRoots=[],pendingModifiers=[],roadRoots=[],pendingRoadSources=[];
+        const splineRoots=[],pendingReferences=[],pendingJunctions=[],pendingTraffic=[],modifierRoots=[],pendingModifiers=[],roadRoots=[],pendingRoadSources=[],pendingGraphs=[];
         try{
             const data=parseSplineAuthoringGroupJSON(input),stats=groupAuthoringStats(data);
             await ensureClasses();
@@ -2282,6 +2282,10 @@ const methods={
                 await writePortableComponents(id,n.components||[],guard,created);
                 if(data.version>=4)for(const c of n.components){
                     if(c.splineIndex!==null)pendingReferences.push({id,type:c.type,index:c.splineIndex});
+                    if(c.type==='Splines.SplineGeometryGraphRenderer'){
+                        for(const [key,field] of [['splineBIndex','splineB'],['splineCIndex','splineC']])if(c[key]!==null)pendingReferences.push({id,type:c.type,index:c[key],field});
+                        if(c.enabled)pendingGraphs.push(id);
+                    }
                     if(c.type==='Splines.SplineJunction')pendingJunctions.push({id,arrays:c.arrays});
                     if(c.type==='Splines.SplineTrafficController'&&c.junctionIndex!==null)pendingTraffic.push({id,index:c.junctionIndex});
                     if(c.type==='Splines.SplineModifiers')modifierRoots.push(id);
@@ -2299,7 +2303,7 @@ const methods={
             // Resolve after every target exists, including forward and self references.
             for(const binding of pendingReferences){
                 guard();
-                const result=await invokeScene('restoreAuthoringSplineReference',created,binding.id,binding.type,splineRoots[binding.index]);
+                const result=await invokeScene('restoreAuthoringSplineReference',created,binding.id,binding.type,splineRoots[binding.index],...(binding.field?[binding.field]:[]));
                 if(!result?.ok)throw Error(result?.error||'Cannot restore internal spline reference.');
             }
             for(const binding of pendingJunctions){
@@ -2321,6 +2325,11 @@ const methods={
                 guard();
                 const result=await invokeScene('restoreAuthoringSplineReference',created,binding.id,'Splines.SplineTrafficController',binding.indices.map(index=>roadRoots[index]),'conflictRoadSources');
                 if(!result?.ok)throw Error(result?.error||'Cannot restore internal Road sources.');
+            }
+            for(const id of pendingGraphs){
+                guard();
+                const result=await invokeScene('rebuildPortableAuthoringGraph',created,id);
+                if(!result?.ok)throw Error(result?.error||'Cannot rebuild imported Geometry Graph.');
             }
             // Compare source tree and every resolved spline after creation.
             // Verify wrapper independently via its Scene transform query.
