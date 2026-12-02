@@ -2261,7 +2261,7 @@ const methods={
     },
     async exportSplineAuthoringGroupJSON(includeComponents=false){
         try{
-            if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8,9,10,11,12,13,14,15].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–15.');
+            if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8,9,10,11,12,13,14,15,16].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–16.');
             const ids=selected().slice();
             const r=await invokeScene('querySplineAuthoringGroup',ids,includeComponents);
             if(!r?.ok)throw Error(r?.error||'Cannot capture authoring group.');
@@ -2337,7 +2337,7 @@ const methods={
         if(knotEditBusy)return alertError('import-spline-authoring-group-json',Error('Another spline edit is in progress.'));
         knotEditBusy=true;
         let created=null,committed=false;
-        const splineRoots=[],pendingReferences=[],pendingJunctions=[],pendingTraffic=[],modifierRoots=[],pendingModifiers=[],roadRoots=[],pendingRoadSources=[],pendingGraphs=[],pendingPrefabs=[],pendingMaterials=[],pendingGraphInputs=[],pendingSharedGraphs=[];
+        const splineRoots=[],pendingReferences=[],pendingJunctions=[],pendingTraffic=[],modifierRoots=[],pendingModifiers=[],noiseRoots=[],nodeRoots=[],pendingPopulationDependencies=[],roadRoots=[],pendingRoadSources=[],pendingGraphs=[],pendingPrefabs=[],pendingMaterials=[],pendingGraphInputs=[],pendingSharedGraphs=[];
         try{
             const remapped=require('./SplineJsonInterop').remapPortableAuthoringAssets(parseSplineAuthoringGroupJSON(input),mappingText);
             const data=remapped.model,stats=groupAuthoringStats(data);
@@ -2359,6 +2359,7 @@ const methods={
             const write=async(p,n)=>{
                 guard();
                 const id=await makeNode(p,n.name);
+                nodeRoots.push(id);
                 if(n.kind==='spline'){
                     await writeAuthoringSpline(id,n.authoring,guard);splineRoots.push(id);
                 }else await writeAuthoringTransform(id,n.localTransform);
@@ -2375,10 +2376,16 @@ const methods={
                     if(c.type==='Splines.SplineObjectController'){
                         for(const [key,field] of [['splineBIndex','graphSplineB'],['splineCIndex','graphSplineC']])if(c[key]!==null)pendingReferences.push({id,type:c.type,index:c[key],field});
                         if(c.prefabUuids?.length)pendingPrefabs.push({id,uuids:c.prefabUuids});
+                        if(data.version>=16){
+                            if(c.modifierIndex!==null)pendingPopulationDependencies.push({id,field:'modifiers',index:c.modifierIndex,targets:modifierRoots});
+                            if(c.noiseIndex!==null)pendingPopulationDependencies.push({id,field:'noise',index:c.noiseIndex,targets:noiseRoots});
+                            if(c.parentNodeIndex!==null)pendingPopulationDependencies.push({id,field:'parentNode',index:c.parentNodeIndex,targets:nodeRoots});
+                        }
                     }
                     if(c.type==='Splines.SplineJunction')pendingJunctions.push({id,arrays:c.arrays});
                     if(c.type==='Splines.SplineTrafficController'&&c.junctionIndex!==null)pendingTraffic.push({id,index:c.junctionIndex});
                     if(c.type==='Splines.SplineModifiers')modifierRoots.push(id);
+                    if(c.type==='Splines.SplineNoise')noiseRoots.push(id);
                     if(c.type==='Splines.SplineRoad'){
                         roadRoots.push(id);
                         if(c.modifierIndex!==null)pendingModifiers.push({id,index:c.modifierIndex});
@@ -2410,6 +2417,11 @@ const methods={
                 guard();
                 const result=await invokeScene('restoreAuthoringSplineReference',created,binding.id,'Splines.SplineRoad',modifierRoots[binding.index],'modifiers');
                 if(!result?.ok)throw Error(result?.error||'Cannot restore internal Modifier reference.');
+            }
+            for(const binding of pendingPopulationDependencies){
+                guard();
+                const result=await invokeScene('restoreAuthoringSplineReference',created,binding.id,'Splines.SplineObjectController',binding.targets[binding.index],binding.field);
+                if(!result?.ok)throw Error(result?.error||'Cannot restore internal Population dependency.');
             }
             for(const binding of pendingRoadSources){
                 guard();

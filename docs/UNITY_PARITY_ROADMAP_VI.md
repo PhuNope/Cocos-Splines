@@ -139,6 +139,8 @@ Deterministic sampling/cache, nearest point, spline data, noise layers, connecto
 - [x] Phase 3.7b4j4b2a — read-only package manifest/checksum validation, declared dependency linkage, destination UUID/path/content collision plan, Inspector review and regression fixtures.
 - [x] Phase 3.7b4j4b2b — explicit confirmed source/meta installation, fresh plan, exclusive writes, refresh/readback, conservative owned-file rollback and regression fixtures (native acceptance pending).
 - [ ] Phase 3.7b4j4b3 — native asset package acceptance, importer-normalized metadata policy and full dependency coverage.
+- [x] Phase 3.7b4k1 — opt-in Group V16 Population internal Modifier/Noise/retained parent Node refs, typed preorder tables, deferred wrapper-scoped binding and regression fixtures.
+- [ ] Phase 3.7b4k2 — additional portable Scene dependency targets, empty parent nodes and collider/terrain/occupancy bindings.
 - [ ] Native Creator group readback, typed-array/reference serialization, event markers, Junction links, TrafficController and renderer settings, automatic Road sources, Geometry Graph outputs, Population templates/Prefab and Material assets, Mesh/Profile inputs, shared Graph assets, handle refs, Undo/Redo and Prefab isolation; Prefab-aware migration remains separate.
 - [ ] Native Creator Editor 3.8.8 Undo/Redo, Prefab/save-reopen acceptance and full CI verification remain pending.
 

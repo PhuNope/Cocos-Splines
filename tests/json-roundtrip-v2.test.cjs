@@ -628,6 +628,31 @@ assert.throws(()=>remapPortableAuthoringAssets(mappingSource,JSON.stringify(part
 partial.entries.push({sourceUuid:prefabB.uuid,targetUuid:prefabA.uuid,type:'cc.Prefab'});
 const swappedRefs=remapPortableAuthoringAssets(mappingSource,JSON.stringify(partial)).model;
 assert.deepEqual(swappedRefs.roots[0].children[0].children[1].components[0].prefabUuids,[prefabB.uuid,prefabA.uuid]);
+// V16: internal Population Modifier/Noise and retained hierarchy Node refs.
+Object.assign(populationComp,{modifiers:typedModifier,noise:typedNoise,parentNode:groupNode});
+root.children.unshift(populationNode);
+const groupV16=captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,16),groupV16Text=serializeSplineAuthoringGroupJSON(groupV16);
+const p16=groupV16.roots[0].children[0].children[0].components[0];
+assert.equal(groupV16.version,16);assert.equal(p16.modifierIndex,0);assert.equal(p16.noiseIndex,0);assert.equal(p16.parentNodeIndex,0);
+assert.equal(assertAuthoringGroupParity(groupV16,JSON.parse(groupV16Text)),true);
+assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,15),/dependency/);
+for(const change of [c=>delete c.noiseIndex,c=>c.modifierIndex=-1,c=>c.noiseIndex=1,c=>c.parentNodeIndex=128,c=>c.parentNodeIndex=127]){
+ const bad=JSON.parse(groupV16Text);change(bad.roots[0].children[0].children[0].components[0]);assert.throws(()=>parseSplineAuthoringGroupJSON(JSON.stringify(bad)));
+}
+populationComp.noise={...typedNoise};assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,16),/outside/);populationComp.noise=typedNoise;
+populationComp.parentNode={...groupNode};assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,16),/outside/);populationComp.parentNode=groupNode;
+populationComp.modifiers={...typedModifier};assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,16),/outside/);populationComp.modifiers=typedModifier;
+const freshPop16={...populationComp,modifiers:null,noise:null,parentNode:null},freshPopNode16={components:[freshPop16]},newNoise16={...typedNoise},newParent16={components:[]};
+assert(restorePortableSplineReference(freshPopNode16,{components:[freshModifier]},populationType,classOfRecord,'modifiers'));assert.equal(freshPop16.modifiers,freshModifier);
+assert(restorePortableSplineReference(freshPopNode16,{components:[newNoise16]},populationType,classOfRecord,'noise'));assert.equal(freshPop16.noise,newNoise16);
+assert(restorePortableSplineReference(freshPopNode16,newParent16,populationType,classOfRecord,'parentNode'));assert.equal(freshPop16.parentNode,newParent16);
+assert.throws(()=>restorePortableSplineReference(freshPopNode16,newParent16,populationType,classOfRecord,'parentNode'),/empty parentNode/);
+assert.throws(()=>restorePortableSplineReference({components:[freshRoad]},newParent16,roadType,classOfRecord,'parentNode'),/Unsupported portable binding/);
+const changed16=JSON.parse(groupV16Text);changed16.roots[0].children[0].children[0].components[0].parentNodeIndex=1;
+assert.throws(()=>assertAuthoringGroupParity(groupV16,changed16),/readback mismatch/);
+Object.assign(populationComp,{modifiers:null,noise:null,parentNode:null});
+assert.equal(serializeSplineAuthoringGroupJSON(captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,11)),groupV11Text);
+root.children.shift();
 const commands=[];let selected=['source'],next=0,removed=0,snapshots=0;
 let failWrite=false,failSnapshot=false,failRefresh=false,failAuthorReadback=false,failGroupReadback=false,failPortableReadback=false,failTypedRestore=false,failReferenceRestore=false,failJunctionRestore=false,failTrafficRestore=false,failRoadSources=false,failGraphRebuild=false,failPrefabAsset=false,failPrefabRestore=false,failMaterialAsset=false,failMaterialRestore=false,failGraphInputAsset=false,failGraphInputRestore=false,failSharedAsset=false,failSharedRestore=false,failMappedAsset=false,mappedReadback=false;
 const portableByNode=new Map();
@@ -648,7 +673,7 @@ global.Editor={
      if(payload.method==='querySpline')return {found:true,rootUuid:'source',parentUuid:'parent',knots:[]};
      if(payload.method==='queryJsonGeometry')return {ok:true,...scene};
      if(payload.method==='querySplineAuthoringGroup'){
-       const model=JSON.parse(payload.args[1]===15?(mappedReadback?JSON.stringify(mappedGroup):groupV15Text):payload.args[1]===14?groupV14Text:payload.args[1]===13?groupV13Text:payload.args[1]===12?groupV12Text:payload.args[1]===11?groupV11Text:payload.args[1]===10?groupV10Text:payload.args[1]===9?groupV9Text:payload.args[1]===8?groupV8Text:payload.args[1]===7?groupV7Text:payload.args[1]===6?groupV6Text:payload.args[1]===5?groupV5Text:payload.args[1]===4?groupV4Text:payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
+       const model=JSON.parse(payload.args[1]===16?groupV16Text:payload.args[1]===15?(mappedReadback?JSON.stringify(mappedGroup):groupV15Text):payload.args[1]===14?groupV14Text:payload.args[1]===13?groupV13Text:payload.args[1]===12?groupV12Text:payload.args[1]===11?groupV11Text:payload.args[1]===10?groupV10Text:payload.args[1]===9?groupV9Text:payload.args[1]===8?groupV8Text:payload.args[1]===7?groupV7Text:payload.args[1]===6?groupV6Text:payload.args[1]===5?groupV5Text:payload.args[1]===4?groupV4Text:payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
        if(failPortableReadback&&model.version===2)model.roots[0].children[0].components[0].settings.threshold=999;
        if(failGroupReadback)model.roots[0].children[1].authoring.knots[0].mode=4;
        return {ok:true,model};
@@ -972,6 +997,14 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
   assert(mapCalls.some(c=>c.method==='execute-scene-script'&&c.payload.method==='restoreAuthoringGraphInputAssets'&&c.payload.args[2][1]===mappedMesh));
   selected=['source'];failSharedRestore=true;
   result=await methods.importSplineAuthoringGroupJSON(groupV15Text,mapText);assert.equal(result.ok,false);assert.equal(removed,mapRemoved+1);assert.equal(snapshots,mapShots+1);failSharedRestore=false;mappedReadback=false;
+  selected=['source'];
+  const depShots=snapshots,depRemoved=removed,depStart=commands.length;
+  result=await methods.exportSplineAuthoringGroupJSON(16);assert(result.ok,result.error);assert.equal(result.json,groupV16Text);
+  result=await methods.importSplineAuthoringGroupJSON(groupV16Text);assert(result.ok,result.error);assert.equal(result.components,5);assert.equal(snapshots,depShots+1);
+  const depCalls=commands.slice(depStart).filter(c=>c.method==='execute-scene-script'&&c.payload.method==='restoreAuthoringSplineReference'&&c.payload.args[2]===populationType);
+  for(const field of ['modifiers','noise','parentNode'])assert(depCalls.some(c=>c.payload.args[4]===field));
+  selected=['source'];failReferenceRestore=true;
+  result=await methods.importSplineAuthoringGroupJSON(groupV16Text);assert.equal(result.ok,false);assert.equal(removed,depRemoved+1);assert.equal(snapshots,depShots+1);failReferenceRestore=false;
   const cfg=require('../package.json').contributions.messages;
   assert.deepEqual(cfg['inspect-spline-authoring-group-assets'].methods,['inspectSplineAuthoringGroupAssets']);
   assert.deepEqual(cfg['import-spline-authoring-group-json'].methods,['importSplineAuthoringGroupJSON']);
