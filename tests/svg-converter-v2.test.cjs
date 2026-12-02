@@ -239,6 +239,41 @@ for(const bad of [
  '<circle r="10000000" cx="10000000"/>','<circle r="1" transform="scale(0)"/>',
  ('<circle r="1"/>').repeat(33)
 ])assert.throws(()=>parseSvgPaths('<svg>'+bad+'</svg>'),'Reject shape '+bad.slice(0,80));
+// Viewport is explicit opt-in: original user-space coordinates remain default.
+const viewport='<svg width="200px" height="100" viewBox="10 20 50 50"><path d="M 10 20 C 20 20 40 50 60 70"/></svg>';
+const rawViewport=parseSvg(viewport),mappedViewport=parseSvg(viewport,1,true);
+assert.equal(rawViewport.knots[0].position.x,10);assert.equal(rawViewport.knots[0].position.y,-20);
+assert.equal(mappedViewport.knots[0].position.x,50);assert.equal(mappedViewport.knots[0].position.y,-0);
+assert.equal(mappedViewport.knots[1].position.x,150);assert.equal(mappedViewport.knots[1].position.y,-100);
+approx(mappedViewport.knots[0].tangentOut.x,20);approx(mappedViewport.knots[1].tangentIn.y,40);
+const stretched=parseSvg(viewport.replace('<svg ','<svg preserveAspectRatio="none" '),.5,true);
+assert.equal(stretched.knots[0].position.x,0);assert.equal(stretched.knots[1].position.x,100);
+assert.equal(stretched.knots[1].position.y,-50);approx(stretched.knots[0].tangentOut.x,20);
+for(const x of ['Min','Mid','Max'])for(const y of ['Min','Mid','Max'])for(const mode of ['meet','slice']){
+ const f={Min:0,Mid:.5,Max:1},s=mode==='meet'?2:4;
+ const src=viewport.replace('<svg ','<svg preserveAspectRatio="x'+x+'Y'+y+' '+mode+'" ');
+ const got=parseSvg(src,1,true);
+ approx(got.knots[0].position.x,(200-50*s)*f[x]);
+ approx(got.knots[0].position.y,-(100-50*s)*f[y]);
+ approx(got.knots[1].position.x,(200-50*s)*f[x]+50*s);
+ approx(got.knots[1].position.y,-((100-50*s)*f[y]+50*s));
+}
+const fallback=parseSvg('<svg viewBox="-10 -20 100 80"><line x1="-10" y1="-20" x2="90" y2="60"/></svg>',1,true);
+approx(fallback.knots[0].position.x,0);approx(fallback.knots[0].position.y,0);
+approx(fallback.knots[1].position.x,100);approx(fallback.knots[1].position.y,-80);
+const nestedViewport='<svg width="200" height="100" viewBox="0 0 100 50" transform="translate(5 7)"><g transform="translate(10 5)"><rect width="20" height="10"/></g><path d="M 0 0 L 5 5"/></svg>';
+const nv=parseSvgPaths(nestedViewport,1,true);
+assert.equal(nv.splines.length,2);
+approx(nv.splines[0].knots[0].position.x,25);approx(nv.splines[0].knots[0].position.y,-17);
+approx(nv.splines[1].knots[0].position.x,5);approx(nv.splines[1].knots[0].position.y,-7);
+assert.deepEqual(parseSvg('M 0 0 L 3 4',1,true),parseSvg('M 0 0 L 3 4'));
+assert.deepEqual(parseSvg('<svg width="200" height="100"><line x2="3" y2="4"/></svg>',1,true),parseSvg('M 0 0 L 3 4'));
+for(const attrs of ['viewBox="0 0 0 10"','viewBox="0 0 10 -1"','viewBox="0 0 10"','viewBox="0 0 10 10 20 20"',
+ 'viewBox="0 0 10 10,"','viewBox="0 0 10 10" width="100%"','viewBox="0 0 10 10" height="0"',
+ 'viewBox="0 0 10 10" width="2cm"','preserveAspectRatio="xMidYMid invalid"','preserveAspectRatio="defer xMidYMid"',
+ 'viewBox="0 0 .000000001 1" width="10000000" preserveAspectRatio="none"'])
+ assert.throws(()=>parseSvg('<svg '+attrs+'><line x2="1" y2="1"/></svg>',1,true),'Reject viewport '+attrs);
+assert.throws(()=>parseSvg(viewport,1,'true'),/Boolean/);
 const calls=[];
 let selection=['selected-spline'],created=0,failPosition=false,failPositionAfter=0,removed=0,shots=0;
 global.Editor={
@@ -346,12 +381,26 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
     const shapeCount=created;
     result=await methods.importSVGGroup('<svg><rect width="3" height="4"/><circle r="-1"/></svg>');
     assert.equal(result.ok,false);assert.equal(created,shapeCount);assert.equal(shots,shapeShots+1);
+    selection=['selected-spline'];
+    const viewportShots=shots,viewportCalls=calls.length;
+    result=await methods.importSVG(viewport,1,true);
+    assert(result.ok,result.error);assert.equal(shots,viewportShots+1);
+    assert(calls.slice(viewportCalls).some(x=>x[0]==='set-property'&&x[1].path==='position'&&x[1].dump.value.x===50&&x[1].dump.value.y===0));
+    selection=['selected-spline'];
+    const viewportGroupCalls=calls.length;
+    result=await methods.importSVGGroup(nestedViewport,1,true);
+    assert(result.ok,result.error);assert.equal(result.paths,2);assert.equal(shots,viewportShots+2);
+    assert(calls.slice(viewportGroupCalls).some(x=>x[0]==='set-property'&&x[1].path==='position'&&x[1].dump.value.x===25&&x[1].dump.value.y===-17));
+    selection=['selected-spline'];
+    const invalidViewportCount=created;
+    result=await methods.importSVGGroup('<svg viewBox="0 0 0 1"><line x2="1"/></svg>',1,true);
+    assert.equal(result.ok,false);assert.equal(created,invalidViewportCount);assert.equal(shots,viewportShots+2);
     const manifest=require('../package.json').contributions.messages;
     assert.deepEqual(manifest['import-svg-group'].methods,['importSVGGroup']);
     assert.deepEqual(manifest['import-svg'].methods,['importSVG']);
     assert.deepEqual(manifest['export-svg'].methods,['exportSVG']);
     const panel=require('../dist/contributions/inspector/Container.js');
-    for(const selector of ['spl-svg','spl-svg-scale','spl-svg-import','spl-svg-import-group','spl-svg-export'])
+    for(const selector of ['spl-svg','spl-svg-scale','spl-svg-viewport','spl-svg-import','spl-svg-import-group','spl-svg-export'])
       assert(panel.template.includes(selector),'Missing SVG Inspector control '+selector);
     console.log('SVG CONVERTER V2 PASS: cubic/line/relative/closed/scale/roundtrip, Editor import/export, rollback.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

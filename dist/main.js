@@ -1963,10 +1963,10 @@ const methods={
     },
     /** SVG import always creates a NEW sibling XY2D Spline. On partial failure,
      * remove only the nodes created by this operation (never touch source). */
-    async importSVG(input,unitsPerPixel=1){
+    async importSVG(input,unitsPerPixel=1,mapViewport=false){
         let created=null,committed=false;
         try{
-            const data=parseSvg(input,unitsPerPixel);
+            const data=parseSvg(input,unitsPerPixel,mapViewport);
             await ensureClasses();
             const current=selected()[0];
             const active=current?await invokeScene('querySpline',current):null;
@@ -1998,11 +1998,11 @@ const methods={
         }
     },
     /** Explicit group import: preflight every path before Scene writes. */
-    async importSVGGroup(input,unitsPerPixel=1){
+    async importSVGGroup(input,unitsPerPixel=1,mapViewport=false){
         let group=null,committed=false;
         const roots=[];
         try{
-            const data=parseSvgPaths(input,unitsPerPixel);
+            const data=parseSvgPaths(input,unitsPerPixel,mapViewport);
             await ensureClasses();
             const selection=selected();
             if(selection.length!==1)throw Error('Select one spline or parent Node before SVG group import.');

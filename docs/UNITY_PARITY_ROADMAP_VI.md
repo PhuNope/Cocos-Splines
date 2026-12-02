@@ -108,7 +108,8 @@ Deterministic sampling/cache, nearest point, spline data, noise layers, connecto
 - [x] Phase 3.7a3 — shared contour parser for multi-subpath M/m and post-Z continuation, true SVG current-point continuity, smooth tangent resets, independent open/closed spline roots with path/subpath origin naming, aggregate bounds and pure/Editor regression tests.
 - [x] Phase 3.7a4 — bounded affine SVG transform list parser, shared strict markup scanner for single/group import, nested svg/g/path matrix composition, anchor/control and tangent flattening, reflected/rotated arc parity and fail-closed preflight, pure/Editor regressions.
 - [x] Phase 3.7a5 — basic SVG geometry rect/rounded rect, circle/ellipse, line, polyline/polygon to canonical cubic path pipeline; corner inheritance/clamping, strict user-unit dimensions/points, mixed nested transforms, bounded aggregate preflight and pure/Editor regressions.
-- [ ] Native Cocos Creator 3.8.8 XY2D spline geometry, prefab and native Undo acceptance; future SVG viewBox mapping and JSON export.
+- [x] Phase 3.7a6 — opt-in root viewBox/viewport affine mapping, explicit width/height user-unit or px, preserveAspectRatio nine alignments/meet/slice/none, nested transform composition and tangent preservation, default raw-coordinate compatibility, preflight and pure/Editor regressions.
+- [ ] Native Cocos Creator 3.8.8 XY2D spline geometry, prefab and native Undo acceptance; future authoring JSON metadata and SVG group export.
 
 ### Phase 3.7b — Versioned Cocos JSON Geometry Round-trip (preview)
 

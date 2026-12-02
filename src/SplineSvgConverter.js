@@ -183,7 +183,39 @@ function svgShapeToPath(name,values){
 }
 // Deliberately restricted XML grammar; no DOM, entities, DTD, CSS or URI
 // resolution. Parse quoted attributes before interpreting tag boundaries.
-function extractSvgPathRecords(input){
+/** Opt-in root viewport mapping; absent sizes use the viewBox dimensions. */
+function svgViewportMatrix(values){
+    const length=(key,fallback)=>{
+        if(!values.has(key))return fallback;
+        const raw=values.get(key).trim().replace(/px$/,'');
+        if(!SHAPE_NUMBER.test(raw)||!finite(Number(raw))||Number(raw)<=0)
+            throw Error('SVG viewport '+key+' requires positive user units or px.');
+        return Number(raw);
+    };
+    const aspect=(values.get('preserveAspectRatio')??'xMidYMid meet').trim().split(/\s+/);
+    if(aspect.length>2||!(/^(?:none|x(?:Min|Mid|Max)Y(?:Min|Mid|Max))$/.test(aspect[0]))||
+       (aspect.length===2&&!['meet','slice'].includes(aspect[1])))
+        throw Error('Invalid SVG preserveAspectRatio.');
+    if(!values.has('viewBox')){
+        length('width',undefined);length('height',undefined);
+        return IDENTITY.slice();
+    }
+    const pairs=parseShapePoints(values.get('viewBox'));
+    if(pairs.length!==2||pairs[1].x<=0||pairs[1].y<=0)
+        throw Error('SVG viewBox requires four numbers and positive width/height.');
+    const minX=pairs[0].x,minY=pairs[0].y,w=pairs[1].x,h=pairs[1].y;
+    const vw=length('width',w),vh=length('height',h);
+    let sx=vw/w,sy=vh/h,dx=0,dy=0;
+    if(aspect[0]!=='none'){
+        sx=sy=aspect[1]==='slice'?Math.max(sx,sy):Math.min(sx,sy);
+        const fraction={Min:0,Mid:.5,Max:1};
+        dx=(vw-w*sx)*fraction[aspect[0].slice(1,4)];
+        dy=(vh-h*sy)*fraction[aspect[0].slice(5,8)];
+    }
+    return checkedMatrix([sx,0,0,sy,dx-minX*sx,dy-minY*sy]);
+}
+function extractSvgPathRecords(input,mapViewport=false){
+    if(typeof mapViewport!=='boolean')throw Error('SVG viewport mapping must be Boolean.');
     if(typeof input!=='string'||!input.trim()||input.length>MAX_SOURCE)
         throw Error('SVG document must be nonempty and at most 200 KB.');
     const raw=input.trim();
@@ -223,7 +255,9 @@ function extractSvgPathRecords(input){
         }
         if(values.has('xmlns')&&values.get('xmlns')!=='http://www.w3.org/2000/svg')throw Error('Invalid SVG namespace.');
         const local=values.has('transform')?parseSvgTransform(values.get('transform')):IDENTITY;
-        const matrix=multiplySvgMatrix(stack.at(-1)?.matrix||IDENTITY,local);
+        // Root transform acts outside the viewBox mapping.
+        const own=name==='svg'&&mapViewport?multiplySvgMatrix(local,svgViewportMatrix(values)):local;
+        const matrix=multiplySvgMatrix(stack.at(-1)?.matrix||IDENTITY,own);
         if(Object.hasOwn(SHAPE_ATTRS,name)){
             const d=svgShapeToPath(name,values);
             paths.push({d,matrix});
@@ -241,8 +275,8 @@ function extractSvgPaths(input){
         return record.d;
     });
 }
-function parseSvgPaths(input,scale=1){
-    const paths=extractSvgPathRecords(input);
+function parseSvgPaths(input,scale=1,mapViewport=false){
+    const paths=extractSvgPathRecords(input,mapViewport);
     let knots=0,segments=0;
     const splines=[],origins=[];
     for(let i=0;i<paths.length;i++){
@@ -321,8 +355,8 @@ function arcCubics(a,d,rx,ry,rotation,large,sweep){
     }
     return segments;
 }
-function parseSvg(input,scale=1){
-    const records=extractSvgPathRecords(input);
+function parseSvg(input,scale=1,mapViewport=false){
+    const records=extractSvgPathRecords(input,mapViewport);
     if(records.length!==1)throw Error('SVG must contain exactly one drawable path or shape.');
     return parseSvgSubpaths(records[0].d,scale,false,records[0].matrix)[0];
 }
@@ -475,4 +509,4 @@ function exportSvg(data){
     if(svg.length>MAX_SOURCE)throw Error('SVG export exceeds 200 KB.');
     return svg;
 }
-module.exports={parseSvg,parseSvgPaths,parseSvgSubpaths,svgShapeToPath,parseShapePoints,extractSvgPaths,extractSvgPathRecords,parseSvgTransform,multiplySvgMatrix,exportSvg,extractPath,tokenize,arcCubics,MAX_SEGMENTS,MAX_PATHS,MAX_BATCH_KNOTS};
+module.exports={parseSvg,parseSvgPaths,parseSvgSubpaths,svgShapeToPath,parseShapePoints,extractSvgPaths,extractSvgPathRecords,parseSvgTransform,multiplySvgMatrix,svgViewportMatrix,exportSvg,extractPath,tokenize,arcCubics,MAX_SEGMENTS,MAX_PATHS,MAX_BATCH_KNOTS};
