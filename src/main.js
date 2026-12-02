@@ -2245,7 +2245,7 @@ const methods={
     },
     async exportSplineAuthoringGroupJSON(includeComponents=false){
         try{
-            if(typeof includeComponents!=='boolean'&&![3,4].includes(includeComponents))throw Error('Portable component option must be Boolean, 3 or 4.');
+            if(typeof includeComponents!=='boolean'&&![3,4,5].includes(includeComponents))throw Error('Portable component option must be Boolean, 3, 4 or 5.');
             const ids=selected().slice();
             const r=await invokeScene('querySplineAuthoringGroup',ids,includeComponents);
             if(!r?.ok)throw Error(r?.error||'Cannot capture authoring group.');
@@ -2280,7 +2280,7 @@ const methods={
                     await writeAuthoringSpline(id,n.authoring,guard);splineRoots.push(id);
                 }else await writeAuthoringTransform(id,n.localTransform);
                 await writePortableComponents(id,n.components||[],guard,created);
-                if(data.version===4)for(const c of n.components)if(c.splineIndex!==null)pendingReferences.push({id,type:c.type,index:c.splineIndex});
+                if(data.version>=4)for(const c of n.components)if(c.splineIndex!==null)pendingReferences.push({id,type:c.type,index:c.splineIndex});
                 for(const child of n.children)await write(id,child);
                 return id;
             };

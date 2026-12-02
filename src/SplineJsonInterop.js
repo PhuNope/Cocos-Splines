@@ -226,7 +226,7 @@ function assertAuthoringParity(expected,actual){
     return true;
 }
 // Explicit portable component catalog. No arbitrary class construction,
-// callbacks or asset references. V4 adds internal spline bindings only.
+// callbacks or asset references. V5 adds authored event data.
 const PORTABLE_COMPONENTS=Object.freeze({
     'Splines.SplineLengthMonitor':{fields:{threshold:['Float',0,1e7],tolerance:['Float',.000001,1e7],autoCheck:['Boolean']},
         empty:['onChanged','onGrowing','onShrinking','onCrossAbove','onCrossBelow']},
@@ -236,7 +236,9 @@ const PORTABLE_COMPONENTS=Object.freeze({
     'Splines.SplineNoise':{fields:{seed:['Integer',-2147483648,2147483647]},empty:['layers']},
     'Splines.SplineSpeedProfile':{fields:{interpolation:['Enum',0,2],acceleration:['Float',0,10000],
         deceleration:['Float',0,10000],zoneLookaheadDistance:['Float',0,100000],showGizmos:['Boolean'],
-        gizmoReverse:['Boolean'],gizmoSamples:['Integer',8,96],gizmoMarkerSize:['Float',.02,2]},empty:['keys','zones']}
+        gizmoReverse:['Boolean'],gizmoSamples:['Integer',8,96],gizmoMarkerSize:['Float',.02,2]},empty:['keys','zones']},
+    'Splines.SplineTrigger':{minVersion:5,fields:{positionMode:['Enum',0,2],progress:['Float',0,1],distance:['Float',0,1e7],direction:['Enum',0,2],workOnce:['Boolean'],oncePerFollower:['Boolean']},empty:['onCross']},
+    'Splines.SplineEventTrack':{minVersion:5,fields:{showGizmos:['Boolean'],gizmoMarkerSize:['Float',.02,2]},empty:['markers','onCross']}
 });
 // V3 adds typed, bounded value arrays; the V2 scalar record is unchanged.
 const PORTABLE_ARRAYS=Object.freeze({
@@ -247,7 +249,9 @@ const PORTABLE_ARRAYS=Object.freeze({
         phase:['Float',-1000,1000],seed:['Integer',-2147483647,2147483647],amplitude:['Vec3',-10000,10000],fadeEnds:['Float',0,.5]}}},
     'Splines.SplineSpeedProfile':{
         keys:{type:'Splines.SplineSpeedProfileKey',max:128,fields:{progress:['Float',0,1],multiplier:['Float',.01,10]}},
-        zones:{type:'Splines.SplineSpeedProfileZone',max:64,fields:{start:['Float',0,1],end:['Float',0,1],maxMultiplier:['Float',.01,10]}}}
+        zones:{type:'Splines.SplineSpeedProfileZone',max:64,fields:{start:['Float',0,1],end:['Float',0,1],maxMultiplier:['Float',.01,10]}}},
+    'Splines.SplineEventTrack':{markers:{type:'Splines.SplineEventMarker',max:256,empty:['onCross'],fields:{
+        id:['String',1,128],enabled:['Boolean'],positionMode:['Integer',0,2],progress:['Float',0,1],distance:['Float',0,1e7],direction:['Integer',0,2],repeat:['Integer',0,2],fireOnStart:['Boolean'],fireOnLoopEntry:['Boolean'],fireOnJunctionEntry:['Boolean']}}}
 });
 function portableArraySpecs(type){
     if(!Object.hasOwn(PORTABLE_COMPONENTS,type))throw Error('Unsupported portable component type.');
@@ -265,7 +269,10 @@ function parsePortableArrays(type,arrays){
             const value={};
             for(const [field,[kind,min,max]] of Object.entries(spec.fields)){
                 const v=record[field],valid=n=>typeof n==='number'&&Number.isFinite(n)&&n>=min&&n<=max;
-                if(kind==='Vec3'){
+                if(kind==='String'){
+                    if(typeof v!=='string'||!v.trim()||v.length<min||v.length>max)throw Error('Invalid typed string '+key+'.'+field);
+                    value[field]=v;
+                }else if(kind==='Vec3'){
                     if(!Array.isArray(v)||v.length!==3||!v.every(valid))throw Error('Invalid typed Vec3 '+key+'.'+field);
                     value[field]=v.slice();
                 }else{
@@ -277,6 +284,8 @@ function parsePortableArrays(type,arrays){
             return value;
         });
     }
+    if(type==='Splines.SplineEventTrack'&&new Set(result.markers.map(m=>m.id)).size!==result.markers.length)
+        throw Error('Duplicate event marker ID.');
     if(type==='Splines.SplineSpeedProfile'){
         if(new Set(result.keys.map(k=>k.progress)).size!==result.keys.length)throw Error('Duplicate speed profile key progress.');
         if(result.zones.some(z=>z.start===z.end))throw Error('Speed profile zone must have distinct endpoints.');
@@ -300,6 +309,7 @@ function restorePortableArrays(node,type,arrays,cc,classOf){
         prepared[key]=checked[key].map(record=>{
             const item=new Ctor();
             if(classOf(item)!==spec.type)throw Error('Unexpected serialized value class.');
+            for(const key of spec.empty||[])if(!Array.isArray(item[key])||item[key].length)throw Error('Expected empty event handler array '+key);
             for(const [field,[kind]] of Object.entries(spec.fields)){
                 if(!(field in item))throw Error('Missing serialized value field '+field);
                 item[field]=kind==='Vec3'?new cc.Vec3(...record[field]):record[field];
@@ -333,13 +343,13 @@ function portableComponentFields(type){
     return Object.entries(PORTABLE_COMPONENTS[type].fields).map(([key,[dumpType]])=>({key,dumpType}));
 }
 function parsePortableComponents(list,version=2){
-    if(![2,3,4].includes(version))throw Error('Unsupported portable record version.');
-    if(!Array.isArray(list)||list.length>4)throw Error('At most four portable components per Node.');
+    if(![2,3,4,5].includes(version))throw Error('Unsupported portable record version.');
+    if(!Array.isArray(list)||list.length>(version>=5?6:4))throw Error('Too many portable components per Node.');
     const seen=new Set();
     return list.map(c=>{
-        exactKeys(c,['type','enabled','settings',...(version>=3?['arrays']:[]),...(version===4?['splineIndex']:[])],'portable component');
+        exactKeys(c,['type','enabled','settings',...(version>=3?['arrays']:[]),...(version>=4?['splineIndex']:[])],'portable component');
         if(typeof c.type!=='string'||!Object.hasOwn(PORTABLE_COMPONENTS,c.type)||seen.has(c.type)||
-           typeof c.enabled!=='boolean')throw Error('Invalid or duplicate portable component.');
+           typeof c.enabled!=='boolean'||version<(PORTABLE_COMPONENTS[c.type].minVersion||2))throw Error('Invalid or duplicate portable component.');
         seen.add(c.type);
         const spec=PORTABLE_COMPONENTS[c.type].fields;
         exactKeys(c.settings,Object.keys(spec),'portable component settings');
@@ -352,9 +362,9 @@ function parsePortableComponents(list,version=2){
             settings[key]=v;
         }
         if(version>=3&&c.type==='Splines.SplineNoise'&&settings.seed===-2147483648)throw Error('Noise global seed exceeds runtime range.');
-        if(version===4&&c.splineIndex!==null&&(!Number.isInteger(c.splineIndex)||c.splineIndex<0||c.splineIndex>=32))
+        if(version>=4&&c.splineIndex!==null&&(!Number.isInteger(c.splineIndex)||c.splineIndex<0||c.splineIndex>=32))
             throw Error('Invalid portable spline index.');
-        return {type:c.type,enabled:c.enabled,settings,...(version>=3?{arrays:parsePortableArrays(c.type,c.arrays)}:{}),...(version===4?{splineIndex:c.splineIndex}:{})};
+        return {type:c.type,enabled:c.enabled,settings,...(version>=3?{arrays:parsePortableArrays(c.type,c.arrays)}:{}),...(version>=4?{splineIndex:c.splineIndex}:{})};
     });
 }
 function capturePortableComponents(node,classOf,version=2,splineIndexOf){
@@ -363,9 +373,10 @@ function capturePortableComponents(node,classOf,version=2,splineIndexOf){
         const type=classOf(component);
         if(!Object.hasOwn(PORTABLE_COMPONENTS,type))continue;
         const spec=PORTABLE_COMPONENTS[type];
+        if(version<(spec.minVersion||2))continue;
         let splineIndex=null;
         if(component.spline!==null&&component.spline!==undefined){
-            if(version!==4||typeof splineIndexOf!=='function')
+            if(version<4||typeof splineIndexOf!=='function')
                 throw Error(type+' has an explicit spline reference; portable reference remapping is not supported in this schema.');
             splineIndex=splineIndexOf(component.spline);
         }
@@ -379,13 +390,14 @@ function capturePortableComponents(node,classOf,version=2,splineIndexOf){
             if(!Array.isArray(source)||source.length>arraySpec.max)throw Error('Invalid typed array '+type+'.'+key);
             arrays[key]=source.map(item=>{
                 if(!item||classOf(item)!==arraySpec.type)throw Error('Unexpected typed record class '+arraySpec.type);
+                for(const field of arraySpec.empty||[])if(!Array.isArray(item[field])||item[field].length)throw Error(type+'.'+key+'.'+field+' must be empty for portable export.');
                 const record={};
                 for(const [field,[kind]] of Object.entries(arraySpec.fields))
                     record[field]=kind==='Vec3'?fromVec(item[field],field):item[field];
                 return record;
             });
         }
-        list.push({type,enabled:component.enabled,settings,...(version>=3?{arrays}:{}),...(version===4?{splineIndex}:{})});
+        list.push({type,enabled:component.enabled,settings,...(version>=3?{arrays}:{}),...(version>=4?{splineIndex}:{})});
     }
     return parsePortableComponents(list,version);
 }
@@ -433,8 +445,8 @@ function groupName(name){
 }
 function parseAuthoringGroupModel(model){
     exactKeys(model,['format','version','space','roots'],'authoring group');
-    if(model.format!==AUTHORING_GROUP_FORMAT||![1,2,3,4].includes(model.version)||model.space!=='parent-local')
-        throw Error('Expected cocos-splines/authoring-group v1, v2, v3 or v4 in parent-local space.');
+    if(model.format!==AUTHORING_GROUP_FORMAT||![1,2,3,4,5].includes(model.version)||model.space!=='parent-local')
+        throw Error('Expected cocos-splines/authoring-group v1–v5 in parent-local space.');
     if(!Array.isArray(model.roots)||!model.roots.length||model.roots.length>MAX_GROUP_NODES)
         throw Error('Authoring group requires nonempty roots.');
     const portable=model.version>=2;
@@ -448,7 +460,7 @@ function parseAuthoringGroupModel(model){
         exactKeys(n,['name','kind',isSpline?'authoring':'localTransform','children',...(portable?['components']:[])],'group node');
         const components=portable?parsePortableComponents(n.components,model.version):[];
         for(const c of components){
-            if(model.version===4&&c.splineIndex!==null)referenceIndices.push(c.splineIndex);
+            if(model.version>=4&&c.splineIndex!==null)referenceIndices.push(c.splineIndex);
             for(const list of Object.values(c.arrays||{}))recordCount+=list.length;
         }
         if(recordCount>1024)throw Error('Authoring group exceeds 1024 typed component records.');
@@ -490,8 +502,8 @@ function groupAuthoringStats(model){
     checked.roots.forEach(walk);return {nodes,splines,knots,...(checked.version>=2?{components}:{})};
 }
 function captureSplineAuthoringGroup(ids,resolve,classOf,includeComponents=false){
-    if(typeof includeComponents!=='boolean'&&![3,4].includes(includeComponents))throw Error('Portable component option must be Boolean, 3 or 4.');
-    const version=includeComponents===4?4:includeComponents===3?3:includeComponents?2:1;
+    if(typeof includeComponents!=='boolean'&&![3,4,5].includes(includeComponents))throw Error('Portable component option must be Boolean, 3, 4 or 5.');
+    const version=typeof includeComponents==='number'?includeComponents:includeComponents?2:1;
     if(!Array.isArray(ids)||!ids.length||ids.length>MAX_GROUP_NODES||
        new Set(ids).size!==ids.length||!ids.every(id=>typeof id==='string'&&id))
         throw Error('Select distinct sibling group or spline Nodes.');
@@ -519,7 +531,7 @@ function captureSplineAuthoringGroup(ids,resolve,classOf,includeComponents=false
         if(classes.includes('Splines.SplineContainer')){
             if(++splines>MAX_GROUP_SPLINES)throw Error('Authoring group exceeds 32 splines.');
             authored=captureSplineAuthoring(node,classOf);knots+=authored.knots.length;
-            if(version===4){
+            if(version>=4){
                 const target=node.components.find(c=>classOf(c)==='Splines.SplineContainer');
                 if(splineIndices.has(target))throw Error('Duplicate spline component in source group.');
                 splineIndices.set(target,splines-1);
@@ -537,7 +549,7 @@ function captureSplineAuthoringGroup(ids,resolve,classOf,includeComponents=false
     };
     const roots=ordered.map(n=>walk(n,1));
     if(roots.some(n=>!n))throw Error('Every selected root must contain a spline.');
-    if(version===4){
+    if(version>=4){
         const indices=references.map(target=>{
             if(!target||target.isValid===false||!splineIndices.has(target))
                 throw Error('Explicit spline reference is outside the authoring group.');

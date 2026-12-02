@@ -232,6 +232,40 @@ assert.equal(newMonitor.spline,newTarget);assert.notEqual(newMonitor.spline,side
 assert.throws(()=>restorePortableSplineReference({components:[newMonitor]},{components:[mainSpline]},monitor.type,classOfRecord),/empty spline field/);
 assert.throws(()=>restorePortableSplineReference({components:[{...newMonitor,spline:null}]},{components:[]},monitor.type,classOfRecord),/enabled target spline/);
 monitorComp.spline=null;typedNoise.spline=null;typedSpeed.spline=null;
+// V5 event authoring: no EventHandler objects, runtime histories or UUIDs.
+class EventMarker{constructor(){Object.assign(this,{kind:'Splines.SplineEventMarker',id:'event',enabled:true,positionMode:0,progress:.5,distance:0,direction:0,repeat:0,fireOnStart:false,fireOnLoopEntry:false,fireOnJunctionEntry:false,onCross:[]});}}
+constructors['Splines.SplineEventMarker']=EventMarker;
+const triggerType='Splines.SplineTrigger',trackType='Splines.SplineEventTrack';
+const triggerComp={kind:triggerType,enabled:false,spline:sideSpline,positionMode:2,progress:.8,distance:1,direction:2,workOnce:true,oncePerFollower:false,onCross:[]};
+const marker1=Object.assign(new EventMarker(),{id:'arrive',fireOnJunctionEntry:true,repeat:2});
+const marker2=Object.assign(new EventMarker(),{id:'leave',positionMode:1,distance:2,enabled:false,direction:1,fireOnStart:true,fireOnLoopEntry:true});
+const trackComp={kind:trackType,enabled:true,spline:mainSpline,showGizmos:true,gizmoMarkerSize:.25,markers:[marker1,marker2],onCross:[]};
+root.components.push(triggerComp);childConfig.components.push(trackComp);
+const groupV5=captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,5),groupV5Text=serializeSplineAuthoringGroupJSON(groupV5);
+const mainV5=groupV5.roots[0].children[0],triggerV5=mainV5.components.at(-1),trackV5=mainV5.children[0].components.at(-1);
+assert.equal(groupV5.version,5);assert.equal(groupAuthoringStats(groupV5).components,6);
+assert.equal(triggerV5.splineIndex,1);assert.equal(triggerV5.enabled,false);assert.equal(triggerV5.settings.direction,2);
+assert.equal(trackV5.splineIndex,0);assert.equal(trackV5.arrays.markers[1].id,'leave');
+assert.equal(trackV5.arrays.markers[0].fireOnJunctionEntry,true);
+assert(!Object.hasOwn(trackV5.arrays.markers[0],'onCross'));
+assert.equal(assertAuthoringGroupParity(groupV5,JSON.parse(groupV5Text)),true);
+assert.equal(serializeSplineAuthoringGroupJSON(captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,3)),groupV3Text);
+assert.equal(groupAuthoringStats(captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,4)).components,4);
+const badVersion=JSON.parse(groupV5Text);badVersion.version=4;assert.throws(()=>parseSplineAuthoringGroupJSON(JSON.stringify(badVersion)));
+for(const change of [a=>a[0].id='',a=>a[1].id=a[0].id,a=>a[0].repeat=3,a=>a[0].fireOnStart=1,a=>a[0].onCross=[],a=>a[0].distance=-1,a=>a.push(...Array(255).fill(a[0]))]){
+ const bad=JSON.parse(groupV5Text);change(bad.roots[0].children[0].children[0].components.at(-1).arrays.markers);
+ assert.throws(()=>parseSplineAuthoringGroupJSON(JSON.stringify(bad)));
+}
+marker1.onCross=[{}];assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,5),/must be empty/);marker1.onCross=[];
+trackComp.onCross=[{}];assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,5),/must be empty/);trackComp.onCross=[];
+triggerComp.onCross=[{}];assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,5),/must be empty/);triggerComp.onCross=[];
+const restoredTrack={...trackComp,spline:null,markers:[]};
+assert(restorePortableArrays({components:[restoredTrack]},trackType,trackV5.arrays,fakeCC,classOfRecord));
+assert(restoredTrack.markers[0] instanceof EventMarker);assert.deepEqual(restoredTrack.markers[0].onCross,[]);
+assert.equal(restoredTrack.markers[1].fireOnLoopEntry,true);
+const changedEvent=JSON.parse(groupV5Text);changedEvent.roots[0].children[0].children[0].components.at(-1).arrays.markers[0].id='different';
+assert.throws(()=>assertAuthoringGroupParity(groupV5,changedEvent),/typed array readback mismatch/);
+root.components.pop();childConfig.components.pop();
 const commands=[];let selected=['source'],next=0,removed=0,snapshots=0;
 let failWrite=false,failSnapshot=false,failRefresh=false,failAuthorReadback=false,failGroupReadback=false,failPortableReadback=false,failTypedRestore=false,failReferenceRestore=false;
 const portableByNode=new Map();
@@ -244,7 +278,7 @@ global.Editor={
      if(payload.method==='querySpline')return {found:true,rootUuid:'source',parentUuid:'parent',knots:[]};
      if(payload.method==='queryJsonGeometry')return {ok:true,...scene};
      if(payload.method==='querySplineAuthoringGroup'){
-       const model=JSON.parse(payload.args[1]===4?groupV4Text:payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
+       const model=JSON.parse(payload.args[1]===5?groupV5Text:payload.args[1]===4?groupV4Text:payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
        if(failPortableReadback&&model.version===2)model.roots[0].children[0].components[0].settings.threshold=999;
        if(failGroupReadback)model.roots[0].children[1].authoring.knots[0].mode=4;
        return {ok:true,model};
@@ -265,7 +299,7 @@ global.Editor={
    }
    if(method==='create-node')return 'new-'+(++next);
    if(method==='create-component'){
-     if([monitor.type,modifier.type,noise.type,speed.type].includes(payload.component)){
+     if([monitor.type,modifier.type,noise.type,speed.type,triggerType,trackType].includes(payload.component)){
        const list=portableByNode.get(payload.uuid)||[];list.push(payload.component);portableByNode.set(payload.uuid,list);
      }
      return true;
@@ -410,6 +444,19 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
   result=await methods.importSplineAuthoringGroupJSON(groupV4Text);
   assert.equal(result.ok,false);assert.match(result.error,/Reference restore failed/);
   assert.equal(removed,refRemoved+1);assert.equal(snapshots,refShots+1);failReferenceRestore=false;
+  selected=['source'];
+  const eventShots=snapshots,eventRemoved=removed,eventStart=commands.length;
+  result=await methods.exportSplineAuthoringGroupJSON(5);
+  assert(result.ok,result.error);assert.equal(result.json,groupV5Text);
+  result=await methods.importSplineAuthoringGroupJSON(groupV5Text);
+  assert(result.ok,result.error);assert.equal(result.components,6);assert.equal(snapshots,eventShots+1);
+  const eventCalls=commands.slice(eventStart).filter(c=>c.method==='execute-scene-script');
+  assert(eventCalls.some(c=>c.payload.method==='restoreAuthoringComponentArrays'&&c.payload.args[2]===trackType));
+  assert(eventCalls.some(c=>c.payload.method==='restoreAuthoringSplineReference'&&c.payload.args[2]===triggerType));
+  assert(eventCalls.some(c=>c.payload.method==='restoreAuthoringSplineReference'&&c.payload.args[2]===trackType));
+  selected=['source'];failReferenceRestore=true;
+  result=await methods.importSplineAuthoringGroupJSON(groupV5Text);
+  assert.equal(result.ok,false);assert.equal(removed,eventRemoved+1);assert.equal(snapshots,eventShots+1);failReferenceRestore=false;
   const cfg=require('../package.json').contributions.messages;
   assert.deepEqual(cfg['import-spline-authoring-group-json'].methods,['importSplineAuthoringGroupJSON']);
   assert.deepEqual(cfg['export-spline-authoring-group-json'].methods,['exportSplineAuthoringGroupJSON']);

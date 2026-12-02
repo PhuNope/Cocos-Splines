@@ -123,7 +123,8 @@ Deterministic sampling/cache, nearest point, spline data, noise layers, connecto
 - [x] Phase 3.7b3 — opt-in authoring group v2 portable scalar component configuration (LengthMonitor, Modifiers, Noise, SpeedProfile), exact class/field allowlist, implicit spline bindings only, strict empty array/reference guards, component script preflight, native dump writes and whole-group readback/rollback; v1 unchanged.
 - [x] Phase 3.7b4a — opt-in group V3 portable typed Modifier Keys, Noise Layers, SpeedProfile Keys/Zones, exact bounded schemas, registered class/Vec3 reconstruction in new group, typed readback and rollback, V1/V2 compatibility, pure/Editor regressions.
 - [x] Phase 3.7b4b — opt-in Group V4 internal spline bindings for four portable component types, preorder spline indices, deferred typed restoration inside wrapper, external-reference rejection, readback/rollback and regression fixtures. V1–V3 unchanged.
-- [ ] Native Creator group readback, typed-array/reference serialization, handle refs, Undo/Redo and Prefab isolation; Prefab-aware migration remains separate.
+- [x] Phase 3.7b4c — opt-in Group V5 portable Trigger and Event Track authoring, bounded typed marker IDs/flags, internal spline references, strict empty EventHandler guards, V1–V4 compatibility and regression fixtures.
+- [ ] Native Creator group readback, typed-array/reference serialization, event markers, handle refs, Undo/Redo and Prefab isolation; Prefab-aware migration and portable Junction networks remain separate.
 - [ ] Native Creator Editor 3.8.8 Undo/Redo, Prefab/save-reopen acceptance and full CI verification remain pending.
 
 ### Phase 3.8a — Deterministic Noise Layers for Prefab Population (v2 preview)
