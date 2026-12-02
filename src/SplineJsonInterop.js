@@ -1013,6 +1013,70 @@ function serializeSplineAuthoringGroupJSON(model){
     if(text.length>MAX_BYTES)throw Error('Authoring group JSON exceeds 200,000 characters.');
     return text;
 }
+// Explicit import-time mapping, separate from the versioned authoring schema.
+const ASSET_MAPPING_FORMAT='cocos-splines/asset-mapping';
+function collectPortableAssetReferences(model){
+    const refs=new Map();
+    const add=(uuid,type,label)=>{
+        if(refs.has(uuid)&&refs.get(uuid).type!==type)throw Error('Asset UUID has conflicting types.');
+        if(!refs.has(uuid))refs.set(uuid,{uuid,type,label});
+    };
+    if(model.version>=12)collectPortablePrefabUuids(model).forEach(uuid=>add(uuid,'cc.Prefab','Prefab'));
+    if(model.version>=13)collectPortableMaterialUuids(model).forEach(uuid=>add(uuid,'cc.Material','Material'));
+    if(model.version>=14)collectPortableGraphInputAssets(model).forEach(r=>add(r.uuid,r.type,r.label));
+    if(model.version>=15)collectPortableSharedGraphAssets(model).forEach(r=>add(r.uuid,r.type,r.label));
+    return [...refs.values()];
+}
+function createPortableAssetMapping(model){
+    const checked=parseAuthoringGroupModel(model);
+    return {format:ASSET_MAPPING_FORMAT,version:1,entries:collectPortableAssetReferences(checked).map(({uuid,type})=>({sourceUuid:uuid,targetUuid:uuid,type}))};
+}
+function parsePortableAssetMapping(input,model){
+    const refs=collectPortableAssetReferences(model),sources=new Map(refs.map(r=>[r.uuid,r.type]));
+    if(input===undefined||input==='')return {format:ASSET_MAPPING_FORMAT,version:1,entries:[]};
+    if(typeof input!=='string'||input.length>200000)throw Error('Asset mapping must be bounded JSON text.');
+    let value;try{value=JSON.parse(input);}catch{throw Error('Invalid asset mapping JSON syntax.');}
+    exactKeys(value,['format','version','entries'],'asset mapping');
+    if(value.format!==ASSET_MAPPING_FORMAT||value.version!==1||!Array.isArray(value.entries)||value.entries.length>512)
+        throw Error('Invalid asset mapping format or entry count.');
+    const seen=new Set();
+    const entries=value.entries.map(row=>{
+        exactKeys(row,['sourceUuid','targetUuid','type'],'asset mapping entry');
+        if(!sources.has(row.sourceUuid)||sources.get(row.sourceUuid)!==row.type||seen.has(row.sourceUuid))
+            throw Error('Unknown, duplicate or wrong-type asset mapping source.');
+        seen.add(row.sourceUuid);
+        const targetUuid=row.type==='cc.Mesh'?parsePortableGraphInputUuids([row.targetUuid,null,null,null,null,null])[0]:
+            parsePortablePrefabUuids([row.targetUuid])[0];
+        if(targetUuid===null)throw Error('Asset mapping target cannot be null.');
+        return {sourceUuid:row.sourceUuid,targetUuid,type:row.type};
+    });
+    const bySource=new Map(entries.map(r=>[r.sourceUuid,r.targetUuid])),targets=new Set();
+    for(const {uuid} of refs){
+        const target=bySource.get(uuid)??uuid;
+        // Reject accidental identity collapse, including collisions with unchanged assets.
+        if(targets.has(target))throw Error('Asset mapping would merge distinct source assets.');
+        targets.add(target);
+    }
+    return {format:ASSET_MAPPING_FORMAT,version:1,entries};
+}
+function remapPortableAuthoringAssets(model,input){
+    // Parser returns a detached normalized model; never mutate caller data.
+    const checked=parseAuthoringGroupModel(model),mapping=parsePortableAssetMapping(input,checked);
+    const bySource=new Map(mapping.entries.map(r=>[r.sourceUuid,r.targetUuid]));
+    const remap=uuid=>uuid===null?null:bySource.get(uuid)??uuid;
+    const walk=n=>{
+        for(const c of n.components||[]){
+            for(const field of ['prefabUuids','materialUuids','graphInputUuids'])
+                if(c[field])c[field]=c[field].map(remap);
+            if(c.sharedGraph)c.sharedGraph={...c.sharedGraph,uuid:remap(c.sharedGraph.uuid)};
+        }
+        n.children.forEach(walk);
+    };
+    checked.roots.forEach(walk);
+    const result=parseAuthoringGroupModel(checked);
+    if(JSON.stringify(result).length+1>MAX_BYTES)throw Error('Remapped authoring group exceeds 200,000 characters.');
+    return {model:result,mapping,changed:mapping.entries.filter(row=>row.sourceUuid!==row.targetUuid).length};
+}
 function groupAuthoringStats(model){
     const checked=parseAuthoringGroupModel(model);
     let nodes=0,splines=0,knots=0,components=0;
@@ -1149,4 +1213,4 @@ function assertAuthoringGroupParity(expected,actual){
     a.roots.forEach((n,i)=>compare(n,b.roots[i],'roots.'+i));
     return true;
 }
-module.exports={sharedGraphField,parsePortableSharedGraph,collectPortableSharedGraphAssets,restorePortableSharedGraph,GRAPH_INPUT_FIELDS,parsePortableGraphInputUuids,collectPortableGraphInputAssets,restorePortableGraphInputs,materialFields,parsePortableMaterialUuids,collectPortableMaterialUuids,restorePortableMaterials,parsePortablePrefabUuids,collectPortablePrefabUuids,restorePortablePrefabs,restorePortableRoadSources,restorePortableSplineReference,parsePortableArrays,restorePortableArrays,portableComponentFields,parsePortableComponents,capturePortableComponents,AUTHORING_GROUP_FORMAT,GROUP_WRAPPER,identityTransform,parseAuthoringGroupModel,parseSplineAuthoringGroupJSON,serializeSplineAuthoringGroupJSON,groupAuthoringStats,captureSplineAuthoringGroup,assertAuthoringGroupParity,AUTHORING_FORMAT,parseAuthoringModel,parseSplineAuthoringJSON,serializeSplineAuthoringJSON,captureSplineAuthoring,assertAuthoringParity,FORMAT,VERSION,MAX_BYTES,MAX_KNOTS,parseModel,parseSplineJSON,serializeSplineJSON};
+module.exports={ASSET_MAPPING_FORMAT,collectPortableAssetReferences,createPortableAssetMapping,parsePortableAssetMapping,remapPortableAuthoringAssets,sharedGraphField,parsePortableSharedGraph,collectPortableSharedGraphAssets,restorePortableSharedGraph,GRAPH_INPUT_FIELDS,parsePortableGraphInputUuids,collectPortableGraphInputAssets,restorePortableGraphInputs,materialFields,parsePortableMaterialUuids,collectPortableMaterialUuids,restorePortableMaterials,parsePortablePrefabUuids,collectPortablePrefabUuids,restorePortablePrefabs,restorePortableRoadSources,restorePortableSplineReference,parsePortableArrays,restorePortableArrays,portableComponentFields,parsePortableComponents,capturePortableComponents,AUTHORING_GROUP_FORMAT,GROUP_WRAPPER,identityTransform,parseAuthoringGroupModel,parseSplineAuthoringGroupJSON,serializeSplineAuthoringGroupJSON,groupAuthoringStats,captureSplineAuthoringGroup,assertAuthoringGroupParity,AUTHORING_FORMAT,parseAuthoringModel,parseSplineAuthoringJSON,serializeSplineAuthoringJSON,captureSplineAuthoring,assertAuthoringParity,FORMAT,VERSION,MAX_BYTES,MAX_KNOTS,parseModel,parseSplineJSON,serializeSplineJSON};

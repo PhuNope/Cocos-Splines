@@ -201,21 +201,20 @@ async function writeAuthoringSpline(root,data,guard){
     await property(root,0,'closed',data.closed,'Boolean',false);
     await property(root,0,'reversed',data.reversed,'Boolean',false);
 }
-async function preflightPortablePrefabAssets(model,guard){
-    if(model.version<12)return;
-    const interop=require('./SplineJsonInterop');
-    const refs=interop.collectPortablePrefabUuids(model).map(uuid=>({uuid,type:'cc.Prefab',label:'Prefab'}));
-    if(model.version>=13)refs.push(...interop.collectPortableMaterialUuids(model).map(uuid=>({uuid,type:'cc.Material',label:'Material'})));
-    if(model.version>=14)refs.push(...interop.collectPortableGraphInputAssets(model));
-    if(model.version>=15)refs.push(...interop.collectPortableSharedGraphAssets(model));
-    const checked=new Set();
+async function inspectPortableAssets(model,guard){
+    const refs=require('./SplineJsonInterop').collectPortableAssetReferences(model),results=[];
     for(const {uuid,type,label} of refs){
-        const key=type+':'+uuid;if(checked.has(key))continue;checked.add(key);
         guard();
         const asset=await Editor.Message.request('asset-db','query-asset-info',uuid);
         guard();
-        if(asset?.uuid!==uuid||asset.type!==type)throw Error('Required '+label+' asset missing or wrong type: '+uuid);
+        results.push({uuid,type,label,status:asset?.uuid!==uuid?'missing':asset.type!==type?'wrong-type':'ok'});
     }
+    return results;
+}
+async function preflightPortablePrefabAssets(model,guard){
+    const refs=await inspectPortableAssets(model,guard);
+    const invalid=refs.find(ref=>ref.status!=='ok');
+    if(invalid)throw Error('Required '+invalid.label+' asset missing or wrong type: '+invalid.uuid);
 }
 async function writePortableComponents(id,components,guard,wrapper){
     for(const c of components){
@@ -2272,13 +2271,24 @@ const methods={
             return {ok:true,json,...groupAuthoringStats(r.model)};
         }catch(error){return alertError('export-spline-authoring-group-json',error);}
     },
-    async importSplineAuthoringGroupJSON(input){
+    async inspectSplineAuthoringGroupAssets(input,mappingText=''){
+        try{
+            const interop=require('./SplineJsonInterop'),source=parseSplineAuthoringGroupJSON(input);
+            const mapping=mappingText===''?interop.createPortableAssetMapping(source):interop.parsePortableAssetMapping(mappingText,source);
+            const json=JSON.stringify(mapping,null,2);
+            const result=interop.remapPortableAuthoringAssets(source,json);
+            const assets=await inspectPortableAssets(result.model,()=>{});
+            return {ok:true,mapping:json,assets,changed:result.changed,ready:assets.every(a=>a.status==='ok')};
+        }catch(error){return alertError('inspect-spline-authoring-group-assets',error);}
+    },
+    async importSplineAuthoringGroupJSON(input,mappingText=''){
         if(knotEditBusy)return alertError('import-spline-authoring-group-json',Error('Another spline edit is in progress.'));
         knotEditBusy=true;
         let created=null,committed=false;
         const splineRoots=[],pendingReferences=[],pendingJunctions=[],pendingTraffic=[],modifierRoots=[],pendingModifiers=[],roadRoots=[],pendingRoadSources=[],pendingGraphs=[],pendingPrefabs=[],pendingMaterials=[],pendingGraphInputs=[],pendingSharedGraphs=[];
         try{
-            const data=parseSplineAuthoringGroupJSON(input),stats=groupAuthoringStats(data);
+            const remapped=require('./SplineJsonInterop').remapPortableAuthoringAssets(parseSplineAuthoringGroupJSON(input),mappingText);
+            const data=remapped.model,stats=groupAuthoringStats(data);
             await ensureClasses();
             const types=new Set();
             const collect=n=>{for(const c of n.components||[])types.add(c.type);n.children.forEach(collect);};
@@ -2389,7 +2399,7 @@ const methods={
             guard();await snapshot();committed=true;
             try{selectOnly(created);}catch(error){console.warn('[Cocos Splines] Group selection skipped:',error);}
             for(const id of splineRoots)try{await invokeScene('refreshPreview',id);}catch(error){console.warn('[Cocos Splines] Group preview skipped:',error);}
-            return {ok:true,root:created,...stats,verified:true};
+            return {ok:true,root:created,...stats,verified:true,mappedAssets:remapped.changed};
         }catch(error){
             if(created&&!committed){
                 try{const r=await Editor.Message.request('scene','remove-node',{uuid:created,snapshot:false});

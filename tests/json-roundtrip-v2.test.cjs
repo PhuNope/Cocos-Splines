@@ -602,14 +602,41 @@ assert.equal(inactive.roots[0].children[0].children[0].components[0].sharedGraph
 Object.assign(graphComp,{graphAsset:null});
 Object.assign(populationComp,{populationGraphAsset:null,populationGraphJson:oldPopulationText,prefabs:[],spawnOnStart:false});
 root.children.splice(0,2);
+// Explicit cross-project mapping: only typed asset fields are changed, never graph text.
+const {createPortableAssetMapping,remapPortableAuthoringAssets,collectPortableAssetReferences}=require('../src/SplineJsonInterop');
+const mappedPrefab='77777777-7777-4777-8777-777777777777',mappedMesh='88888888-8888-4888-8888-888888888888@f00d',mappedShared='99999999-9999-4999-8999-999999999999',mappedMaterial='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const mappingSource=JSON.parse(groupV15Text);
+const mapTemplate=createPortableAssetMapping(mappingSource);
+assert.equal(mapTemplate.format,'cocos-splines/asset-mapping');assert.equal(mapTemplate.entries.length,6);
+const mappedTable={...mapTemplate,entries:mapTemplate.entries.map(row=>({...row,targetUuid:row.sourceUuid===prefabA.uuid?mappedPrefab:row.sourceUuid===meshInput.uuid?mappedMesh:row.sourceUuid===sharedGeometry.uuid?mappedShared:row.targetUuid}))};
+const mapText=JSON.stringify(mappedTable),mappedResult=remapPortableAuthoringAssets(mappingSource,mapText),mappedGroup=mappedResult.model;
+assert.equal(mappedResult.changed,3);assert.equal(mappedGroup.version,15);assert.deepEqual(mappingSource,JSON.parse(groupV15Text));
+const mappedG=mappedGroup.roots[0].children[0].children[0].components[0],mappedP=mappedGroup.roots[0].children[0].children[1].components[0];
+assert.equal(mappedG.sharedGraph.uuid,mappedShared);assert.equal(mappedG.sharedGraph.json,g15.sharedGraph.json);
+assert.equal(mappedG.settings.graphJson,g15.settings.graphJson);assert.equal(mappedG.graphInputUuids[1],mappedMesh);
+assert.deepEqual(mappedP.prefabUuids,[mappedPrefab,prefabB.uuid]);assert.equal(mappedP.sharedGraph.uuid,sharedPopulation.uuid);
+assert.equal(serializeSplineAuthoringGroupJSON(remapPortableAuthoringAssets(mappingSource,'').model),groupV15Text);
+const matMap={format:mapTemplate.format,version:1,entries:[{sourceUuid:materialA.uuid,targetUuid:mappedMaterial,type:'cc.Material'}]};
+const mappedMat=remapPortableAuthoringAssets(JSON.parse(groupV13Text),JSON.stringify(matMap));
+assert.equal(mappedMat.changed,1);assert.equal(mappedMat.model.roots[0].children[0].children[0].components[0].materialUuids[0],mappedMaterial);
+assert.equal(mappedMat.model.roots[0].children[0].children[2].components[0].materialUuids[1],null);
+for(const change of [v=>v.version=2,v=>v.extra=true,v=>v.entries.push(v.entries[0]),v=>v.entries[0].sourceUuid=mappedMaterial,v=>v.entries[0].type='cc.Mesh',v=>v.entries[0].targetUuid=null,v=>v.entries[0].targetUuid='db://assets/a.prefab',v=>v.entries[0].targetUuid=v.entries[1].targetUuid]){
+ const bad=JSON.parse(mapText);change(bad);assert.throws(()=>remapPortableAuthoringAssets(mappingSource,JSON.stringify(bad)));
+}
+const partial={format:mapTemplate.format,version:1,entries:[{sourceUuid:prefabA.uuid,targetUuid:prefabB.uuid,type:'cc.Prefab'}]};
+assert.throws(()=>remapPortableAuthoringAssets(mappingSource,JSON.stringify(partial)),/merge distinct/);
+partial.entries.push({sourceUuid:prefabB.uuid,targetUuid:prefabA.uuid,type:'cc.Prefab'});
+const swappedRefs=remapPortableAuthoringAssets(mappingSource,JSON.stringify(partial)).model;
+assert.deepEqual(swappedRefs.roots[0].children[0].children[1].components[0].prefabUuids,[prefabB.uuid,prefabA.uuid]);
 const commands=[];let selected=['source'],next=0,removed=0,snapshots=0;
-let failWrite=false,failSnapshot=false,failRefresh=false,failAuthorReadback=false,failGroupReadback=false,failPortableReadback=false,failTypedRestore=false,failReferenceRestore=false,failJunctionRestore=false,failTrafficRestore=false,failRoadSources=false,failGraphRebuild=false,failPrefabAsset=false,failPrefabRestore=false,failMaterialAsset=false,failMaterialRestore=false,failGraphInputAsset=false,failGraphInputRestore=false,failSharedAsset=false,failSharedRestore=false;
+let failWrite=false,failSnapshot=false,failRefresh=false,failAuthorReadback=false,failGroupReadback=false,failPortableReadback=false,failTypedRestore=false,failReferenceRestore=false,failJunctionRestore=false,failTrafficRestore=false,failRoadSources=false,failGraphRebuild=false,failPrefabAsset=false,failPrefabRestore=false,failMaterialAsset=false,failMaterialRestore=false,failGraphInputAsset=false,failGraphInputRestore=false,failSharedAsset=false,failSharedRestore=false,failMappedAsset=false,mappedReadback=false;
 const portableByNode=new Map();
 global.Editor={
  Selection:{getSelected:()=>selected,clear(){selected=[];},select(_kind,id){selected=[id];}},
  Message:{request:async (channel,method,payload)=>{
    if(channel==='asset-db'&&method==='query-asset-info'){
      commands.push({method,payload});
+     if([mappedPrefab,mappedMesh,mappedShared].includes(payload))return failMappedAsset?null:{uuid:payload,type:payload===mappedPrefab?'cc.Prefab':payload===mappedMesh?'cc.Mesh':'cc.JsonAsset'};
      if(payload===sharedGeometry.uuid||payload===sharedPopulation.uuid)return failSharedAsset?null:{uuid:payload,type:'cc.JsonAsset'};
      if(payload===meshInput.uuid||payload===profileInput.uuid)return failGraphInputAsset?null:{uuid:payload,type:payload===meshInput.uuid?'cc.Mesh':'cc.JsonAsset'};
      if([materialA.uuid,materialB.uuid].includes(payload))return {uuid:payload,type:failMaterialAsset?'cc.Prefab':'cc.Material'};
@@ -621,7 +648,7 @@ global.Editor={
      if(payload.method==='querySpline')return {found:true,rootUuid:'source',parentUuid:'parent',knots:[]};
      if(payload.method==='queryJsonGeometry')return {ok:true,...scene};
      if(payload.method==='querySplineAuthoringGroup'){
-       const model=JSON.parse(payload.args[1]===15?groupV15Text:payload.args[1]===14?groupV14Text:payload.args[1]===13?groupV13Text:payload.args[1]===12?groupV12Text:payload.args[1]===11?groupV11Text:payload.args[1]===10?groupV10Text:payload.args[1]===9?groupV9Text:payload.args[1]===8?groupV8Text:payload.args[1]===7?groupV7Text:payload.args[1]===6?groupV6Text:payload.args[1]===5?groupV5Text:payload.args[1]===4?groupV4Text:payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
+       const model=JSON.parse(payload.args[1]===15?(mappedReadback?JSON.stringify(mappedGroup):groupV15Text):payload.args[1]===14?groupV14Text:payload.args[1]===13?groupV13Text:payload.args[1]===12?groupV12Text:payload.args[1]===11?groupV11Text:payload.args[1]===10?groupV10Text:payload.args[1]===9?groupV9Text:payload.args[1]===8?groupV8Text:payload.args[1]===7?groupV7Text:payload.args[1]===6?groupV6Text:payload.args[1]===5?groupV5Text:payload.args[1]===4?groupV4Text:payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
        if(failPortableReadback&&model.version===2)model.roots[0].children[0].components[0].settings.threshold=999;
        if(failGroupReadback)model.roots[0].children[1].authoring.knots[0].mode=4;
        return {ok:true,model};
@@ -929,7 +956,24 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
     assert(sharedCalls.findIndex(c=>c.payload.method===method)>sharedCalls.indexOf(sharedRestores[1]));
   selected=['source'];failSharedRestore=true;
   result=await methods.importSplineAuthoringGroupJSON(groupV15Text);assert.equal(result.ok,false);assert.match(result.error,/Shared Graph content mismatch/);assert.equal(removed,sharedRemoved+1);assert.equal(snapshots,sharedShots+1);failSharedRestore=false;
+  selected=['source'];
+  const mapShots=snapshots,mapRemoved=removed,mapNodes=next,mapStart=commands.length;
+  result=await methods.inspectSplineAuthoringGroupAssets(groupV15Text);
+  assert(result.ok,result.error);assert.equal(result.ready,true);assert.equal(result.changed,0);assert.equal(JSON.parse(result.mapping).entries.length,6);
+  result=await methods.inspectSplineAuthoringGroupAssets(groupV15Text,mapText);assert(result.ok,result.error);assert.equal(result.ready,true);assert.equal(result.changed,3);
+  failMappedAsset=true;
+  result=await methods.inspectSplineAuthoringGroupAssets(groupV15Text,mapText);assert(result.ok);assert.equal(result.ready,false);
+  result=await methods.importSplineAuthoringGroupJSON(groupV15Text,mapText);assert.equal(result.ok,false);assert.equal(next,mapNodes);assert.equal(snapshots,mapShots);assert.equal(removed,mapRemoved);
+  failMappedAsset=false;mappedReadback=true;
+  result=await methods.importSplineAuthoringGroupJSON(groupV15Text,mapText);assert(result.ok,result.error);assert.equal(result.mappedAssets,3);assert.equal(snapshots,mapShots+1);
+  const mapCalls=commands.slice(mapStart),mapShared=mapCalls.filter(c=>c.method==='execute-scene-script'&&c.payload.method==='restoreAuthoringSharedGraphAsset');
+  assert(mapShared.some(c=>c.payload.args[3].uuid===mappedShared));
+  assert(mapCalls.some(c=>c.method==='execute-scene-script'&&c.payload.method==='restoreAuthoringPrefabAssets'&&c.payload.args[2][0]===mappedPrefab));
+  assert(mapCalls.some(c=>c.method==='execute-scene-script'&&c.payload.method==='restoreAuthoringGraphInputAssets'&&c.payload.args[2][1]===mappedMesh));
+  selected=['source'];failSharedRestore=true;
+  result=await methods.importSplineAuthoringGroupJSON(groupV15Text,mapText);assert.equal(result.ok,false);assert.equal(removed,mapRemoved+1);assert.equal(snapshots,mapShots+1);failSharedRestore=false;mappedReadback=false;
   const cfg=require('../package.json').contributions.messages;
+  assert.deepEqual(cfg['inspect-spline-authoring-group-assets'].methods,['inspectSplineAuthoringGroupAssets']);
   assert.deepEqual(cfg['import-spline-authoring-group-json'].methods,['importSplineAuthoringGroupJSON']);
   assert.deepEqual(cfg['export-spline-authoring-group-json'].methods,['exportSplineAuthoringGroupJSON']);
   assert.deepEqual(cfg['save-spline-authoring-group-json'].methods,['saveSplineAuthoringGroupJSON']);
@@ -938,7 +982,7 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
   assert.deepEqual(cfg['import-spline-json'].methods,['importSplineJSON']);
   assert.deepEqual(cfg['export-spline-json'].methods,['exportSplineJSON']);
   const panel=require('../dist/contributions/inspector/Container.js');
-  for(const selector of ['spl-native-json','spl-native-json-import','spl-native-json-export','spl-author-json','spl-author-json-import','spl-author-json-export','spl-author-group-json','spl-author-group-import','spl-author-group-export','spl-author-group-components'])
+  for(const selector of ['spl-native-json','spl-native-json-import','spl-native-json-export','spl-author-json','spl-author-json-import','spl-author-json-export','spl-author-group-json','spl-author-group-import','spl-author-group-export','spl-author-group-components','spl-author-group-mapping','spl-author-group-check-assets'])
     assert(panel.template.includes(selector),'Inspector missing JSON control '+selector);
   assert(commands.filter(c=>c.method==='remove-node').every(c=>c.payload.uuid!=='source'),
     'Only newly constructed root may be removed');
