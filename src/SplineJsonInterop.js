@@ -93,4 +93,133 @@ function serializeSplineJSON(scene){
     if(output.length>MAX_BYTES)throw Error('Spline JSON exceeds 200,000 characters.');
     return output;
 }
-module.exports={FORMAT,VERSION,MAX_BYTES,MAX_KNOTS,parseModel,parseSplineJSON,serializeSplineJSON};
+/** Authoring is a distinct, opt-in value-only schema. Resolved controls
+ * are a readback witness, not the source of the imported tangent fields.
+ */
+const AUTHORING_FORMAT='cocos-splines/authoring';
+function exactKeys(value,keys,label){
+    if(!obj(value)||Object.keys(value).length!==keys.length||
+       !keys.every(k=>Object.hasOwn(value,k)))throw Error('Invalid '+label+' fields.');
+}
+function authorTransform(value,label){
+    exactKeys(value,['position','rotation','scale'],label);
+    const result={position:vector(value.position,3,label+'.position'),
+        rotation:vector(value.rotation,4,label+'.rotation'),
+        scale:vector(value.scale,3,label+'.scale')};
+    checkQuaternion(result.rotation);
+    return result;
+}
+function parseAuthoringModel(model){
+    exactKeys(model,['format','version','space','dimension','closed','reversed','samplesPerCurve','localTransform','knots'],'authoring model');
+    if(model.format!==AUTHORING_FORMAT||model.version!==1||model.space!=='container-local')
+        throw Error('Expected cocos-splines/authoring v1 in container-local space.');
+    if(!Array.isArray(model.knots)||model.knots.length<2||model.knots.length>MAX_KNOTS)
+        throw Error('Authoring JSON requires 2–256 Knots.');
+    const localTransform=authorTransform(model.localTransform,'root transform');
+    const knots=model.knots.map((k,i)=>{
+        const label='knot '+i;
+        exactKeys(k,['localTransform','mode','tension','tangentsInKnotSpace','tangentIn','tangentOut',
+            'editTangentHandles','handleIn','handleOut','resolved'],label);
+        if(!Number.isInteger(k.mode)||k.mode<0||k.mode>4||
+           !number(k.tension)||k.tension<0||typeof k.tangentsInKnotSpace!=='boolean'||
+           typeof k.editTangentHandles!=='boolean')throw Error('Invalid '+label+' authoring settings.');
+        exactKeys(k.resolved,['position','tangentIn','tangentOut'],label+' resolved');
+        return {localTransform:authorTransform(k.localTransform,label+' transform'),
+            mode:k.mode,tension:k.tension,tangentsInKnotSpace:k.tangentsInKnotSpace,
+            tangentIn:vector(k.tangentIn,3,label+' tangentIn'),tangentOut:vector(k.tangentOut,3,label+' tangentOut'),
+            editTangentHandles:k.editTangentHandles,
+            handleIn:k.handleIn===null?null:authorTransform(k.handleIn,label+' handleIn'),
+            handleOut:k.handleOut===null?null:authorTransform(k.handleOut,label+' handleOut'),
+            resolved:{position:vector(k.resolved.position,3,label+' resolved position'),
+                tangentIn:vector(k.resolved.tangentIn,3,label+' resolved tangentIn'),
+                tangentOut:vector(k.resolved.tangentOut,3,label+' resolved tangentOut')}};
+    });
+    // Validate resolved plane, metadata and root via the existing geometry schema.
+    parseModel({format:FORMAT,version:VERSION,space:model.space,dimension:model.dimension,
+        closed:model.closed,reversed:model.reversed,samplesPerCurve:model.samplesPerCurve,
+        localTransform,knots:knots.map(k=>k.resolved)});
+    return {format:AUTHORING_FORMAT,version:1,space:'container-local',dimension:model.dimension,
+        closed:model.closed,reversed:model.reversed,samplesPerCurve:model.samplesPerCurve,localTransform,knots};
+}
+function parseSplineAuthoringJSON(input){
+    if(typeof input!=='string'||input.length<2||input.length>MAX_BYTES)
+        throw Error('Spline authoring JSON text must be 2–200,000 characters.');
+    let model;try{model=JSON.parse(input);}catch(_){throw Error('Invalid spline authoring JSON syntax.');}
+    return parseAuthoringModel(model);
+}
+function serializeSplineAuthoringJSON(model){
+    const text=JSON.stringify(parseAuthoringModel(model),null,2)+'\n';
+    if(text.length>MAX_BYTES)throw Error('Spline authoring JSON exceeds 200,000 characters.');
+    return text;
+}
+function captureSplineAuthoring(root,classOf){
+    if(!root||root.isValid===false)throw Error('Invalid SplineContainer root.');
+    const containers=(root.components||[]).filter(c=>classOf(c)==='Splines.SplineContainer');
+    if(containers.length!==1||containers[0].enabled===false)throw Error('Requires one enabled SplineContainer.');
+    const spline=containers[0];
+    if(typeof spline.getNaturalResolvedKnots!=='function')throw Error('Resolved geometry unavailable.');
+    const transform=(node,label)=>({position:fromVec(node.position,label+' position'),
+        rotation:fromQuat(node.rotation,label+' rotation'),scale:fromVec(node.scale,label+' scale')});
+    const revision=typeof spline.getRevision==='function'?spline.getRevision():null;
+    const ordered=[];
+    for(const node of root.children||[]){
+        const components=(node.components||[]).filter(c=>classOf(c)==='Splines.SplineKnot');
+        if(!components.length)continue;
+        if(components.length!==1||components[0].enabled===false||node.isValid===false)
+            throw Error('Disabled, invalid or duplicate direct SplineKnot is unsupported.');
+        ordered.push({node,knot:components[0]});
+        if(ordered.length>MAX_KNOTS)throw Error('Authoring JSON exceeds 256 Knots.');
+    }
+    const resolved=spline.getNaturalResolvedKnots();
+    if(!Array.isArray(resolved)||resolved.length!==ordered.length)throw Error('Authored and resolved Knot counts differ.');
+    const knots=ordered.map(({node,knot},i)=>{
+        const handle=(h,label)=>{
+            if(h===null||h===undefined)return null;
+            if(h.isValid===false||h.parent!==node||!(node.children||[]).includes(h))
+                throw Error(label+' must be a valid direct child of its Knot.');
+            return transform(h,label);
+        };
+        if(knot.tangentInHandle&&knot.tangentInHandle===knot.tangentOutHandle)
+            throw Error('Shared tangent handle is unsupported.');
+        const r=resolved[i];
+        return {localTransform:transform(node,'knot '+i),mode:knot.mode,tension:knot.tension,
+            tangentsInKnotSpace:knot.tangentsInKnotSpace,
+            tangentIn:fromVec(knot.tangentIn,'raw tangentIn'),tangentOut:fromVec(knot.tangentOut,'raw tangentOut'),
+            editTangentHandles:knot.editTangentHandles,
+            handleIn:handle(knot.tangentInHandle,'incoming handle'),handleOut:handle(knot.tangentOutHandle,'outgoing handle'),
+            resolved:{position:fromVec(r.position,'resolved position'),tangentIn:fromVec(r.tangentIn,'resolved tangentIn'),
+                tangentOut:fromVec(r.tangentOut,'resolved tangentOut')}};
+    });
+    const result=parseAuthoringModel({format:AUTHORING_FORMAT,version:1,space:'container-local',
+        dimension:spline.dimension,closed:spline.closed,reversed:spline.reversed,samplesPerCurve:spline.samplesPerCurve,
+        localTransform:transform(root,'root'),knots});
+    if(revision!==null&&revision!==spline.getRevision())throw Error('Spline changed during authoring capture.');
+    return result;
+}
+/** Compare authored properties and resolved cubic witness after Scene readback.
+ * Allow Float32-scale roundoff and equivalent quaternion signs only.
+ */
+function assertAuthoringParity(expected,actual){
+    const a=parseAuthoringModel(expected),b=parseAuthoringModel(actual);
+    const near=(x,y)=>Math.abs(x-y)<=2e-6+2e-7*Math.max(Math.abs(x),Math.abs(y));
+    const compare=(x,y,label)=>{
+        if(Array.isArray(x)){
+            if(!Array.isArray(y)||x.length!==y.length)throw Error('Authoring readback mismatch: '+label);
+            const direct=x.every((v,i)=>near(v,y[i]));
+            const flipped=label.endsWith('.rotation')&&x.every((v,i)=>near(v,-y[i]));
+            if(!direct&&!flipped)throw Error('Authoring readback mismatch: '+label);
+        }else if(obj(x)){
+            if(!obj(y))throw Error('Authoring readback mismatch: '+label);
+            for(const key of Object.keys(x))compare(x[key],y[key],label+'.'+key);
+        }else if(typeof x==='number'&&label.endsWith('.tension')){
+            if(!near(x,y))throw Error('Authoring readback mismatch: '+label);
+        }else if(x!==y)throw Error('Authoring readback mismatch: '+label);
+    };
+    if(a.knots.length!==b.knots.length)throw Error('Authoring readback mismatch: knot count');
+    for(const key of Object.keys(a)){
+        if(key==='knots')a.knots.forEach((k,i)=>compare(k,b.knots[i],'knots.'+i));
+        else compare(a[key],b[key],key);
+    }
+    return true;
+}
+module.exports={AUTHORING_FORMAT,parseAuthoringModel,parseSplineAuthoringJSON,serializeSplineAuthoringJSON,captureSplineAuthoring,assertAuthoringParity,FORMAT,VERSION,MAX_BYTES,MAX_KNOTS,parseModel,parseSplineJSON,serializeSplineJSON};

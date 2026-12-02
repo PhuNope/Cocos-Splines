@@ -66,3 +66,8 @@ Cubic giữa Knot A và B: `P0 = A.position`, `P1 = A.position + A.tangentOut`, 
 - [ ] Kiểm tra log và Scene nếu import gặp IPC failure hoặc snapshot rejection; rollback chỉ là best effort.
 
 **Chỉ branch v2 preview, không tag, không release.**
+
+
+## Phase 3.7b1 — Rich Spline Authoring JSON (V1, opt-in)
+
+Dùng **SplineContainer > Spline Authoring JSON (V1)**. Schema riêng `cocos-splines/authoring`, version 1, container-local; Geometry JSON v1 và Unity import không thay đổi. Lưu root/Knot local position/quaternion/scale, dimension/closed/reversed/samplesPerCurve, raw tangentIn/Out, tangent mode 0–4, tension, tangentsInKnotSpace, editTangentHandles, direct child handle local transform (null nếu không có), và natural resolved cubic witness. Import tạo sibling mới, Knot và handle mới, chỉ gán references đến Node mới tạo. Không lưu source UUID, tên Node, Prefab link/overrides, unrelated child Nodes, arbitrary components, gizmo color hoặc Junction/renderer data. Disabled/duplicate Knot, invalid/shared/non-direct handle references bị từ chối. Strict field allowlist, 2–256 Knots, 200 KB, finite bounds, quaternion và resolved plane validation. Authored values có thể nằm ngoài 2D plane vì runtime resolve projection; witness phải đúng plane. Sau tạo, đọc lại authoring và resolved geometry; compare metadata, numeric tolerance (absolute 2e-6 + relative 2e-7), equivalent quaternion signs. Sai thì best-effort remove root, không snapshot; thành công một snapshot. Native Creator 3.8.8 readback, handle serialization, Prefab, Undo/Redo chưa nghiệm thu. Native checklist: 5 tangent modes, rotated Knot with one/both handles, reversed/closed, XY/XZ, save/reopen, Undo/Redo, original Prefab unchanged. Do not use for full hierarchy backup.

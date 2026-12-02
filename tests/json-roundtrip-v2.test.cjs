@@ -63,8 +63,57 @@ const bad=[
 for(const invalid of bad)assert.throws(()=>parseSplineJSON(invalid),'Reject malformed JSON model');
 assert.throws(()=>serializeSplineJSON({...scene,knots:[scene.knots[0]]}));
 assert.throws(()=>serializeSplineJSON({...scene,knots:[{...scene.knots[0],position:V(NaN,0,0)},...scene.knots.slice(1)]}));
+// Separate authoring schema: raw fields, Knot transforms, optional direct
+// handles and independent resolved cubic witness.
+const {AUTHORING_FORMAT,parseSplineAuthoringJSON,serializeSplineAuthoringJSON,captureSplineAuthoring,assertAuthoringParity}=require('../src/SplineJsonInterop');
+const nodeTransform={position:[0,0,0],rotation:[0,0,0,1],scale:[1,1,1]};
+const author={format:AUTHORING_FORMAT,version:1,space:'container-local',dimension:0,closed:true,reversed:true,samplesPerCurve:48,
+ localTransform:round.localTransform,knots:round.knots.map((r,i)=>({
+   localTransform:{...nodeTransform,position:r.position,rotation:i===1?[0,0,Math.SQRT1_2,Math.SQRT1_2]:[0,0,0,1]},
+   mode:[0,3,4][i],tension:.25+i*.1,tangentsInKnotSpace:i===1,
+   tangentIn:[-1,i,0],tangentOut:[2,0,i],editTangentHandles:i===1,
+   handleIn:i===1?{...nodeTransform,position:[-2,0,0]}:null,
+   handleOut:i===1?{...nodeTransform,position:[2,1,0],scale:[2,1,1]}:null,
+   resolved:r
+ }))};
+const authorText=serializeSplineAuthoringJSON(author);
+assert.deepEqual(parseSplineAuthoringJSON(authorText),author);
+assert.throws(()=>parseSplineJSON(authorText));
+assert.throws(()=>parseSplineAuthoringJSON(text));
+const authorMutate=fn=>{const copy=JSON.parse(authorText);fn(copy);return JSON.stringify(copy);};
+for(const bad of [authorMutate(x=>x.knots[0].mode=5),authorMutate(x=>x.knots[0].tension=-1),
+ authorMutate(x=>x.knots[0].localTransform.rotation=[0,0,0,0]),authorMutate(x=>x.knots[0].handleIn='source-uuid'),
+ authorMutate(x=>x.knots[1].handleIn.uuid='source-uuid'),authorMutate(x=>x.knots[0].components=[]),
+ authorMutate(x=>x.knots[0].editTangentHandles='true'),authorMutate(x=>x.dimension=1)])
+ assert.throws(()=>parseSplineAuthoringJSON(bad));
+const nearAuthor=JSON.parse(authorText);nearAuthor.knots[1].localTransform.rotation=nearAuthor.knots[1].localTransform.rotation.map(x=>-x);
+nearAuthor.knots[1].resolved.tangentIn[0]+=1e-7;
+assert.equal(assertAuthoringParity(author,nearAuthor),true);
+nearAuthor.knots[1].resolved.tangentIn[0]+=1;
+assert.throws(()=>assertAuthoringParity(author,nearAuthor),/resolved.tangentIn/);
+const asVec=v=>V(...v),asTransform=t=>({position:asVec(t.position),rotation:{...asVec(t.rotation),w:t.rotation[3]},scale:asVec(t.scale)});
+const root={...asTransform(author.localTransform),children:[],components:[]};
+const authoredSpline={kind:'Splines.SplineContainer',dimension:0,closed:true,reversed:true,samplesPerCurve:48,
+ getRevision:()=> 'stable',getNaturalResolvedKnots:()=>scene.knots};
+root.components=[authoredSpline];
+for(const k of author.knots){
+ const node={...asTransform(k.localTransform),parent:root,children:[],components:[]};
+ const component={kind:'Splines.SplineKnot',mode:k.mode,tension:k.tension,tangentsInKnotSpace:k.tangentsInKnotSpace,
+  tangentIn:asVec(k.tangentIn),tangentOut:asVec(k.tangentOut),editTangentHandles:k.editTangentHandles};
+ for(const [key,field] of [['handleIn','tangentInHandle'],['handleOut','tangentOutHandle']]){
+  component[field]=k[key]?{...asTransform(k[key]),parent:node}:null;
+  if(component[field])node.children.push(component[field]);
+ }
+ node.components=[component];root.children.push(node);
+}
+assert.deepEqual(captureSplineAuthoring(root,c=>c.kind),author);
+root.children[0].components[0].enabled=false;assert.throws(()=>captureSplineAuthoring(root,c=>c.kind),/Disabled/);
+delete root.children[0].components[0].enabled;
+const knotWithHandles=root.children[1].components[0],savedHandle=knotWithHandles.tangentOutHandle;
+knotWithHandles.tangentOutHandle=knotWithHandles.tangentInHandle;assert.throws(()=>captureSplineAuthoring(root,c=>c.kind),/Shared/);
+knotWithHandles.tangentOutHandle=savedHandle;
 const commands=[];let selected=['source'],next=0,removed=0,snapshots=0;
-let failWrite=false,failSnapshot=false,failRefresh=false;
+let failWrite=false,failSnapshot=false,failRefresh=false,failAuthorReadback=false;
 global.Editor={
  Selection:{getSelected:()=>selected,clear(){selected=[];},select(_kind,id){selected=[id];}},
  Message:{request:async (channel,method,payload)=>{
@@ -73,6 +122,11 @@ global.Editor={
    if(method==='execute-scene-script'){
      if(payload.method==='querySpline')return {found:true,rootUuid:'source',parentUuid:'parent',knots:[]};
      if(payload.method==='queryJsonGeometry')return {ok:true,...scene};
+     if(payload.method==='querySplineAuthoring'){
+       const model=JSON.parse(authorText);
+       if(failAuthorReadback&&payload.args[0]!=='source')model.knots[1].mode=4;
+       return {ok:true,model};
+     }
      if(payload.method==='refreshPreview'){
        if(failRefresh)throw Error('Preview unavailable');
        return {ok:true};
@@ -132,11 +186,35 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
   result=await methods.importSplineJSON(text);
   assert(result.ok,'Refresh failure after commit must not delete imported spline');
   assert.equal(removed,2);failRefresh=false;
+  selected=['source'];
+  const authorStart=commands.length,authorNodes=next,authorSnapshots=snapshots,authorRemoved=removed;
+  result=await methods.exportSplineAuthoringJSON();
+  assert(result.ok,result.error);assert.equal(result.json,authorText);
+  assert.equal(next,authorNodes);assert.equal(snapshots,authorSnapshots);
+  result=await methods.importSplineAuthoringJSON(authorText);
+  assert(result.ok,result.error);assert.equal(result.verified,true);
+  assert.equal(next,authorNodes+6); // root + 3 Knots + 2 direct handle Nodes
+  assert.equal(snapshots,authorSnapshots+1);
+  const writes=commands.slice(authorStart).filter(c=>c.method==='set-property');
+  assert(writes.some(c=>c.payload.path==='__comps__.0.mode'&&c.payload.dump.value===3));
+  assert(writes.some(c=>c.payload.path==='__comps__.0.tangentInHandle'&&/^new-/.test(c.payload.dump.value)));
+  assert(writes.some(c=>c.payload.path==='__comps__.0.tangentOutHandle'&&/^new-/.test(c.payload.dump.value)));
+  assert(writes.some(c=>c.payload.path==='__comps__.0.editTangentHandles'&&c.payload.dump.value===true));
+  selected=['source'];failAuthorReadback=true;
+  result=await methods.importSplineAuthoringJSON(authorText);
+  assert.equal(result.ok,false);assert.match(result.error,/readback mismatch/);
+  assert.equal(removed,authorRemoved+1);assert.equal(snapshots,authorSnapshots+1);
+  failAuthorReadback=false;
+  const invalidAuthorNodes=next;
+  result=await methods.importSplineAuthoringJSON(authorMutate(x=>x.knots[0].handleIn='source-uuid'));
+  assert.equal(result.ok,false);assert.equal(next,invalidAuthorNodes);assert.equal(snapshots,authorSnapshots+1);
   const cfg=require('../package.json').contributions.messages;
+  assert.deepEqual(cfg['import-spline-authoring-json'].methods,['importSplineAuthoringJSON']);
+  assert.deepEqual(cfg['export-spline-authoring-json'].methods,['exportSplineAuthoringJSON']);
   assert.deepEqual(cfg['import-spline-json'].methods,['importSplineJSON']);
   assert.deepEqual(cfg['export-spline-json'].methods,['exportSplineJSON']);
   const panel=require('../dist/contributions/inspector/Container.js');
-  for(const selector of ['spl-native-json','spl-native-json-import','spl-native-json-export'])
+  for(const selector of ['spl-native-json','spl-native-json-import','spl-native-json-export','spl-author-json','spl-author-json-import','spl-author-json-export'])
     assert(panel.template.includes(selector),'Inspector missing JSON control '+selector);
   assert(commands.filter(c=>c.method==='remove-node').every(c=>c.payload.uuid!=='source'),
     'Only newly constructed root may be removed');

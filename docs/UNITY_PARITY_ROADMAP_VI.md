@@ -110,7 +110,7 @@ Deterministic sampling/cache, nearest point, spline data, noise layers, connecto
 - [x] Phase 3.7a5 — basic SVG geometry rect/rounded rect, circle/ellipse, line, polyline/polygon to canonical cubic path pipeline; corner inheritance/clamping, strict user-unit dimensions/points, mixed nested transforms, bounded aggregate preflight and pure/Editor regressions.
 - [x] Phase 3.7a6 — opt-in root viewBox/viewport affine mapping, explicit width/height user-unit or px, preserveAspectRatio nine alignments/meet/slice/none, nested transform composition and tangent preservation, default raw-coordinate compatibility, preflight and pure/Editor regressions.
 - [x] Phase 3.7a7 — read-only selected spline/group SVG export, bounded hierarchy traversal/dedup, common World XY/XZ coplanarity and transformed cubic controls, strict import roundtrip, Inspector text and exclusive native Save menu, selection/geometry recheck and offline regressions.
-- [ ] Native Cocos Creator 3.8.8 XY2D spline geometry, prefab and native Undo acceptance; future rich authoring JSON metadata.
+- [ ] Native Cocos Creator 3.8.8 XY2D spline geometry, prefab and native Undo acceptance; native SVG/authoring acceptance (see Phase 3.7b1).
 
 ### Phase 3.7b — Versioned Cocos JSON Geometry Round-trip (preview)
 
@@ -118,7 +118,8 @@ Deterministic sampling/cache, nearest point, spline data, noise layers, connecto
 - [x] Read-only Scene export of natural-order **resolved Bézier** controls, closed/reversed, dimension, samplesPerCurve and local Node position/rotation/scale.
 - [x] Non-destructive sibling import with explicit `Broken` tangent serialization, single snapshot and best-effort failure cleanup. Same-parent local transform reproduces World placement; different parent may change World placement.
 - [x] Separate Inspector controls from legacy Unity JSON import, tests for cubic shape preservation / 3D/XY2D/XZ2D / invalid input / Scene IPC and error paths.
-- [ ] Preserve richer authoring metadata (Knot rotations, tangent handles, non-geometry components) only with a separate opt-in schema and Prefab-aware migration.
+- [x] Phase 3.7b1 — separate opt-in authoring JSON v1 with Knot local transforms, modes/tension, raw tangents, direct handle transforms and rebuilt references, resolved cubic witness, strict allowlist and Scene readback before single snapshot; pure/Editor regressions. Geometry v1 unchanged.
+- [ ] Native Creator authoring readback, handle refs, Undo/Redo and Prefab isolation; non-geometry component/Prefab-aware hierarchy migration remains separate.
 - [ ] Native Creator Editor 3.8.8 Undo/Redo, Prefab/save-reopen acceptance and full CI verification remain pending.
 
 ### Phase 3.8a — Deterministic Noise Layers for Prefab Population (v2 preview)

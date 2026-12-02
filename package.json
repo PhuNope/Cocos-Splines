@@ -230,6 +230,8 @@
           "exportSplineJSON"
         ]
       },
+      "import-spline-authoring-json": {"methods": ["importSplineAuthoringJSON"]},
+      "export-spline-authoring-json": {"methods": ["exportSplineAuthoringJSON"]},
       "preview-animate": {
         "methods": [
           "previewAnimate"

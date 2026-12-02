@@ -3,7 +3,7 @@
 const {style,callEditor}=require('./common');
 const NAME='cocos-splines';
 const fields=['closed','reversed','samplesPerCurve','dimension','showGizmos','showGizmosAlways','showTangentGizmos','gizmoSteps','gizmoColor'];
-const $={info:'.spl-info',knots:'.spl-knots',add:'.spl-add',refresh:'.spl-refresh',reverse:'.spl-reverse',status:'.spl-status',json:'.spl-json',import:'.spl-import',nativeJson:'.spl-native-json',nativeJsonImport:'.spl-native-json-import',nativeJsonExport:'.spl-native-json-export',svg:'.spl-svg',svgImport:'.spl-svg-import',svgImportGroup:'.spl-svg-import-group',svgExport:'.spl-svg-export',svgExportGroup:'.spl-svg-export-group',svgScale:'.spl-svg-scale',svgViewport:'.spl-svg-viewport',list:'.spl-knot-list',road:'.spl-create-road',trigger:'.spl-create-trigger',junction:'.spl-create-junction',positioner:'.spl-create-positioner',projector:'.spl-create-projector',length:'.spl-create-length',path2d:'.spl-create-2d-path',deform:'.spl-create-deform',modifiers:'.spl-create-modifiers',noise:'.spl-create-noise',objectController:'.spl-create-objectcontroller',morph:'.spl-create-morph',bender:'.spl-create-bender',junctionMesh:'.spl-create-junctionmesh',gridStep:'.spl-grid-step',alignAxis:'.spl-align-axis',markAll:'.spl-mark-all',markNone:'.spl-mark-none',selectMarked:'.spl-select-marked',snapMarked:'.spl-snap-marked',alignMarked:'.spl-align-marked',distributeMarked:'.spl-distribute-marked',distributeArc:'.spl-distribute-arc',arcMetric:'.spl-arc-metric',resampleMode:'.spl-resample-mode',resampleTarget:'.spl-resample-target',resampleTolerance:'.spl-resample-tolerance',resampleSpace:'.spl-resample-space',resampleButton:'.spl-resample-create',coordinateSpace:'.spl-coordinate-space',moveX:'.spl-move-x',moveY:'.spl-move-y',moveZ:'.spl-move-z',moveMarked:'.spl-move-marked',surfaceTarget:'.spl-surface-target',surfaceRefresh:'.spl-surface-refresh',surfaceHeight:'.spl-surface-height',surfaceDrop:'.spl-surface-drop',surfaceSnap:'.spl-surface-snap',surfaceAlignNormal:'.spl-surface-align-normal',surfaceSmoothNormal:'.spl-surface-smooth-normal',surfaceCreaseAngle:'.spl-surface-crease-angle',surfaceWeldSeams:'.spl-surface-weld-seams'};
+const $={info:'.spl-info',knots:'.spl-knots',add:'.spl-add',refresh:'.spl-refresh',reverse:'.spl-reverse',status:'.spl-status',json:'.spl-json',import:'.spl-import',nativeJson:'.spl-native-json',nativeJsonImport:'.spl-native-json-import',nativeJsonExport:'.spl-native-json-export',authorJson:'.spl-author-json',authorJsonImport:'.spl-author-json-import',authorJsonExport:'.spl-author-json-export',svg:'.spl-svg',svgImport:'.spl-svg-import',svgImportGroup:'.spl-svg-import-group',svgExport:'.spl-svg-export',svgExportGroup:'.spl-svg-export-group',svgScale:'.spl-svg-scale',svgViewport:'.spl-svg-viewport',list:'.spl-knot-list',road:'.spl-create-road',trigger:'.spl-create-trigger',junction:'.spl-create-junction',positioner:'.spl-create-positioner',projector:'.spl-create-projector',length:'.spl-create-length',path2d:'.spl-create-2d-path',deform:'.spl-create-deform',modifiers:'.spl-create-modifiers',noise:'.spl-create-noise',objectController:'.spl-create-objectcontroller',morph:'.spl-create-morph',bender:'.spl-create-bender',junctionMesh:'.spl-create-junctionmesh',gridStep:'.spl-grid-step',alignAxis:'.spl-align-axis',markAll:'.spl-mark-all',markNone:'.spl-mark-none',selectMarked:'.spl-select-marked',snapMarked:'.spl-snap-marked',alignMarked:'.spl-align-marked',distributeMarked:'.spl-distribute-marked',distributeArc:'.spl-distribute-arc',arcMetric:'.spl-arc-metric',resampleMode:'.spl-resample-mode',resampleTarget:'.spl-resample-target',resampleTolerance:'.spl-resample-tolerance',resampleSpace:'.spl-resample-space',resampleButton:'.spl-resample-create',coordinateSpace:'.spl-coordinate-space',moveX:'.spl-move-x',moveY:'.spl-move-y',moveZ:'.spl-move-z',moveMarked:'.spl-move-marked',surfaceTarget:'.spl-surface-target',surfaceRefresh:'.spl-surface-refresh',surfaceHeight:'.spl-surface-height',surfaceDrop:'.spl-surface-drop',surfaceSnap:'.spl-surface-snap',surfaceAlignNormal:'.spl-surface-align-normal',surfaceSmoothNormal:'.spl-surface-smooth-normal',surfaceCreaseAngle:'.spl-surface-crease-angle',surfaceWeldSeams:'.spl-surface-weld-seams'};
 for(const field of fields)$['p_'+field]='.spl-field-'+field;
 const template=`<div class="spl-inspector spl-container-inspector">
   <div class="spl-header"><strong>∿ Spline Container</strong></div>
@@ -70,6 +70,11 @@ const template=`<div class="spl-inspector spl-container-inspector">
 
     <textarea class="spl-native-json" rows="6" spellcheck="false" placeholder='{"format":"cocos-splines/geometry","version":1,...}'></textarea>
     <div class="spl-btns"><button type="button" class="spl-btn spl-native-json-import">Import JSON as new Spline</button><button type="button" class="spl-btn spl-native-json-export">Export selected Spline JSON</button></div>
+  </details>
+  <details class="spl-section"><summary>Spline Authoring JSON (V1)</summary>
+    <div class="spl-info">Preserve authored Knot modes, rotations, raw tangents and direct handle Nodes. Import creates a verified new sibling; no Prefab or arbitrary component references are copied.</div>
+    <textarea class="spl-native-json spl-author-json" rows="6" spellcheck="false" placeholder='{"format":"cocos-splines/authoring","version":1,...}'></textarea>
+    <div class="spl-btns"><button type="button" class="spl-btn spl-author-json-import">Import Authoring JSON</button><button type="button" class="spl-btn spl-author-json-export">Export Authoring JSON</button></div>
   </details>
   <details class="spl-section"><summary>SVG Path · Import / Export (2D)</summary>
 
@@ -386,6 +391,15 @@ module.exports={
                 this.$.nativeJson.select();
                 show(this,'Exported '+r.knots+' Knots. JSON text selected for copying.');
             }
+        });
+        this.$.authorJsonImport?.addEventListener('click',async()=>{
+            const r=await callEditor(this,'import-spline-authoring-json',this.$.authorJson.value);
+            if(r?.ok){show(this,'Imported '+r.knots+' authored Knots; geometry readback verified.');await refresh(this);}
+        });
+        this.$.authorJsonExport?.addEventListener('click',async()=>{
+            const r=await callEditor(this,'export-spline-authoring-json');
+            if(r?.ok){this.$.authorJson.value=r.json;this.$.authorJson.focus();this.$.authorJson.select();
+                show(this,'Exported '+r.knots+' authored Knots. JSON text selected.');}
         });
         this.$.svgImport.addEventListener('click',async()=>{
             const scale=Number(this.$.svgScale.value);

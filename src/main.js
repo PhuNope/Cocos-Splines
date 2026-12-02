@@ -1,7 +1,7 @@
 'use strict';
 const NAME='cocos-splines';
 const {parseSvg,parseSvgPaths,exportSvg}=require('./SplineSvgConverter');
-const {parseSplineJSON,serializeSplineJSON}=require('./SplineJsonInterop');
+const {parseSplineJSON,serializeSplineJSON,parseSplineAuthoringJSON,serializeSplineAuthoringJSON,assertAuthoringParity}=require('./SplineJsonInterop');
 const {installSplineExamples}=require('./SplineExampleInstaller');
 const path=require('node:path');
 const {formatTextureInspection}=require('./SplineLodTextureInspection');
@@ -2139,6 +2139,87 @@ const methods={
             }
             return alertError('import-spline-json',error);
         }
+    },
+    async importSplineAuthoringJSON(input){
+        if(knotEditBusy)return alertError('import-spline-authoring-json',Error('Another spline edit is in progress.'));
+        knotEditBusy=true;
+        let created=null,committed=false;
+        try{
+            const data=parseSplineAuthoringJSON(input);
+            await ensureClasses();
+            const ids=selected().slice();
+            if(ids.length!==1)throw Error('Select one spline or parent Node.');
+            const current=ids[0],active=await invokeScene('querySpline',current);
+            const parent=active?.found?active.parentUuid:current;
+            const guard=()=>{if(JSON.stringify(ids)!==JSON.stringify(selected()))throw Error('Selection changed during authoring import.');};
+            guard();
+            const xyz=arr=>({x:arr[0],y:arr[1],z:arr[2]});
+            const quat=arr=>({...xyz(arr),w:arr[3]});
+            const writeTransform=async(id,value)=>{
+                await setNodeSerialized(id,'position','cc.Vec3',xyz(value.position));
+                await setNodeSerialized(id,'rotation','cc.Quat',quat(value.rotation));
+                await setNodeSerialized(id,'scale','cc.Vec3',xyz(value.scale));
+            };
+            const addChecked=async(id,type)=>{
+                const r=await Editor.Message.request('scene','create-component',{uuid:id,component:type});
+                if(r===false||r?.ok===false)throw Error('Cannot create '+type);
+            };
+            created=await makeNode(parent,'Imported Authoring Spline');
+            await addChecked(created,'Splines.SplineContainer');
+            await writeTransform(created,data.localTransform);
+            await property(created,0,'dimension',data.dimension,'Enum',false);
+            await property(created,0,'samplesPerCurve',data.samplesPerCurve,'Integer',false);
+            for(let i=0;i<data.knots.length;i++){
+                guard();
+                const k=data.knots[i],id=await makeNode(created,'Knot '+String(i).padStart(3,'0'));
+                await addChecked(id,'Splines.SplineKnot');
+                await writeTransform(id,k.localTransform);
+                await setKnotValue(id,'mode',k.mode,'Enum');
+                await setKnotValue(id,'tension',k.tension,'Float');
+                await setKnotValue(id,'tangentsInKnotSpace',k.tangentsInKnotSpace,'Boolean');
+                await setKnotValue(id,'tangentIn',xyz(k.tangentIn),'cc.Vec3');
+                await setKnotValue(id,'tangentOut',xyz(k.tangentOut),'cc.Vec3');
+                for(const [key,field,name] of [['handleIn','tangentInHandle','Tangent In'],['handleOut','tangentOutHandle','Tangent Out']]){
+                    if(!k[key])continue;
+                    const handle=await makeNode(id,name);
+                    await writeTransform(handle,k[key]);
+                    await setKnotValue(id,field,handle,'cc.Node');
+                }
+                await setKnotValue(id,'editTangentHandles',k.editTangentHandles,'Boolean');
+            }
+            await property(created,0,'closed',data.closed,'Boolean',false);
+            await property(created,0,'reversed',data.reversed,'Boolean',false);
+            const readback=await invokeScene('querySplineAuthoring',created);
+            if(!readback?.ok)throw Error(readback?.error||'Authoring readback failed.');
+            assertAuthoringParity(data,readback.model);
+            guard();
+            await snapshot();committed=true;
+            try{selectOnly(created);}catch(error){console.warn('[Cocos Splines] Authoring selection skipped:',error);}
+            try{await invokeScene('refreshPreview',created);}catch(error){console.warn('[Cocos Splines] Authoring preview skipped:',error);}
+            return {ok:true,root:created,knots:data.knots.length,verified:true};
+        }catch(error){
+            if(created&&!committed){
+                try{
+                    const r=await Editor.Message.request('scene','remove-node',{uuid:created,snapshot:false});
+                    if(r===false||r?.ok===false)throw Error('Scene rejected authoring cleanup.');
+                }catch(cleanupError){
+                    return alertError('import-spline-authoring-json',Error(String(error?.message||error)+'; cleanup failed for '+created+': '+String(cleanupError?.message||cleanupError)));
+                }
+            }
+            return alertError('import-spline-authoring-json',error);
+        }finally{knotEditBusy=false;}
+    },
+    async exportSplineAuthoringJSON(){
+        try{
+            const ids=selected().slice();
+            if(ids.length!==1)throw Error('Select one spline or Knot.');
+            const info=await selectedSpline();
+            if(!info?.found)throw Error(info?.message||'Select a SplineContainer.');
+            const r=await invokeScene('querySplineAuthoring',info.rootUuid);
+            if(!r?.ok)throw Error(r?.error||'Cannot capture spline authoring.');
+            if(JSON.stringify(ids)!==JSON.stringify(selected()))throw Error('Selection changed during authoring export.');
+            return {ok:true,json:serializeSplineAuthoringJSON(r.model),knots:r.model.knots.length};
+        }catch(error){return alertError('export-spline-authoring-json',error);}
     },
     async exportSplineJSON(){
         try{
