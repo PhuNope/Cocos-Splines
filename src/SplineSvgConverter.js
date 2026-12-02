@@ -476,7 +476,7 @@ function segmentsToSpline(start,segments,closed,scale,matrix){
     if(knots.length<2)throw Error('A spline requires at least two distinct Knots.');
     return {closed,dimension:1,knots,segments:segments.length};
 }
-function exportSvg(data){
+function encodeSvgPath(data){
     if(!data||![1,2].includes(data.dimension)||!Array.isArray(data.knots)||
        data.knots.length<2||data.knots.length>MAX_SEGMENTS)
         throw Error('Export supports XY2D or XZ2D splines with 2–256 resolved Knots.');
@@ -501,12 +501,97 @@ function exportSvg(data){
         all.push(a.cout,b.cin,b.p);
     }
     if(closed)d+=' Z';
+    return {d,all};
+}
+function encodeSvgDocument(paths){
+    const all=paths.flatMap(p=>p.all),fmt=n=>String(Number((Math.abs(n)<1e-10?0:n).toFixed(9)));
     const xs=all.map(p=>p.x),ys=all.map(p=>p.y);
     const x=Math.min(...xs),y=Math.min(...ys),
         w=Math.max(1,Math.max(...xs)-x),h=Math.max(1,Math.max(...ys)-y);
     const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+[x,y,w,h].map(fmt).join(' ')+'">\n'+
-        '  <path d="'+d+'" fill="none" stroke="black"/>\n</svg>';
+        paths.map(p=>'  <path d="'+p.d+'" fill="none" stroke="black"/>').join('\n')+'\n</svg>';
     if(svg.length>MAX_SOURCE)throw Error('SVG export exceeds 200 KB.');
     return svg;
 }
-module.exports={parseSvg,parseSvgPaths,parseSvgSubpaths,svgShapeToPath,parseShapePoints,extractSvgPaths,extractSvgPathRecords,parseSvgTransform,multiplySvgMatrix,svgViewportMatrix,exportSvg,extractPath,tokenize,arcCubics,MAX_SEGMENTS,MAX_PATHS,MAX_BATCH_KNOTS};
+function exportSvg(data){return encodeSvgDocument([encodeSvgPath(data)]);}
+/** World-plane export of resolved cubic data. Do not silently project 3D
+ * geometry: every used anchor/control must lie on one common plane. */
+const GROUP_PLANE_TOLERANCE=1e-5;
+function exportSvgGroup(entries){
+    if(!Array.isArray(entries)||entries.length<1||entries.length>MAX_PATHS)
+        throw Error('SVG group export requires 1–32 splines.');
+    const dimension=entries[0]?.dimension;
+    if(![1,2].includes(dimension))throw Error('SVG group export requires XY2D or XZ2D.');
+    const drop=dimension===1?'z':'y';
+    let planeOffset=null,knots=0,segments=0;
+    const paths=entries.map((entry,index)=>{
+        if(entry?.dimension!==dimension||!Array.isArray(entry.knots)||entry.knots.length<2)
+            throw Error('All splines must use the same XY2D or XZ2D dimension.');
+        const m=entry.matrix;
+        if(!Array.isArray(m)||m.length!==16||!m.every(Number.isFinite)||
+           m[3]!==0||m[7]!==0||m[11]!==0||m[15]!==1)
+            throw Error('Invalid affine world matrix for spline '+(index+1)+'.');
+        knots+=entry.knots.length;segments+=entry.closed?entry.knots.length:entry.knots.length-1;
+        if(knots>MAX_BATCH_KNOTS||segments>MAX_SEGMENTS)throw Error('SVG group exceeds 256 total knots or cubic segments.');
+        const world=(p,vector=false)=>{
+            if(!p||![p.x,p.y,p.z].every(Number.isFinite))throw Error('Invalid resolved cubic geometry.');
+            const {x,y,z}=p;
+            const q={x:m[0]*x+m[4]*y+m[8]*z+(vector?0:m[12]),
+                y:m[1]*x+m[5]*y+m[9]*z+(vector?0:m[13]),
+                z:m[2]*x+m[6]*y+m[10]*z+(vector?0:m[14])};
+            if(![q.x,q.y,q.z].every(finite))throw Error('SVG world geometry exceeds coordinate limits.');
+            return q;
+        };
+        const check=p=>{
+            if(planeOffset===null)planeOffset=p[drop];
+            if(Math.abs(p[drop]-planeOffset)>GROUP_PLANE_TOLERANCE)
+                throw Error('Splines are not coplanar in World '+(dimension===1?'XY':'XZ')+'.');
+        };
+        const converted=entry.knots.map(k=>({position:world(k.position),tangentIn:world(k.tangentIn,true),tangentOut:world(k.tangentOut,true)}));
+        for(let j=0;j<converted.length;j++){
+            const k=converted[j];check(k.position);
+            for(const key of ['tangentIn','tangentOut']){
+                if(!entry.closed&&(key==='tangentIn'&&j===0||key==='tangentOut'&&j===converted.length-1))continue;
+                const v=k[key];check({x:k.position.x+v.x,y:k.position.y+v.y,z:k.position.z+v.z});
+            }
+        }
+        return encodeSvgPath({dimension,closed:entry.closed,knots:converted});
+    });
+    const svg=encodeSvgDocument(paths);
+    // The exported document must satisfy the existing strict import contract.
+    parseSvgPaths(svg);
+    return {svg,paths:paths.length,knots,segments,dimension,planeOffset};
+}
+/** Selection hierarchy traversal, dependency injected for deterministic tests.
+ * A selected ancestor and selected child are visited only once. */
+function collectSvgGroupGeometry(ids,resolve,classOf,query){
+    if(!Array.isArray(ids)||ids.length<1||ids.length>MAX_PATHS||
+        !ids.every(id=>typeof id==='string'&&id.length>0)||new Set(ids).size!==ids.length)
+        throw Error('Select 1–32 distinct spline or group Nodes.');
+    const pending=ids.map(id=>{const node=resolve(id);if(!node||node.isValid===false)throw Error('Selected Node is unavailable.');return node;}).reverse();
+    const visited=new Set(),entries=[];
+    while(pending.length){
+        const node=pending.pop();
+        if(!node||node.isValid===false||typeof node.uuid!=='string')throw Error('Invalid SVG selection hierarchy.');
+        if(visited.has(node.uuid))continue;
+        visited.add(node.uuid);
+        if(visited.size>4096)throw Error('SVG selection hierarchy exceeds 4096 Nodes.');
+        const containers=(node.components||[]).filter(c=>classOf(c)==='Splines.SplineContainer');
+        if(containers.length){
+            if(containers.length!==1||containers[0].enabled===false)throw Error('Invalid or disabled SplineContainer: '+node.uuid);
+            const result=query(node.uuid);
+            if(!result?.ok)throw Error(result?.error||'Cannot resolve selected spline.');
+            const m=node.worldMatrix;
+            if(!m)throw Error('Missing spline world matrix.');
+            const matrix=Array.from({length:16},(_,i)=>m['m'+String(i).padStart(2,'0')]);
+            entries.push({...result,matrix});
+            if(entries.length>MAX_PATHS)throw Error('SVG group exceeds 32 splines.');
+        }
+        const children=node.children||[];
+        if(!Array.isArray(children)||children.length+pending.length>4096)throw Error('SVG selection hierarchy exceeds 4096 Nodes.');
+        for(let i=children.length-1;i>=0;i--)pending.push(children[i]);
+    }
+    if(!entries.length)throw Error('Selection contains no SplineContainer.');
+    return exportSvgGroup(entries);
+}
+module.exports={exportSvgGroup,collectSvgGroupGeometry,GROUP_PLANE_TOLERANCE,parseSvg,parseSvgPaths,parseSvgSubpaths,svgShapeToPath,parseShapePoints,extractSvgPaths,extractSvgPathRecords,parseSvgTransform,multiplySvgMatrix,svgViewportMatrix,exportSvg,extractPath,tokenize,arcCubics,MAX_SEGMENTS,MAX_PATHS,MAX_BATCH_KNOTS};

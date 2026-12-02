@@ -2052,6 +2052,36 @@ const methods={
             return alertError('import-svg-group',error);
         }
     },
+    async exportSVGGroup(){
+        try{
+            const ids=selected().slice();
+            const data=await invokeScene('querySvgGroupGeometry',ids);
+            if(!data?.ok)throw Error(data?.error||'Cannot export selected spline group.');
+            if(JSON.stringify(ids)!==JSON.stringify(selected()))throw Error('Selection changed during SVG export.');
+            if(typeof data.svg!=='string'||data.svg.length>200000)throw Error('Invalid SVG group response.');
+            return data;
+        }catch(error){return alertError('export-svg-group',error);}
+    },
+    async saveSVGGroup(){
+        try{
+            const ids=selected().slice(),project=Editor.Project?.path;
+            if(!project||typeof Editor.Dialog?.save!=='function')throw Error('Open a Project with a native Save dialog.');
+            const data=await invokeScene('querySvgGroupGeometry',ids);
+            if(!data?.ok)throw Error(data?.error||'Cannot export selected spline group.');
+            if(typeof data.svg!=='string'||data.svg.length>200000)throw Error('Invalid SVG group response.');
+            const choice=await Editor.Dialog.save({title:'Export NEW SVG group (World plane)',path:path.join(project,'splines.svg'),
+                filters:[{name:'SVG',extensions:['svg']}]});
+            if(choice?.canceled||!choice?.filePath)return {ok:false,canceled:true};
+            const file=choice.filePath;
+            if(!path.isAbsolute(file)||path.extname(file).toLowerCase()!=='.svg')throw Error('Choose a new .svg file.');
+            if(Editor.Project?.path!==project||JSON.stringify(ids)!==JSON.stringify(selected()))
+                throw Error('Project or selection changed; export again.');
+            const fresh=await invokeScene('querySvgGroupGeometry',ids);
+            if(!fresh?.ok||JSON.stringify(fresh)!==JSON.stringify(data))throw Error('Spline geometry changed; export again.');
+            await require('node:fs/promises').writeFile(file,data.svg,{encoding:'utf8',flag:'wx'});
+            return {ok:true,file,paths:data.paths,knots:data.knots,dimension:data.dimension,planeOffset:data.planeOffset};
+        }catch(error){return alertError('save-svg-group',error);}
+    },
     async exportSVG(){
         try{
             const spline=await selectedSpline();

@@ -18,6 +18,11 @@
     "menu": [
       {
         "path": "i18n:menu.extension/Cocos Splines",
+        "label": "Export Selected Splines as SVG Group",
+        "message": "save-svg-group"
+      },
+      {
+        "path": "i18n:menu.extension/Cocos Splines",
         "label": "Create Spline",
         "message": "create-spline"
       },
@@ -213,6 +218,8 @@
           "exportSVG"
         ]
       },
+      "export-svg-group": {"methods": ["exportSVGGroup"]},
+      "save-svg-group": {"methods": ["saveSVGGroup"]},
       "import-spline-json": {
         "methods": [
           "importSplineJSON"

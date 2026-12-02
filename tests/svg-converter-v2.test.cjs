@@ -274,6 +274,34 @@ for(const attrs of ['viewBox="0 0 0 10"','viewBox="0 0 10 -1"','viewBox="0 0 10"
  'viewBox="0 0 .000000001 1" width="10000000" preserveAspectRatio="none"'])
  assert.throws(()=>parseSvg('<svg '+attrs+'><line x2="1" y2="1"/></svg>',1,true),'Reject viewport '+attrs);
 assert.throws(()=>parseSvg(viewport,1,'true'),/Boolean/);
+// Group export must preserve World positions and linear tangents, not
+// simply concatenate each spline's local SVG text.
+const {exportSvgGroup,collectSvgGroupGeometry}=require('../src/SplineSvgConverter');
+const worldA=[2,0,0,0,0,3,0,0,0,0,1,0,10,20,7,1];
+const worldB=[0,1,0,0,-1,0,0,0,0,0,1,0,40,50,7,1];
+const ea={...simple,matrix:worldA},eb={...simple,matrix:worldB};
+const eg=exportSvgGroup([ea,eb]),back=parseSvgPaths(eg.svg);
+assert.equal(eg.paths,2);assert.equal(eg.knots,6);assert.equal(eg.planeOffset,7);
+approx(back.splines[0].knots[0].position.x,10);approx(back.splines[0].knots[0].position.y,20);
+approx(back.splines[0].knots[0].tangentOut.x,20);
+approx(back.splines[1].knots[0].position.x,40);approx(back.splines[1].knots[0].position.y,50);
+approx(back.splines[1].knots[0].tangentOut.y,10);
+const elevated=worldB.slice();elevated[14]=8;
+assert.throws(()=>exportSvgGroup([ea,{...eb,matrix:elevated}]),/coplanar/);
+const tilted=worldB.slice();tilted[2]=1;
+assert.throws(()=>exportSvgGroup([ea,{...eb,matrix:tilted}]),/coplanar/);
+assert.throws(()=>exportSvgGroup([ea,{...eb,dimension:2}]),/same XY2D/);
+assert.throws(()=>exportSvgGroup(Array(33).fill(ea)),/32 splines/);
+const matrixObject=m=>Object.fromEntries(m.map((v,i)=>['m'+String(i).padStart(2,'0'),v]));
+const rootA={uuid:'A',components:[{kind:'Splines.SplineContainer'}],children:[],worldMatrix:matrixObject(worldA)};
+const rootB={uuid:'B',components:[{kind:'Splines.SplineContainer'}],children:[],worldMatrix:matrixObject(worldB)};
+const groupNode={uuid:'G',components:[],children:[rootA,rootB]};
+const resolveNode=id=>({A:rootA,B:rootB,G:groupNode})[id];
+const collect=ids=>collectSvgGroupGeometry(ids,resolveNode,c=>c.kind,()=>({ok:true,...simple}));
+assert.equal(collect(['G','A']).svg,eg.svg);
+assert.equal(collect(['B','A']).paths,2);
+assert.throws(()=>collect(['missing']),/unavailable/);
+rootB.components[0].enabled=false;assert.throws(()=>collect(['G']),/disabled/);rootB.components[0].enabled=true;
 const calls=[];
 let selection=['selected-spline'],created=0,failPosition=false,failPositionAfter=0,removed=0,shots=0;
 global.Editor={
@@ -284,6 +312,7 @@ global.Editor={
    if(method==='execute-scene-script'){
      if(payload.method==='querySpline')return {found:true,rootUuid:'selected-spline',parentUuid:'parent',knots:simple.knots};
      if(payload.method==='querySvgGeometry')return {ok:true,dimension:1,closed:true,knots:original.knots};
+     if(payload.method==='querySvgGroupGeometry')return {ok:true,...eg};
      if(payload.method==='refreshPreview')return {ok:true};
      throw Error('Unexpected scene method: '+payload.method);
    }
@@ -395,12 +424,21 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
     const invalidViewportCount=created;
     result=await methods.importSVGGroup('<svg viewBox="0 0 0 1"><line x2="1"/></svg>',1,true);
     assert.equal(result.ok,false);assert.equal(created,invalidViewportCount);assert.equal(shots,viewportShots+2);
+    selection=['group-node'];
+    const exportCount=created,exportShots=shots,exportCalls=calls.length;
+    result=await methods.exportSVGGroup();
+    assert(result.ok,result.error);assert.equal(result.svg,eg.svg);assert.equal(result.planeOffset,7);
+    assert.equal(created,exportCount);assert.equal(shots,exportShots);
+    assert.equal(calls.length,exportCalls+1);
+    assert.deepEqual(calls.at(-1)[1].args,[['group-node']]);
     const manifest=require('../package.json').contributions.messages;
+    assert.deepEqual(manifest['export-svg-group'].methods,['exportSVGGroup']);
+    assert.deepEqual(manifest['save-svg-group'].methods,['saveSVGGroup']);
     assert.deepEqual(manifest['import-svg-group'].methods,['importSVGGroup']);
     assert.deepEqual(manifest['import-svg'].methods,['importSVG']);
     assert.deepEqual(manifest['export-svg'].methods,['exportSVG']);
     const panel=require('../dist/contributions/inspector/Container.js');
-    for(const selector of ['spl-svg','spl-svg-scale','spl-svg-viewport','spl-svg-import','spl-svg-import-group','spl-svg-export'])
+    for(const selector of ['spl-svg','spl-svg-scale','spl-svg-viewport','spl-svg-import','spl-svg-import-group','spl-svg-export','spl-svg-export-group'])
       assert(panel.template.includes(selector),'Missing SVG Inspector control '+selector);
     console.log('SVG CONVERTER V2 PASS: cubic/line/relative/closed/scale/roundtrip, Editor import/export, rollback.');
 })().catch(error=>{console.error(error);process.exitCode=1;});
