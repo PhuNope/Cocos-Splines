@@ -19,7 +19,7 @@ Toạ độ export là **container-local**, không bao gồm translate/rotate/sc
 
 - Chỉ một đường `<path>` hoặc chuỗi path `d`: M/m, L/l, H/h, V/v, C/c, S/s, Q/q, T/t, A/a, Z/z.
 - A/a: ellipse xoay, large-arc/sweep flags, relative/repeated arguments và compact flags; hiệu chỉnh bán kính nhỏ theo SVG, zero radius → line, cùng endpoint → bỏ arc. Chia arc thành cubic Bézier tối đa 45°/đoạn, giữ endpoint và tiếp tuyến; không phải ellipse chính xác hay certified error bound. Negative radii/flags sai hoặc hình học vượt giới hạn bị từ chối.
-- Import một spline vẫn chỉ nhận một path. **Import SVG Paths as Group** nhận tối đa 32 path trong svg/g lồng nhau (16 cấp), tối đa 256 Knot và 256 cubic segments tổng cộng. Mỗi path giữ nguyên thứ tự và tọa độ, được tạo thành một SplineContainer XY2D riêng. Chỉ hỗ trợ SVG/g/path với attributes geometry/presentation giới hạn; không áp dụng fill/stroke, viewBox viewport mapping, display hoặc CSS. Group import hỗ trợ nhiều subpath trong một d; tối đa 32 spline độc lập tổng cộng. Không hỗ trợ transform, hình cơ bản, ảnh, gradient hoặc external resource. Hãy convert to path và flatten transform bằng công cụ SVG trước khi import.
+- Import một spline vẫn chỉ nhận một path. **Import SVG Paths as Group** nhận tối đa 32 path trong svg/g lồng nhau (16 cấp), tối đa 256 Knot và 256 cubic segments tổng cộng. Mỗi path giữ nguyên thứ tự và tọa độ, được tạo thành một SplineContainer XY2D riêng. Chỉ hỗ trợ SVG/g/path với attributes geometry/presentation giới hạn; không áp dụng fill/stroke, viewBox viewport mapping, display hoặc CSS. Group import hỗ trợ nhiều subpath trong một d; tối đa 32 spline độc lập tổng cộng. Hỗ trợ transform attribute trên svg/g/path (matrix, translate, scale, rotate, skewX/Y), flatten vào geometry; không hỗ trợ CSS transforms, viewBox viewport mapping, hình cơ bản, ảnh, gradient hoặc external resource.
 - Các giá trị NaN/Infinity, số ngoài giới hạn, đường dẫn trên 256 segment hoặc văn bản lớn hơn 200 KB bị từ chối.
 - Input được **phân tích như text**; không render XML, tải URL hay thực thi script.
 - Nếu import lỗi trong quá trình tạo Node, extension thử xoá root mới. Với lỗi Scene IPC, Undo/Redo và Prefab overrides trong Cocos Creator 3.8.8 vẫn cần kiểm tra thủ công.
@@ -32,7 +32,7 @@ Toạ độ export là **container-local**, không bao gồm translate/rotate/sc
 - [ ] Export spline XZ2D; kiểm tra trục Z ánh xạ vào Y của SVG.
 - [ ] Undo một lần sau Import, redo, save/reopen Scene và thử Prefab instance.
 - [ ] Import `M 10 0 A 10 10 0 0 1 0 10`, kiểm tra ba Knot XY2D, Y đảo dấu và tiếp tuyến; thử ellipse xoay, arc lớn, relative, closed circle hai arc.
-- [ ] Import SVG có `transform` hoặc arc flags sai phải lỗi, không tạo Node.
+- [ ] Import nested translate/rotate/scale, kiểm tra Knot và tangent; thử transform suy biến hoặc arc flags sai phải lỗi, không tạo Node.
 - [ ] Đảm bảo selection, Gizmos, refreshPreview và asset-db hoạt động khi extension Cocos-Gizmos v3 được bật.
 
 **Không tạo release/tag khi chưa được yêu cầu.** Xem `docs/UNITY_PARITY_ROADMAP_VI.md` để theo dõi các bước sau.
@@ -46,3 +46,8 @@ Chọn một SplineContainer hoặc parent Node. Dán SVG chứa nhiều `<path>
 ## Phase 3.7a3 — Multiple Subpath Import
 
 Import SVG Paths as Group nhận bare d hoặc nhiều path, trong mỗi path có nhiều M/m. Mỗi contour tạo một XY2D SplineContainer riêng; tên SVG Path 01 · Subpath 01/02... khi path có nhiều contour. Relative m dùng current point trước đó, sau Z là điểm bắt đầu contour vừa đóng; lệnh vẽ ngay sau Z mở contour mới tại điểm này. Các implicit line pairs sau M/m, smooth tangent reset, mixed open/closed và A/a được giữ. Không nối contour, không suy diễn fill/hole topology; path chỉ chứa moveto hoặc contour không đủ Knot bị từ chối thay vì bỏ qua âm thầm. Tối đa 32 drawable contours, 256 tổng Knot/segments, preflight toàn bộ trước tạo Scene. Single import vẫn strict một contour; snapshot/rollback dùng group transaction đã có. Native Creator acceptance pending.
+
+
+## Phase 3.7a4 — SVG Transform Flattening
+
+Cả single và group import dùng chung restricted XML scanner với ma trận affine 2D `[a,b,c,d,e,f]`. Hỗ trợ matrix(6), translate(1/2), scale(1/2), rotate(angle hoặc angle,cx,cy), skewX/Y(angle), transform list trên svg/g/path, parent*local và SVG list order. Transform anchor và cubic controls trước scale/Y flip; tangent vector chỉ dùng phần tuyến tính (không cộng translation). Arc được xấp xỉ thành cubic trước transform, reflection/negative scale giữ thứ tự contour. Mỗi path kế thừa ma trận group độc lập, không ghi Node transform. Tối đa 32 operations mỗi attribute, 4096 ký tự, matrix/geometry bounded ±1e7, singular/ill-conditioned linear part và skew gần 90° bị từ chối; invalid input preflight trước Scene writes. Single import markup hiện dùng cùng strict scanner như group (không XML declarations/comments/styles, reference, shape khác svg/g/path); bare d không đổi. Không áp dụng viewBox/viewport sizing hoặc CSS transforms. Native acceptance pending.

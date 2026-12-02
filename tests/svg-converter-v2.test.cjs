@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict');
 const path=require('node:path');
-const {parseSvg,parseSvgPaths,parseSvgSubpaths,extractSvgPaths,exportSvg,arcCubics,MAX_SEGMENTS}=require('../src/SplineSvgConverter');
+const {parseSvg,parseSvgPaths,parseSvgSubpaths,extractSvgPaths,parseSvgTransform,extractSvgPathRecords,exportSvg,arcCubics,MAX_SEGMENTS}=require('../src/SplineSvgConverter');
 const approx=(a,b,eps=1e-7)=>assert(Math.abs(a-b)<eps,a+' differs from '+b);
 const simple=parseSvg('M 0 0 L 30 0 L 30 10');
 assert.equal(simple.closed,false);
@@ -92,7 +92,7 @@ const invalid=[
   'M 0 0 A 10 10 0 0 1 0 0',
   'M 0 0 L 1',
   'M 0 0 L 1 1 M 2 2 L 3 3',
-  '<svg transform="scale(2)"><path d="M 0 0 L 2 2"/></svg>',
+  '<svg transform="scale(0)"><path d="M 0 0 L 2 2"/></svg>',
   '<svg><script>alert(1)</script><path d="M 0 0 L 2 2"/></svg>',
   '<svg><path d="M 0 0 L 2 2"/><path d="M 0 0 L 3 3"/></svg>',
   '<svg><rect width="20" height="20"/><path d="M 0 0 L 2 2"/></svg>',
@@ -113,7 +113,7 @@ assert.equal(parseSvgPaths('M 0 0 L 1 1').splines.length,1);
 assert.throws(()=>parseSvg(multi),/exactly one/);
 for(const bad of [
  '<svg><path d="M 0 0 L 1 1"/><path d="M 0 0 L 2"/></svg>',
- '<svg><g transform="translate(1)"><path d="M 0 0 L 1 1"/></g></svg>',
+ '<svg><g transform="translate(1,)"><path d="M 0 0 L 1 1"/></g></svg>',
  '<svg><path d="M 0 0 L 1 1" style="display:none"/></svg>',
  '<svg><path d="M 0 0 L 1 1" fill="url(#x)"/></svg>',
  '<svg><path d="M 0 0 L 1 1" d="M 2 2 L 3 3"/></svg>',
@@ -156,6 +156,46 @@ for(const bad of ['M 0 0 M 1 1 L 2 2','M 0 0 L 1 1 M 2 2','M 0 0 Z','M 0 0 L 1 1
  'M 0 0 L 1 1 '+('M 0 0 L 1 1 ').repeat(32),
  'M 0 0 '+('L 1 1 ').repeat(128)+'M 2 2 '+('L 3 3 ').repeat(128)])
  assert.throws(()=>parseSvgPaths(bad));
+// SVG affine transforms: compose in list order and parent * child order.
+const transformed=parseSvg('<svg transform="translate(10 20)"><g transform="scale(2 3)"><path transform="rotate(90)" d="M 1 0 C 2 0 2 1 3 1"/></g></svg>',.5);
+const k0=transformed.knots[0],k1=transformed.knots[1];
+approx(k0.position.x,5);approx(k0.position.y,-11.5);
+approx(k1.position.x,4);approx(k1.position.y,-14.5);
+approx(k0.tangentOut.x,0);approx(k0.tangentOut.y,-1.5);
+approx(k1.tangentIn.x,0);approx(k1.tangentIn.y,1.5);
+const order=parseSvg('<svg><path transform="translate(10,20) scale(2,3)" d="M 1 2 L 4 5"/></svg>');
+approx(order.knots[0].position.x,12);approx(order.knots[0].position.y,-26);
+const pivot=parseSvg('<svg><path transform="rotate(90 10 20)" d="M 11 20 L 10 21"/></svg>');
+approx(pivot.knots[0].position.x,10);approx(pivot.knots[0].position.y,-21);
+approx(pivot.knots[1].position.x,9);approx(pivot.knots[1].position.y,-20);
+const reflected=parseSvg('<svg><path transform="matrix(-2 1 3 4 5 6)" d="M 1 2 L 3 4"/></svg>');
+approx(reflected.knots[0].position.x,9);approx(reflected.knots[0].position.y,-15);
+approx(reflected.knots[0].tangentOut.x,2/3);approx(reflected.knots[0].tangentOut.y,-10/3);
+const skew=parseSvg('<svg><path transform="skewX(45) skewY(45)" d="M 1 2 L 3 4"/></svg>');
+approx(skew.knots[0].position.x,4);approx(skew.knots[0].position.y,-3);
+const inherited=parseSvgPaths('<svg><g transform="translate(20)"><path d="M 0 0 L 2 0 M 0 2 L 2 2"/><g transform="scale(-1 2)"><path d="M 1 1 L 3 1"/></g></g><path d="M 1 1 L 2 1"/></svg>');
+assert.equal(inherited.splines.length,4);
+assert.equal(inherited.splines[0].knots[0].position.x,20);
+assert.equal(inherited.splines[1].knots[0].position.x,20);
+assert.equal(inherited.splines[2].knots[0].position.x,19);
+assert.equal(inherited.splines[2].knots[0].position.y,-2);
+assert.equal(inherited.splines[3].knots[0].position.x,1);
+const arcBase=parseSvg('M 10 0 A 10 10 0 0 1 0 10');
+const arcAffine=parseSvg('<svg><path transform="matrix(2 1 -.5 3 7 9)" d="M 10 0 A 10 10 0 0 1 0 10"/></svg>');
+for(let i=0;i<arcBase.knots.length;i++)for(const key of ['position','tangentIn','tangentOut']){
+ const a=arcBase.knots[i][key],b=arcAffine.knots[i][key],p=key==='position';
+ approx(b.x,2*a.x+.5*a.y+(p?7:0));approx(b.y,-a.x+3*a.y-(p?9:0));
+}
+const affineRoundtrip=parseSvg(exportSvg(arcAffine));
+for(let i=0;i<arcAffine.knots.length;i++)for(const key of ['position','tangentIn','tangentOut'])for(const axis of ['x','y','z'])
+ approx(affineRoundtrip.knots[i][key][axis],arcAffine.knots[i][key][axis]);
+assert.deepEqual(parseSvgTransform('translate(1) scale(2)'),[2,0,0,2,1,0]);
+assert.equal(extractSvgPathRecords('<svg><path d="M 0 0 L 1 1"/></svg>')[0].d,'M 0 0 L 1 1');
+assert.throws(()=>extractSvgPaths('<svg><path transform="translate(1)" d="M 0 0 L 1 1"/></svg>'),/cannot discard/);
+for(const invalid of ['','translate()','translate(1,)','translate(,1)','translate(1,,2)','translate(1px)','rotate(1 2)','scale(0)','matrix(1 1 1 1 0 0)','skewX(90)','matrix(1 0 0 1 1e99 0)','translate(1),','translate(1) garbage','translate(1)'.repeat(33),'scale(10000000) scale(2)'])
+ assert.throws(()=>parseSvgTransform(invalid),'Reject transform '+invalid);
+assert.throws(()=>parseSvg('<svg><path transform="translate(10000000)" d="M 0 0 L 1 0"/></svg>'),/coordinate out of range/);
+assert.throws(()=>parseSvg('<svg><path transform="scale(2)" d="M 0 0 C 9000000 0 0 0 1 1"/></svg>'),/coordinate out of range/);
 const calls=[];
 let selection=['selected-spline'],created=0,failPosition=false,failPositionAfter=0,removed=0,shots=0;
 global.Editor={
@@ -243,6 +283,16 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
     const invalidSubpathCount=created;
     result=await methods.importSVGGroup('M 0 0 L 1 1 M 2 2');
     assert.equal(result.ok,false);assert.equal(created,invalidSubpathCount);assert.equal(shots,subpathShots+1);
+    selection=['selected-spline'];
+    const transformShots=shots,transformCount=created,callStart=calls.length;
+    result=await methods.importSVGGroup('<svg><g transform="translate(10 20)"><path transform="scale(2 3)" d="M 1 2 L 4 5"/></g></svg>');
+    assert(result.ok,result.error);assert.equal(shots,transformShots+1);
+    assert.equal(created,transformCount+4);
+    assert(calls.slice(callStart).some(x=>x[0]==='set-property'&&x[1].path==='position'&&x[1].dump.value.x===12&&x[1].dump.value.y===-26));
+    selection=['selected-spline'];
+    const singularCount=created;
+    result=await methods.importSVGGroup('<svg><path d="M 0 0 L 1 1"/><path transform="scale(0)" d="M 0 0 L 2 2"/></svg>');
+    assert.equal(result.ok,false);assert.equal(created,singularCount);assert.equal(shots,transformShots+1);
     const manifest=require('../package.json').contributions.messages;
     assert.deepEqual(manifest['import-svg-group'].methods,['importSVGGroup']);
     assert.deepEqual(manifest['import-svg'].methods,['importSVG']);

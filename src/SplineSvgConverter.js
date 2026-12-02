@@ -12,32 +12,90 @@ function sub(a,b){return point(a.x-b.x,a.y-b.y);}
 function mul(a,t){return point(a.x*t,a.y*t);}
 function lerp(a,b,t){return add(a,mul(sub(b,a),t));}
 function equal(a,b){return Math.hypot(a.x-b.x,a.y-b.y)<1e-8;}
+const IDENTITY=Object.freeze([1,0,0,1,0,0]);
+const MAX_TRANSFORMS=32;
+function checkedMatrix(m){
+    if(!Array.isArray(m)||m.length!==6||!m.every(finite))
+        throw Error('SVG transform matrix exceeds finite coordinate limits.');
+    const norm=Math.max(Math.abs(m[0]),Math.abs(m[1]),Math.abs(m[2]),Math.abs(m[3]));
+    if(norm===0||Math.abs((m[0]/norm)*(m[3]/norm)-(m[1]/norm)*(m[2]/norm))<=1e-12)
+        throw Error('Singular or ill-conditioned SVG transform.');
+    return m;
+}
+// Column vectors: parent * local, and transform list M = M * next.
+function multiplySvgMatrix(a,b){
+    return checkedMatrix([a[0]*b[0]+a[2]*b[1],a[1]*b[0]+a[3]*b[1],
+        a[0]*b[2]+a[2]*b[3],a[1]*b[2]+a[3]*b[3],
+        a[0]*b[4]+a[2]*b[5]+a[4],a[1]*b[4]+a[3]*b[5]+a[5]]);
+}
+function parseSvgTransform(text){
+    if(typeof text!=='string'||!text.trim()||text.length>4096)throw Error('Invalid SVG transform list.');
+    const fn=/([A-Za-z]+)\s*\(([^()]*)\)/y;
+    const number=/[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/y;
+    const args=raw=>{
+        const values=[];let i=0;
+        while(i<raw.length&&/\s/.test(raw[i]))i++;
+        if(i===raw.length)return values;
+        while(i<raw.length){
+            number.lastIndex=i;const n=number.exec(raw);
+            if(!n||!finite(Number(n[0])))throw Error('Invalid SVG transform number.');
+            values.push(Number(n[0]));if(values.length>6)throw Error('Too many SVG transform arguments.');
+            i=number.lastIndex;const before=i;
+            while(i<raw.length&&/\s/.test(raw[i]))i++;
+            if(i===raw.length)break;
+            if(raw[i]===','){
+                i++;while(i<raw.length&&/\s/.test(raw[i]))i++;
+                if(i===raw.length)throw Error('Trailing SVG transform comma.');
+            }else if(i===before)throw Error('SVG transform arguments require separators.');
+        }
+        return values;
+    };
+    let matrix=IDENTITY.slice(),i=0,count=0;
+    while(i<text.length&&/\s/.test(text[i]))i++;
+    while(i<text.length){
+        fn.lastIndex=i;const match=fn.exec(text);
+        if(!match||++count>MAX_TRANSFORMS)throw Error('Malformed SVG transform or more than 32 operations.');
+        const name=match[1],v=args(match[2]);let next;
+        const rad=x=>(x%360)*Math.PI/180;
+        if(name==='matrix'&&v.length===6)next=v;
+        else if(name==='translate'&&(v.length===1||v.length===2))next=[1,0,0,1,v[0],v[1]??0];
+        else if(name==='scale'&&(v.length===1||v.length===2))next=[v[0],0,0,v[1]??v[0],0,0];
+        else if(name==='rotate'&&(v.length===1||v.length===3)){
+            const c=Math.cos(rad(v[0])),s=Math.sin(rad(v[0])),x=v[1]??0,y=v[2]??0;
+            next=[c,s,-s,c,x-c*x+s*y,y-s*x-c*y];
+        }else if((name==='skewX'||name==='skewY')&&v.length===1){
+            const angle=rad(v[0]);
+            if(Math.abs(Math.cos(angle))<=1e-12)throw Error('Unbounded SVG skew angle.');
+            const k=Math.tan(angle);
+            next=name==='skewX'?[1,0,k,1,0,0]:[1,k,0,1,0,0];
+        }else throw Error('Unsupported SVG transform or wrong argument count: '+name+'.');
+        matrix=multiplySvgMatrix(matrix,checkedMatrix(next));
+        i=fn.lastIndex;while(i<text.length&&/\s/.test(text[i]))i++;
+        if(text[i]===','){
+            i++;while(i<text.length&&/\s/.test(text[i]))i++;
+            if(i===text.length)throw Error('Trailing SVG transform comma.');
+        }
+    }
+    return matrix;
+}
+function transformSvgPoint(p,m){
+    return point(m[0]*p.x+m[2]*p.y+m[4],m[1]*p.x+m[3]*p.y+m[5]);
+}
 function extractPath(input){
-    if(typeof input!=='string'||!input.trim()||input.length>MAX_SOURCE)
-        throw Error('SVG path must be nonempty and at most 200 KB.');
-    const raw=input.trim();
-    if(!raw.startsWith('<'))return raw;
-    if(!/^<svg[\s>]/i.test(raw))
-        throw Error('Expected SVG markup or a bare path d string.');
-    if(/<!|<script\b|<foreignObject\b|<use\b|\bon[a-z]+\s*=|\b(?:href|transform)\s*=|url\s*\(/i.test(raw))
-        throw Error('SVG scripts, references and transforms are unsupported; flatten transforms before import.');
-    if(/<(?:rect|circle|ellipse|polygon|polyline|line|text|image)\b/i.test(raw))
-        throw Error('Only a single SVG <path> is supported; convert other shapes to paths.');
-    const tags=[...raw.matchAll(/<path\b([^>]*)>/gi)];
-    if(tags.length!==1)throw Error('SVG must contain exactly one <path> element.');
-    const attr=tags[0][1].match(/(?:^|\s)d\s*=\s*(["'])(.*?)\1/is);
-    if(!attr||!attr[2]||/[&<>]/.test(attr[2]))
-        throw Error('SVG <path> requires a plain, non-entity d attribute.');
-    return attr[2];
+    const records=extractSvgPathRecords(input);
+    if(records.length!==1)throw Error('SVG must contain exactly one <path> element.');
+    if(records[0].matrix.some((v,i)=>v!==IDENTITY[i]))
+        throw Error('Raw path extraction cannot discard SVG transforms; use parseSvg.');
+    return records[0].d;
 }
 const MAX_PATHS=32,MAX_BATCH_KNOTS=256;
 // Deliberately restricted XML grammar; no DOM, entities, DTD, CSS or URI
 // resolution. Parse quoted attributes before interpreting tag boundaries.
-function extractSvgPaths(input){
+function extractSvgPathRecords(input){
     if(typeof input!=='string'||!input.trim()||input.length>MAX_SOURCE)
         throw Error('SVG document must be nonempty and at most 200 KB.');
     const raw=input.trim();
-    if(!raw.startsWith('<'))return [raw];
+    if(!raw.startsWith('<'))return [{d:raw,matrix:IDENTITY.slice()}];
     const tag=/<(\/?)(svg|g|path)((?:\s+[A-Za-z_][\w:.-]*\s*=\s*(?:"[^"<>&]*"|'[^'<>&]*'))*)\s*(\/?)>/y;
     const attr=/\s+([A-Za-z_][\w:.-]*)\s*=\s*(?:"([^"<>&]*)"|'([^'<>&]*)')/gy;
     const presentation=new Set(['id','fill','fill-rule','fill-opacity','stroke','stroke-width','stroke-linecap','stroke-linejoin','stroke-miterlimit','stroke-opacity','stroke-dasharray','stroke-dashoffset','opacity']);
@@ -52,14 +110,14 @@ function extractSvgPaths(input){
         const [,closing,name,attributes,selfClosing]=match;
         if(rootClosed)throw Error('Unexpected content after SVG root.');
         if(closing){
-            if(attributes||selfClosing||stack.pop()!==name)throw Error('Mismatched SVG closing tag.');
+            if(attributes||selfClosing||stack.pop()?.name!==name)throw Error('Mismatched SVG closing tag.');
             if(name==='svg')rootClosed=true;
             continue;
         }
         if(!rootSeen){
             if(name!=='svg'||selfClosing)throw Error('Expected an SVG document root.');
             rootSeen=true;
-        }else if(name==='svg'||!stack.length||stack.at(-1)==='path')
+        }else if(name==='svg'||!stack.length||stack.at(-1)?.name==='path')
             throw Error('Invalid SVG element nesting.');
         if(stack.length>=16)throw Error('SVG group nesting exceeds 16 levels.');
         const values=new Map();
@@ -67,29 +125,38 @@ function extractSvgPaths(input){
         while((part=attr.exec(attributes))){
             const key=part[1],value=part[2]??part[3];
             if(values.has(key))throw Error('Duplicate SVG attribute '+key+'.');
-            if(!(presentation.has(key)||(name==='svg'&&rootAttrs.has(key))||(name==='path'&&key==='d'))||
-                /url\s*\(/i.test(value))throw Error('Unsupported SVG attribute '+key+'; flatten transforms and remove references/styles first.');
+            if(!(presentation.has(key)||key==='transform'||(name==='svg'&&rootAttrs.has(key))||(name==='path'&&key==='d'))||
+                /url\s*\(/i.test(value))throw Error('Unsupported SVG attribute '+key+'; remove references/styles first.');
             values.set(key,value);
         }
         if(values.has('xmlns')&&values.get('xmlns')!=='http://www.w3.org/2000/svg')throw Error('Invalid SVG namespace.');
+        const local=values.has('transform')?parseSvgTransform(values.get('transform')):IDENTITY;
+        const matrix=multiplySvgMatrix(stack.at(-1)?.matrix||IDENTITY,local);
         if(name==='path'){
             const d=values.get('d');
             if(!d?.trim())throw Error('SVG path requires a nonempty d attribute.');
-            paths.push(d);
+            paths.push({d,matrix});
             if(paths.length>MAX_PATHS)throw Error('SVG group exceeds 32 paths.');
         }
-        if(!selfClosing)stack.push(name);
+        if(!selfClosing)stack.push({name,matrix});
     }
     if(!rootSeen||!rootClosed||stack.length||!paths.length)throw Error('SVG document requires a closed root and at least one path.');
     return paths;
 }
+// Raw extraction is retained for callers that only accept untransformed d.
+function extractSvgPaths(input){
+    return extractSvgPathRecords(input).map(record=>{
+        if(record.matrix.some((v,i)=>v!==IDENTITY[i]))throw Error('Raw path extraction cannot discard SVG transforms; use parseSvgPaths.');
+        return record.d;
+    });
+}
 function parseSvgPaths(input,scale=1){
-    const paths=extractSvgPaths(input);
+    const paths=extractSvgPathRecords(input);
     let knots=0,segments=0;
     const splines=[],origins=[];
     for(let i=0;i<paths.length;i++){
         let parts;
-        try{parts=parseSvgSubpaths(paths[i],scale,true);}catch(error){throw Error('SVG path '+(i+1)+': '+String(error?.message||error));}
+        try{parts=parseSvgSubpaths(paths[i].d,scale,true,paths[i].matrix);}catch(error){throw Error('SVG path '+(i+1)+': '+String(error?.message||error));}
         for(let j=0;j<parts.length;j++){
             const data=parts[j];
             knots+=data.knots.length;segments+=data.segments;
@@ -164,12 +231,15 @@ function arcCubics(a,d,rx,ry,rotation,large,sweep){
     return segments;
 }
 function parseSvg(input,scale=1){
-    return parseSvgSubpaths(extractPath(input),scale,false)[0];
+    const records=extractSvgPathRecords(input);
+    if(records.length!==1)throw Error('SVG must contain exactly one <path> element.');
+    return parseSvgSubpaths(records[0].d,scale,false,records[0].matrix)[0];
 }
 /** Keep one SVG current point across M/m and closepath boundaries; reset
  * smooth-curve history at every new contour. Never stitch separate contours.
  */
-function parseSvgSubpaths(d,scale=1,allowMultiple=true){
+function parseSvgSubpaths(d,scale=1,allowMultiple=true,matrix=IDENTITY){
+    checkedMatrix(matrix);
     if(!Number.isFinite(scale)||scale<=0||scale>1e4)
         throw Error('SVG units per pixel must be > 0 and <= 10000.');
     if(typeof d!=='string'||!d.trim()||d.length>MAX_SOURCE)throw Error('Invalid SVG path data.');
@@ -180,7 +250,7 @@ function parseSvgSubpaths(d,scale=1,allowMultiple=true){
     const finish=closed=>{
         if(!start||segments.length<1)throw Error('SVG subpath requires at least one drawable segment.');
         if(splines.length>=MAX_PATHS)throw Error('SVG path exceeds 32 drawable subpaths.');
-        const data=segmentsToSpline(start,segments,closed,scale);
+        const data=segmentsToSpline(start,segments,closed,scale,matrix);
         totalKnots+=data.knots.length;
         if(allowMultiple&&totalKnots>MAX_BATCH_KNOTS)throw Error('SVG path exceeds 256 total knots.');
         splines.push(data);
@@ -253,11 +323,21 @@ function parseSvgSubpaths(d,scale=1,allowMultiple=true){
     if(!splines.length)throw Error('SVG path requires at least one drawable segment.');
     return splines;
 }
-function segmentsToSpline(start,segments,closed,scale){
+function segmentsToSpline(start,segments,closed,scale,matrix){
     // Closed splines have one Knot per segment. Open splines have one extra end Knot.
     const safe=n=>{if(!finite(n))throw Error('Scaled SVG geometry exceeds ±1e7 local units.');return n;};
-    const toLocal=p=>({x:safe(p.x*scale),y:safe(-p.y*scale),z:0});
-    const vector=(a,b)=>({x:safe((b.x-a.x)*scale),y:safe(-(b.y-a.y)*scale),z:0});
+    const toLocal=p=>{
+        const q=transformSvgPoint(p,matrix);
+        return {x:safe(q.x*scale),y:safe(-q.y*scale),z:0};
+    };
+    const vector=(a,b)=>{
+        // Validate transformed controls as well as anchors, even when
+        // translation cancels from the tangent vector.
+        toLocal(b);
+        const dx=b.x-a.x,dy=b.y-a.y;
+        return {x:safe((matrix[0]*dx+matrix[2]*dy)*scale),
+            y:safe(-(matrix[1]*dx+matrix[3]*dy)*scale),z:0};
+    };
     const knots=[{position:toLocal(start),tangentIn:{x:0,y:0,z:0},
         tangentOut:{x:0,y:0,z:0},mode:4,tension:1/3}];
     for(let j=0;j<segments.length;j++){
@@ -304,4 +384,4 @@ function exportSvg(data){
     if(svg.length>MAX_SOURCE)throw Error('SVG export exceeds 200 KB.');
     return svg;
 }
-module.exports={parseSvg,parseSvgPaths,parseSvgSubpaths,extractSvgPaths,exportSvg,extractPath,tokenize,arcCubics,MAX_SEGMENTS,MAX_PATHS,MAX_BATCH_KNOTS};
+module.exports={parseSvg,parseSvgPaths,parseSvgSubpaths,extractSvgPaths,extractSvgPathRecords,parseSvgTransform,multiplySvgMatrix,exportSvg,extractPath,tokenize,arcCubics,MAX_SEGMENTS,MAX_PATHS,MAX_BATCH_KNOTS};
