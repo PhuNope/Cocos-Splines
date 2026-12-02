@@ -196,6 +196,49 @@ for(const invalid of ['','translate()','translate(1,)','translate(,1)','translat
  assert.throws(()=>parseSvgTransform(invalid),'Reject transform '+invalid);
 assert.throws(()=>parseSvg('<svg><path transform="translate(10000000)" d="M 0 0 L 1 0"/></svg>'),/coordinate out of range/);
 assert.throws(()=>parseSvg('<svg><path transform="scale(2)" d="M 0 0 C 9000000 0 0 0 1 1"/></svg>'),/coordinate out of range/);
+// Basic SVG geometry uses the same path/arc/transform pipeline.
+const rect=parseSvg('<svg><rect x="2" y="3" width="10" height="6"/></svg>');
+assert.equal(rect.closed,true);assert.equal(rect.knots.length,4);
+assert.deepEqual(rect.knots.map(k=>[k.position.x,k.position.y]),[[2,-3],[12,-3],[12,-9],[2,-9]]);
+const rounded=parseSvg('<svg><rect width="20" height="10" rx="2"/></svg>');
+assert.equal(rounded.closed,true);assert.equal(rounded.segments,12);
+approx(rounded.knots[0].position.x,2);
+const ryOnly=parseSvg('<svg><rect width="20" height="10" ry="2"/></svg>');
+assert.deepEqual(ryOnly,rounded);
+const clamped=parseSvg('<svg><rect width="20" height="10" rx="99" ry="99"/></svg>');
+assert.equal(clamped.segments,8);assert.equal(clamped.knots.length,8);
+approx(clamped.knots[0].position.x,10);
+assert.equal(parseSvg('<svg><rect width="10" height="10" rx="0" ry="4"/></svg>').segments,4);
+const disk=parseSvg('<svg><circle cx="5" cy="6" r="3"/></svg>');
+assert.equal(disk.closed,true);assert.equal(disk.knots.length,8);
+approx(disk.knots[0].position.x,8);approx(disk.knots[0].position.y,-6);
+const oval=parseSvg('<svg><ellipse cx="5" cy="6" rx="4" ry="2"/></svg>');
+assert.equal(oval.segments,8);approx(oval.knots[2].position.x,5);approx(oval.knots[2].position.y,-8);
+const lineShape=parseSvg('<svg><line x2="12" y2="9"/></svg>');
+assert.equal(lineShape.closed,false);approx(lineShape.knots[0].tangentOut.x,4);approx(lineShape.knots[0].tangentOut.y,-3);
+const polyline=parseSvg('<svg><polyline points="0,0 10,0 10,5"/></svg>');
+assert.equal(polyline.closed,false);assert.equal(polyline.knots.length,3);
+const polygon=parseSvg('<svg><polygon points="0,0 10,0 10,5 0,0"/></svg>');
+assert.equal(polygon.closed,true);assert.equal(polygon.knots.length,3);
+const mixedShapes='<svg><g transform="translate(10 20) scale(2 3)"><rect width="4" height="2"/><circle r="1"/></g><line x2="5"/><path d="M 7 8 L 9 10"/></svg>';
+const shapeGroup=parseSvgPaths(mixedShapes,.5);
+assert.equal(shapeGroup.sourcePaths,4);assert.equal(shapeGroup.splines.length,4);assert.equal(shapeGroup.knots,16);
+approx(shapeGroup.splines[0].knots[0].position.x,5);approx(shapeGroup.splines[0].knots[0].position.y,-10);
+approx(shapeGroup.splines[1].knots[0].position.x,6);approx(shapeGroup.splines[1].knots[0].position.y,-10);
+approx(shapeGroup.splines[1].knots[2].position.y,-11.5);
+assert.equal(shapeGroup.splines[2].knots[1].position.x,2.5);
+assert.throws(()=>parseSvg(mixedShapes),/exactly one/);
+for(const bad of [
+ '<rect width="0" height="10"/>','<rect width="10" height="-1"/>','<rect width="10"/>',
+ '<rect width="10" height="10" rx="-1"/>','<rect width="10px" height="10"/>',
+ '<circle r="0"/>','<circle r="-1"/>','<circle r="10%"/>','<ellipse rx="3"/>',
+ '<ellipse rx="3" ry="0"/>','<line/>','<polygon points="0,0 1,1"/>',
+ '<polyline points="0,0 1"/>','<polyline points="0,0 1,1,"/>',
+ '<polygon points="0,0 1,,1 2,2"/>','<circle r="3"><path d="M 0 0 L 1 1"/></circle>',
+ '<rect width="10" height="10" style="rx:2"/>','<circle r="3" href="abc"/>',
+ '<circle r="10000000" cx="10000000"/>','<circle r="1" transform="scale(0)"/>',
+ ('<circle r="1"/>').repeat(33)
+])assert.throws(()=>parseSvgPaths('<svg>'+bad+'</svg>'),'Reject shape '+bad.slice(0,80));
 const calls=[];
 let selection=['selected-spline'],created=0,failPosition=false,failPositionAfter=0,removed=0,shots=0;
 global.Editor={
@@ -293,6 +336,16 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
     const singularCount=created;
     result=await methods.importSVGGroup('<svg><path d="M 0 0 L 1 1"/><path transform="scale(0)" d="M 0 0 L 2 2"/></svg>');
     assert.equal(result.ok,false);assert.equal(created,singularCount);assert.equal(shots,transformShots+1);
+    selection=['selected-spline'];
+    const shapeShots=shots,shapeCalls=calls.length;
+    result=await methods.importSVGGroup(mixedShapes,.5);
+    assert(result.ok,result.error);assert.equal(result.paths,4);assert.equal(result.knots,16);
+    assert.equal(shots,shapeShots+1);
+    assert(calls.slice(shapeCalls).some(x=>x[0]==='set-property'&&x[1].path==='position'&&x[1].dump.value.x===6&&x[1].dump.value.y===-10));
+    selection=['selected-spline'];
+    const shapeCount=created;
+    result=await methods.importSVGGroup('<svg><rect width="3" height="4"/><circle r="-1"/></svg>');
+    assert.equal(result.ok,false);assert.equal(created,shapeCount);assert.equal(shots,shapeShots+1);
     const manifest=require('../package.json').contributions.messages;
     assert.deepEqual(manifest['import-svg-group'].methods,['importSVGGroup']);
     assert.deepEqual(manifest['import-svg'].methods,['importSVG']);
