@@ -2261,7 +2261,7 @@ const methods={
     },
     async exportSplineAuthoringGroupJSON(includeComponents=false){
         try{
-            if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8,9,10,11,12,13,14,15,16,17].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–17.');
+            if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–18.');
             const ids=selected().slice();
             const r=await invokeScene('querySplineAuthoringGroup',ids,includeComponents);
             if(!r?.ok)throw Error(r?.error||'Cannot capture authoring group.');
@@ -2337,7 +2337,7 @@ const methods={
         if(knotEditBusy)return alertError('import-spline-authoring-group-json',Error('Another spline edit is in progress.'));
         knotEditBusy=true;
         let created=null,committed=false;
-        const splineRoots=[],pendingReferences=[],pendingJunctions=[],pendingTraffic=[],modifierRoots=[],pendingModifiers=[],noiseRoots=[],nodeRoots=[],pendingPopulationDependencies=[],roadRoots=[],pendingRoadSources=[],pendingGraphs=[],pendingPrefabs=[],pendingMaterials=[],pendingGraphInputs=[],pendingSharedGraphs=[];
+        const splineRoots=[],pendingReferences=[],pendingJunctions=[],pendingTraffic=[],modifierRoots=[],pendingModifiers=[],noiseRoots=[],nodeRoots=[],pendingPopulationDependencies=[],pendingPopulationObstacles=[],roadRoots=[],pendingRoadSources=[],pendingGraphs=[],pendingPrefabs=[],pendingMaterials=[],pendingGraphInputs=[],pendingSharedGraphs=[];
         try{
             const remapped=require('./SplineJsonInterop').remapPortableAuthoringAssets(parseSplineAuthoringGroupJSON(input),mappingText);
             const data=remapped.model,stats=groupAuthoringStats(data);
@@ -2345,7 +2345,7 @@ const methods={
             const types=new Set();
             const collect=n=>{for(const c of n.components||[])types.add(c.type);n.children.forEach(collect);};
             data.roots.forEach(collect);
-            for(const type of types)if(!await Editor.Message.request('scene','query-component-has-script',type))throw Error(type+' script is not compiled.');
+            for(const type of types)if(type!=='cc.BoxCollider'&&!await Editor.Message.request('scene','query-component-has-script',type))throw Error(type+' script is not compiled.');
             const ids=selected().slice();
             if(ids.length!==1)throw Error('Select one spline or parent Node as destination.');
             const current=ids[0],active=await invokeScene('querySpline',current);
@@ -2376,6 +2376,7 @@ const methods={
                     if(c.type==='Splines.SplineObjectController'){
                         for(const [key,field] of [['splineBIndex','graphSplineB'],['splineCIndex','graphSplineC']])if(c[key]!==null)pendingReferences.push({id,type:c.type,index:c[key],field});
                         if(c.prefabUuids?.length)pendingPrefabs.push({id,uuids:c.prefabUuids});
+                        if(c.obstacleIndices?.length)pendingPopulationObstacles.push({id,indices:c.obstacleIndices});
                         if(data.version>=16){
                             if(c.modifierIndex!==null)pendingPopulationDependencies.push({id,field:'modifiers',index:c.modifierIndex,targets:modifierRoots});
                             if(c.noiseIndex!==null)pendingPopulationDependencies.push({id,field:'noise',index:c.noiseIndex,targets:noiseRoots});
@@ -2422,6 +2423,11 @@ const methods={
                 guard();
                 const result=await invokeScene('restoreAuthoringSplineReference',created,binding.id,'Splines.SplineObjectController',binding.targets[binding.index],binding.field);
                 if(!result?.ok)throw Error(result?.error||'Cannot restore internal Population dependency.');
+            }
+            for(const binding of pendingPopulationObstacles){
+                guard();
+                const result=await invokeScene('restoreAuthoringSplineReference',created,binding.id,'Splines.SplineObjectController',binding.indices.map(index=>nodeRoots[index]),'obstacleColliders');
+                if(!result?.ok)throw Error(result?.error||'Cannot restore portable BoxCollider obstacles.');
             }
             for(const binding of pendingRoadSources){
                 guard();

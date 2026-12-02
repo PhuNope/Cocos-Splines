@@ -186,6 +186,13 @@ function restoreAuthoringSplineReference(wrapperUuid,nodeUuid,type,targetUuid,bi
             while(parent&&parent!==wrapper&&++depth<=16)parent=parent.parent;
             return parent===wrapper;
         };
+        if(binding==='obstacleColliders'){
+            if(type!=='Splines.SplineObjectController'||!Array.isArray(targetUuid)||!targetUuid.length||targetUuid.length>64||targetUuid.some(id=>typeof id!=='string'||!id))throw Error('Invalid obstacle target table.');
+            const targets=targetUuid.map(resolve);
+            if(!inside(node)||!targets.every(inside))throw Error('Obstacle binding is outside authoring transaction wrapper.');
+            require('./SplineJsonInterop').restorePortableObstacles(node,targets,classOf);
+            return {ok:true};
+        }
         if(binding==='conflictRoadSources'){
             if(type!=='Splines.SplineTrafficController'||!Array.isArray(targetUuid)||!targetUuid.length||targetUuid.length>64||targetUuid.some(id=>typeof id!=='string'||!id))throw Error('Invalid Road source target table.');
             const targets=targetUuid.map(resolve);

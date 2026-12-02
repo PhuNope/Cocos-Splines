@@ -677,6 +677,41 @@ populationComp.parentNode={...parentLeaf17};
 assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,17),/outside/);
 populationComp.parentNode=parentLeaf17;
 assert.throws(()=>captureSplineAuthoringGroup(['A'],resolveGroup,classOfRecord,17),/outside/);
+// V18: dedicated BoxCollider leaf and ordered (including repeated) obstacle slots.
+const boxNode18={...asTransform(nodeTransform),name:'Obstacle V18',parent:parentBranch17,children:[],components:[]};
+const box18={kind:'cc.BoxCollider',node:boxNode18,enabled:true,center:{x:1,y:0,z:0},size:{x:2,y:3,z:4},isTrigger:false,sharedMaterial:null};
+boxNode18.components=[box18];parentBranch17.children.push(boxNode18);
+const savedGraph18=populationComp.populationGraphJson,savedAsset18=populationComp.populationGraphAsset;
+const obstacleGraph18=JSON.parse(savedGraph18);
+const selector18=obstacleGraph18.nodes.find(n=>n.type==='prefab');
+obstacleGraph18.nodes.splice(obstacleGraph18.nodes.indexOf(selector18),0,{id:'Obstacle18',type:'obstacle',input:selector18.input,clearance:.5,footprintRadius:1});
+selector18.input='Obstacle18';
+populationComp.populationGraphJson=JSON.stringify(obstacleGraph18);populationComp.populationGraphAsset=null;
+populationComp.obstacleColliders=[box18,box18];
+assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,17));
+const groupV18=captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,18),groupV18Text=serializeSplineAuthoringGroupJSON(groupV18);
+const flat18=[];const flatten18=n=>{flat18.push(n);n.children.forEach(flatten18);};groupV18.roots.forEach(flatten18);
+const boxIndex18=flat18.findIndex(n=>n.name==='Obstacle V18');
+assert(boxIndex18>=0);assert.deepEqual(flat18[boxIndex18].components[0].settings,{center:box18.center,size:box18.size,isTrigger:false});
+const pop18=groupV18.roots[0].children[0].children[0].components[0];
+assert.deepEqual(pop18.obstacleIndices,[boxIndex18,boxIndex18]);
+assert(assertAuthoringGroupParity(groupV18,JSON.parse(groupV18Text)));
+for(const value of [[],[0],[128],[-1],Array(65).fill(boxIndex18)]){
+ const bad=JSON.parse(groupV18Text);bad.roots[0].children[0].children[0].components[0].obstacleIndices=value;
+ assert.throws(()=>parseSplineAuthoringGroupJSON(JSON.stringify(bad)));
+}
+box18.size.x=0;assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,18));box18.size.x=2;
+box18.sharedMaterial={};assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,18),/default physics material/);box18.sharedMaterial=null;
+boxNode18.components.push({kind:'cc.RigidBody'});assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,18),/dedicated/);boxNode18.components.pop();
+populationComp.obstacleColliders=[{...box18,kind:'cc.MeshCollider'}];assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,18),/Only internal BoxCollider/);
+populationComp.obstacleColliders=[box18,box18];
+const restored18={...populationComp,obstacleColliders:[]},target18={components:[{...box18}]};
+const {restorePortableObstacles}=require('../src/SplineJsonInterop');
+assert.throws(()=>restorePortableObstacles({components:[restored18]},[target18,{components:[]}],classOfRecord));assert.equal(restored18.obstacleColliders.length,0);
+assert(restorePortableObstacles({components:[restored18]},[target18,target18],classOfRecord));assert.deepEqual(restored18.obstacleColliders,[target18.components[0],target18.components[0]]);
+assert.throws(()=>restorePortableObstacles({components:[restored18]},[target18],classOfRecord),/empty array/);
+populationComp.obstacleColliders=[];populationComp.populationGraphJson=savedGraph18;populationComp.populationGraphAsset=savedAsset18;
+parentBranch17.children.pop();
 groupNode.children.pop();
 Object.assign(populationComp,{modifiers:null,noise:null,parentNode:null});
 assert.equal(serializeSplineAuthoringGroupJSON(captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,11)),groupV11Text);
@@ -701,7 +736,7 @@ global.Editor={
      if(payload.method==='querySpline')return {found:true,rootUuid:'source',parentUuid:'parent',knots:[]};
      if(payload.method==='queryJsonGeometry')return {ok:true,...scene};
      if(payload.method==='querySplineAuthoringGroup'){
-       const model=JSON.parse(payload.args[1]===17?groupV17Text:payload.args[1]===16?groupV16Text:payload.args[1]===15?(mappedReadback?JSON.stringify(mappedGroup):groupV15Text):payload.args[1]===14?groupV14Text:payload.args[1]===13?groupV13Text:payload.args[1]===12?groupV12Text:payload.args[1]===11?groupV11Text:payload.args[1]===10?groupV10Text:payload.args[1]===9?groupV9Text:payload.args[1]===8?groupV8Text:payload.args[1]===7?groupV7Text:payload.args[1]===6?groupV6Text:payload.args[1]===5?groupV5Text:payload.args[1]===4?groupV4Text:payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
+       const model=JSON.parse(payload.args[1]===18?groupV18Text:payload.args[1]===17?groupV17Text:payload.args[1]===16?groupV16Text:payload.args[1]===15?(mappedReadback?JSON.stringify(mappedGroup):groupV15Text):payload.args[1]===14?groupV14Text:payload.args[1]===13?groupV13Text:payload.args[1]===12?groupV12Text:payload.args[1]===11?groupV11Text:payload.args[1]===10?groupV10Text:payload.args[1]===9?groupV9Text:payload.args[1]===8?groupV8Text:payload.args[1]===7?groupV7Text:payload.args[1]===6?groupV6Text:payload.args[1]===5?groupV5Text:payload.args[1]===4?groupV4Text:payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
        if(failPortableReadback&&model.version===2)model.roots[0].children[0].components[0].settings.threshold=999;
        if(failGroupReadback)model.roots[0].children[1].authoring.knots[0].mode=4;
        return {ok:true,model};
@@ -734,7 +769,7 @@ global.Editor={
    }
    if(method==='create-node')return 'new-'+(++next);
    if(method==='create-component'){
-     if([monitor.type,modifier.type,noise.type,speed.type,triggerType,trackType,junctionType,trafficType,roadType,extrudeType,graphType,populationType].includes(payload.component)){
+     if([monitor.type,modifier.type,noise.type,speed.type,triggerType,trackType,junctionType,trafficType,roadType,extrudeType,graphType,populationType,'cc.BoxCollider'].includes(payload.component)){
        const list=portableByNode.get(payload.uuid)||[];list.push(payload.component);portableByNode.set(payload.uuid,list);
      }
      return true;
@@ -1042,6 +1077,18 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
   assert(targetCreate17>=0);assert(!created17.some(c=>c.payload.name==='Unused V17'));
   const parentBind17=emptyCalls17.find(c=>c.method==='execute-scene-script'&&c.payload.method==='restoreAuthoringSplineReference'&&c.payload.args[4]==='parentNode');
   assert(parentBind17);assert.equal(parentBind17.payload.args[3],'new-'+(emptyFirst17+targetCreate17+1));
+  selected=['source'];
+  const boxStart18=commands.length,boxFirst18=next,boxShots18=snapshots,boxRemoved18=removed;
+  result=await methods.exportSplineAuthoringGroupJSON(18);assert(result.ok,result.error);assert.equal(result.json,groupV18Text);
+  result=await methods.importSplineAuthoringGroupJSON(groupV18Text);assert(result.ok,result.error);assert.equal(snapshots,boxShots18+1);
+  const boxCalls18=commands.slice(boxStart18),created18=boxCalls18.filter(c=>c.method==='create-node');
+  const boxCreated18=created18.findIndex(c=>c.payload.name==='Obstacle V18');assert(boxCreated18>=0);
+  const expectedBox18='new-'+(boxFirst18+boxCreated18+1);
+  const boxBind18=boxCalls18.find(c=>c.method==='execute-scene-script'&&c.payload.method==='restoreAuthoringSplineReference'&&c.payload.args[4]==='obstacleColliders');
+  assert(boxBind18);assert.deepEqual(boxBind18.payload.args[3],[expectedBox18,expectedBox18]);
+  assert(boxCalls18.some(c=>c.method==='create-component'&&c.payload.component==='cc.BoxCollider'&&c.payload.uuid===expectedBox18));
+  selected=['source'];failReferenceRestore=true;
+  result=await methods.importSplineAuthoringGroupJSON(groupV18Text);assert.equal(result.ok,false);assert.equal(removed,boxRemoved18+1);assert.equal(snapshots,boxShots18+1);failReferenceRestore=false;
   const cfg=require('../package.json').contributions.messages;
   assert.deepEqual(cfg['inspect-spline-authoring-group-assets'].methods,['inspectSplineAuthoringGroupAssets']);
   assert.deepEqual(cfg['import-spline-authoring-group-json'].methods,['importSplineAuthoringGroupJSON']);
@@ -1053,6 +1100,7 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
   assert.deepEqual(cfg['export-spline-json'].methods,['exportSplineJSON']);
   const panel=require('../dist/contributions/inspector/Container.js');
   assert(panel.template.includes('value="17"'),'Inspector missing V17 option');
+  assert(panel.template.includes('value="18"'),'Inspector missing V18 option');
   for(const selector of ['spl-native-json','spl-native-json-import','spl-native-json-export','spl-author-json','spl-author-json-import','spl-author-json-export','spl-author-group-json','spl-author-group-import','spl-author-group-export','spl-author-group-components','spl-author-group-mapping','spl-author-group-check-assets'])
     assert(panel.template.includes(selector),'Inspector missing JSON control '+selector);
   assert(commands.filter(c=>c.method==='remove-node').every(c=>c.payload.uuid!=='source'),
