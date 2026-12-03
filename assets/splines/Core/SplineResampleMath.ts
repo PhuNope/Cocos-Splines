@@ -202,7 +202,7 @@ export interface AdaptiveResampleResult extends ResampleResult {
     /** Approximate source chord distances, including both endpoints. */
     adaptiveBoundaries:number[];
     adaptiveWork:{attempts:number;fits:number;proofWork:number;proofNodes:number;knotBoundarySplits:number;
-        refinementAttempts:number;removedKnots:number;refinementLimited:boolean};
+        refinementAttempts:number;removedKnots:number;refinementLimited:boolean;witnessPositionSplits:number};
 }
 export function adaptiveResampleSpline(source:readonly M.KnotData[],closed:boolean,
     options:AdaptiveResampleOptions):AdaptiveResampleResult {
@@ -235,7 +235,7 @@ export function adaptiveResampleSpline(source:readonly M.KnotData[],closed:boole
     const boundaries=Array.from({length:initialSpans+1},(_,i)=>i===initialSpans?length:length*i/initialSpans);
     const cache=new Map<string,ReturnType<typeof solveSpan>>();
     let attempts=0,fits=0,proofWork=0,proofNodes=0,knotBoundarySplits=0;
-    let refinementAttempts=0,removedKnots=0,refinementLimited=false;
+    let refinementAttempts=0,removedKnots=0,refinementLimited=false,witnessPositionSplits=0;
     const authoredDistances=new Set<number>();
     for(let i=1;i<segments;i++)authoredDistances.add(lut.lengths[i*steps]);
     // Full-candidate proof, shared fitting cache and cumulative work budget.
@@ -335,27 +335,45 @@ export function adaptiveResampleSpline(source:readonly M.KnotData[],closed:boole
             }
             return {knots,count,closed,sourceLength:length,actualSpacing:length/spanCount,
                 estimatedMaxError,testSamples,continuousBound:proof,adaptiveBoundaries:boundaries.slice(),
-                adaptiveWork:{attempts,fits,proofWork,proofNodes,knotBoundarySplits,refinementAttempts,removedKnots,refinementLimited}};
+                adaptiveWork:{attempts,fits,proofWork,proofNodes,knotBoundarySplits,refinementAttempts,removedKnots,refinementLimited,witnessPositionSplits}};
         }
         // An unresolved proof has no reliable witness; fail closed instead
         // of treating a budget or numeric failure as geometric evidence.
         if(proof.status!=='exceeds'||proof.witnessPiece===null)
             throw Error('Adaptive Resample deviation unresolved ('+proof.reason+'); tolerance not proved.');
         if(count>=maxKnots)throw Error('Adaptive Resample Knot limit reached; tolerance not proved.');
-        const index=correspondence.pieces[proof.witnessPiece].target.segment;
-        const lo=boundaries[index],hi=boundaries[index+1],width=hi-lo,mid=lo+width*.5;
-        let split=mid,best=Infinity;
-        // Prefer an authored knot within the central part of the failing
-        // span. This can preserve corners instead of splitting near them.
-        // Equal-distance ties are deterministic (earliest source knot).
-        for(let i=1;i<segments;i++){
-            const d=lut.lengths[i*steps];
-            if(d<lo+width*.15||d>hi-width*.15||!(d>lo&&d<hi))continue;
-            const score=Math.abs(d-mid);
-            if(score<best){best=score;split=d;}
-        }
-        if(!(split>lo&&split<hi))throw Error('Adaptive Resample split has no representable progress.');
-        if(best!==Infinity)knotBoundarySplits++;
-        boundaries.splice(index+1,0,split);
+        const range=correspondence.pieces[proof.witnessPiece].target;
+        const index=range.segment,lo=boundaries[index],hi=boundaries[index+1];
+        const choice=chooseAdaptiveSplit(lo,hi,range.from,range.to,proof.witnessParameter,authoredDistances);
+        if(choice.kind==='authored')knotBoundarySplits++;
+        if(choice.kind==='witness')witnessPositionSplits++;
+        boundaries.splice(index+1,0,choice.distance);
     }
+}
+
+/** Select a nondegenerate split near the certified violating target parameter.
+ * The witness is piece-local. Converting through the target range gives the
+ * approximate source-distance coordinate used by fitting. This is a heuristic
+ * split choice, not a claim that the witness is the global maximum error.
+ * Authored interior boundaries remain preferred; near-end witnesses are
+ * clamped to guarantee useful progress on both children.
+ */
+export function chooseAdaptiveSplit(lo:number,hi:number,from:number,to:number,
+    witness:number|undefined,authored:ReadonlySet<number>):{distance:number;kind:'authored'|'witness'|'midpoint'} {
+    const width=hi-lo,mid=lo+width*.5;
+    if(!Number.isFinite(lo)||!Number.isFinite(hi)||!(width>0)||!Number.isFinite(width)||
+        !Number.isFinite(from)||!Number.isFinite(to)||from<0||to>1||from>to||
+        (witness!==undefined&&(!Number.isFinite(witness)||witness<0||witness>1)))
+        throw Error('Invalid Adaptive Resample split evidence.');
+    const fraction=witness===undefined?.5:Math.max(.2,Math.min(.8,from+(to-from)*witness));
+    const preferred=lo+width*fraction;
+    let distance=preferred,best=Infinity,kind:'authored'|'witness'|'midpoint'=witness===undefined||preferred===mid?'midpoint':'witness';
+    for(const d of authored){
+        if(!Number.isFinite(d)||d<lo+width*.15||d>hi-width*.15||!(d>lo&&d<hi))continue;
+        const score=Math.abs(d-preferred);
+        if(score<best||(score===best&&d<distance)){best=score;distance=d;kind='authored';}
+    }
+    if(!(distance>lo&&distance<hi)){distance=mid;kind='midpoint';}
+    if(!(distance>lo&&distance<hi))throw Error('Adaptive Resample split has no representable progress.');
+    return {distance,kind};
 }

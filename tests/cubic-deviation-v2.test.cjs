@@ -13,6 +13,11 @@ try{
  assert.equal(tight.status,'within');assert(tight.upperSquared<=.09);
  const fail=bound(zero,c,.2);
  assert.equal(fail.status,'exceeds');assert(fail.lowerSquared>.04);
+ assert(fail.witnessParameter>0&&fail.witnessParameter<1);
+ const witnessDistance=M.distance(M.bezier(...zero,fail.witnessParameter),M.bezier(...c,fail.witnessParameter));
+ assert(witnessDistance**2>=fail.lowerSquared-1e-12&&witnessDistance>.2);
+ assert.equal(tight.witnessParameter,undefined);
+ assert.equal(bound(zero,c,.3,{maxDepth:0}).witnessParameter,undefined);
  assert.equal(bound(zero,c,.3,{maxNodes:1}).status,'unresolved');
  const shift=c.map(p=>v(p.x+2,p.y,p.z));
  assert.equal(bound(c,shift,1).status,'exceeds');
@@ -50,6 +55,10 @@ try{
  const shifted=[line(0,3),line(3,7)];
  const violation=piecewise(source,shifted,two,.1);
  assert.equal(violation.status,'exceeds');assert.equal(violation.witnessPiece,1);
+ const wp=two[violation.witnessPiece],wu=violation.witnessParameter;
+ assert(wu>=0&&wu<=1);
+ const wd=M.distance(M.bezier(...source[wp.source.segment],wp.source.from+(wp.source.to-wp.source.from)*wu),M.bezier(...shifted[wp.target.segment],wp.target.from+(wp.target.to-wp.target.from)*wu));
+ assert(wd>.1&&wd**2>=violation.lowerSquared-1e-12);
  assert.equal(piecewise(source,target,two,1e-8,{maxNodes:1}).status,'unresolved');
  assert.equal(piecewise(source,target,two,1e-8,{maxNodes:1}).upperSquared,null);
  // Constant parameter on one path covers a genuine degenerate span on the other.

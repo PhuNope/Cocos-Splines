@@ -2703,7 +2703,7 @@ const methods={
                     ' Knots; '+(readbackBound?('from '+plan.sourceCount+' Knots; '+space+' Scene readback continuous squared deviation upper bound '+
                         readbackBound.upperSquared.toExponential(6)+' (tolerance squared '+(tolerance*tolerance).toExponential(6)+
                         '); '+readbackBound.pieces+' pieces. Verified before snapshot; save/reopen not tested'):
-                        ('estimated '+space+' deviation '+plan.estimatedMaxError.toFixed(5)))+'. Original preserved.'+(adaptive?(' Adaptive fits '+adaptiveEvidence.adaptiveWork.fits+', attempts '+adaptiveEvidence.adaptiveWork.attempts+', removed '+adaptiveEvidence.adaptiveWork.removedKnots+' redundant Knots in '+
+                        ('estimated '+space+' deviation '+plan.estimatedMaxError.toFixed(5)))+'. Original preserved.'+(adaptive?(' Adaptive fits '+adaptiveEvidence.adaptiveWork.fits+', attempts '+adaptiveEvidence.adaptiveWork.attempts+', witness splits '+adaptiveEvidence.adaptiveWork.witnessPositionSplits+', removed '+adaptiveEvidence.adaptiveWork.removedKnots+' redundant Knots in '+
                         adaptiveEvidence.adaptiveWork.refinementAttempts+' refinement trials'+
                         (adaptiveEvidence.adaptiveWork.refinementLimited?' (refinement stopped early)':'')+', Max Knots '+target+'.'):'')+
                     (mode==='simplify'?(' Fresh tangent handles. Skipped '+

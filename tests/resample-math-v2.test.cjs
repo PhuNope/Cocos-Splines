@@ -5,7 +5,7 @@ const project=path.resolve(__dirname,'..'),tmp=fs.mkdtempSync(path.join(os.tmpdi
 try{
  cp.execFileSync('tsc',['-p',path.join(project,'tsconfig.runtime.json'),
   '--noEmit','false','--outDir',tmp]);
- const {resampleSpline,adaptiveResampleSpline}=require(path.join(tmp,'Core/SplineResampleMath.js'));
+ const {resampleSpline,adaptiveResampleSpline,chooseAdaptiveSplit}=require(path.join(tmp,'Core/SplineResampleMath.js'));
  const M=require(path.join(tmp,'Core/SplineMath.js'));
  const v=(x=0,y=0,z=0)=>({x,y,z}),linear=(x)=>({
   position:v(x),tangentIn:v(),tangentOut:v(),mode:1,
@@ -170,5 +170,20 @@ try{
  assert.equal(verifyTopologyReadback(closed,capped.knots,true,64,.25,undefined,undefined,capped.adaptiveBoundaries).status,'within');
  assert.throws(()=>adaptiveResampleSpline(straight,false,{tolerance:.005,maxRefinementAttempts:-1}),/budget/);
  assert.throws(()=>adaptiveResampleSpline(straight,false,{tolerance:.005,maxRefinementAttempts:129}),/budget/);
+ // Piece-local witness is mapped through the target parameter interval.
+ assert.deepEqual(chooseAdaptiveSplit(10,20,.4,.8,.5,new Set()),{distance:16,kind:'witness'});
+ assert.deepEqual(chooseAdaptiveSplit(0,10,0,.1,0,new Set()),{distance:2,kind:'witness'});
+ assert.deepEqual(chooseAdaptiveSplit(0,10,.9,1,1,new Set()),{distance:8,kind:'witness'});
+ assert.deepEqual(chooseAdaptiveSplit(0,10,.1,.2,undefined,new Set()),{distance:5,kind:'midpoint'});
+ assert.deepEqual(chooseAdaptiveSplit(0,10,.3,.5,.5,new Set([5,3])),{distance:3,kind:'authored'});
+ assert.deepEqual(chooseAdaptiveSplit(0,10,0,0,0,new Set([0,10])),{distance:2,kind:'witness'});
+ assert.throws(()=>chooseAdaptiveSplit(1,1,0,1,.5,new Set()),/split evidence/);
+ assert.throws(()=>chooseAdaptiveSplit(0,10,0,1,NaN,new Set()),/split evidence/);
+ assert.throws(()=>chooseAdaptiveSplit(1,1+Number.EPSILON,0,1,.5,new Set()),/progress/);
+ assert(adaptive.adaptiveWork.witnessPositionSplits+adaptive.adaptiveWork.knotBoundarySplits<adaptive.adaptiveWork.attempts);
+ assert.equal(adaptLine.adaptiveWork.witnessPositionSplits,0);
+ const lobe=adaptiveResampleSpline(rounded,false,{tolerance:.05,maxRefinementAttempts:0});
+ assert(lobe.adaptiveWork.witnessPositionSplits>0);
+ assert.equal(verifyTopologyReadback(rounded,lobe.knots,false,64,.05,undefined,undefined,lobe.adaptiveBoundaries).status,'within');
  console.log('RESAMPLE MATH PASS: Count/spacing, affine World length, curved fit, closed seam, tolerance, finite/2D guards.');
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

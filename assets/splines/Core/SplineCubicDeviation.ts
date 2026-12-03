@@ -30,6 +30,9 @@ export interface CubicDeviationBound {
     lowerSquared:number;
     visited:number;
     reason:'proved'|'witness'|'budget'|'numeric-range';
+    /** Dyadic parameter of a certified violating point; only present on exceeds.
+     * For a piecewise result this is relative to witnessPiece, not the whole path. */
+    witnessParameter?:number;
 }
 type Interval=readonly [number,number];
 type IPoint=readonly [Interval,Interval,Interval];
@@ -116,19 +119,22 @@ function boundDifference(initial:ICubic,tolerance:number,maxDepth:number,maxNode
     if(!Number.isFinite(rootUpper)||!Number.isFinite(threshold)||threshold===0)
         return result('unresolved','numeric-range');
     const thresholdLo=Math.max(0,down(threshold)),thresholdHi=up(threshold);
-    const stack=[{c:initial,depth:0}];let incomplete=false;
+    const stack=[{c:initial,depth:0,from:0,to:1}];let incomplete=false;
     while(stack.length){
         if(visited>=maxNodes)return result('unresolved','budget');
-        const {c,depth}=stack.pop()!;
+        const {c,depth,from,to}=stack.pop()!;
         visited++;
-        lower=Math.max(lower,squared(c[0],false),squared(c[3],false));
-        if(lower>thresholdHi)return result('exceeds','witness');
+        const startLower=squared(c[0],false),endLower=squared(c[3],false);
+        lower=Math.max(lower,startLower,endLower);
+        if(lower>thresholdHi)return {...result('exceeds','witness'),
+            witnessParameter:startLower>=endLower?from:to};
         const upper=hull(c);
         if(!Number.isFinite(upper))return result('unresolved','numeric-range');
         if(upper<=thresholdLo){acceptedUpper=Math.max(acceptedUpper,upper);continue;}
         if(depth===maxDepth){incomplete=true;continue;}
         const [left,right]=split(c);
-        stack.push({c:right,depth:depth+1},{c:left,depth:depth+1});
+        const mid=(from+to)*.5;
+        stack.push({c:right,depth:depth+1,from:mid,to},{c:left,depth:depth+1,from,to:mid});
     }
     return incomplete?result('unresolved','budget'):result('within','proved',acceptedUpper);
 }
@@ -223,7 +229,7 @@ export function boundPiecewiseCubicDeviation(source:readonly CubicControls[],tar
         const bound=boundDifference(matrix?transformDifference(delta,matrix):delta,tolerance,maxDepth,maxNodes-visited);
         visited+=bound.visited;examinedPieces++;
         lowerSquared=Math.max(lowerSquared,bound.lowerSquared);
-        if(bound.status==='exceeds')return result('exceeds','witness',i);
+        if(bound.status==='exceeds')return {...result('exceeds','witness',i),witnessParameter:bound.witnessParameter};
         if(bound.status==='unresolved')unresolved=bound.reason;
         else upperSquared=Math.max(upperSquared,bound.upperSquared!);
     }

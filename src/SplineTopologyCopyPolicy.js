@@ -103,10 +103,10 @@ function validateAdaptiveCopyBoundaries(value,count,closed,sourceLength){
 }
 function validateAdaptiveCopyWork(work){
     const limits={attempts:128,fits:256,proofWork:262144,proofNodes:262144,knotBoundarySplits:127,
-        refinementAttempts:32,removedKnots:32};
+        refinementAttempts:32,removedKnots:32,witnessPositionSplits:127};
     if(!work||Object.keys(limits).some(k=>!Number.isInteger(work[k])||work[k]<0||work[k]>limits[k])||
        work.attempts<1||work.fits<1||work.proofNodes<1||work.proofNodes>work.proofWork||
-       work.knotBoundarySplits>=work.attempts||work.removedKnots>work.refinementAttempts||
+       work.knotBoundarySplits+work.witnessPositionSplits>=work.attempts||work.removedKnots>work.refinementAttempts||
        work.removedKnots>=work.attempts||typeof work.refinementLimited!=='boolean')
         throw Error('Invalid adaptive topology work evidence.');
     return {...Object.fromEntries(Object.keys(limits).map(k=>[k,work[k]])),refinementLimited:work.refinementLimited};
