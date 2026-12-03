@@ -92,9 +92,8 @@ function excluded(p:number,intervals:ReadonlyArray<PopulationExclusion>,closed:b
     }
     return false;
 }
-function cellKey(x:number,y:number,z:number):string {
-    return x+','+y+','+z;
-}
+type SpacingZCells=Map<number,PopulationVector[]>;
+type SpacingYCells=Map<number,SpacingZCells>;
 /** Keeps original candidate indexes. Rejected candidates never consume/shift RNG. */
 export function planPopulation(
     candidates:ReadonlyArray<PopulationCandidate>,policy:PopulationPolicy,
@@ -120,7 +119,7 @@ export function planPopulation(
     })).sort((a,b)=>a.progress-b.progress);
     const kept:number[]=[];
     const spacing=policy.minWorldSpacing,spacing2=spacing*spacing;
-    const grid=new Map<string,PopulationVector[]>();
+    const grid=new Map<number,SpacingYCells>();
     for(const candidate of candidates){
         if(excluded(candidate.progress,policy.exclusions,policy.closed)){
             onReject?.(candidate.index,'exclusion');continue;
@@ -133,20 +132,34 @@ export function planPopulation(
         if(spacing>0){
             const x=Math.floor(p.x/spacing),y=Math.floor(p.y/spacing),z=Math.floor(p.z/spacing);
             let blocked=false;
-            for(let dx=-1;dx<=1&&!blocked;dx++)
-                for(let dy=-1;dy<=1&&!blocked;dy++)
+            // Numeric keys preserve the original cell coordinates, including
+            // very small positive spacing (large/infinite quotient). Do not
+            // pack, truncate or clamp coordinates. Keep the strict distance
+            // predicate and greedy candidate order exactly as before.
+            for(let dx=-1;dx<=1&&!blocked;dx++){
+                const ys=grid.get(x+dx);
+                if(!ys)continue;
+                for(let dy=-1;dy<=1&&!blocked;dy++){
+                    const zs=ys.get(y+dy);
+                    if(!zs)continue;
                     for(let dz=-1;dz<=1&&!blocked;dz++){
-                        const neighbors=grid.get(cellKey(x+dx,y+dy,z+dz));
+                        const neighbors=zs.get(z+dz);
                         if(!neighbors)continue;
                         for(const q of neighbors){
                             const a=p.x-q.x,b=p.y-q.y,c=p.z-q.z;
                             if(a*a+b*b+c*c<spacing2){blocked=true;break;}
                         }
                     }
+                }
+            }
             if(blocked){onReject?.(candidate.index,'spacing');continue;}
-            const key=cellKey(x,y,z);
-            if(!grid.has(key))grid.set(key,[]);
-            grid.get(key)!.push(p);
+            let ys=grid.get(x);
+            if(!ys){ys=new Map();grid.set(x,ys);}
+            let zs=ys.get(y);
+            if(!zs){zs=new Map();ys.set(y,zs);}
+            const neighbors=zs.get(z);
+            if(neighbors)neighbors.push(p);
+            else zs.set(z,[p]);
         }
         kept.push(candidate.index);
     }

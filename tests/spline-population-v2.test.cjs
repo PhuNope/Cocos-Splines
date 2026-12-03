@@ -72,6 +72,54 @@ try{
   assert.throws(()=>planPopulation(Array.from({length:2049},(_,index)=>({
     index,progress:index/2048,position:{x:index,y:0,z:0}
   })),policy()));
+
+  // Compare the optimized grid against the frozen original and a greedy
+  // exhaustive distance oracle. Preserve callback ordering and attribution.
+  const {referenceMinimumSpacing}=require('./fixtures/minimum-spacing-reference.cjs');
+  function parity(cs,p,checkBrute=true){
+    const input=JSON.stringify([cs,p]),early=new Map(),late=new Map(),actualReasons=[];
+    const pre=new Set(planPopulation(cs,{...p,minWorldSpacing:0},(i,r)=>early.set(i,r)));
+    const eligible=cs.filter(c=>pre.has(c.index));
+    const expected=referenceMinimumSpacing(eligible,p.minWorldSpacing,(i,r)=>late.set(i,r));
+    const expectedReasons=cs.filter(c=>early.has(c.index)||late.has(c.index)).map(c=>[c.index,early.get(c.index)??late.get(c.index)]);
+    const actual=planPopulation(cs,p,(i,r)=>actualReasons.push([i,r]));
+    assert.deepEqual(actual,expected);assert.deepEqual(actualReasons,expectedReasons);
+    if(checkBrute){
+      const accepted=[],s2=p.minWorldSpacing*p.minWorldSpacing;
+      for(const c of eligible){
+        if(p.minWorldSpacing>0&&accepted.some(q=>{
+          const a=c.position.x-q.position.x,b=c.position.y-q.position.y,d=c.position.z-q.position.z;
+          return a*a+b*b+d*d<s2;
+        }))continue;
+        accepted.push(c);
+      }
+      assert.deepEqual(actual,accepted.map(c=>c.index));
+    }
+    assert.equal(JSON.stringify([cs,p]),input);
+  }
+  let rng=0xdce1a55;
+  const rand=()=>{rng=(Math.imul(rng,1664525)+1013904223)>>>0;return rng/4294967296;};
+  for(let pass=0;pass<180;pass++){
+    const extent=[.001,1,100,10000,1e6][pass%5],spacing=[0,.0003,.4,3,10000,1e-12][pass%6];
+    const cs=Array.from({length:80},(_,i)=>({index:i*2,progress:rand(),position:{x:(rand()*2-1)*extent,y:(rand()*2-1)*extent,z:(rand()*2-1)*extent}}));
+    cs[1].position={...cs[0].position};
+    const p=policy({minWorldSpacing:spacing,density:[1,.7,0][pass%3],closed:pass%2===0,seed:pass,
+      densityKeys:pass%4===0?[{progress:.2,density:.2},{progress:.7,density:1}]:[],
+      exclusions:pass%5===0?[{startProgress:.1,endProgress:.3}]:[]});
+    parity(cs,p);
+  }
+  // Strict inequality: touching minimum spacing is allowed (unlike peer spheres).
+  const touching=candidates([-2,-1,0,1,2]);
+  assert.deepEqual(planPopulation(touching,policy({minWorldSpacing:1})),[0,1,2,3,4]);
+  parity(candidates([-1e7,-1,-.001,0,.001,1,1e7,1e7]),policy({minWorldSpacing:Number.MIN_VALUE}));
+  parity(candidates([-1e7,-1,0,1,1e7,1e7]),policy({minWorldSpacing:1e-150}));
+  parity(candidates([-2,-1,-.999999999999,0,.999999999999,1,2]),policy({minWorldSpacing:1}));
+  parity(candidates(Array.from({length:2048},(_,i)=>i*2)),policy({minWorldSpacing:3}));
+  parity(candidates(Array(2048).fill(0)),policy({minWorldSpacing:1}));
+  let rejectCalls=0;
+  assert.throws(()=>planPopulation([...all,{index:6,progress:1,position:{x:NaN,y:0,z:0}}],policy({density:0}),()=>rejectCalls++));
+  assert.equal(rejectCalls,0,'Validate full candidate list before any rejection callbacks');
+
   class Vec3{
     constructor(x=0,y=0,z=0){Object.assign(this,{x,y,z});}
     clone(){return new Vec3(this.x,this.y,this.z);}
