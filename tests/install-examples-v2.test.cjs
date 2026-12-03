@@ -50,6 +50,8 @@ try {
  assert.deepEqual(fixture[1]._prefab,{__id__:2});
  assert.equal(fixture[2].__type__,'cc.PrefabInfo');assert.deepEqual(fixture[2].root,{__id__:1});assert.deepEqual(fixture[2].asset,{__id__:0});
  assert(!JSON.stringify(fixture).includes('__uuid__'));
+ const installedProbe=fs.readFileSync(path.join(first.folder,'Performance/NativePopulationProbe.ts'),'utf8');
+ assert(installedProbe.includes('withPhysics=false')&&installedProbe.includes('populationPhysicsFixture'));
  const exConfig=JSON.parse(fs.readFileSync(path.join(root,'tests/tsconfig.docs-examples.json'),'utf8'));
  for(const f of ['NativePopulationProbe.ts','NativePopulationProbeMath.ts'])assert(exConfig.include.includes('../examples/installable/Performance/'+f));
  const prefabPath=path.join(first.folder,'Performance/PopulationBenchmarkEmpty.prefab'),originalPrefab=fs.readFileSync(prefabPath,'utf8');

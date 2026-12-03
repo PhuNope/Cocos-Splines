@@ -15,6 +15,8 @@ const PRISTINE_GALLERY_BLOBS=new Set([
 ]);
 const PRISTINE_SCRIPT_BLOBS=new Map([
  ['ExampleGallery.ts',PRISTINE_GALLERY_BLOBS],
+ ['Performance/NativePopulationProbe.ts',new Set(['986997b9eeb03183ecc4605e43581811b53a82ee'])],
+ ['Performance/NativePopulationProbeMath.ts',new Set(['99b9df7b51f73535973f4cd7dbe5e6221702f568'])],
  ['GeometryGraph/NativeLodCameraProbe.ts',new Set(['00dd10479e1cc5ebbb829a1c3671a3e526faca2b'])],
  ['Train/TrainSingleSpline.ts',new Set(['edd3be59b98d47141cdb32c49d5f80a8b75eea97'])],
  ['Train/TrainRouteConsist.ts',new Set(['f7cb7685267cc507857ee05f9d0eee23f06c9cf2'])],
