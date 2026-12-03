@@ -186,6 +186,12 @@ function restoreAuthoringSplineReference(wrapperUuid,nodeUuid,type,targetUuid,bi
             while(parent&&parent!==wrapper&&++depth<=16)parent=parent.parent;
             return parent===wrapper;
         };
+        if(binding==='occupancyPeerNodes'){
+            if(type!=='Splines.SplineObjectController'||!Array.isArray(targetUuid)||!targetUuid.length||targetUuid.length>16||targetUuid.some(id=>typeof id!=='string'||!id))throw Error('Invalid Occupancy peer table.');
+            const targets=targetUuid.map(resolve);
+            if(!inside(node)||!targets.every(inside))throw Error('Occupancy binding is outside authoring transaction wrapper.');
+            require('./SplineJsonInterop').restorePortableOccupancyPeers(node,targets,classOf);return {ok:true};
+        }
         if(binding==='graphMaterialNodes'){
             if(type!=='Splines.SplineObjectController'||!Array.isArray(targetUuid)||!targetUuid.length||targetUuid.length>8||targetUuid.some(id=>typeof id!=='string'||!id))throw Error('Invalid Material target table.');
             const targets=targetUuid.map(resolve);

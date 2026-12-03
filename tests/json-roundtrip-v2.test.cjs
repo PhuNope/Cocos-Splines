@@ -853,6 +853,39 @@ assert.throws(()=>restorePortableMaterialSource(newMaterialNode23,densityMesh23.
 assert.equal(newRenderer23.mesh,null);assert(restorePortableMaterialSource(newMaterialNode23,densityMesh23.uuid,[materialA.uuid,materialB.uuid],densityMesh23,[materialA,materialB],classOfRecord));
 assert(restorePortableMaterialSourceSlots({components:[newPopulation23]},[newMaterialNode23,newMaterialNode23],classOfRecord));
 assert.deepEqual(newPopulation23.graphMaterialNodes,[newMaterialNode23,newMaterialNode23]);
+// V24: explicit lower-priority peer DAG, forward references and ordered binding.
+const beforePeers24=populationComp.populationGraphJson;
+const addOccupancy24=text=>{
+ const graph=JSON.parse(text),prefab=graph.nodes.find(n=>n.type==='prefab');
+ graph.nodes.splice(graph.nodes.indexOf(prefab),0,{id:'Occupancy24',type:'sharedOccupancy',input:prefab.input,clearance:.5,footprintRadius:.3,autoFootprint:false});prefab.input='Occupancy24';return JSON.stringify(graph);
+};
+const peerA24={...populationComp,populationGraphJson:savedGraph18,occupancyPriority:1,sharedOccupancyRadius:1.25,occupancyPeerNodes:[],obstacleColliders:[],surfaceColliders:[],graphTerrainNodes:[],graphMaterialNodes:[],parentNode:null,modifiers:null,noise:null,prefabs:[],spawnOnStart:false,rebuildOnChange:false};
+const peerNodeA24={...asTransform(nodeTransform),name:'Peer A V24',parent:root,children:[],components:[peerA24]};
+const peerB24={...peerA24,populationGraphJson:addOccupancy24(savedGraph18),occupancyPriority:2,occupancyPeerNodes:[peerNodeA24]};
+const peerNodeB24={...asTransform(nodeTransform),name:'Peer B V24',parent:root,children:[],components:[peerB24]};
+root.children.push(peerNodeA24,peerNodeB24);
+populationComp.populationGraphJson=addOccupancy24(beforePeers24);populationComp.occupancyPriority=3;populationComp.occupancyPeerNodes=[peerNodeB24,peerNodeA24];
+assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,23));
+const groupV24=captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,24),groupV24Text=serializeSplineAuthoringGroupJSON(groupV24);
+const flat24=[];const flatten24=n=>{flat24.push(n);n.children.forEach(flatten24);};groupV24.roots.forEach(flatten24);
+const a24=flat24.findIndex(n=>n.name==='Peer A V24'),b24=flat24.findIndex(n=>n.name==='Peer B V24'),pop24=groupV24.roots[0].children[0].children[0].components[0];
+assert(a24>=0&&b24>=0);assert.deepEqual(pop24.occupancyPeerIndices,[b24,a24]);assert.deepEqual(flat24[b24].components[0].occupancyPeerIndices,[a24]);assert(assertAuthoringGroupParity(groupV24,JSON.parse(groupV24Text)));
+for(const slots of [[],[a24,a24],[0],[128],Array(17).fill(a24)]){
+ const bad=JSON.parse(groupV24Text);bad.roots[0].children[0].children[0].components[0].occupancyPeerIndices=slots;assert.throws(()=>parseSplineAuthoringGroupJSON(JSON.stringify(bad)));
+}
+peerA24.occupancyPriority=3;assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,24),/strictly lower priority/);peerA24.occupancyPriority=1;
+peerA24.enabled=false;assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,24));peerA24.enabled=true;
+peerA24.rebuildOnChange=true;assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,24),/explicit batch mode/);peerA24.rebuildOnChange=false;
+populationComp.occupancyPeerNodes=[{...peerNodeA24}];assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,24),/outside/);
+populationComp.occupancyPeerNodes=[peerNodeB24,peerNodeA24];
+const {restorePortableOccupancyPeers}=require('../src/SplineJsonInterop');
+const freshPeerOwner24={...populationComp,occupancyPeerNodes:[]},freshOwnerNode24={components:[freshPeerOwner24]};
+assert.throws(()=>restorePortableOccupancyPeers(freshOwnerNode24,[freshOwnerNode24],classOfRecord));
+assert.throws(()=>restorePortableOccupancyPeers(freshOwnerNode24,[peerNodeA24,peerNodeA24],classOfRecord));assert.equal(freshPeerOwner24.occupancyPeerNodes.length,0);
+assert(restorePortableOccupancyPeers(freshOwnerNode24,[peerNodeB24,peerNodeA24],classOfRecord));assert.deepEqual(freshPeerOwner24.occupancyPeerNodes,[peerNodeB24,peerNodeA24]);
+assert.throws(()=>restorePortableOccupancyPeers(freshOwnerNode24,[peerNodeA24],classOfRecord),/empty peer slots/);
+root.children.splice(-2);populationComp.occupancyPeerNodes=[];populationComp.occupancyPriority=0;populationComp.populationGraphJson=beforePeers24;
+assert.equal(serializeSplineAuthoringGroupJSON(captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,23)),groupV23Text);
 populationComp.graphMaterialNodes=[];populationComp.populationGraphJson=beforeMaterial23;parentBranch17.children.pop();
 assert.equal(serializeSplineAuthoringGroupJSON(captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,22)),groupV22Text);
 populationComp.graphTerrainNodes=[];populationComp.populationGraphJson=beforeTerrain22;parentBranch17.children.pop();
@@ -892,7 +925,7 @@ global.Editor={
      if(payload.method==='querySpline')return {found:true,rootUuid:'source',parentUuid:'parent',knots:[]};
      if(payload.method==='queryJsonGeometry')return {ok:true,...scene};
      if(payload.method==='querySplineAuthoringGroup'){
-       const model=JSON.parse(payload.args[1]===23?groupV23Text:payload.args[1]===22?groupV22Text:payload.args[1]===21?groupV21Text:payload.args[1]===20?groupV20Text:payload.args[1]===19?groupV19Text:payload.args[1]===18?groupV18Text:payload.args[1]===17?groupV17Text:payload.args[1]===16?groupV16Text:payload.args[1]===15?(mappedReadback?JSON.stringify(mappedGroup):groupV15Text):payload.args[1]===14?groupV14Text:payload.args[1]===13?groupV13Text:payload.args[1]===12?groupV12Text:payload.args[1]===11?groupV11Text:payload.args[1]===10?groupV10Text:payload.args[1]===9?groupV9Text:payload.args[1]===8?groupV8Text:payload.args[1]===7?groupV7Text:payload.args[1]===6?groupV6Text:payload.args[1]===5?groupV5Text:payload.args[1]===4?groupV4Text:payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
+       const model=JSON.parse(payload.args[1]===24?groupV24Text:payload.args[1]===23?groupV23Text:payload.args[1]===22?groupV22Text:payload.args[1]===21?groupV21Text:payload.args[1]===20?groupV20Text:payload.args[1]===19?groupV19Text:payload.args[1]===18?groupV18Text:payload.args[1]===17?groupV17Text:payload.args[1]===16?groupV16Text:payload.args[1]===15?(mappedReadback?JSON.stringify(mappedGroup):groupV15Text):payload.args[1]===14?groupV14Text:payload.args[1]===13?groupV13Text:payload.args[1]===12?groupV12Text:payload.args[1]===11?groupV11Text:payload.args[1]===10?groupV10Text:payload.args[1]===9?groupV9Text:payload.args[1]===8?groupV8Text:payload.args[1]===7?groupV7Text:payload.args[1]===6?groupV6Text:payload.args[1]===5?groupV5Text:payload.args[1]===4?groupV4Text:payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
        if(failPortableReadback&&model.version===2)model.roots[0].children[0].components[0].settings.threshold=999;
        if(failGroupReadback)model.roots[0].children[1].authoring.knots[0].mode=4;
        return {ok:true,model};
@@ -1308,6 +1341,15 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
   result=await methods.importSplineAuthoringGroupJSON(groupV23Text);assert.equal(result.ok,false);assert.equal(next,missing23);failMaterialAsset=false;
   selected=['source'];failGraphInputRestore=true;
   result=await methods.importSplineAuthoringGroupJSON(groupV23Text);assert.equal(result.ok,false);assert.equal(removed,removed23+1);assert.equal(snapshots,shots23+1);failGraphInputRestore=false;
+  selected=['source'];const start24=commands.length,first24=next,shots24=snapshots,removed24=removed;
+  result=await methods.exportSplineAuthoringGroupJSON(24);assert(result.ok,result.error);assert.equal(result.json,groupV24Text);
+  result=await methods.importSplineAuthoringGroupJSON(groupV24Text);assert(result.ok,result.error);assert.equal(snapshots,shots24+1);
+  const calls24=commands.slice(start24),created24=calls24.filter(c=>c.method==='create-node');
+  const id24=name=>{const i=created24.findIndex(c=>c.payload.name===name);assert(i>=0);return 'new-'+(first24+i+1);};
+  const bindings24=calls24.filter(c=>c.method==='execute-scene-script'&&c.payload.method==='restoreAuthoringSplineReference'&&c.payload.args[4]==='occupancyPeerNodes');
+  assert.equal(bindings24.length,2);assert.deepEqual(bindings24[0].payload.args[3],[id24('Peer B V24'),id24('Peer A V24')]);assert.deepEqual(bindings24[1].payload.args[3],[id24('Peer A V24')]);
+  selected=['source'];failReferenceRestore=true;
+  result=await methods.importSplineAuthoringGroupJSON(groupV24Text);assert.equal(result.ok,false);assert.equal(removed,removed24+1);assert.equal(snapshots,shots24+1);failReferenceRestore=false;
   const cfg=require('../package.json').contributions.messages;
   assert.deepEqual(cfg['inspect-spline-authoring-group-assets'].methods,['inspectSplineAuthoringGroupAssets']);
   assert.deepEqual(cfg['import-spline-authoring-group-json'].methods,['importSplineAuthoringGroupJSON']);
@@ -1325,6 +1367,7 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
   assert(panel.template.includes('value="21"'),'Inspector missing V21 option');
   assert(panel.template.includes('value="22"'),'Inspector missing V22 option');
   assert(panel.template.includes('value="23"'),'Inspector missing V23 option');
+  assert(panel.template.includes('value="24"'),'Inspector missing V24 option');
   for(const selector of ['spl-native-json','spl-native-json-import','spl-native-json-export','spl-author-json','spl-author-json-import','spl-author-json-export','spl-author-group-json','spl-author-group-import','spl-author-group-export','spl-author-group-components','spl-author-group-mapping','spl-author-group-check-assets'])
     assert(panel.template.includes(selector),'Inspector missing JSON control '+selector);
   assert(commands.filter(c=>c.method==='remove-node').every(c=>c.payload.uuid!=='source'),
