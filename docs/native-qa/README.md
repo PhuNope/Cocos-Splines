@@ -636,3 +636,6 @@ See [Authoring Package acceptance matrix](authoring-package-acceptance.md). The 
 
 ### Adaptive Resample native QA
 See [ADAPTIVE_QA_REVIEW.md](ADAPTIVE_QA_REVIEW.md) for the AR01–AR10 offline manifest and evidence review; native acceptance NOT RUN.
+
+### Population Diagnostics native QA
+See [POPULATION_QA_REVIEW.md](POPULATION_QA_REVIEW.md) for PD01–PD10 offline CSV evidence review. Native acceptance NOT RUN.

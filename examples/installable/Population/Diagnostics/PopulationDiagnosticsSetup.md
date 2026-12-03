@@ -38,3 +38,6 @@ Use Analyze Placement and Select CSV (Ctrl+C, paste into a .csv file). The repor
 
 ## Evidence
 Record build SHA from PREVIEW_BUILD.txt, Creator/Gizmos versions, OS, Scene, case ID, exact settings, observed counts, exported CSV, screenshots of the focused marker and spawned Nodes, and Undo/Redo/save/reopen observations where relevant. For rejected or blocked cases record the error. Mark each PD01–PD10 NOT RUN / PASS / FAIL / BLOCKED manually. Headless tests use analytic positions and mock obstacle/occupancy inputs, not native Creator physics or rendering. No native acceptance claim.
+
+## Offline evidence review
+See extension docs/native-qa/POPULATION_QA_REVIEW.md. For reproducible review use ordinary weights [0,1] and two slots (except PD02), clean ordinary Count=200 for PD08, PD01 baseline for PD09 and change Count to 7 after non-mutation evidence. Native acceptance is not certified by the reviewer.
