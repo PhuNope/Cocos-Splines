@@ -642,3 +642,6 @@ See [POPULATION_QA_REVIEW.md](POPULATION_QA_REVIEW.md) for PD01–PD10 offline C
 
 ### Population Graph performance baseline
 See [POPULATION_PERFORMANCE.md](POPULATION_PERFORMANCE.md) for the headless benchmark and report interpretation. NOT_CERTIFIED.
+
+### Native Population review
+See [POPULATION_PERFORMANCE.md](POPULATION_PERFORMANCE.md) for `review-native-population.cjs init` and `review` workflow (NP01–NP20). Observational comparisons only; native acceptance remains NOT_CERTIFIED.
