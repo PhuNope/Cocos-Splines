@@ -186,6 +186,12 @@ function restoreAuthoringSplineReference(wrapperUuid,nodeUuid,type,targetUuid,bi
             while(parent&&parent!==wrapper&&++depth<=16)parent=parent.parent;
             return parent===wrapper;
         };
+        if(binding==='graphMaterialNodes'){
+            if(type!=='Splines.SplineObjectController'||!Array.isArray(targetUuid)||!targetUuid.length||targetUuid.length>8||targetUuid.some(id=>typeof id!=='string'||!id))throw Error('Invalid Material target table.');
+            const targets=targetUuid.map(resolve);
+            if(!inside(node)||!targets.every(inside))throw Error('Material binding is outside authoring transaction wrapper.');
+            require('./SplineJsonInterop').restorePortableMaterialSourceSlots(node,targets,classOf);return {ok:true};
+        }
         if(binding==='graphTerrainNodes'){
             if(type!=='Splines.SplineObjectController'||!Array.isArray(targetUuid)||!targetUuid.length||targetUuid.length>8||targetUuid.some(id=>typeof id!=='string'||!id))throw Error('Invalid Terrain target table.');
             const targets=targetUuid.map(resolve);
@@ -292,6 +298,32 @@ async function restoreAuthoringMaterialAssets(wrapperUuid,nodeUuid,type,uuids){
             owner.rebuild();
         }
         return {ok:true};
+    }catch(error){return {ok:false,error:String(error?.message||error)};}
+}
+async function restoreAuthoringMaterialSourceAssets(wrapperUuid,nodeUuid,meshUuid,materialUuids){
+    try{
+        const {EDITOR_NOT_IN_PREVIEW}=require('cc/env');
+        if(!EDITOR_NOT_IN_PREVIEW)throw Error('Material source restore requires Edit Mode.');
+        const cc=require('cc'),interop=require('./SplineJsonInterop'),expected=interop.parsePortableColliderMeshUuid(meshUuid),slots=interop.parseMaterialSourceUuids(materialUuids);
+        const wrapper=resolve(wrapperUuid),node=resolve(nodeUuid),owner=node?.components?.[0];
+        const guard=()=>{
+            if(!wrapper||wrapper.isValid===false||wrapper.name!==interop.GROUP_WRAPPER||!node||node===wrapper||node.isValid===false||
+                resolve(wrapperUuid)!==wrapper||resolve(nodeUuid)!==node||node.components.length!==1||node.components[0]!==owner||
+                !owner||owner.isValid===false||classOf(owner)!=='cc.MeshRenderer'||owner.mesh!=null||owner.sharedMaterials.some(a=>a!=null))throw Error('Material source owner changed during asset load.');
+            let parent=node.parent,depth=0;while(parent&&parent!==wrapper&&++depth<=16)parent=parent.parent;
+            if(parent!==wrapper)throw Error('Material source owner is outside authoring transaction wrapper.');
+        };
+        const load=async(uuid,Type)=>{guard();const asset=await new Promise((resolve,reject)=>cc.assetManager.loadAny(uuid,(error,value)=>error?reject(error):resolve(value)));guard();if(!(asset instanceof Type)||asset.isValid===false||asset.uuid!==uuid)throw Error('Required Material source asset unavailable: '+uuid);return asset;};
+        const mesh=await load(expected,cc.Mesh),cache=new Map(),assets=[];
+        interop.validateMaterialSourceMesh(mesh,slots.length);
+        let vertices=0,triangles=0;
+        for(let i=0;i<slots.length;i++){
+            if(mesh.struct.primitives[i]?.primitiveMode!==cc.gfx.PrimitiveMode.TRIANGLE_LIST)throw Error('Material source requires triangle lists.');
+            const positions=mesh.readAttribute(i,cc.gfx.AttributeName.ATTR_POSITION),indices=mesh.readIndices(i);
+            if(!positions||!indices||positions.length<9||indices.length<3||positions.length%3||indices.length%3||(vertices+=positions.length/3)>65536||(triangles+=indices.length/3)>16384)throw Error('Invalid or oversized Material source geometry.');
+        }
+        for(const uuid of slots){if(!cache.has(uuid))cache.set(uuid,await load(uuid,cc.Material));assets.push(cache.get(uuid));}
+        guard();interop.restorePortableMaterialSource(node,expected,slots,mesh,assets,classOf);return {ok:true};
     }catch(error){return {ok:false,error:String(error?.message||error)};}
 }
 async function restoreAuthoringTerrainAsset(wrapperUuid,nodeUuid,uuid){
@@ -1324,5 +1356,5 @@ function queryTrafficConflicts(uuid){
     try{return {ok:true,...comp.diagnoseConflicts()};}
     catch(error){return {ok:false,error:String(error instanceof Error?error.message:error)};}
 }
-exports.methods={...junctionScene,snapshotGeometryGraphForBake,snapshotGeometryGraphAlbedoForBake,snapshotGeometryGraphTexturedAlbedoForBake,snapshotGeometryGraphConstantOrmForBake,snapshotGeometryGraphSampledOrmForBake,snapshotGeometryGraphEmissiveForBake,snapshotGeometryGraphNormalForBake,snapshotGeometryGraphPbrForBake,snapshotGeometryGraphAllPbrForBake,snapshotGeometryGraphPbrLodPackage,queryPbrAssignment,queryPbrRecordedSources,queryGeometryGraphAsset,queryGeometryProfileAsset,rebuildGeometryGraph,profileGeometryGraph,queryExampleGallery,queryPbrLodGroupScene,queryPbrLodAlignment,createPbrLodGroupHierarchy,validatePbrLodPackageHierarchy,verifyPbrLodGroupIntegrity,auditPbrLodGroupHierarchy,capturePbrLodCreationLifecycleScene,capturePbrLodSerializationHierarchy,inspectPbrLodTextureHierarchy,queryScenePbrLodHealth,revalidatePbrLodOriginalHierarchy,planPbrLodBaselineRefresh,commitPbrLodBaselineRefresh,rollbackPbrLodBaselineRefresh,queryTrafficConflicts,queryPlacementSummary,queryPopulationBatchSummary,respawnPopulationBatch,spawnPrefabs,executeTool,querySpline:query,querySvgGeometry,querySvgGroupGeometry,queryJsonGeometry,querySplineAuthoring,querySplineAuthoringGroup,queryAuthoringGroupWrapper,restoreAuthoringComponentArrays,restoreAuthoringSplineReference,restoreAuthoringPrefabAssets,restoreAuthoringMaterialAssets,restoreAuthoringTerrainAsset,restoreAuthoringColliderMeshAsset,restoreAuthoringGraphInputAssets,restoreAuthoringSharedGraphAsset,rebuildPortableAuthoringGraph,queryKnotEditFrame,listSurfaceTargets,snapToSurfaceTarget,queryKnotOrientations,queryKnotBatchState,queryArcDistribution,queryResamplePlan,queryResampleValid,refreshPreview,rebuildRoad,rebuildComponent,describeHandles,queryAnimate:animate,previewAnimate,restoreAnimate,describeSplit,moveKnot,placeAfter};
+exports.methods={...junctionScene,snapshotGeometryGraphForBake,snapshotGeometryGraphAlbedoForBake,snapshotGeometryGraphTexturedAlbedoForBake,snapshotGeometryGraphConstantOrmForBake,snapshotGeometryGraphSampledOrmForBake,snapshotGeometryGraphEmissiveForBake,snapshotGeometryGraphNormalForBake,snapshotGeometryGraphPbrForBake,snapshotGeometryGraphAllPbrForBake,snapshotGeometryGraphPbrLodPackage,queryPbrAssignment,queryPbrRecordedSources,queryGeometryGraphAsset,queryGeometryProfileAsset,rebuildGeometryGraph,profileGeometryGraph,queryExampleGallery,queryPbrLodGroupScene,queryPbrLodAlignment,createPbrLodGroupHierarchy,validatePbrLodPackageHierarchy,verifyPbrLodGroupIntegrity,auditPbrLodGroupHierarchy,capturePbrLodCreationLifecycleScene,capturePbrLodSerializationHierarchy,inspectPbrLodTextureHierarchy,queryScenePbrLodHealth,revalidatePbrLodOriginalHierarchy,planPbrLodBaselineRefresh,commitPbrLodBaselineRefresh,rollbackPbrLodBaselineRefresh,queryTrafficConflicts,queryPlacementSummary,queryPopulationBatchSummary,respawnPopulationBatch,spawnPrefabs,executeTool,querySpline:query,querySvgGeometry,querySvgGroupGeometry,queryJsonGeometry,querySplineAuthoring,querySplineAuthoringGroup,queryAuthoringGroupWrapper,restoreAuthoringComponentArrays,restoreAuthoringSplineReference,restoreAuthoringPrefabAssets,restoreAuthoringMaterialAssets,restoreAuthoringMaterialSourceAssets,restoreAuthoringTerrainAsset,restoreAuthoringColliderMeshAsset,restoreAuthoringGraphInputAssets,restoreAuthoringSharedGraphAsset,rebuildPortableAuthoringGraph,queryKnotEditFrame,listSurfaceTargets,snapToSurfaceTarget,queryKnotOrientations,queryKnotBatchState,queryArcDistribution,queryResamplePlan,queryResampleValid,refreshPreview,rebuildRoad,rebuildComponent,describeHandles,queryAnimate:animate,previewAnimate,restoreAnimate,describeSplit,moveKnot,placeAfter};
 exports.load=function(){};exports.unload=function(){};
