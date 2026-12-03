@@ -103,7 +103,7 @@ function validateAdaptiveCopyBoundaries(value,count,closed,sourceLength){
 }
 function validateAdaptiveCopyWork(work){
     const limits={attempts:128,fits:256,proofWork:262144,proofNodes:262144,knotBoundarySplits:127,
-        refinementAttempts:32,removedKnots:32,witnessPositionSplits:127};
+        refinementAttempts:32,removedKnots:32,witnessPositionSplits:127,protectedCorners:128};
     if(!work||Object.keys(limits).some(k=>!Number.isInteger(work[k])||work[k]<0||work[k]>limits[k])||
        work.attempts<1||work.fits<1||work.proofNodes<1||work.proofNodes>work.proofWork||
        work.knotBoundarySplits+work.witnessPositionSplits>=work.attempts||work.removedKnots>work.refinementAttempts||

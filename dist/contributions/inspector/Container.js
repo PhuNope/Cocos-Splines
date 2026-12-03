@@ -50,7 +50,7 @@ const template=`<div class="spl-inspector spl-container-inspector">
        <label>Error check <select class="spl-resample-error-mode" aria-label="Resample error check"><option value="sampled">Sampled (default)</option><option value="continuous">Continuous (Scene readback)</option></select></label>
        <button type="button" class="spl-btn spl-resample-create">Create resampled copy</button>
      </div>
-     <p class="spl-note">Continuous checks planned and actual Scene cubic controls in Local or World space before Undo Snapshot. Failed proof rejects the copy. Adaptive uses Max Knots as a limit and always requires Continuous. Save/reopen verification is separate.</p>
+     <p class="spl-note">Continuous checks planned and actual Scene cubic controls in Local or World space before Undo Snapshot. Failed proof rejects the copy. Adaptive uses Max Knots as a limit, protects authored turns of 45° or more in the selected metric, and always requires Continuous. Save/reopen verification is separate.</p>
 
    </details>
    <div class="spl-btns"><button type="button" class="spl-btn spl-add">＋ Add Knot</button><button type="button" class="spl-btn spl-refresh">↻ Refresh mesh</button><button type="button" class="spl-btn spl-reverse">⇄ Reverse direction</button></div>

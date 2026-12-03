@@ -125,13 +125,13 @@ try{
  assert.deepEqual(adaptLine.adaptiveBoundaries,[0,adaptLine.sourceLength]);
  const adaptiveCorner=[linear(0),linear(8),{...linear(8),position:v(8,2)}];
  const originalCorner=JSON.stringify(adaptiveCorner);
- const adaptive=adaptiveResampleSpline(adaptiveCorner,false,{tolerance:.02});
+ const adaptive=adaptiveResampleSpline(adaptiveCorner,false,{cornerAngleDegrees:0,tolerance:.02});
  assert(adaptive.count>=3);assert(adaptive.adaptiveWork.knotBoundarySplits>=1);
  assert(adaptive.adaptiveBoundaries.some(d=>Math.abs(d-8)<1e-8));
  assert(adaptive.continuousBound.upperSquared<=.02**2);
  assert.equal(JSON.stringify(adaptiveCorner),originalCorner);
  assert.equal(verifyTopologyReadback(adaptiveCorner,adaptive.knots,false,64,.02,undefined,undefined,adaptive.adaptiveBoundaries).status,'within');
- assert.deepEqual(adaptiveResampleSpline(adaptiveCorner,false,{tolerance:.02}),adaptive);
+ assert.deepEqual(adaptiveResampleSpline(adaptiveCorner,false,{cornerAngleDegrees:0,tolerance:.02}),adaptive);
  const widths=adaptive.adaptiveBoundaries.slice(1).map((x,i)=>x-adaptive.adaptiveBoundaries[i]);
  assert(Math.max(...widths)>Math.min(...widths)*1.1);
  const loopAdaptive=adaptiveResampleSpline(closed,true,{tolerance:.25});
@@ -141,14 +141,14 @@ try{
  near(worldAdaptive.sourceLength,8);assert.equal(worldAdaptive.continuousBound.status,'within');
  assert(worldAdaptive.adaptiveWork.proofWork<=262144);
  assert(worldAdaptive.adaptiveWork.proofNodes<=worldAdaptive.adaptiveWork.proofWork);
- assert.throws(()=>adaptiveResampleSpline(adaptiveCorner,false,{tolerance:.02,maxKnots:2}),/Knot limit/);
- assert.throws(()=>adaptiveResampleSpline(adaptiveCorner,false,{tolerance:.02,maxFits:1}),/fitting budget/);
+ assert.throws(()=>adaptiveResampleSpline(adaptiveCorner,false,{cornerAngleDegrees:0,tolerance:.02,maxKnots:2}),/Knot limit/);
+ assert.throws(()=>adaptiveResampleSpline(adaptiveCorner,false,{cornerAngleDegrees:0,tolerance:.02,maxFits:1}),/fitting budget/);
  assert.throws(()=>adaptiveResampleSpline(straight,false,{tolerance:.005,maxProofWork:1}),/proof work budget/);
  assert.throws(()=>adaptiveResampleSpline(straight,false,{tolerance:.005,space:'world'}),/affine/);
  assert.throws(()=>adaptiveResampleSpline(straight,false,{tolerance:.005,maxKnots:129}),/budget/);
  assert.throws(()=>verifyTopologyReadback(adaptiveCorner,adaptive.knots,false,64,.02,undefined,undefined,[0,0,10]),/boundaries/);
  // Refinement never sacrifices the proved seed or exceeds shared budgets.
- const unrefined=adaptiveResampleSpline(adaptiveCorner,false,{tolerance:.02,maxRefinementAttempts:0});
+ const unrefined=adaptiveResampleSpline(adaptiveCorner,false,{cornerAngleDegrees:0,tolerance:.02,maxRefinementAttempts:0});
  assert.equal(unrefined.adaptiveWork.refinementAttempts,0);
  assert.equal(unrefined.adaptiveWork.removedKnots,0);
  assert.equal(adaptive.count,unrefined.count-adaptive.adaptiveWork.removedKnots);
@@ -157,7 +157,7 @@ try{
  assert.equal(adaptive.adaptiveBoundaries[0],0);
  assert.equal(adaptive.adaptiveBoundaries.at(-1),adaptive.sourceLength);
  assert(adaptive.adaptiveBoundaries.every(d=>unrefined.adaptiveBoundaries.includes(d)));
- const exhausted=adaptiveResampleSpline(adaptiveCorner,false,{tolerance:.02,maxFits:unrefined.adaptiveWork.fits,maxProofWork:unrefined.adaptiveWork.proofWork});
+ const exhausted=adaptiveResampleSpline(adaptiveCorner,false,{cornerAngleDegrees:0,tolerance:.02,maxFits:unrefined.adaptiveWork.fits,maxProofWork:unrefined.adaptiveWork.proofWork});
  assert.deepEqual(exhausted.knots,unrefined.knots);
  assert.deepEqual(exhausted.continuousBound,unrefined.continuousBound);
  assert.equal(exhausted.adaptiveWork.refinementLimited,true);
@@ -185,5 +185,29 @@ try{
  const lobe=adaptiveResampleSpline(rounded,false,{tolerance:.05,maxRefinementAttempts:0});
  assert(lobe.adaptiveWork.witnessPositionSplits>0);
  assert.equal(verifyTopologyReadback(rounded,lobe.knots,false,64,.05,undefined,undefined,lobe.adaptiveBoundaries).status,'within');
+ // Default protected corners are seeded and cannot be pruned, even under loose tolerance.
+ const protectedFit=adaptiveResampleSpline(adaptiveCorner,false,{tolerance:10});
+ assert.equal(protectedFit.count,3);assert.equal(protectedFit.adaptiveWork.protectedCorners,1);
+ assert.deepEqual(protectedFit.knots[1].position,v(8));
+ assert.deepEqual(protectedFit.adaptiveBoundaries,[0,8,protectedFit.sourceLength]);
+ assert.equal(verifyTopologyReadback(adaptiveCorner,protectedFit.knots,false,64,10,undefined,undefined,protectedFit.adaptiveBoundaries,45).status,'within');
+ const changed=JSON.parse(JSON.stringify(protectedFit.knots));changed[1].position.y=.00001;
+ assert.throws(()=>verifyTopologyReadback(adaptiveCorner,changed,false,64,10,undefined,undefined,protectedFit.adaptiveBoundaries,45),/protected corner/);
+ assert.throws(()=>adaptiveResampleSpline(adaptiveCorner,false,{tolerance:10,maxKnots:2}),/protected corners/);
+ const loose=adaptiveResampleSpline(adaptiveCorner,false,{tolerance:10,cornerAngleDegrees:0});
+ assert.equal(loose.count,2);assert.equal(loose.adaptiveWork.protectedCorners,0);
+ const square=adaptiveResampleSpline(closed,true,{tolerance:10});
+ assert.equal(square.count,4);assert.equal(square.adaptiveWork.protectedCorners,4);
+ assert.deepEqual(square.knots.map(k=>k.position),closed.map(k=>k.position));
+ assert.equal(verifyTopologyReadback(closed,square.knots,true,64,10,undefined,undefined,square.adaptiveBoundaries,45).status,'within');
+ const diagonal=[linear(0),linear(4),{...linear(4),position:v(8,2)}];
+ const localCorner=adaptiveResampleSpline(diagonal,false,{tolerance:10});
+ assert.equal(localCorner.adaptiveWork.protectedCorners,0);
+ const scaleY=[1,0,0,0,4,0,0,0,1];
+ const worldCorner=adaptiveResampleSpline(diagonal,false,{tolerance:10,space:'world',worldLinear:scaleY});
+ assert.equal(worldCorner.adaptiveWork.protectedCorners,1);
+ assert.deepEqual(worldCorner.knots[1].position,v(4));
+ assert.equal(verifyTopologyReadback(diagonal,worldCorner.knots,false,64,10,scaleY,undefined,worldCorner.adaptiveBoundaries,45).status,'within');
+ assert.throws(()=>adaptiveResampleSpline(straight,false,{tolerance:.1,cornerAngleDegrees:181}),/corner angle/);
  console.log('RESAMPLE MATH PASS: Count/spacing, affine World length, curved fit, closed seam, tolerance, finite/2D guards.');
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

@@ -3,7 +3,7 @@ import { SplineKnot, TangentMode } from './SplineKnot';
 import * as M from './SplineMath';
 import {resampleSpline, adaptiveResampleSpline, ResampleOptions, ResampleResult, AdaptiveResampleOptions, AdaptiveResampleResult} from './SplineResampleMath';
 import {simplifySpline, SimplifyOptions} from './SplineSimplifyMath';
-import {verifyTopologyReadback} from './SplineCubicDeviation';
+import {verifyTopologyReadback,DEFAULT_ADAPTIVE_CORNER_ANGLE} from './SplineCubicDeviation';
 import type {AffineLinearMetric,PiecewiseDeviationBound} from './SplineCubicDeviation';
 import { registerGizmos } from 'db://cocos-gizmos/RegisterGizmos';
 import { SplineContainerGizmos } from '../Editor/SplineContainerGizmos';
@@ -143,7 +143,8 @@ export class SplineContainer extends Component {
         sourceIndices?:readonly number[],adaptiveBoundaries?:readonly number[]):PiecewiseDeviationBound {
         if(!target||target===this||target.closed!==this.closed||target.dimension!==this.dimension||target.reversed)
             throw Error('Incompatible topology copy readback.');
-        return verifyTopologyReadback(this.collect(),target.collect(),this.closed,this.samplesPerCurve,tolerance,worldLinear,sourceIndices,adaptiveBoundaries);
+        return verifyTopologyReadback(this.collect(),target.collect(),this.closed,this.samplesPerCurve,tolerance,worldLinear,sourceIndices,adaptiveBoundaries,
+            adaptiveBoundaries===undefined?0:DEFAULT_ADAPTIVE_CORNER_ANGLE);
     }
     public get length():number{return this.ensure().total;}
     public get count():number{return this.knots.length;}

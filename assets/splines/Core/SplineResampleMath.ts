@@ -13,7 +13,7 @@
  * arbitrary metric callbacks. The source stays untouched.
  */
 import * as M from './SplineMath';
-import {applyAffineLinear,snapshotAffineLinear,buildArcCubicCorrespondence,boundPiecewiseCubicDeviation} from './SplineCubicDeviation';
+import {applyAffineLinear,snapshotAffineLinear,buildArcCubicCorrespondence,boundPiecewiseCubicDeviation,detectAdaptiveCornerAnchors,DEFAULT_ADAPTIVE_CORNER_ANGLE} from './SplineCubicDeviation';
 import type {AffineLinearMetric,CubicDeviationOptions,PiecewiseDeviationBound,CubicControls} from './SplineCubicDeviation';
 export interface ResampleOptions {
     mode:'count'|'spacing';
@@ -51,10 +51,10 @@ const triple=(v:M.V3,w:M.V3,s:number):M.V3=>
     point(v.x+s*w.x,v.y+s*w.y,v.z+s*w.z);
 const cubic=(a:M.V3,b:M.V3,c:M.V3,d:M.V3,t:number):M.V3=>
     M.bezier(a,b,c,d,t);
-function solveSpan(lut:M.ArcLUT,start:number,end:number,samples:number,pinEndpoints=false):
+function solveSpan(lut:M.ArcLUT,start:number,end:number,samples:number,pinEndpoints=false,anchorStart?:M.V3,anchorEnd?:M.V3):
     {p0:M.V3;p1:M.V3;p2:M.V3;p3:M.V3}{
-    const p0=pinEndpoints&&start===0?lut.knots[0].position:M.sampleDistance(lut,start).position;
-    const p3=pinEndpoints&&end===lut.total?lut.knots[lut.closed?0:lut.knots.length-1].position:M.sampleDistance(lut,end).position;
+    const p0=anchorStart??(pinEndpoints&&start===0?lut.knots[0].position:M.sampleDistance(lut,start).position);
+    const p3=anchorEnd??(pinEndpoints&&end===lut.total?lut.knots[lut.closed?0:lut.knots.length-1].position:M.sampleDistance(lut,end).position);
     let aa=0,ab=0,bb=0;
     const va=point(),vb=point();
     for(let i=1;i<samples;i++){
@@ -196,13 +196,15 @@ export interface AdaptiveResampleOptions {
     maxDepth?:number;
     /** Optional post-proof merge trials, sharing the original work limits. 0 disables. */
     maxRefinementAttempts?:number;
+    /** Protect authored turns at or above this angle (default 45°, 0 disables). */
+    cornerAngleDegrees?:number;
 }
 export interface AdaptiveResampleResult extends ResampleResult {
     continuousBound:PiecewiseDeviationBound;
     /** Approximate source chord distances, including both endpoints. */
     adaptiveBoundaries:number[];
     adaptiveWork:{attempts:number;fits:number;proofWork:number;proofNodes:number;knotBoundarySplits:number;
-        refinementAttempts:number;removedKnots:number;refinementLimited:boolean;witnessPositionSplits:number};
+        refinementAttempts:number;removedKnots:number;refinementLimited:boolean;witnessPositionSplits:number;protectedCorners:number};
 }
 export function adaptiveResampleSpline(source:readonly M.KnotData[],closed:boolean,
     options:AdaptiveResampleOptions):AdaptiveResampleResult {
@@ -231,8 +233,24 @@ export function adaptiveResampleSpline(source:readonly M.KnotData[],closed:boole
     const lut=M.buildArcLUT(source.slice(),closed,steps,metric),length=lut.total;
     if(!Number.isFinite(length)||length<=1e-6)throw Error('Cannot adaptively resample zero-length or invalid spline.');
     const sourceControls=Array.from({length:segments},(_,i)=>M.segment(lut.knots,i,closed));
+    const corners=detectAdaptiveCornerAnchors(lut,options.cornerAngleDegrees??DEFAULT_ADAPTIVE_CORNER_ANGLE,matrix);
+    const anchors=new Map(corners.map(c=>[c.distance,c.position]));
+    if(closed&&anchors.has(0))anchors.set(length,anchors.get(0)!);
+    // Keep the old seed when there are no corners. With protected corners,
+    // start at their exact boundaries and fill only the minimum closed topology.
     const initialSpans=closed?3:1;
-    const boundaries=Array.from({length:initialSpans+1},(_,i)=>i===initialSpans?length:length*i/initialSpans);
+    const boundaries=corners.length?[0,...corners.filter(c=>c.distance>0).map(c=>c.distance),length]:
+        Array.from({length:initialSpans+1},(_,i)=>i===initialSpans?length:length*i/initialSpans);
+    while(boundaries.length-1<initialSpans){
+        let longest=0;
+        for(let i=1;i<boundaries.length-1;i++)
+            if(boundaries[i+1]-boundaries[i]>boundaries[longest+1]-boundaries[longest])longest=i;
+        const lo=boundaries[longest],hi=boundaries[longest+1],mid=lo+(hi-lo)*.5;
+        if(!(mid>lo&&mid<hi))throw Error('Adaptive corner seed has no representable progress.');
+        boundaries.splice(longest+1,0,mid);
+    }
+    if(boundaries.length-(closed?1:0)>maxKnots)
+        throw Error('Adaptive Resample Knot limit reached: protected corners exceed Max Knots.');
     const cache=new Map<string,ReturnType<typeof solveSpan>>();
     let attempts=0,fits=0,proofWork=0,proofNodes=0,knotBoundarySplits=0;
     let refinementAttempts=0,removedKnots=0,refinementLimited=false,witnessPositionSplits=0;
@@ -253,7 +271,7 @@ export function adaptiveResampleSpline(source:readonly M.KnotData[],closed:boole
             if(!span){
                 if(fits>=maxFits)throw Error('Adaptive Resample fitting budget exhausted; tolerance not proved.');
                 fits++;
-                span=solveSpan(lut,start,end,24,true);
+                span=solveSpan(lut,start,end,24,true,anchors.get(start),anchors.get(end));
                 cache.set(key,span);
             }
             spans.push(span);
@@ -281,6 +299,7 @@ export function adaptiveResampleSpline(source:readonly M.KnotData[],closed:boole
         const rejected=new Set<string>();
         while(accepted.count>minimum){
             const order=boundaries.slice(1,-1).map((d,i)=>({d,index:i+1,authored:authoredDistances.has(d)}))
+                .filter(c=>!anchors.has(c.d))
                 .sort((a,b)=>Number(a.authored)-Number(b.authored)||a.index-b.index);
             let improved=false;
             for(const {index} of order){
@@ -335,7 +354,7 @@ export function adaptiveResampleSpline(source:readonly M.KnotData[],closed:boole
             }
             return {knots,count,closed,sourceLength:length,actualSpacing:length/spanCount,
                 estimatedMaxError,testSamples,continuousBound:proof,adaptiveBoundaries:boundaries.slice(),
-                adaptiveWork:{attempts,fits,proofWork,proofNodes,knotBoundarySplits,refinementAttempts,removedKnots,refinementLimited,witnessPositionSplits}};
+                adaptiveWork:{attempts,fits,proofWork,proofNodes,knotBoundarySplits,refinementAttempts,removedKnots,refinementLimited,witnessPositionSplits,protectedCorners:corners.length}};
         }
         // An unresolved proof has no reliable witness; fail closed instead
         // of treating a budget or numeric failure as geometric evidence.

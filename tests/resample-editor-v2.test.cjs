@@ -8,7 +8,7 @@ const appearance={showGizmos:false,showGizmosAlways:true,
  gizmoColor:{r:8,g:120,b:230,a:255}};
 const proof={status:'within',reason:'proved',upperSquared:.0001,lowerSquared:0,visited:8,pieces:4,examinedPieces:4,witnessPiece:null};
 let proofOverride,readbackOverride,adaptiveOverride;
-const adaptiveWork={attempts:2,fits:4,proofWork:20,proofNodes:16,knotBoundarySplits:1,refinementAttempts:1,removedKnots:0,refinementLimited:false,witnessPositionSplits:0};
+const adaptiveWork={attempts:2,fits:4,proofWork:20,proofNodes:16,knotBoundarySplits:1,refinementAttempts:1,removedKnots:0,refinementLimited:false,witnessPositionSplits:0,protectedCorners:1};
 const makePlan=(o)=>({
  ...(o.mode==='adaptive'?{adaptiveBoundaries:adaptiveOverride===undefined?[0,1,4]:adaptiveOverride,adaptiveWork}:{}),
  ...(o.errorMode==='continuous'?{errorMode:'continuous',space:o.space,sourceCount:5,proofStage:'planned-controls',continuousBound:proofOverride===undefined?proof:proofOverride}:{}),
@@ -254,6 +254,7 @@ const reset=()=>{
  assert.deepEqual(result.adaptiveBoundaries,[0,1,4]);assert.deepEqual(result.adaptiveWork,adaptiveWork);
  assert.match(result.message,/0 redundant Knots in 1 refinement trials/);
  assert.match(result.message,/witness splits 0/);
+ assert.match(result.message,/protected corners 1/);
  assert.equal(created.length,adaptiveBefore+4);assert.equal(snapshotCount,adaptiveSnaps+1);
  assert.match(created[adaptiveBefore].name,/Adaptive/);
  for(const invalid of [null,[0,0,4],[0,1,5],[0,4]]){
@@ -277,7 +278,7 @@ const reset=()=>{
  assert(inspector.template.includes('Continuous (Scene readback)'));
  assert(inspector.template.includes('Adaptive (fit to tolerance)'));
  const {validateAdaptiveCopyWork}=require('../src/SplineTopologyCopyPolicy');
- for(const bad of [{...adaptiveWork,removedKnots:2},{...adaptiveWork,refinementAttempts:33},{...adaptiveWork,refinementLimited:'false'},{...adaptiveWork,witnessPositionSplits:1}])assert.throws(()=>validateAdaptiveCopyWork(bad),/work evidence/);
+ for(const bad of [{...adaptiveWork,removedKnots:2},{...adaptiveWork,refinementAttempts:33},{...adaptiveWork,refinementLimited:'false'},{...adaptiveWork,witnessPositionSplits:1},{...adaptiveWork,protectedCorners:129}])assert.throws(()=>validateAdaptiveCopyWork(bad),/work evidence/);
  assert(require('../package.json').contributions.messages['resample-selected-spline']);
 
  // Scene script fingerprint guards hierarchy reorder, World transform,
