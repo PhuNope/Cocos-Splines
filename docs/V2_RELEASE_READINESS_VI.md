@@ -107,3 +107,5 @@ Phase 3.8d2b adds read-only placement CSV text to Analyze Placement, with Select
 Phase 3.8d2c adds opt-in candidate index labels (World XY line glyphs, not billboard text) to selected Placement Gizmos. At most 64 labels on existing sampled markers; default off. Native readability and save/reopen pending. Fixes stale CSV IPC signature assertion from CI 47072680188; new CI pending.
 
 Phase 3.8d2d adds fresh candidate lookup/temporary revision-bound highlight, bounded marker/label budgets, no Scene writes. Label settings remain native component properties only; existing portable authoring schemas are unchanged to preserve compatibility after CI 47074982009 failure. Native acceptance pending.
+
+Phase 3.8d2e adds Population/Diagnostics installable geometry, Graph, reference CSV and PD01–PD10 checklist. Headless graph checks use analytic positions and mock obstacles/peers; native rendering, selection, physics and persistence remain NOT RUN. Candidate Inspection CI 47075960202 PASS.

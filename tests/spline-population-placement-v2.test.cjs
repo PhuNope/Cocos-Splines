@@ -128,6 +128,15 @@ try {
     assert.deepEqual(made.slice(-6).map(n=>n.templateId),baseline,
       'Disabling weighting restores exact legacy prefab choices');
 
+    // PD03: zero-density report and explicit spawn parity; restore baseline.
+    controller.enablePopulationRules=true;controller.density=0;
+    const zeroDensity=controller.previewPlacementReport();
+    assert.equal(zeroDensity.summary.total,6);assert.equal(zeroDensity.summary.byReason.density,6);
+    assert.deepEqual(zeroDensity.summary.prefabVariants,[]);
+    assert(zeroDensity.rows.every(r=>r.prefabSlot===null));
+    assert.equal(controller.respawn(),0);
+    controller.density=1;controller.enablePopulationRules=false;
+    assert.equal(controller.respawn(),6);
     const obstacle=new Collider({center:new Vec3(0,0,0),
       halfExtents:new Vec3(.25,.25,.25)});
     controller.avoidObstacleColliders=true;controller.obstacleColliders=[obstacle];

@@ -1,0 +1,74 @@
+{
+  "version": 1,
+  "output": "output",
+  "nodes": [
+    {
+      "id": "source",
+      "type": "spline",
+      "slot": 0
+    },
+    {
+      "id": "distribution",
+      "type": "count",
+      "input": "source",
+      "count": 6
+    },
+    {
+      "id": "obstacle",
+      "type": "obstacle",
+      "input": "distribution",
+      "clearance": 0,
+      "footprintRadius": 0
+    },
+    {
+      "id": "peers",
+      "type": "sharedOccupancy",
+      "input": "obstacle",
+      "clearance": 0.5,
+      "footprintRadius": 0.5
+    },
+    {
+      "id": "mask",
+      "type": "spatialDensity",
+      "input": "peers",
+      "baseDensity": 1,
+      "seed": 67,
+      "regions": [
+        {
+          "shape": "sphere",
+          "center": {
+            "x": 4,
+            "y": 0,
+            "z": 0
+          },
+          "radius": 0.5,
+          "density": 0,
+          "falloff": 0
+        }
+      ]
+    },
+    {
+      "id": "spacing",
+      "type": "density",
+      "input": "mask",
+      "density": 1,
+      "seed": 42,
+      "minWorldSpacing": 3
+    },
+    {
+      "id": "prefabs",
+      "type": "prefab",
+      "input": "spacing",
+      "weights": [
+        0,
+        1
+      ],
+      "seed": 55
+    },
+    {
+      "id": "output",
+      "type": "output",
+      "input": "prefabs"
+    }
+  ]
+}

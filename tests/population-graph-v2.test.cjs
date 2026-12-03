@@ -523,6 +523,32 @@ try{
   const text=fs.readFileSync(root+'/examples/installable/Population/'+file,'utf8');
   assert.deepEqual(visual.parse(text).nodes,parsePopulationGraph(text).nodes);
  }
+ // Actual installed diagnostics graph: deterministic four-reason fixture.
+ const diagnosticFolder=root+'/examples/installable/Population/Diagnostics/';
+ const diagnosticPlan=parsePopulationGraph(fs.readFileSync(diagnosticFolder+'DiagnosticsPopulationGraph.json','utf8'));
+ assert.deepEqual(visual.parse(fs.readFileSync(diagnosticFolder+'DiagnosticsPopulationGraph.json','utf8')).nodes,diagnosticPlan.nodes);
+ const diagnosticContext={sources:[{frames:[frame(0),frame(10)],revision:'diagnostic-line',closed:false}],prefabSlotCount:2,
+  obstacles:{revision:'diagnostic-box',shapes:[{kind:'aabb',bounds:{center:v(0),halfExtents:v(.25,.25,.25)}}]},
+  occupancy:{revision:'diagnostic-peer',occupants:[{position:v(10),radius:1}]}};
+ const diagnosticRunner=new PopulationGraphRunner();
+ const diagnosticResult=diagnosticRunner.evaluate(diagnosticPlan,diagnosticContext,true);
+ assert.deepEqual(diagnosticResult.instances.map(p=>[p.index,p.prefabSlot]),[[1,1],[3,1]]);
+ assert.deepEqual(diagnosticResult.diagnostics.map(d=>d.reason),['collider','accepted','density','accepted','spacing','peer']);
+ const {createPlacementReport}=require(dir+'/Core/SplinePlacementDiagnostics.js');
+ const diagnosticReport=createPlacementReport(diagnosticResult.diagnostics,diagnosticResult.instances,diagnosticResult.stages);
+ assert.deepEqual(diagnosticReport.summary.prefabVariants,[{slot:1,accepted:2}]);
+ assert.deepEqual(diagnosticReport.summary.graphStages.map(s=>[s.input,s.output,s.rejected]),[[0,6,0],[6,5,1],[5,4,1],[4,3,1],[3,2,1],[2,2,0],[2,2,0]]);
+ const {formatPlacementCsv}=require(root+'/dist/contributions/inspector/common.js');
+ const actualCSV=formatPlacementCsv(diagnosticReport.summary,diagnosticReport.rows);
+ const actualRows=actualCSV.trim().split(/\r?\n/).map(s=>s.split(','));
+ const expectedRows=fs.readFileSync(diagnosticFolder+'ExpectedGraphReport.csv','utf8').trim().split(/\r?\n/).map(s=>s.split(','));
+ assert.deepEqual(actualRows[0],expectedRows[0]);
+ assert.equal(actualRows.length,expectedRows.length);
+ for(let i=1;i<actualRows.length;i++){
+  for(let j=0;j<=5;j++)assert(Math.abs(Number(actualRows[i][j])-Number(expectedRows[i][j]))<=1e-9,'numeric CSV row '+i+' field '+j);
+  assert.deepEqual(actualRows[i].slice(6),expectedRows[i].slice(6));
+ }
+ assert.deepEqual(createPlacementReport(diagnosticRunner.evaluate(diagnosticPlan,diagnosticContext,true).diagnostics,diagnosticResult.instances,diagnosticResult.stages),diagnosticReport);
  // Fake Inspector: native dump commit, read-only shared asset, invalid edits.
  const panel=require(root+'/dist/contributions/inspector/ObjectController.js');
  const el=()=>({events:{},innerHTML:'',textContent:'',value:'',disabled:false,hidden:false,addEventListener(k,fn){this.events[k]=fn;},render(){},querySelectorAll(){return this.widgets||[];}});

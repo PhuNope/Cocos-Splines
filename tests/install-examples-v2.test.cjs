@@ -46,6 +46,15 @@ try {
  assert(adaptiveGuide.includes('AR01–AR10')&&adaptiveGuide.includes('NOT RUN'));
  const {parseSplineJSON}=require('../src/SplineJsonInterop');
  for(const file of ["Straight17.json","CornerXY.json","ClosedRectangleXZ.json","DenseCurve3D.json","WorldCornerXY.json"])assert(parseSplineJSON(fs.readFileSync(path.join(first.folder,adaptiveFolder,file),'utf8')).knots.length>=2);
+ for(const file of ["DiagnosticsLine10.json","DiagnosticsPopulationGraph.json","ExpectedGraphReport.csv","PopulationDiagnosticsSetup.md"]){
+  const rel='Population/Diagnostics/'+file;
+  assert(EXAMPLE_FILES.some(([target])=>target===rel));
+  assert.deepEqual(fs.readFileSync(path.join(first.folder,rel)),fs.readFileSync(path.join(root,'examples/installable',rel)));
+ }
+ const diagnosticLine=parseSplineJSON(fs.readFileSync(path.join(first.folder,'Population/Diagnostics/DiagnosticsLine10.json'),'utf8'));
+ assert.deepEqual(diagnosticLine.knots.map(k=>k.position),[[0,0,0],[10,0,0]]);
+ const diagnosticGuide=fs.readFileSync(path.join(first.folder,'Population/Diagnostics/PopulationDiagnosticsSetup.md'),'utf8');
+ assert(diagnosticGuide.includes('PD01–PD10')&&diagnosticGuide.includes('NOT RUN'));
  assert(fs.existsSync(path.join(first.folder,'GeometryGraph/NativeLodQaFixture.md')));
  assert(fs.existsSync(path.join(first.folder,'GeometryGraph/NativePbrTextureQaFixture.md')));
  assert(fs.existsSync(path.join(first.folder,'GeometryGraph/NativeLodCameraProbe.ts')));

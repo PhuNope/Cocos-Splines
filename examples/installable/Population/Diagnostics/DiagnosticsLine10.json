@@ -1,0 +1,63 @@
+{
+  "format": "cocos-splines/geometry",
+  "version": 1,
+  "space": "container-local",
+  "dimension": 0,
+  "closed": false,
+  "reversed": false,
+  "samplesPerCurve": 32,
+  "localTransform": {
+    "position": [
+      0,
+      0,
+      0
+    ],
+    "rotation": [
+      0,
+      0,
+      0,
+      1
+    ],
+    "scale": [
+      1,
+      1,
+      1
+    ]
+  },
+  "knots": [
+    {
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "tangentIn": [
+        0,
+        0,
+        0
+      ],
+      "tangentOut": [
+        3.3333333333333335,
+        0,
+        0
+      ]
+    },
+    {
+      "position": [
+        10,
+        0,
+        0
+      ],
+      "tangentIn": [
+        -3.3333333333333335,
+        0,
+        0
+      ],
+      "tangentOut": [
+        0,
+        0,
+        0
+      ]
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+candidate_index,progress,world_x,world_y,world_z,footprint_radius,prefab_slot,status,reason
+0,0,0,0,0,0,,rejected,collider
+1,0.2,2,0,0,0.5,1,accepted,accepted
+2,0.4,4,0,0,0.5,,rejected,density
+3,0.6,6,0,0,0.5,1,accepted,accepted
+4,0.8,8,0,0,0.5,,rejected,spacing
+5,1,10,0,0,0.5,,rejected,peer
