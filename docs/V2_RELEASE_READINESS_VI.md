@@ -93,3 +93,5 @@ Phase 2.25d3a replaces per-subdivision nested allocations with lazy depth-bounde
 Phase 2.25d3b adds four-way comparison and nested-reference microprofile, JSON and Markdown reports with independent CI artifact. Prior CI run 47063359651 confirms workload-dependent cache overhead; no universal speedup or heap-byte measurement. Default capacities unchanged; new comparison CI/native acceptance pending.
 
 Phase 2.25d4a defaults to deferred cache admission in Adaptive Core. No cached entries retained on first successful candidate; later candidates use original bounded cache. `cacheAdmission: 'eager'` allows comparison, not an alternative proof algorithm. Existing capacity caps, scene readback and proof limits unchanged. Five-way CI report; new timing results and native acceptance pending.
+
+Phase 2.25d4b selects default cache capacities from source grid size and proof budget, without altering proof/fitting budgets or topology. Reports effective capacities and tests explicit tiny/zero caps. Dense cubic workloads and fixed-capacity deferred comparison added. Prior admission report PASS; capacity performance and native acceptance not yet certified.

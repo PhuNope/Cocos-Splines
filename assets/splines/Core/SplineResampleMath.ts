@@ -229,9 +229,9 @@ export interface AdaptiveResampleOptions {
     maxRefinementAttempts?:number;
     /** Protect authored turns at or above this angle (default 45°, 0 disables). */
     cornerAngleDegrees?:number;
-    /** Per-cache entry cap; zero disables reuse for comparative profiling. */
+    /** Per-cache entry cap; zero disables reuse. Omit for workload-aware default. */
     proofCacheEntries?:number;
-    /** Maximum stored correspondence pieces; zero selects original sweep. */
+    /** Maximum stored correspondence pieces; zero selects original sweep. Omit for workload-aware default. */
     correspondenceCachePieces?:number;
     /** Adaptive (default) skips cache admission for the first candidate. */
     cacheAdmission?:'adaptive'|'eager';
@@ -244,6 +244,18 @@ export interface AdaptiveResampleResult extends ResampleResult {
     correspondenceCache:ArcCorrespondenceCacheStats;
     adaptiveWork:{attempts:number;fits:number;proofWork:number;proofNodes:number;knotBoundarySplits:number;
         refinementAttempts:number;removedKnots:number;refinementLimited:boolean;witnessPositionSplits:number;protectedCorners:number};
+}
+/** Conservative capacity heuristic, in entries/pieces (not heap bytes).
+ * Two source-cell passes for proof and four for correspondence, bounded
+ * by the original defaults and logical work budget. Small inputs need
+ * not retain thousands of entries; explicit caller caps remain authoritative.
+ */
+export function adaptiveCacheCapacity(arcCells:number,maxProofWork:number):{proofEntries:number;correspondencePieces:number} {
+    if(!Number.isInteger(arcCells)||arcCells<1||arcCells>65536||
+        !Number.isInteger(maxProofWork)||maxProofWork<1||maxProofWork>1048576)
+        throw Error('Invalid Adaptive cache capacity workload.');
+    return {proofEntries:Math.min(4096,maxProofWork,Math.max(128,arcCells*2)),
+        correspondencePieces:Math.min(32768,maxProofWork,Math.max(256,arcCells*4))};
 }
 export function adaptiveResampleSpline(source:readonly M.KnotData[],closed:boolean,
     options:AdaptiveResampleOptions):AdaptiveResampleResult {
@@ -275,8 +287,9 @@ export function adaptiveResampleSpline(source:readonly M.KnotData[],closed:boole
     const admission=options.cacheAdmission??'adaptive';
     if(admission!=='adaptive'&&admission!=='eager')throw Error('Invalid Adaptive cache admission policy.');
     const deferFirst=admission==='adaptive';
-    const arcSession=createArcCorrespondenceSession(lut,options.correspondenceCachePieces??32768,deferFirst);
-    const proofSession=createPiecewiseDeviationSession(sourceControls,options.tolerance,{closed,worldLinear:matrix,maxDepth},options.proofCacheEntries??4096,deferFirst);
+    const capacity=deferFirst?adaptiveCacheCapacity(steps*segments,maxProofWork):{proofEntries:4096,correspondencePieces:32768};
+    const arcSession=createArcCorrespondenceSession(lut,options.correspondenceCachePieces??capacity.correspondencePieces,deferFirst);
+    const proofSession=createPiecewiseDeviationSession(sourceControls,options.tolerance,{closed,worldLinear:matrix,maxDepth},options.proofCacheEntries??capacity.proofEntries,deferFirst);
     const corners=detectAdaptiveCornerAnchors(lut,options.cornerAngleDegrees??DEFAULT_ADAPTIVE_CORNER_ANGLE,matrix);
     const anchors=new Map(corners.map(c=>[c.distance,c]));
     if(closed&&anchors.has(0))anchors.set(length,anchors.get(0)!);

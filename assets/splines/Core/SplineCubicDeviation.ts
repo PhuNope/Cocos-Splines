@@ -268,7 +268,7 @@ function validateCoverage(pieces:readonly CubicCorrespondencePiece[],side:'sourc
 }
 export interface PiecewiseProofCacheStats {
     sourceHits:number;sourceMisses:number;proofHits:number;proofMisses:number;computedNodes:number;
-    sourceEntries:number;proofEntries:number;
+    sourceEntries:number;proofEntries:number;capacity:number;
 }
 type ProofCache={capacity:number;source:Map<string,ICubic>;proof:Map<string,CubicDeviationBound>;
     stats:PiecewiseProofCacheStats};
@@ -292,7 +292,7 @@ export function createPiecewiseDeviationSession(source:readonly CubicControls[],
     validatePath(source,closed);
     const snapshot=source.map(c=>c.map(p=>({x:p.x,y:p.y,z:p.z})) as unknown as CubicControls);
     const cache:ProofCache={capacity:deferFirst?0:capacity,source:new Map(),proof:new Map(),
-        stats:{sourceHits:0,sourceMisses:0,proofHits:0,proofMisses:0,computedNodes:0,sourceEntries:0,proofEntries:0}};
+        stats:{sourceHits:0,sourceMisses:0,proofHits:0,proofMisses:0,computedNodes:0,sourceEntries:0,proofEntries:0,capacity}};
     return {
         bound(target:readonly CubicControls[],pieces:readonly CubicCorrespondencePiece[],budget=maxNodes):PiecewiseDeviationBound {
             const result=boundPiecewiseImpl(snapshot,target,pieces,tolerance,{closed,worldLinear:matrix,maxDepth,maxNodes:budget},cache);
@@ -466,7 +466,7 @@ export function buildArcCubicCorrespondence(lut:ArcLUT,targetDistances:readonly 
 
 export interface ArcCorrespondenceCacheStats {
     calls:number;spanHits:number;spanMisses:number;builtPieces:number;reusedPieces:number;
-    fallbackCalls:number;entries:number;storedPieces:number;
+    fallbackCalls:number;entries:number;storedPieces:number;capacity:number;
 }
 /** Per-operation span correspondence cache. Source grid is snapshotted.
  * The strictly increasing distance case is separable at target boundaries;
@@ -532,7 +532,7 @@ export function createArcCorrespondenceSession(lut:ArcLUT,capacity=32768,deferFi
             return {pieces,sourceSegments:grid.segments,targetSegments:targetCount,closed:grid.closed,sourceZeroCells:0,targetZeroSpans:0};
         },
         stats():ArcCorrespondenceCacheStats {
-            return {calls,spanHits,spanMisses,builtPieces,reusedPieces,fallbackCalls,entries:blocks.size,storedPieces};
+            return {calls,spanHits,spanMisses,builtPieces,reusedPieces,fallbackCalls,entries:blocks.size,storedPieces,capacity};
         }
     };
 }

@@ -18,13 +18,23 @@ const lobe=[
  {position:v(),tangentIn:v(),tangentOut:v(1,3),mode:4},
  {position:v(5),tangentIn:v(-1,3),tangentOut:v(),mode:4}
 ];
-const corner=[linear(v()),linear(v(8)),linear(v(8,2))];
+// Exact subdivision of the same analytic cubic into many authored knots.
+ // Handles use the derivative divided by 3*(n-1), preserving the source
+ // curve up to binary64 arithmetic, rather than approximating with lines.
+ const denseLobe=n=>Array.from({length:n},(_,i)=>{
+  const t=i/(n-1),u=1-t;
+  const position=v(3*u*u*t+12*u*t*t+5*t*t*t,9*u*t);
+  const dx=3*u*u+18*u*t+3*t*t,dy=9*(1-2*t),h=1/(3*(n-1));
+  return {position,mode:4,tangentIn:i?v(-dx*h,-dy*h):v(),tangentOut:i<n-1?v(dx*h,dy*h):v()};
+ });
+ const corner=[linear(v()),linear(v(8)),linear(v(8,2))];
 const worldLinear=[2,.5,0,0,3,0,0,0,-1];
 const scenarios=[];
 for(const n of sizes)scenarios.push({name:'straight_'+n,source:straight(n),closed:false,tolerance:.02,expected:2,corners:0,linearGate:true});
 for(const n of [16,128,512])scenarios.push({name:'square_'+n,source:square(n),closed:true,tolerance:.02,expected:4,corners:4,linearGate:true});
 scenarios.push({name:'square_world_128',source:square(128),closed:true,tolerance:.04,expected:4,corners:4,linearGate:true,worldLinear});
 scenarios.push({name:'curved_lobe',source:lobe,closed:false,tolerance:.05,corners:0});
+for(const n of [128,256])scenarios.push({name:'dense_lobe_'+n,source:denseLobe(n),closed:false,tolerance:.10,corners:0,multiGate:true});
 scenarios.push({name:'unprotected_corner',source:corner,closed:false,tolerance:.02,cornerAngleDegrees:0,corners:0});
 function stats(values){
  const sorted=values.slice().sort((a,b)=>a-b);
@@ -36,6 +46,7 @@ const variants={
  proofOnly:{correspondenceCachePieces:0,cacheAdmission:'eager'},
  correspondenceOnly:{proofCacheEntries:0,cacheAdmission:'eager'},
  eagerBoth:{cacheAdmission:'eager'},
+ deferredFixed:{proofCacheEntries:4096,correspondenceCachePieces:32768},
  complete:{}
 };
 const omitCache=({adaptiveCache,correspondenceCache,...value})=>value;
@@ -79,7 +90,7 @@ try{
  for(const s of scenarios){
   const original=JSON.stringify(s.source),options={tolerance:s.tolerance,samplesPerCurve:steps,
    cornerAngleDegrees:s.cornerAngleDegrees??45,...(s.worldLinear?{space:'world',worldLinear:s.worldLinear}:{})};
-  const timings={seed:[],complete:[],uncached:[],proofOnly:[],correspondenceOnly:[],eagerBoth:[],readback:[]};
+  const timings={seed:[],complete:[],uncached:[],proofOnly:[],correspondenceOnly:[],eagerBoth:[],deferredFixed:[],readback:[]};
   let variantReference;
   let reference,seedReference,readbackReference;
   // One warmup, then three measured independent runs. Every run uses
@@ -102,6 +113,9 @@ try{
     assert.deepEqual(omitCache(value),omitCache(uncached),s.name+' '+name+' changed result');
     assert(value.adaptiveCache.computedNodes<=uncached.adaptiveCache.computedNodes);
     assert(value.correspondenceCache.builtPieces<=uncached.correspondenceCache.builtPieces);
+    assert(value.adaptiveCache.sourceEntries<=value.adaptiveCache.capacity);
+    assert(value.adaptiveCache.proofEntries<=value.adaptiveCache.capacity);
+    assert(value.correspondenceCache.storedPieces<=value.correspondenceCache.capacity);
     if(variantReference)assert.deepEqual(value,variantReference[name],s.name+' '+name+' nondeterministic');
    }
    if(!variantReference)variantReference=values;
@@ -134,6 +148,7 @@ try{
    assert.equal(seed.count-result.count,result.adaptiveWork.removedKnots);
    assert.equal(readback.status,'within',s.name+' readback');
    assert(readback.upperSquared<=s.tolerance**2);
+   if(s.multiGate)assert(result.adaptiveWork.attempts>1,s.name+' must exercise multiple candidates');
    if(s.linearGate){
     assert.equal(result.adaptiveCache.sourceEntries,0,s.name+' first proof must not retain source cache');
     assert.equal(result.adaptiveCache.proofEntries,0);
@@ -168,14 +183,14 @@ try{
       computedNodes:value.adaptiveCache.computedNodes,builtPieces:value.correspondenceCache.builtPieces,
       proofHits:value.adaptiveCache.proofHits,spanHits:value.correspondenceCache.spanHits,
       sourceEntries:value.adaptiveCache.sourceEntries,proofEntries:value.adaptiveCache.proofEntries,
-      storedPieces:value.correspondenceCache.storedPieces}];
+      storedPieces:value.correspondenceCache.storedPieces,proofCapacity:value.adaptiveCache.capacity,arcCapacity:value.correspondenceCache.capacity}];
    }))};
   report[s.name]=row;
   console.log('ADAPTIVE PROFILE '+s.name+' '+JSON.stringify(row));
  }
  const output=path.join(root,'builds','adaptive-profile-v2.json');
  fs.mkdirSync(path.dirname(output),{recursive:true});
- fs.writeFileSync(output,JSON.stringify({schema:'cocos-splines/adaptive-profile/v3',
+ fs.writeFileSync(output,JSON.stringify({schema:'cocos-splines/adaptive-profile/v4',
   environment:'node-headless-not-native-cocos',node:process.version,platform:process.platform,
   arch:process.arch,commit:process.env.GITHUB_SHA||process.env.BUILD_SHA||null,
   notes:'Wall-clock timings are observational. Seed and complete are independent runs; their difference is not an isolated pruning timing. Work counts gate CI.',
@@ -185,19 +200,19 @@ try{
   'Node headless only; timing is observational, not a native Creator SLA.',
   'Speedup = uncached median / variant median. Above 1 is faster; below 1 is slower.',
   'Same-run comparisons, rotating order, three measured rounds per variant.','',
-  '| Scenario | Uncached ms | Eager proof ms | Eager arc ms | Eager both ms | Adaptive ms | Adaptive speedup | Proof nodes saved | Pieces saved |',
-  '|---|---:|---:|---:|---:|---:|---:|---:|---:|'];
+  '| Scenario | Uncached ms | Eager proof ms | Eager arc ms | Eager both ms | Deferred fixed ms | Workload-aware ms | Adaptive speedup | Proof nodes saved | Pieces saved |',
+  '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|'];
  for(const [name,row] of Object.entries(report)){
   const c=row.comparison,u=c.uncached,b=c.complete;
   md.push('| '+[name,fmt(u.medianMs),fmt(c.proofOnly.medianMs),fmt(c.correspondenceOnly.medianMs),
-   fmt(c.eagerBoth.medianMs),fmt(b.medianMs),fmt(b.speedup),u.computedNodes-b.computedNodes,u.builtPieces-b.builtPieces].join(' | ')+' |');
+   fmt(c.eagerBoth.medianMs),fmt(c.deferredFixed.medianMs),fmt(b.medianMs),fmt(b.speedup),u.computedNodes-b.computedNodes,u.builtPieces-b.builtPieces].join(' | ')+' |');
  }
  md.push('','## Subdivision microprofile','',
   '| Case | Nested reference ms | Workspace ms | Speedup |','|---|---:|---:|---:|');
  for(const [name,row] of Object.entries(subdivision))md.push('| '+[name,fmt(row.latency.nestedReference.medianMs),
   fmt(row.latency.workspace.medianMs),fmt(row.speedup)].join(' | ')+' |');
  md.push('','Every cache variant and subdivision reference must produce identical proof results. Cache entry counts are not measured heap bytes.',
-  'Default adaptive admission skips storing first-candidate results; eager variants preserve the previous policy for comparison. Capacities are unchanged.','');
+  'Default adaptive admission skips storing first-candidate results; eager variants preserve the previous policy for comparison. Workload-aware default caps use source cell count and logical work budget; deferred fixed isolates capacity effects.','');
  const summary=md.join('\n');
  fs.writeFileSync(path.join(root,'builds','adaptive-profile-v2.md'),summary);
  if(process.env.GITHUB_STEP_SUMMARY)fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,summary);
