@@ -5,7 +5,7 @@
  * on the supplied binary64 controls, not errors in fitting/transforming them.
  * No claim about a closest-point distance or an unpaired piecewise spline.
  */
-import type {V3} from './SplineMath';
+import type {ArcLUT,V3} from './SplineMath';
 export type CubicControls=readonly [V3,V3,V3,V3];
 export interface CubicDeviationOptions {maxDepth?:number;maxNodes?:number}
 export interface CubicDeviationBound {
@@ -192,4 +192,98 @@ export function boundPiecewiseCubicDeviation(source:readonly CubicControls[],tar
         else upperSquared=Math.max(upperSquared,bound.upperSquared!);
     }
     return unresolved?result('unresolved',unresolved):result('within','proved');
+}
+
+/** Distance-domain correspondence for a uniform source ArcLUT and target
+ * cubic fit spans. Each side is monotone in its own local parameter.
+ * Distance values are approximate chord lengths, not exact arc lengths.
+ * The proof applies to the resulting represented ranges, not an ideal
+ * equal-arc parameterization. Zero-distance cells are never discarded.
+ */
+export interface ArcCorrespondence {
+    pieces:CubicCorrespondencePiece[];
+    sourceSegments:number;
+    targetSegments:number;
+    closed:boolean;
+    sourceZeroCells:number;
+    targetZeroSpans:number;
+}
+type DistanceCell={segment:number;from:number;to:number;start:number;end:number};
+const maxCorrespondencePieces=65536;
+export function buildArcCubicCorrespondence(lut:ArcLUT,targetDistances:readonly number[]):ArcCorrespondence {
+    if(!lut||typeof lut.closed!=='boolean'||!Number.isInteger(lut.segments)||lut.segments<1||lut.segments>512||
+        !Number.isInteger(lut.steps)||lut.steps<4||lut.steps>256||
+        !Number.isFinite(lut.total)||lut.total<=0||
+        !Array.isArray(lut.ts)||!Array.isArray(lut.lengths))
+        throw Error('Invalid source arc correspondence LUT.');
+    const n=lut.segments*lut.steps;
+    if(n>maxCorrespondencePieces||lut.ts.length!==n+1||lut.lengths.length!==n+1||
+        lut.lengths[0]!==0||lut.lengths[n]!==lut.total)
+        throw Error('Invalid source arc correspondence coverage or budget.');
+    for(let i=0;i<=n;i++){
+        if(lut.ts[i]!==i/n||!Number.isFinite(lut.lengths[i])||
+            (i>0&&lut.lengths[i]<lut.lengths[i-1]))
+            throw Error('Arc correspondence requires uniform parameters and monotone finite lengths.');
+    }
+    if(!Array.isArray(targetDistances)||targetDistances.length<2||targetDistances.length>513||
+        targetDistances[0]!==0||targetDistances[targetDistances.length-1]!==lut.total)
+        throw Error('Invalid target arc correspondence coverage.');
+    for(let i=0;i<targetDistances.length;i++){
+        if(!Number.isFinite(targetDistances[i])||(i>0&&targetDistances[i]<targetDistances[i-1]))
+            throw Error('Target arc correspondence distances must be monotone and finite.');
+    }
+    const targetCount=targetDistances.length-1;
+    // Use integer grid indices to get exact segment boundaries, avoiding
+    // t*segments rounding across an internal knot or the closed seam.
+    const sourceCell=(i:number):DistanceCell=>({
+        segment:Math.floor(i/lut.steps),from:(i%lut.steps)/lut.steps,
+        to:(i%lut.steps+1)/lut.steps,start:lut.lengths[i],end:lut.lengths[i+1]});
+    const targetCell=(i:number):DistanceCell=>({
+        segment:i,from:0,to:1,start:targetDistances[i],end:targetDistances[i+1]});
+    const pieces:CubicCorrespondencePiece[]=[];
+    let si=0,ti=0,s=sourceCell(0),t=targetCell(0),su=s.from,tu=t.from,d=0,sourceZeroCells=0,targetZeroSpans=0;
+    const emit=(sTo:number,tTo:number)=>{
+        if(su===sTo&&tu===tTo)throw Error('Arc correspondence lost parameter progress.');
+        if(pieces.length>=maxCorrespondencePieces)throw Error('Arc correspondence exceeds piece budget.');
+        pieces.push({source:{segment:s.segment,from:su,to:sTo},target:{segment:t.segment,from:tu,to:tTo}});
+        su=sTo;tu=tTo;
+    };
+    const advanceSource=()=>{
+        si++;if(si<n){s=sourceCell(si);su=s.from;}
+    };
+    const advanceTarget=()=>{
+        ti++;if(ti<targetCount){t=targetCell(ti);tu=t.from;}
+    };
+    const at=(cell:DistanceCell,value:number,previous:number):number=>{
+        if(value===cell.end)return cell.to;
+        // Only called for a nonzero cell; keep the represented parameter
+        // monotone if a near-boundary division rounds to an endpoint.
+        return Math.max(previous,Math.min(cell.to,cell.from+
+            (cell.to-cell.from)*((value-cell.start)/(cell.end-cell.start))));
+    };
+    while(si<n||ti<targetCount){
+        // A collapsed source interval may still contain a cubic excursion.
+        // Pair it against a stationary target point and verify all of it.
+        if(si<n&&s.start===s.end){
+            if(s.end!==d)throw Error('Invalid stationary source arc cell.');
+            emit(s.to,tu);sourceZeroCells++;advanceSource();continue;
+        }
+        if(ti<targetCount&&t.start===t.end){
+            if(t.end!==d)throw Error('Invalid stationary target arc span.');
+            emit(su,t.to);targetZeroSpans++;advanceTarget();continue;
+        }
+        if(si>=n||ti>=targetCount)throw Error('Arc correspondence ended before complete coverage.');
+        const next=Math.min(s.end,t.end);
+        if(!(next>d))throw Error('Arc correspondence distance did not advance.');
+        const sTo=at(s,next,su),tTo=at(t,next,tu);
+        // When both local fractions round to their previous value the
+        // positive distance slice is unrepresentable. Fail closed.
+        emit(sTo,tTo);
+        d=next;
+        if(d===s.end)advanceSource();
+        if(d===t.end)advanceTarget();
+    }
+    validateCoverage(pieces,'source',lut.segments);
+    validateCoverage(pieces,'target',targetCount);
+    return {pieces,sourceSegments:lut.segments,targetSegments:targetCount,closed:lut.closed,sourceZeroCells,targetZeroSpans};
 }

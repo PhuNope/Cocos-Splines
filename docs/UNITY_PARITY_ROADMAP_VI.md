@@ -692,3 +692,6 @@ Chỉ xóa khi đã xác định call sites, API thay thế, tests và migration
 
 - [x] Phase 2.24b1 — explicit complete monotone piecewise cubic correspondence verifier: exact range coverage, closed seam checks, stationary ranges, outward interval blossom restriction, global node budget, per-piece witness. Caller supplies ranges in a common metric; no inferred arc-length mapping yet.
 - [ ] Phase 2.24b2 — derive full correspondence from original arc LUT and candidate fit spans, handle zero-length LUT runs without dropping intervals; integrate opt-in checks against reconstructed output controls.
+
+- [x] Phase 2.24b2a — automatic source arc LUT / candidate fit distance correspondence, uniform-grid exact segment boundaries, monotone sweep, stationary source/target spans retained, closed anchor, bounded piece count and malformed LUT rejection. Chord approximation only; no claim of exact arc distance or engine-space certification.
+- [ ] Phase 2.24b2b — wire opt-in continuous verification of final reconstructed Resample controls (local first), expose diagnostics and reject unresolved proofs; then Simplify and explicit world metric handling.

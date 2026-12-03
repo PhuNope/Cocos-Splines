@@ -57,3 +57,5 @@ Failed installs now retain a read-only recovery inventory after rollback/refresh
 Advanced authoring Phase 2.24a adds a continuous paired-cubic bound foundation, not a complete spline certification. Existing Resample/Simplify sampled tolerance remains unchanged until piecewise correspondence and final-control validation are integrated.
 
 Phase 2.24b1 adds an explicit piecewise correspondence verifier, including coverage/closed seam checks and interval-enclosed range restriction. Caller-provided common-metric cubics and monotone ranges only; LUT correspondence generation, world transform uncertainty and Editor integration remain pending. Existing sampled tolerance unchanged.
+
+Phase 2.24b2a generates complete monotone cubic ranges from uniform source ArcLUT cells and target fit-distance boundaries. Zero-distance cells/spans remain in the correspondence and must be checked, not treated as constant geometry. Existing sampled Resample/Simplify behavior remains unchanged pending integration.

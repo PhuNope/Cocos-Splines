@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),cp=require('node:child_process'),fs=r
 const root=path.resolve(__dirname,'..'),tmp=fs.mkdtempSync(path.join(os.tmpdir(),'spline-cubic-bound-'));
 try{
  cp.execFileSync('tsc',['-p',path.join(root,'tsconfig.runtime.json'),'--noEmit','false','--outDir',tmp]);
- const {boundPairedCubicDeviation:bound,boundPiecewiseCubicDeviation:piecewise}=require(path.join(tmp,'Core/SplineCubicDeviation.js'));
+ const {boundPairedCubicDeviation:bound,boundPiecewiseCubicDeviation:piecewise,buildArcCubicCorrespondence:arcPairs}=require(path.join(tmp,'Core/SplineCubicDeviation.js'));
  const M=require(path.join(tmp,'Core/SplineMath.js'));
  const v=(x=0,y=0,z=0)=>({x,y,z}),zero=[v(),v(),v(),v()];
  const c=[v(),v(0,1),v(0,-1),v()];
@@ -77,5 +77,34 @@ try{
    observed=Math.max(observed,M.distance(p,q)**2);
  }
  assert(observed<=broad.upperSquared+1e-12);
+ // Automatically sweep source chord LUT cells and fit-span boundaries.
+ const knot=x=>({position:v(x),tangentIn:v(-1),tangentOut:v(1),mode:4});
+ const uniformLut=M.buildArcLUT([knot(0),knot(3),knot(6)],false,4);
+ const automatic=arcPairs(uniformLut,[0,1.3,4.7,uniformLut.total]);
+ assert.equal(automatic.sourceSegments,2);assert.equal(automatic.targetSegments,3);
+ assert.equal(automatic.pieces.length,10);
+ assert.equal(piecewise([line(0,3),line(3,6)],[line(0,1.3),line(1.3,4.7),line(4.7,6)],automatic.pieces,1e-8).status,'within');
+ const frozen=JSON.stringify(uniformLut);arcPairs(uniformLut,[0,uniformLut.total]);assert.equal(JSON.stringify(uniformLut),frozen);
+ // Source flat interval at beginning and target zero spans at both ends.
+ const flatLut={...uniformLut,lengths:[0,0,0,0,0,.75,1.5,2.25,3],total:3};
+ const flat=arcPairs(flatLut,[0,0,3,3]);
+ assert.equal(flat.sourceZeroCells,4);assert.equal(flat.targetZeroSpans,2);
+ assert.equal(piecewise([line(0,0),line(0,3)],[line(0,0),line(0,3),line(3,3)],flat.pieces,1e-8).status,'within');
+ // A zero-chord cell is not proof of constant geometry: an excursion fails.
+ const excursion=piecewise([[v(),v(0,4),v(0,4),v()],line(0,3)],[line(0,0),line(0,3),line(3,3)],flat.pieces,.1);
+ assert.equal(excursion.status,'exceeds');
+ const loopLut={...uniformLut,closed:true};
+ const autoLoop=arcPairs(loopLut,[0,1.5,3,4.5,6]);
+ assert.equal(autoLoop.closed,true);
+ assert.equal(piecewise([line(0,3),line(3,0)],[line(0,1.5),line(1.5,3),line(3,1.5),line(1.5,0)],autoLoop.pieces,1e-8,{closed:autoLoop.closed}).status,'within');
+ assert.throws(()=>arcPairs(uniformLut,[0,7,6]),/monotone/);
+ assert.throws(()=>arcPairs(uniformLut,[0,5]),/coverage/);
+ assert.throws(()=>arcPairs({...uniformLut,ts:[...uniformLut.ts.slice(0,8),.99]},[0,6]),/uniform/);
+ assert.throws(()=>arcPairs({...uniformLut,lengths:[0,1,2,3,2,4,5,5.5,6]},[0,6]),/monotone/);
+ assert.throws(()=>arcPairs({...uniformLut,steps:257},[0,6]),/Invalid/);
+ // A legitimate generated non-dyadic grid must not produce a gap at a knot.
+ const nonDyadic=M.buildArcLUT([knot(0),knot(3),knot(6)],false,7);
+ const nonDyadicPairs=arcPairs(nonDyadic,[0,2.1,nonDyadic.total]);
+ assert.equal(piecewise([line(0,3),line(3,6)],[line(0,2.1),line(2.1,6)],nonDyadicPairs.pieces,1e-8).status,'within');
  console.log('CUBIC DEVIATION PASS: interval hull, adaptive proof, witness, budget, affine controls and dense oracle.');
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}
