@@ -19,19 +19,28 @@ const finite=(n:number):boolean=>typeof n==='number'&&Number.isFinite(n);
 const point=(p:PopulationVector):boolean=>!!p&&
     finite(p.x)&&finite(p.y)&&finite(p.z)&&
     [p.x,p.y,p.z].every(n=>Math.abs(n)<=1e7);
-const dot=(a:PopulationVector,b:PopulationVector):number=>a.x*b.x+a.y*b.y+a.z*b.z;
-function squaredToAabb(p:PopulationVector,b:PopulationWorldAabb):number{
+// Nonnegative partial sums can reject a separated axis without changing
+// the final squared-distance predicate or its floating-point evaluation order.
+function touchesAabb(p:PopulationVector,b:PopulationWorldAabb,r2:number):boolean{
     const dx=Math.max(0,Math.abs(p.x-b.center.x)-b.halfExtents.x);
+    const x2=dx*dx;
+    if(x2>r2)return false;
     const dy=Math.max(0,Math.abs(p.y-b.center.y)-b.halfExtents.y);
+    const xy2=x2+dy*dy;
+    if(xy2>r2)return false;
     const dz=Math.max(0,Math.abs(p.z-b.center.z)-b.halfExtents.z);
-    return dx*dx+dy*dy+dz*dz;
+    return xy2+dz*dz<=r2;
 }
-function squaredToObb(p:PopulationVector,b:ProximityObb):number{
-    const d={x:p.x-b.center.x,y:p.y-b.center.y,z:p.z-b.center.z};
-    const x=Math.max(0,Math.abs(dot(d,b.axes[0]))-b.half.x);
-    const y=Math.max(0,Math.abs(dot(d,b.axes[1]))-b.half.y);
-    const z=Math.max(0,Math.abs(dot(d,b.axes[2]))-b.half.z);
-    return x*x+y*y+z*z;
+function touchesObb(p:PopulationVector,b:ProximityObb,r2:number):boolean{
+    const dx=p.x-b.center.x,dy=p.y-b.center.y,dz=p.z-b.center.z;
+    const a=b.axes[0],x=Math.max(0,Math.abs(dx*a.x+dy*a.y+dz*a.z)-b.half.x);
+    const x2=x*x;
+    if(x2>r2)return false;
+    const d=b.axes[1],y=Math.max(0,Math.abs(dx*d.x+dy*d.y+dz*d.z)-b.half.y);
+    const xy2=x2+y*y;
+    if(xy2>r2)return false;
+    const e=b.axes[2],z=Math.max(0,Math.abs(dx*e.x+dy*e.y+dz*e.z)-b.half.z);
+    return xy2+z*z<=r2;
 }
 function squaredToCapsule(p:PopulationVector,c:ProximityCapsule):number{
     const ax=c.b.x-c.a.x,ay=c.b.y-c.a.y,az=c.b.z-c.a.z;
@@ -84,8 +93,7 @@ export function filterPopulationShapeCandidates(
             throw Error('Population precise candidates must have finite ordered positions.');
         previous=c.index;
     }
-    return filterPopulationShapeCandidatesForRadii(candidates,obstacles,clearance,
-        candidates.map(()=>footprintRadius));
+    return filterValidated(candidates,obstacles,clearance,footprintRadius);
 }
 /** Per-candidate prefab sphere radii, aligned to the candidate array.
  * Validate all positions/radii BEFORE producing the first accepted candidate.
@@ -109,13 +117,33 @@ export function filterPopulationShapeCandidatesForRadii(
             throw Error('Invalid per-candidate population position or candidate index.');
         previous=candidate.index;
     }
-    return candidates.filter((c,i)=>!obstacles.some(obstacle=>{
-        const r=clearance+radii[i],r2=r*r;
-        if(obstacle.kind==='aabb')return squaredToAabb(c.position,obstacle.bounds)<=r2;
-        if(obstacle.kind==='obb')return squaredToObb(c.position,obstacle.box)<=r2;
-        if(obstacle.kind==='mesh')return sphereMeshContact(c.position,obstacle.mesh,r);
-        const capsule=obstacle.capsule;
-        const radius=capsule.radius+r;
-        return squaredToCapsule(c.position,capsule)<=radius*radius;
-    }));
+    return filterValidated(candidates,obstacles,clearance,radii);
+}
+/** Both public entry points validate before filtering. Fixed radius needs no
+ * temporary radius array or second validation pass. Preserve obstacle order,
+ * capsule predicate and mesh query (including its validation/tolerance). */
+function filterValidated(
+    candidates:ReadonlyArray<PopulationCandidate>,
+    obstacles:ReadonlyArray<PopulationObstacleShape>,
+    clearance:number,radii:number|ReadonlyArray<number>,
+):PopulationCandidate[]{
+    if(!obstacles.length)return candidates.slice();
+    const kept:PopulationCandidate[]=[];
+    candidateLoop:for(let i=0;i<candidates.length;i++){
+        const c=candidates[i],r=clearance+(typeof radii==='number'?radii:radii[i]),r2=r*r;
+        for(const obstacle of obstacles){
+            if(obstacle.kind==='aabb'){
+                if(touchesAabb(c.position,obstacle.bounds,r2))continue candidateLoop;
+            }else if(obstacle.kind==='obb'){
+                if(touchesObb(c.position,obstacle.box,r2))continue candidateLoop;
+            }else if(obstacle.kind==='mesh'){
+                if(sphereMeshContact(c.position,obstacle.mesh,r))continue candidateLoop;
+            }else{
+                const capsule=obstacle.capsule,radius=capsule.radius+r;
+                if(squaredToCapsule(c.position,capsule)<=radius*radius)continue candidateLoop;
+            }
+        }
+        kept.push(c);
+    }
+    return kept;
 }

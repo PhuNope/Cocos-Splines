@@ -51,6 +51,51 @@ try{
   filterPopulationShapeCandidates(points,[{kind:'obb',box:obb},{kind:'capsule',capsule}],.4,.2);
   assert.equal(JSON.stringify({points,obb,capsule}),before,'Pure filter never mutates callers');
 
+
+  const {filterPopulationShapeCandidatesForRadii}=require(path.join(tmp,'Core','SplinePopulationPreciseMath.js'));
+  const {buildProximityTriangleMesh,sphereMeshContact}=require(path.join(tmp,'Core','SplineProximityMesh.js'));
+  const {referenceCollider}=require('./fixtures/population-collider-reference.cjs');
+  const v=(x=0,y=0,z=0)=>({x,y,z});
+  const tri=buildProximityTriangleMesh([v(0),v(2),v(0,0,2)],[0,1,2]);
+  const mixed=[{kind:'aabb',bounds},{kind:'obb',box:obb},{kind:'capsule',capsule},{kind:'mesh',mesh:tri}];
+  const parity=(cs,os,clearance,radii)=>{
+    const input=JSON.stringify([cs,os,radii]),expected=referenceCollider(cs,os,clearance,radii,sphereMeshContact);
+    const actual=typeof radii==='number'?filterPopulationShapeCandidates(cs,os,clearance,radii):filterPopulationShapeCandidatesForRadii(cs,os,clearance,radii);
+    assert.deepEqual(actual,expected);actual.forEach((x,i)=>assert.equal(x,expected[i]));
+    assert.equal(JSON.stringify([cs,os,radii]),input);
+    if(typeof radii==='number')assert.deepEqual(filterPopulationShapeCandidatesForRadii(cs,os,clearance,cs.map(()=>radii)),actual);
+  };
+  let rng=0x4c0ffee;
+  const random=()=>{rng=(Math.imul(rng,1664525)+1013904223)>>>0;return rng/4294967296;};
+  for(let pass=0;pass<180;pass++){
+    const extent=[.001,1,10,1000,1e5][pass%5],center=()=>v((random()*2-1)*extent,(random()*2-1)*extent,(random()*2-1)*extent);
+    const cs=Array.from({length:48},(_,i)=>({index:i*2,progress:i/47,position:center()}));
+    const os=Array.from({length:12},(_,i)=>{
+      const pos=center(),h=v(random()*extent,random()*extent,random()*extent),angle=random()*Math.PI*2,co=Math.cos(angle),si=Math.sin(angle);
+      if(i%3===0)return {kind:'aabb',bounds:{center:pos,halfExtents:h}};
+      if(i%3===1)return {kind:'obb',box:{center:pos,half:h,axes:[v(co,0,-si),v(0,1),v(si,0,co)]}};
+      return {kind:'capsule',capsule:{a:pos,b:i%2?center():pos,radius:.01+random()*10}};
+    });
+    os.push({kind:'mesh',mesh:tri});
+    parity(cs,os,[0,.01,1,10000][pass%4],pass%2?cs.map(()=>random()*100):pass%3===0?0:2);
+  }
+  const touching=[v(2,0,0),v(2+1e-12,0,0),v(1.6,1.8,0),v(1,1,1),v(-2,0,0)].map((position,index)=>({position,index,progress:index/4}));
+  const unit={kind:'aabb',bounds:{center:v(),halfExtents:v(1,1,1)}};
+  parity(touching,[unit],0,1);
+  assert(!filterPopulationShapeCandidates(touching,[unit],0,1).some(c=>c.index===0),'Exact AABB contact rejects');
+  assert(filterPopulationShapeCandidates(touching,[unit],0,1).some(c=>c.index===1),'Outside boundary remains');
+  parity(touching,mixed,0,[0,.1,1,2,100]);
+  const many=Array.from({length:2048},(_,index)=>({index,progress:index/2047,position:v(index*2)}));
+  const far=Array.from({length:64},(_,i)=>({kind:'aabb',bounds:{center:v(i*32,1000),halfExtents:v(.25,.25,.25)}}));
+  parity(many,far,.25,0);
+  const huge=[{index:0,progress:0,position:v(1e7)}];
+  parity(huge,[unit],0,0);
+  assert.throws(()=>filterPopulationShapeCandidates(huge,[{kind:'mesh',mesh:tri}],0,0),/mesh query/);
+  const cover={kind:'aabb',bounds:{center:v(1e7),halfExtents:v()}};
+  assert.deepEqual(filterPopulationShapeCandidates(huge,[cover,{kind:'mesh',mesh:tri}],0,0),[],'Obstacle short circuit order remains');
+  assert.throws(()=>filterPopulationShapeCandidatesForRadii(touching,[unit],0,[0,0,NaN,0,0]));
+  assert.throws(()=>filterPopulationShapeCandidates([],[{kind:'aabb',bounds:{center:v(),halfExtents:v(-1)}}],0,0));
+
   class Vec3{
     constructor(x=0,y=0,z=0){Object.assign(this,{x,y,z});}
     clone(){return new Vec3(this.x,this.y,this.z);}
