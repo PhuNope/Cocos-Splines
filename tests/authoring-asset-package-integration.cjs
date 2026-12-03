@@ -116,6 +116,9 @@ module.exports=async function verifyAuthoringPackageMatrix(fixtures){
                 assert.equal(blocked.canPrepareInstall,false);
                 assert(blocked.items.find(x=>x.path===t.path).reasons.some(r=>r.includes('metadata')));
                 assert.deepEqual(blocked.items.find(x=>x.path===t.path).metadataDiagnostic.categories,['importer']);
+                const evidence=blocked.items.find(x=>x.path===t.path).metadataReview;
+                assert.equal(evidence.decision,'structural-review-required');assert(evidence.sourceMatches&&evidence.identityMatches);
+                assert.equal(evidence.automaticAcceptance,false);
                 // Start clean and simulate a metadata change during refresh.
                 for(const file of checked.files.values()){fs.unlinkSync(path.join(dest,file.path));fs.unlinkSync(path.join(dest,file.path+'.meta'));}
                 refreshed=false;normalizeMeta=true;

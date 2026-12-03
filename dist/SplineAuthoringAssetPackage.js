@@ -496,6 +496,24 @@ function verifyMeta(meta,uuid){
     if(value?.uuid!==expected)throw Error('Source asset .meta UUID mismatch.');
     return value;
 }
+// Compare exact JSON token bytes, ignoring only the four JSON whitespace
+// bytes outside strings. No canonicalization, key sorting, or numeric coercion.
+// This is a diagnostic candidate signal, not a duplicate-key validator.
+function sameJsonTokenBytes(a,b){
+    let i=0,j=0,quoted=false,escaped=false;
+    const space=c=>c===32||c===9||c===10||c===13;
+    while(i<a.length||j<b.length){
+        if(!quoted){while(i<a.length&&space(a[i]))i++;while(j<b.length&&space(b[j]))j++;}
+        if(i===a.length||j===b.length)return i===a.length&&j===b.length&&!quoted;
+        const c=a[i++];if(c!==b[j++])return false;
+        if(quoted){
+            if(escaped)escaped=false;
+            else if(c===92)escaped=true;
+            else if(c===34)quoted=false;
+        }else if(c===34)quoted=true;
+    }
+    return !quoted;
+}
 // Read-only diagnostics, not a metadata normalization allowlist.
 function compareAssetMetadata(before,after){
     const result={beforeSha256:before===null?null:sha(before),afterSha256:after===null?null:sha(after),
@@ -541,7 +559,23 @@ function compareAssetMetadata(before,after){
     }
     result.categories=[...categories].sort();
     result.classification=a.uuid!==b.uuid?'root-uuid-changed':categories.size===0?'parsed-json-equivalent':categories.has('unexamined')?'comparison-incomplete':'metadata-fields-changed';
+    if(result.classification==='parsed-json-equivalent')result.lexicalWhitespaceOnly=sameJsonTokenBytes(before,after);
     return result;
+}
+// Evidence is an observation of a particular package/destination readback,
+// never a native test attestation or a permission to accept changed metadata.
+function buildMetadataReview(file,diagnostic,observed,reasons){
+    const sourceMatches=observed.sourceSha256===file.sha256;
+    const indexed=file.sourceUuid!==null;
+    const identityMatches=indexed&&observed.pathUuid===file.sourceUuid&&observed.rootUuid===file.sourceUuid&&observed.rootUrlMatches===true&&observed.entries.every(e=>e.matches);
+    let decision='blocked-incomplete-evidence';
+    if(!indexed||diagnostic.classification==='root-uuid-changed'||diagnostic.categories.includes('subasset')||diagnostic.categories.includes('reference'))decision='blocked-identity-or-registration';
+    else if(sourceMatches&&identityMatches&&reasons.every(r=>r==='existing metadata content differs; importer normalization is not automatically accepted')&&!diagnostic.truncated){
+        if(diagnostic.classification==='parsed-json-equivalent'&&diagnostic.lexicalWhitespaceOnly===true)decision='whitespace-only-review-candidate';
+        else if(['parsed-json-equivalent','metadata-fields-changed'].includes(diagnostic.classification))decision='structural-review-required';
+    }
+    return {decision,automaticAcceptance:false,nativeAcceptance:'NOT RUN',expected:{sourceUuid:file.sourceUuid,sourceSha256:file.sha256,metadataSha256:file.metaSha256},
+        observed:{...observed,metadataSha256:diagnostic.afterSha256},sourceMatches,identityMatches};
 }
 async function collectAssetPackage(input,{project,request,guard=()=>{}}){
     if(typeof project!=='string'||!path.isAbsolute(project)||typeof request!=='function')throw Error('Project asset resolver unavailable.');
@@ -882,27 +916,32 @@ async function planAssetPackageImport(verified,{project,request,guard=()=>{}}){
     for(const file of verified.files.values()){
         const reasons=[],url='db://'+file.path;
         let metadataDiagnostic=null;
+        const observed={sourceSha256:null,pathUuid:null,rootUuid:null,rootUrlMatches:null,entries:[]};
+        const readbackUuid=value=>isUuid(value)?value:null;
         const source=inspectDestinationPath(root,file.path),meta=inspectDestinationPath(root,file.path+'.meta');
         if(source.conflict||meta.conflict)reasons.push(source.conflict||meta.conflict);
         if(file.sourceUuid===null){
             const indexed=await fetch('query-uuid',url);
+            observed.pathUuid=readbackUuid(indexed);
             if(indexed!=null&&indexed!=='')reasons.push('unindexed sidecar path already has an AssetDB UUID');
             if(meta.exists){
                 reasons.push('unindexed sidecar metadata exists');
                 try{metadataDiagnostic=compareAssetMetadata(null,readStable(root,meta.file,MAX_SCAN));}catch{reasons.push('sidecar metadata cannot be verified');}
             }
-            if(source.exists&&!reasons.length){
-                try{if(sha(readStable(root,source.file,MAX_FILE))!==file.sha256)reasons.push('existing sidecar content differs');}
+            if(source.exists&&!source.conflict){
+                try{observed.sourceSha256=sha(readStable(root,source.file,MAX_FILE));if(observed.sourceSha256!==file.sha256)reasons.push('existing sidecar content differs');}
                 catch{reasons.push('existing sidecar cannot be verified');}
             }
-            items.push({path:file.path,sourceUuid:null,status:reasons.length?'conflict':source.exists?'reuse':'new',reasons:[...new Set(reasons)],...(metadataDiagnostic?{metadataDiagnostic}:{})});
+            items.push({path:file.path,sourceUuid:null,status:reasons.length?'conflict':source.exists?'reuse':'new',reasons:[...new Set(reasons)],...(metadataDiagnostic?{metadataDiagnostic,metadataReview:buildMetadataReview(file,metadataDiagnostic,observed,reasons)}:{})});
             continue;
         }
         if(source.exists!==meta.exists)reasons.push('source/meta pair is incomplete');
         const existingUuid=await fetch('query-uuid',url),rootInfo=await fetch('query-asset-info',file.sourceUuid);
+        observed.pathUuid=readbackUuid(existingUuid);observed.rootUuid=readbackUuid(rootInfo?.uuid);
         if(existingUuid!=null&&existingUuid!==''&&existingUuid!==file.sourceUuid)reasons.push('path UUID collision');
         if(rootInfo!=null){
-            if(rootInfo.uuid!==file.sourceUuid||await fetch('query-url',file.sourceUuid)!==url)reasons.push('source UUID already used at another path');
+            observed.rootUrlMatches=rootInfo.uuid===file.sourceUuid&&await fetch('query-url',file.sourceUuid)===url;
+            if(!observed.rootUrlMatches)reasons.push('source UUID already used at another path');
         }
         const exists=source.exists&&meta.exists;
         if(meta.exists&&!meta.conflict){
@@ -916,16 +955,20 @@ async function planAssetPackageImport(verified,{project,request,guard=()=>{}}){
         }else if(source.exists&&!meta.exists&&!meta.conflict)metadataDiagnostic=compareAssetMetadata(file.metaData,null);
         if(exists&&!source.conflict&&!meta.conflict){
             try{
-                if(sha(readStable(root,source.file,MAX_FILE))!==file.sha256)reasons.push('existing source content differs');
+                observed.sourceSha256=sha(readStable(root,source.file,MAX_FILE));
+                if(observed.sourceSha256!==file.sha256)reasons.push('existing source content differs');
             }catch{reasons.push('existing source cannot be verified');}
             if(existingUuid!==file.sourceUuid||rootInfo?.uuid!==file.sourceUuid)reasons.push('existing asset not indexed with expected UUID');
         }else if(!exists&&(rootInfo!=null||existingUuid!=null&&existingUuid!==''))reasons.push('AssetDB record exists without matching source/meta pair');
         for(const entry of byPath.get(file.path)||[]){
             const info=entry.uuid===file.sourceUuid?rootInfo:await fetch('query-asset-info',entry.uuid);
-            if(exists&&(info?.uuid!==entry.uuid||info.type!==entry.type))reasons.push('existing asset/subasset has wrong UUID or type: '+entry.uuid);
+            const matches=info?.uuid===entry.uuid&&info.type===entry.type;
+            observed.entries.push({expectedUuid:entry.uuid,expectedType:entry.type,observedUuid:readbackUuid(info?.uuid),
+                observedType:typeof info?.type==='string'?info.type.slice(0,100):null,matches});
+            if(exists&&!matches)reasons.push('existing asset/subasset has wrong UUID or type: '+entry.uuid);
             if(!exists&&info!=null)reasons.push('asset/subasset UUID already indexed: '+entry.uuid);
         }
-        items.push({path:file.path,sourceUuid:file.sourceUuid,status:reasons.length?'conflict':exists?'reuse':'new',reasons:[...new Set(reasons)],...(metadataDiagnostic?{metadataDiagnostic}:{})});
+        items.push({path:file.path,sourceUuid:file.sourceUuid,status:reasons.length?'conflict':exists?'reuse':'new',reasons:[...new Set(reasons)],...(metadataDiagnostic?{metadataDiagnostic,metadataReview:buildMetadataReview(file,metadataDiagnostic,observed,reasons)}:{})});
     }
     const dependencies=[];
     for(const item of verified.manifest.unresolved){

@@ -60,3 +60,7 @@ Use actual glTF/GLB images and FBX ASCII/Binary media with neither UUID nor meta
 ### Metadata diagnostics evidence (AP07/AP08)
 
 Save Verify Package / Plan Import JSON before installing. If refresh changes metadata, copy the labelled post-refresh-before-rollback diagnostic from Inspector before running a new plan. Record exact package/native hashes, Creator/importer version, field paths/categories, retained files, UUID/type/URL readback, rendered result and manually reviewed metadata diff. Categories are not an allowlist. Formatting-only differences, generated metadata and changed root/subasset identities remain conflicts. NOT RUN.
+
+### Normalization review candidate evidence (AP07/AP08)
+
+Inspect metadataReview in Plan Import or post-refresh-before-rollback. Compare expected/observed source and metadata hashes, path/root UUID and rootUrlMatches, expected/observed entry UUID/type values and sourceMatches/identityMatches. A whitespace-only-review-candidate is still blocked; record actual Creator/importer version, raw metadata diff, duplicate-key review, dependency and rendering evidence before proposing any acceptance exception. Structural changes and sidecar registration need separate evidence; all native checks remain NOT RUN.
