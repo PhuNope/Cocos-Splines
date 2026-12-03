@@ -61,15 +61,37 @@ export function normalizeTrainHead(route:TrainRouteMetric,head:number,carCount:n
 export function locateTrainCars(route:TrainRouteMetric,head:number,carCount:number,spacing:number):TrainCarLocation[]{
     const h=normalizeTrainHead(route,head,carCount,spacing);
     return Array.from({length:carCount},(_,i)=>{
-        let d=h-i*spacing;
-        if(route.loop)d=wrapDistance(d,route.length);
-        // Exact internal boundary belongs to the next leg (travel direction).
-        let lo=0,hi=route.legs.length-1;
-        while(lo<hi){const mid=(lo+hi)>>>1;if(d>=route.legs[mid].end)lo=mid+1;else hi=mid;}
-        const leg=route.legs[lo],local=Math.max(0,Math.min(leg.length,d-leg.start));
-        const progress=trainProgressAtDistance(leg.arc,leg.backwards?leg.length-local:local);
-        return {legIndex:lo,progress,routeDistance:d};
+        return locateTrainDistance(route,h-i*spacing);
     });
+}
+/** Sample any route coordinate, not a train head. Clamp open endpoints;
+ * wrap closed seams. Exact internal boundaries belong to the next leg. */
+export function locateTrainDistance(route:TrainRouteMetric,distance:number):TrainCarLocation{
+    if(!Number.isFinite(distance)||Math.abs(distance)>1e12)throw Error('Invalid train sample distance.');
+    const d=route.loop?wrapDistance(distance,route.length):Math.max(0,Math.min(route.length,distance));
+    let lo=0,hi=route.legs.length-1;
+    while(lo<hi){const mid=(lo+hi)>>>1;if(d>=route.legs[mid].end)lo=mid+1;else hi=mid;}
+    const leg=route.legs[lo],local=Math.max(0,Math.min(leg.length,d-leg.start));
+    return {legIndex:lo,progress:trainProgressAtDistance(leg.arc,leg.backwards?leg.length-local:local),routeDistance:d};
+}
+export interface TrainDirection{x:number;y:number;z:number}
+const dot=(a:TrainDirection,b:TrainDirection)=>a.x*b.x+a.y*b.y+a.z*b.z;
+const cross=(a:TrainDirection,b:TrainDirection)=>({x:a.y*b.z-a.z*b.y,y:a.z*b.x-a.x*b.z,z:a.x*b.y-a.y*b.x});
+function unit(v:TrainDirection):TrainDirection|null{
+    const n=Math.hypot(v.x,v.y,v.z);
+    return Number.isFinite(n)&&n>1e-8?{x:v.x/n,y:v.y/n,z:v.z/n}:null;
+}
+/** Chord orientation only: preserve center and project its transported up
+ * onto the new forward plane. Degenerate/back-facing chord or parallel up
+ * falls back to the original center frame, avoiding a 180-degree flip.
+ * Invalid nonfinite inputs are never silently repaired. */
+export function trainChordAxes(rear:TrainDirection,front:TrainDirection,tangent:TrainDirection,up:TrainDirection){
+    for(const p of [rear,front,tangent,up])if(![p.x,p.y,p.z].every(Number.isFinite))throw Error('Invalid train orientation sample.');
+    const forward=unit({x:front.x-rear.x,y:front.y-rear.y,z:front.z-rear.z}),center=unit(tangent);
+    if(!forward||!center||dot(forward,center)<=1e-6)return null;
+    const right=unit(cross(up,forward));if(!right)return null;
+    const correctedUp=unit(cross(forward,right));if(!correctedUp)return null;
+    return {right,up:correctedUp,forward};
 }
 export function advanceTrainHead(route:TrainRouteMetric,head:number,speed:number,dt:number,carCount:number,spacing:number):{distance:number;arrived:boolean}{
     if(!Number.isFinite(speed)||speed<0||speed>10000||!Number.isFinite(dt)||dt<0||dt>1e6)

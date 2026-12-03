@@ -4,6 +4,8 @@ import {SplineTrainController} from 'db://cocos-splines/splines/Components/Splin
 const {ccclass,property}=_decorator;
 /** Assign a configured Spline Train Controller. Optional runtime control API
  * example: restart on demand, pause, resume, or seek a world-arc coordinate.
+ * Fixed non-traffic route: set Train Controller Orientation Span (e.g. 2)
+ * for virtual front/rear chord orientation; 0 preserves center tangent.
  */
 @ccclass('CocosSplinesTrainControllerExampleV2')
 export class CocosSplinesTrainControllerExampleV2 extends Component {

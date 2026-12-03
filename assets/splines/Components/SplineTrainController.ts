@@ -3,7 +3,7 @@ import {EDITOR_NOT_IN_PREVIEW} from 'cc/env';
 import {SplineContainer} from '../Core/SplineContainer';
 import {headwayWorldArc} from '../Core/SplineHeadwayWorldArc';
 import {createWorldFrameField} from '../Core/SplineWorldFrames';
-import {compileTrainRoute,locateTrainCars,normalizeTrainHead,advanceTrainHead,MAX_TRAIN_CARS,MAX_TRAIN_LEGS} from '../Core/SplineTrainMath';
+import {compileTrainRoute,locateTrainCars,locateTrainDistance,trainChordAxes,normalizeTrainHead,advanceTrainHead,MAX_TRAIN_CARS,MAX_TRAIN_LEGS} from '../Core/SplineTrainMath';
 import type {TrainRouteMetric,TrainCarLocation} from '../Core/SplineTrainMath';
 import {trainTailOffset,trainHistoryDiscardCount} from '../Core/SplineTrainMath';
 import {SplineJunction,JunctionExitDirection,JunctionTrafficSignal} from './SplineJunction';
@@ -46,6 +46,7 @@ export class SplineTrainController extends Component {
     @property({type:CCBoolean,tooltip:'Only continuous closed routes can loop.'}) loopRoute=false;
     @property({type:CCBoolean}) playOnStart=true;
     @property({type:CCBoolean}) alignToRoute=true;
+    @property({min:0,max:10000,tooltip:'Optional world-arc separation of virtual front/rear orientation samples. 0 uses center tangent. Fixed non-traffic routes only; centers and spacing unchanged.'}) orientationSpan=0;
     @property({tooltip:'Additional local Euler rotation applied to every car.'}) rotationOffset=new Vec3();
     @property({min:0,max:1,tooltip:'Maximum world gap between consecutive route leg endpoints.'}) maxJoinGap=.01;
     @property({min:0,max:180,tooltip:'Maximum travel tangent angle between route legs.'}) maxJoinAngle=30;
@@ -96,6 +97,10 @@ export class SplineTrainController extends Component {
            !Number.isFinite(this.maxJoinGap)||this.maxJoinGap<0||this.maxJoinGap>1||
            !Number.isFinite(this.maxJoinAngle)||this.maxJoinAngle<0||this.maxJoinAngle>180)
             throw Error('Invalid train route/car/continuity settings.');
+        if(!Number.isFinite(this.orientationSpan)||this.orientationSpan<0||this.orientationSpan>10000)
+            throw Error('Invalid train orientation span.');
+        if(this.orientationSpan>0&&(this.enableTraffic||this.dynamicRouting))
+            throw Error('Train orientation span currently requires a fixed non-traffic route.');
         const carSet=new Set<Node>();
         for(const car of this.cars){
             if(!car||car.isValid===false||carSet.has(car))throw Error('Train requires unique valid car Nodes.');
@@ -286,11 +291,20 @@ export class SplineTrainController extends Component {
         const head=normalizeTrainHead(route.metric,distance,this.cars.length,this.centerSpacing);
         const locations=locateTrainCars(route.metric,head,this.cars.length,this.centerSpacing);
         if(!finite(this.rotationOffset))throw Error('Invalid train rotation offset.');
+        if(this.orientationSpan>0&&this.orientationSpan>=route.metric.length)
+            throw Error('Train orientation span must be shorter than the route.');
+        const half=this.orientationSpan/2;
+        const pointAt=(distance:number)=>{
+            const sample=locateTrainDistance(route.metric,distance);
+            return route.legs[sample.legIndex].field.at(sample.progress).position;
+        };
         const delta=Quat.fromEuler(new Quat(),this.rotationOffset.x,this.rotationOffset.y,this.rotationOffset.z);
         const poses:Pose[]=locations.map((p,i)=>{
             const leg=route.legs[p.legIndex],f=leg.field.at(p.progress),sign=leg.backwards?-1:1;
             if(!finite(f.position)||!finite(f.right)||!finite(f.up)||!finite(f.tangent))throw Error('Invalid train pose.');
-            const q=Quat.fromAxes(new Quat(),v(f.right,sign),v(f.up),v(f.tangent,sign));
+            const axes=this.alignToRoute&&half>0?trainChordAxes(pointAt(p.routeDistance-half),pointAt(p.routeDistance+half),v(f.tangent,sign),f.up):null;
+            const q=axes?Quat.fromAxes(new Quat(),v(axes.right),v(axes.up),v(axes.forward)):
+                Quat.fromAxes(new Quat(),v(f.right,sign),v(f.up),v(f.tangent,sign));
             const rotation=this.alignToRoute?Quat.multiply(new Quat(),q,delta):this.cars[i].worldRotation.clone();
             if(![rotation.x,rotation.y,rotation.z,rotation.w].every(Number.isFinite))throw Error('Invalid train rotation.');
             return {node:this.cars[i],position:v(f.position),rotation};

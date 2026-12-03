@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const root=path.resolve(__dirname,'..'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'spline-train-'));
 try{
  cp.execFileSync('tsc',['-p',root+'/tsconfig.runtime.json','--noEmit','false','--outDir',dir],{stdio:'pipe'});
- const {compileTrainRoute,locateTrainCars,normalizeTrainHead,advanceTrainHead,trainProgressAtDistance,trainHistoryDiscardCount}=require(dir+'/Core/SplineTrainMath.js');
+ const {compileTrainRoute,locateTrainCars,normalizeTrainHead,advanceTrainHead,trainProgressAtDistance,trainHistoryDiscardCount,locateTrainDistance,trainChordAxes}=require(dir+'/Core/SplineTrainMath.js');
  const arc=(length)=>[{progress:0,distance:0},{progress:.5,distance:length*.25},{progress:1,distance:length}];
  const leg=(length,backwards=false)=>({arc:arc(length),backwards});
  const route=compileTrainRoute([leg(10),leg(20,true)],false);
@@ -23,6 +23,19 @@ try{
  assert.throws(()=>normalizeTrainHead(loop,0,8,4),/fit/);
  assert.equal(normalizeTrainHead(loop,4.1,3,1),4.1);
  assert.equal(normalizeTrainHead(loop,30-Number.EPSILON*16,1,1),30-Number.EPSILON*16);
+ assert.deepEqual(locateTrainDistance(route,-4),{legIndex:0,progress:0,routeDistance:0});
+ assert.deepEqual(locateTrainDistance(route,99),{legIndex:1,progress:0,routeDistance:30});
+ assert.deepEqual(locateTrainDistance(loop,-2),locateTrainDistance(loop,28));
+ assert.deepEqual(locateTrainDistance(loop,30),locateTrainDistance(loop,0));
+ assert.throws(()=>locateTrainDistance(route,NaN));
+ const p=(x,y=0,z=0)=>({x,y,z}),up=p(0,1);
+ const chord=trainChordAxes(p(0),p(1,0,1),p(1),up);
+ assert(Math.abs(chord.forward.x-Math.SQRT1_2)<1e-12&&Math.abs(chord.forward.z-Math.SQRT1_2)<1e-12);
+ assert.equal(chord.up.y,1);
+ assert.equal(trainChordAxes(p(0),p(0),p(1),up),null);
+ assert.equal(trainChordAxes(p(1),p(0),p(1),up),null);
+ assert.equal(trainChordAxes(p(0),p(0,1),p(0,1),up),null);
+ assert.throws(()=>trainChordAxes(p(NaN),p(0),p(1),up));
  assert.throws(()=>compileTrainRoute([{arc:[{progress:0,distance:0},{progress:1,distance:0}],backwards:false}],false));
  class Vec3{constructor(x=0,y=0,z=0){Object.assign(this,{x,y,z});}clone(){return new Vec3(this.x,this.y,this.z);}static dot(a,b){return a.x*b.x+a.y*b.y+a.z*b.z;}}
  class Quat{constructor(x=0,y=0,z=0,w=1){Object.assign(this,{x,y,z,w});}clone(){return Object.assign(new Quat(),this);}static fromEuler(o){return o;}static fromAxes(o,x,y,z){o.axes={x,y,z};return o;}static multiply(o,a){return Object.assign(o,a);}}
@@ -38,7 +51,7 @@ try{
   if(name==='../Core/SplineContainer')return {SplineContainer};
   if(name==='./SplineJunction')return {SplineJunction:{active:activeJunctions},JunctionExitDirection:{Preserve:0,Forward:1,Backward:2},JunctionTrafficSignal:{Green:0,Red:1,Yellow:2}};
   if(name==='../Core/SplineHeadwayWorldArc')return {headwayWorldArc:s=>s.arc};
-  if(name==='../Core/SplineWorldFrames')return {createWorldFrameField:s=>{frameBuilds++;return {at:p=>({position:new Vec3(s.start+(s.end-s.start)*p),tangent:new Vec3(Math.sign(s.end-s.start)),right:new Vec3(0,0,-Math.sign(s.end-s.start)),up:new Vec3(0,1,0)})};}};
+  if(name==='../Core/SplineWorldFrames')return {createWorldFrameField:s=>{frameBuilds++;return {at:p=>({position:s.point?s.point(p):new Vec3(s.start+(s.end-s.start)*p),tangent:s.tangent?s.tangent(p):new Vec3(Math.sign(s.end-s.start)),right:s.right?s.right(p):new Vec3(0,0,-Math.sign(s.end-s.start)),up:new Vec3(0,1,0)})};}};
   return original.call(this,name,parent,isMain);
  };
  try{
@@ -62,6 +75,26 @@ try{
   train.loopRoute=true;assert.equal(train.seekRouteDistance(16),false);assert.match(train.lastError,/discontinuity/i);
   train.loopRoute=false;editor=true;assert.equal(train.seekRouteDistance(20),false);editor=false;
   train.onDisable();assert.equal(train.isPlaying,false);
+  // Opt-in virtual bogie chord. The mocked curve has a distinct chord and
+  // tangent, so assert actual controller axes, not just pure helper output.
+  const curved=spline(0,10);
+  curved.point=p=>new Vec3(10*p,0,10*p*p);
+  curved.tangent=p=>new Vec3(1/Math.hypot(1,2*p),0,2*p/Math.hypot(1,2*p));
+  curved.right=p=>new Vec3(2*p/Math.hypot(1,2*p),0,-1/Math.hypot(1,2*p));
+  const orient=new SplineTrainController();orient.legs=[{spline:curved,backwards:false}];orient.cars=[new Node()];
+  assert(orient.seekRouteDistance(1));const center=orient.cars[0].worldPosition.clone(),tangent=orient.cars[0].worldRotation.axes.z;
+  orient.orientationSpan=4;assert(orient.seekRouteDistance(1));
+  assert.deepEqual(orient.cars[0].worldPosition,center);
+  assert(Math.abs(orient.cars[0].worldRotation.axes.z.z/ orient.cars[0].worldRotation.axes.z.x-.3)<1e-12);
+  assert(Math.abs(tangent.z/tangent.x-.2)<1e-12);
+  assert(orient.seekRouteDistance(0));assert(orient.cars[0].worldRotation.axes.z.x>0);
+  assert(orient.seekRouteDistance(10));assert(orient.cars[0].worldRotation.axes.z.x>0);
+  orient.legs[0].backwards=true;assert(orient.seekRouteDistance(1));assert(orient.cars[0].worldRotation.axes.z.x<0);
+  orient.alignToRoute=false;const saved=orient.cars[0].worldRotation;assert(orient.seekRouteDistance(2));assert.equal(orient.cars[0].worldRotation,saved);
+  orient.alignToRoute=true;orient.orientationSpan=10;assert.equal(orient.seekRouteDistance(2),false);assert.match(orient.lastError,/shorter/);
+  orient.orientationSpan=NaN;assert.equal(orient.seekRouteDistance(2),false);assert.match(orient.lastError,/orientation span/);
+  orient.orientationSpan=2;orient.enableTraffic=true;assert.equal(orient.seekRouteDistance(2),false);assert.match(orient.lastError,/non-traffic/);
+  orient.enableTraffic=false;orient.orientationSpan=0;assert(orient.seekRouteDistance(2));
   const {splineTrafficGate:gate}=require(dir+'/Core/SplineTrafficGate.js');
   const junction=(from,to,reverse=false)=>{const j={node:new Node(),enabled:true,connections:[{spline:from,getProgress:()=>1},{spline:to,getProgress:()=>reverse?1:0,exitDirection:reverse?2:1,maxFollowers:1,trafficSignal:0}]};activeJunctions.add(j);return j;};
   const x=spline(0,10),y=spline(10,13),z=spline(13,40),j1=junction(x,y),j2=junction(y,z);
