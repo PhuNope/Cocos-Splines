@@ -2,12 +2,27 @@
  * same parameter. Coordinates are already in a common metric space.
  * The convex hull of the difference cubic bounds the distance everywhere;
  * subdivision tightens the bound. Outward IEEE-754 intervals cover arithmetic
- * on the supplied binary64 controls, not errors in fitting/transforming them.
+ * on the supplied binary64 controls and optional shared affine linear map,
+ * not errors in obtaining those controls or the engine transform.
  * No claim about a closest-point distance or an unpaired piecewise spline.
  */
 import type {ArcLUT,V3} from './SplineMath';
 export type CubicControls=readonly [V3,V3,V3,V3];
+/** Row-major linear part of a shared affine map. Translation cancels. */
+export type AffineLinearMetric=readonly [number,number,number,number,number,number,number,number,number];
 export interface CubicDeviationOptions {maxDepth?:number;maxNodes?:number}
+export interface CubicMetricOptions extends CubicDeviationOptions {worldLinear?:AffineLinearMetric}
+export function snapshotAffineLinear(value:AffineLinearMetric):AffineLinearMetric {
+    if(!Array.isArray(value)||value.length!==9)throw Error('Invalid affine world linear metric.');
+    const copy=Array.from(value);
+    if(!copy.every(Number.isFinite))throw Error('Invalid affine world linear metric.');
+    return Object.freeze(copy) as unknown as AffineLinearMetric;
+}
+/** Approximate metric for chord LUT/fitting diagnostics, not proof arithmetic. */
+export function applyAffineLinear(m:AffineLinearMetric,p:V3):V3 {
+    return {x:m[0]*p.x+m[1]*p.y+m[2]*p.z,
+        y:m[3]*p.x+m[4]*p.y+m[5]*p.z,z:m[6]*p.x+m[7]*p.y+m[8]*p.z};
+}
 export interface CubicDeviationBound {
     status:'within'|'exceeds'|'unresolved';
     upperSquared:number|null;
@@ -59,11 +74,12 @@ function squared(p:IPoint,upper:boolean):number {
 }
 const hull=(c:ICubic):number=>Math.max(...c.map(p=>squared(p,true)));
 const finiteCubic=(c:CubicControls):boolean=>Array.isArray(c)&&c.length===4&&Array.from(c).every(p=>!!p&&axes.every(k=>Number.isFinite(p[k])));
-export function boundPairedCubicDeviation(a:CubicControls,b:CubicControls,tolerance:number,options:CubicDeviationOptions={}):CubicDeviationBound {
+export function boundPairedCubicDeviation(a:CubicControls,b:CubicControls,tolerance:number,options:CubicMetricOptions={}):CubicDeviationBound {
     const {maxDepth,maxNodes}=validatedBudget(tolerance,options);
     if(!finiteCubic(a)||!finiteCubic(b))throw Error('Invalid cubic deviation controls.');
     const initial=a.map((p,i)=>axes.map(k=>difference(p[k],b[i][k])) as unknown as IPoint) as unknown as ICubic;
-    return boundDifference(initial,tolerance,maxDepth,maxNodes);
+    const matrix=options.worldLinear===undefined?undefined:snapshotAffineLinear(options.worldLinear);
+    return boundDifference(matrix?transformDifference(initial,matrix):initial,tolerance,maxDepth,maxNodes);
 }
 function validatedBudget(tolerance:number,options:CubicDeviationOptions) {
     const maxDepth=options.maxDepth??16,maxNodes=options.maxNodes??8191;
@@ -72,6 +88,24 @@ function validatedBudget(tolerance:number,options:CubicDeviationOptions) {
         !Number.isInteger(maxNodes)||maxNodes<1||maxNodes>65535)
         throw Error('Invalid cubic deviation tolerance or subdivision budget.');
     return {maxDepth,maxNodes};
+}
+// Apply the shared linear map to the DIFFERENCE cubic, not to two rounded
+// world-space points. Translation cancels exactly, even at huge offsets.
+// Enclose every signed product and sum; overflow/NaN fail closed in hull.
+function signedScale(a:Interval,k:number):Interval {
+    if(k===0||a[0]===0&&a[1]===0)return [0,0];
+    if(k===1)return a;
+    if(k===-1)return [-a[1],-a[0]];
+    return k>0?[down(a[0]*k),up(a[1]*k)]:[down(a[1]*k),up(a[0]*k)];
+}
+function plus(a:Interval,b:Interval):Interval {
+    if(a[0]===0&&a[1]===0)return b;
+    if(b[0]===0&&b[1]===0)return a;
+    return [down(a[0]+b[0]),up(a[1]+b[1])];
+}
+function transformDifference(c:ICubic,m:AffineLinearMetric):ICubic {
+    return c.map(p=>[0,3,6].map(i=>plus(plus(signedScale(p[0],m[i]),
+        signedScale(p[1],m[i+1])),signedScale(p[2],m[i+2]))) as unknown as IPoint) as unknown as ICubic;
 }
 function boundDifference(initial:ICubic,tolerance:number,maxDepth:number,maxNodes:number):CubicDeviationBound {
     const rootUpper=hull(initial),threshold=tolerance*tolerance;
@@ -104,7 +138,7 @@ function boundDifference(initial:ICubic,tolerance:number,maxDepth:number,maxNode
  */
 export interface CubicRange {segment:number;from:number;to:number}
 export interface CubicCorrespondencePiece {source:CubicRange;target:CubicRange}
-export interface PiecewiseDeviationOptions extends CubicDeviationOptions {closed?:boolean}
+export interface PiecewiseDeviationOptions extends CubicMetricOptions {closed?:boolean}
 export interface PiecewiseDeviationBound extends CubicDeviationBound {
     pieces:number;
     examinedPieces:number;
@@ -169,6 +203,7 @@ function validateCoverage(pieces:readonly CubicCorrespondencePiece[],side:'sourc
 export function boundPiecewiseCubicDeviation(source:readonly CubicControls[],target:readonly CubicControls[],
     pieces:readonly CubicCorrespondencePiece[],tolerance:number,options:PiecewiseDeviationOptions={}):PiecewiseDeviationBound {
     const {maxDepth,maxNodes}=validatedBudget(tolerance,options);
+    const matrix=options.worldLinear===undefined?undefined:snapshotAffineLinear(options.worldLinear);
     if(options.closed!==undefined&&typeof options.closed!=='boolean')throw Error('Invalid closed correspondence flag.');
     validatePath(source,options.closed===true);validatePath(target,options.closed===true);
     if(!Array.isArray(pieces)||pieces.length<1||pieces.length>65536)throw Error('Invalid cubic correspondence piece count.');
@@ -184,7 +219,7 @@ export function boundPiecewiseCubicDeviation(source:readonly CubicControls[],tar
         if(visited>=maxNodes)return result('unresolved','budget');
         const {source:a,target:b}=pieces[i],x=restrict(source[a.segment],a.from,a.to),y=restrict(target[b.segment],b.from,b.to);
         const delta=x.map((p,k)=>p.map((v,j)=>intervalDifference(v,y[k][j])) as unknown as IPoint) as unknown as ICubic;
-        const bound=boundDifference(delta,tolerance,maxDepth,maxNodes-visited);
+        const bound=boundDifference(matrix?transformDifference(delta,matrix):delta,tolerance,maxDepth,maxNodes-visited);
         visited+=bound.visited;examinedPieces++;
         lowerSquared=Math.max(lowerSquared,bound.lowerSquared);
         if(bound.status==='exceeds')return result('exceeds','witness',i);

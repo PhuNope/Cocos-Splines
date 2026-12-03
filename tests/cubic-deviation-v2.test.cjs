@@ -106,5 +106,24 @@ try{
  const nonDyadic=M.buildArcLUT([knot(0),knot(3),knot(6)],false,7);
  const nonDyadicPairs=arcPairs(nonDyadic,[0,2.1,nonDyadic.total]);
  assert.equal(piecewise([line(0,3),line(3,6)],[line(0,2.1),line(2.1,6)],nonDyadicPairs.pieces,1e-8).status,'within');
+ // Explicit affine linear metric is applied to the interval difference.
+ const matrix=[0,-3,0,2,0,0,0,0,.5];
+ const offset=[v(1),v(1),v(1),v(1)];
+ assert.equal(bound(zero,offset,1.5,{worldLinear:matrix}).status,'exceeds');
+ const worldProof=bound(zero,offset,2.01,{worldLinear:matrix});
+ assert.equal(worldProof.status,'within');assert(worldProof.upperSquared>=4);
+ const identity=[1,0,0,0,1,0,0,0,1];
+ assert.equal(bound(c,c,1e-12,{worldLinear:identity}).upperSquared,0);
+ const shear=[1,-1,0,0,1,0,0,0,-2];
+ const diagonal=[v(1,1),v(1,1),v(1,1),v(1,1)];
+ assert.equal(bound(zero,diagonal,1.01,{worldLinear:shear}).status,'within');
+ const singular=[0,0,0,0,0,0,0,0,0];
+ assert.equal(bound(zero,offset,1e-6,{worldLinear:singular}).upperSquared,0);
+ assert.equal(bound(zero,offset,1,{worldLinear:[1e308,0,0,0,1,0,0,0,1]}).status,'unresolved');
+ assert.throws(()=>bound(zero,offset,1,{worldLinear:[1,2]}),/affine/);
+ assert.throws(()=>bound(zero,offset,1,{worldLinear:[1,0,0,0,1,0,0,0,NaN]}),/affine/);
+ const metricProof=piecewise(source,target,two,1e-7,{worldLinear:matrix});
+ assert.equal(metricProof.status,'within');
+ assert.equal(piecewise(source,shifted,two,.1,{worldLinear:matrix}).status,'exceeds');
  console.log('CUBIC DEVIATION PASS: interval hull, adaptive proof, witness, budget, affine controls and dense oracle.');
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

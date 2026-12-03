@@ -108,5 +108,15 @@ try{
  assert.throws(()=>resampleSpline(straight,false,{...options('count',9),errorMode:'invalid'}),/error mode/);
  assert.throws(()=>resampleSpline(straight,false,{...options('count',9),continuousBudget:{maxNodes:10}}),/requires continuous/);
  assert.equal(resampleSpline(straight,false,options('count',9,.005)).continuousBound,undefined);
+ const worldLinear=[0,-3,0,2,0,0,0,0,-4];
+ const worldContinuous={...continuous('spacing',1,.01),space:'world',worldLinear};
+ const worldProved=resampleSpline(straight,false,worldContinuous);
+ assert.equal(worldProved.count,9);near(worldProved.sourceLength,8);
+ assert.equal(worldProved.continuousBound.status,'within');
+ assert(worldProved.continuousBound.upperSquared<=.0001);
+ assert.throws(()=>resampleSpline(straight,false,{...continuous('count',9,.01),worldLinear}),/requires continuous world/);
+ assert.throws(()=>resampleSpline(straight,false,worldContinuous,p=>p),/custom callback/);
+ assert.throws(()=>resampleSpline(straight,false,{...worldContinuous,worldLinear:[1,2]}),/affine/);
+ assert.throws(()=>resampleSpline(straight,false,{...worldContinuous,worldLinear:Array(9).fill(0)}),/zero-length/);
  console.log('RESAMPLE MATH PASS: Count/spacing, affine World length, curved fit, closed seam, tolerance, finite/2D guards.');
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

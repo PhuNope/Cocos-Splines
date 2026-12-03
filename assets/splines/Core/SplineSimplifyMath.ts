@@ -1,13 +1,13 @@
 /** Non-destructive greedy Bezier Knot simplification.
- * Sampled mode preserves the historical greedy fit. Opt-in continuous local
+ * Sampled mode preserves the historical greedy fit. Opt-in continuous
  * mode proves each proposed merge against its original source spans and
  * rechecks the complete reconstructed result before returning it.
  * Endpoints of open paths and the first anchor of closed paths are retained.
  */
 import * as M from './SplineMath';
 import type {ResampleResult} from './SplineResampleMath';
-import {boundPiecewiseCubicDeviation} from './SplineCubicDeviation';
-import type {CubicControls,CubicCorrespondencePiece,CubicDeviationOptions,PiecewiseDeviationBound} from './SplineCubicDeviation';
+import {applyAffineLinear,snapshotAffineLinear,boundPiecewiseCubicDeviation} from './SplineCubicDeviation';
+import type {AffineLinearMetric,CubicControls,CubicCorrespondencePiece,CubicDeviationOptions,PiecewiseDeviationBound} from './SplineCubicDeviation';
 export interface SimplifyResult extends ResampleResult {
  /** Original evaluator-order indices for retained Knots. */
  sourceIndices:number[];
@@ -21,6 +21,8 @@ export interface SimplifyOptions {
  errorMode?:'sampled'|'continuous';
  /** Total work budget, including candidate correspondence and final proof. */
  continuousBudget?:CubicDeviationOptions;
+  /** Required for continuous world mode; row-major shared affine linear part. */
+ worldLinear?:AffineLinearMetric;
 }
 type Span={start:number;end:number;p0:M.V3;p1:M.V3;p2:M.V3;p3:M.V3;error:number};
 const localMetric=(p:M.V3):M.V3=>p;
@@ -41,8 +43,14 @@ export function simplifySpline(source:readonly M.KnotData[],closed:boolean,
  if(options.errorMode!==undefined&&options.errorMode!=='sampled'&&options.errorMode!=='continuous')
    throw Error('Invalid Simplify error mode.');
  const continuous=options.errorMode==='continuous';
- if(continuous&&(options.space==='world'||metric!==localMetric))
-   throw Error('Continuous Simplify requires the built-in local metric; world/custom metric is not supported yet.');
+ if(continuous&&metric!==localMetric)
+     throw Error('Continuous Simplify requires the built-in local metric or explicit affine world matrix; custom callback is unsupported.');
+ if(options.worldLinear!==undefined&&(!continuous||options.space!=='world'))
+     throw Error('Explicit affine world metric requires continuous world Simplify.');
+ if(continuous&&options.space==='world'&&options.worldLinear===undefined)
+     throw Error('Continuous Simplify requires the built-in local metric or explicit affine world matrix.');
+ const worldLinear=options.worldLinear===undefined?undefined:snapshotAffineLinear(options.worldLinear);
+ if(worldLinear)metric=p=>applyAffineLinear(worldLinear,p);
  if(!continuous&&options.continuousBudget!==undefined)throw Error('Continuous budget requires continuous Simplify mode.');
  const maxNodes=options.continuousBudget?.maxNodes??65535,maxDepth=options.continuousBudget?.maxDepth??16;
  if(continuous&&(!Number.isInteger(maxNodes)||maxNodes<1||maxNodes>65535||
@@ -92,7 +100,7 @@ export function simplifySpline(source:readonly M.KnotData[],closed:boolean,
    if(cells>mergeLimit-mergeWork){mergeBudgetExhausted=true;return false;}
    const pieces=pairsFor(s,s.start,0);
    const proof=boundPiecewiseCubicDeviation(sourceControls.slice(s.start,endIndex(s)),[reconstructed(s)],pieces,
-     options.tolerance,{maxDepth,maxNodes:mergeLimit-mergeWork});
+     options.tolerance,{maxDepth,maxNodes:mergeLimit-mergeWork,worldLinear});
    mergeProofNodes+=proof.visited;
    mergeWork+=Math.max(cells,proof.visited);
    if(proof.status==='unresolved'&&proof.reason==='budget')mergeBudgetExhausted=true;
@@ -189,7 +197,7 @@ export function simplifySpline(source:readonly M.KnotData[],closed:boolean,
    if(pieces.length>maxNodes-mergeWork)throw Error('Continuous Simplify deviation unresolved (final correspondence budget); tolerance not proved.');
    const finalControls=Array.from({length:spans.length},(_,i)=>M.segment(knots,i,closed));
    continuousBound=boundPiecewiseCubicDeviation(sourceControls,finalControls,pieces,options.tolerance,
-     {closed,maxDepth,maxNodes:maxNodes-mergeWork});
+     {closed,maxDepth,maxNodes:maxNodes-mergeWork,worldLinear});
    if(continuousBound.status!=='within')throw Error('Continuous Simplify deviation '+continuousBound.status+
      ' ('+continuousBound.reason+'); tolerance not proved.');
    continuousWork={mergeCandidates,mergeProofNodes,mergeWork,mergeBudgetExhausted,finalProofNodes:continuousBound.visited};

@@ -78,5 +78,14 @@ try{
  assert.throws(()=>simplifySpline(straight,false,opt(.001),p=>p),/built-in local metric/);
  assert.throws(()=>simplifySpline(straight,false,{tolerance:.001,errorMode:'bad'}),/error mode/);
  assert.equal(simplifySpline(straight,false,{tolerance:.001}).continuousBound,undefined);
+ const worldLinear=[0,-3,0,2,0,0,0,0,-4];
+ const worldContinuous={...opt(.001),space:'world',worldLinear};
+ const worldProved=simplifySpline(straight,false,worldContinuous);
+ assert.equal(worldProved.count,2);assert(Math.abs(worldProved.sourceLength-10)<.001);
+ assert.equal(worldProved.continuousBound.status,'within');
+ assert(worldProved.continuousBound.upperSquared<=1e-6);
+ assert.throws(()=>simplifySpline(straight,false,{...opt(.001),worldLinear}),/requires continuous world/);
+ assert.throws(()=>simplifySpline(straight,false,worldContinuous,p=>p),/custom callback/);
+ assert.throws(()=>simplifySpline(straight,false,{...worldContinuous,worldLinear:Array(9).fill(0)}),/zero-length/);
  console.log('SIMPLIFY MATH PASS: open/closed, anchor, bounds, no mutation, World/2D.');
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

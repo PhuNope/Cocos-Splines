@@ -7,23 +7,25 @@
  * and sampled error is measured in the selected local/world metric.
  *
  * Default deviation is a dense sample estimate. Opt-in continuous mode
- * proves a complete paired-parametric bound on reconstructed local cubics,
+ * proves a complete paired-parametric bound on reconstructed cubics,
  * or rejects the result. Neither mode computes exact Hausdorff distance.
- * Continuous mode deliberately refuses arbitrary metric callbacks until
- * affine world-transform evidence is supported. The source stays untouched.
+ * Continuous world mode uses an explicit shared affine linear map, not
+ * arbitrary metric callbacks. The source stays untouched.
  */
 import * as M from './SplineMath';
-import {buildArcCubicCorrespondence,boundPiecewiseCubicDeviation} from './SplineCubicDeviation';
-import type {CubicDeviationOptions,PiecewiseDeviationBound} from './SplineCubicDeviation';
+import {applyAffineLinear,snapshotAffineLinear,buildArcCubicCorrespondence,boundPiecewiseCubicDeviation} from './SplineCubicDeviation';
+import type {AffineLinearMetric,CubicDeviationOptions,PiecewiseDeviationBound} from './SplineCubicDeviation';
 export interface ResampleOptions {
     mode:'count'|'spacing';
     target:number;
     tolerance:number;
     space?:'local'|'world';
     samplesPerCurve?:number;
-    /** Opt-in local continuous proof; default remains sampled. */
+    /** Opt-in continuous proof; default remains sampled. */
     errorMode?:'sampled'|'continuous';
     continuousBudget?:CubicDeviationOptions;
+     /** Required for continuous world mode; row-major shared affine linear part. */
+    worldLinear?:AffineLinearMetric;
 }
 export interface ResampleResult {
     knots:M.KnotData[];
@@ -96,8 +98,14 @@ export function resampleSpline(
     if(options.errorMode!==undefined&&options.errorMode!=='sampled'&&options.errorMode!=='continuous')
         throw Error('Invalid Resample error mode.');
     const continuous=options.errorMode==='continuous';
-    if(continuous&&(options.space==='world'||metric!==localMetric))
-        throw Error('Continuous Resample requires the built-in local metric; world/custom metric is not supported yet.');
+    if(continuous&&metric!==localMetric)
+        throw Error('Continuous Resample requires the built-in local metric or explicit affine world matrix; custom callback is unsupported.');
+    if(options.worldLinear!==undefined&&(!continuous||options.space!=='world'))
+        throw Error('Explicit affine world metric requires continuous world Resample.');
+    if(continuous&&options.space==='world'&&options.worldLinear===undefined)
+        throw Error('Continuous Resample requires the built-in local metric or explicit affine world matrix.');
+    const worldLinear=options.worldLinear===undefined?undefined:snapshotAffineLinear(options.worldLinear);
+    if(worldLinear)metric=p=>applyAffineLinear(worldLinear,p);
     if(!continuous&&options.continuousBudget!==undefined)
         throw Error('Continuous budget requires continuous Resample mode.');
     const steps=Math.max(32,Math.min(256,Math.floor(options.samplesPerCurve??64)));
@@ -143,7 +151,7 @@ export function resampleSpline(
         const sourceControls=Array.from({length:lut.segments},(_,i)=>M.segment(lut.knots,i,closed));
         const correspondence=buildArcCubicCorrespondence(lut,boundaries);
         continuousBound=boundPiecewiseCubicDeviation(sourceControls,finalControls,correspondence.pieces,options.tolerance,
-            {...options.continuousBudget,maxNodes:options.continuousBudget?.maxNodes??65535,closed});
+            {maxDepth:options.continuousBudget?.maxDepth,maxNodes:options.continuousBudget?.maxNodes??65535,closed,worldLinear});
         if(continuousBound.status!=='within')
             throw Error('Continuous Resample deviation '+continuousBound.status+' ('+continuousBound.reason+
                 '); tolerance not proved. Increase Knot count, tolerance or proof budget.');
