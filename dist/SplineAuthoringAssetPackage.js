@@ -524,7 +524,7 @@ async function collectAssetPackage(input,{project,request,guard=()=>{}}){
             unresolved.push({uuid,from,reason:'unsupported source path or extension'});continue;
         }
         entries.push({uuid,type:info.type,sourceUuid:rootUuid,path:'assets/'+rel,required:!!required,from});
-        if(files.has(rel))continue;
+        if(files.has(rel)){if(files.get(rel).uuid!==rootUuid)throw Error('Asset source identity changed: '+rel);continue;}
         const bytes=readStable(root,file,MAX_BYTES-total);total+=bytes.length;
         const meta=readStable(root,file+'.meta',Math.min(MAX_SCAN,MAX_BYTES-total));total+=meta.length;
         verifyMeta(meta,rootUuid);
@@ -544,7 +544,24 @@ async function collectAssetPackage(input,{project,request,guard=()=>{}}){
                 else if(scan.embedded&&scan.resources.length)addWarning('FBX embedded media coverage is partial: assets/'+rel);
             }else resources=ext==='.glb'?scanGlbExternalResources(bytes,'assets/'+rel):scanGltfExternalResources(bytes,'assets/'+rel);
             for(const ref of resources){
-                const dep=await fetch('query-uuid','db://'+ref.path);
+                const queried=await fetch('query-uuid','db://'+ref.path);
+                const dep=queried==null||queried===''?null:queried;
+                if(dep===null&&ref.kind==='buffer'&&path.posix.extname(ref.path).toLowerCase()==='.bin'){
+                    const source=inspectDestinationPath(root,ref.path),meta=inspectDestinationPath(root,ref.path+'.meta');
+                    if(source.conflict||meta.conflict||!source.exists||meta.exists)throw Error('glTF external dependency is missing or not indexed consistently: '+ref.path);
+                    const rel=ref.path.slice(7),previous=files.get(rel);
+                    if(previous&&previous.uuid!==null)throw Error('Model external dependency identity changed: '+ref.path);
+                    if(!previous){
+                        const data=readStable(root,source.file,MAX_BYTES-total);total+=data.length;
+                        files.set(rel,{bytes:data,meta:null,source:source.file,uuid:null});
+                        addWarning('Unindexed glTF/GLB binary sidecar; original path and bytes only, native importer behavior unverified: '+ref.path);
+                    }
+                    const prior=modelResources.get(ref.path);
+                    if(prior&&prior.uuid!==null)throw Error('Model external dependency identity changed: '+ref.path);
+                    modelResources.set(ref.path,{...ref,uuid:null,minBytes:Math.max(ref.minBytes,prior?.minBytes||0)});
+                    if(modelResources.size>MAX_ASSETS||files.size>MAX_ASSETS)throw Error('Asset package file budget exceeded.');
+                    continue;
+                }
                 if(typeof dep!=='string'||!UUID.test(dep)||dep.includes('@')||await fetch('query-url',dep)!=='db://'+ref.path)throw Error((ref.kind==='fbx-media'?'FBX media':'glTF external')+' dependency is missing or not indexed: '+ref.path);
                 const prior=modelResources.get(ref.path);
                 if(prior&&prior.uuid!==dep)throw Error('Model external dependency identity changed: '+ref.path);
@@ -587,12 +604,17 @@ async function collectAssetPackage(input,{project,request,guard=()=>{}}){
         }
     }
     guard();
+    if(files.size>MAX_ASSETS)throw Error('Asset package file budget exceeded.');
     verifyGltfResourceCoverage(modelResources.values(),new Map([...files].map(([rel,file])=>['assets/'+rel,file])));
+    for(const [rel,file] of files)if(file.uuid===null){
+        const indexed=await fetch('query-uuid','db://assets/'+rel),meta=inspectDestinationPath(root,'assets/'+rel+'.meta');
+        if(indexed!=null&&indexed!==''||meta.exists||meta.conflict)throw Error('Unindexed sidecar changed during collection: '+rel);
+    }
     const authoring=serializeSplineAuthoringGroupJSON(model),mapping=JSON.stringify(createPortableAssetMapping(model),null,2)+'\n';
-    const manifest={format:FORMAT,version:7,groupVersion:model.version,coverage:'explicit-uuid-local-model-and-linked-ascii-binary-media',
+    const manifest={format:FORMAT,version:8,groupVersion:model.version,coverage:'explicit-uuid-local-model-media-and-unindexed-bin',
         complete:false,required:direct.length,entries,unresolved,warnings:[...warnings],
         authoringSha256:sha(Buffer.from(authoring)),mappingSha256:sha(Buffer.from(mapping)),
-        files:[...files].map(([rel,x])=>({path:'assets/'+rel,sourceUuid:x.uuid,bytes:x.bytes.length,sha256:sha(x.bytes),metaBytes:x.meta.length,metaSha256:sha(x.meta)}))};
+        files:[...files].map(([rel,x])=>({path:'assets/'+rel,sourceUuid:x.uuid,bytes:x.bytes.length,sha256:sha(x.bytes),metaBytes:x.meta?.length||0,metaSha256:x.meta===null?null:sha(x.meta)}))};
     return {manifest,authoring,mapping,files,total};
 }
 function writeAssetPackage(folder,plan,{project,guard=()=>{}}){
@@ -604,8 +626,11 @@ function writeAssetPackage(folder,plan,{project,guard=()=>{}}){
     guard();
     // Verify the collected snapshot immediately before writing. No source files are modified.
     for(const x of plan.files.values()){
-        if(sha(readStable(root,x.source,MAX_FILE))!==sha(x.bytes)||sha(readStable(root,x.source+'.meta',MAX_SCAN))!==sha(x.meta))
-            throw Error('Asset source changed; prepare package again.');
+        if(sha(readStable(root,x.source,MAX_FILE))!==sha(x.bytes))throw Error('Asset source changed; prepare package again.');
+        if(x.meta===null){
+            const meta=inspectDestinationPath(root,'assets/'+slash(path.relative(root,x.source))+'.meta');
+            if(meta.exists||meta.conflict)throw Error('Unindexed sidecar metadata appeared; prepare package again.');
+        }else if(sha(readStable(root,x.source+'.meta',MAX_SCAN))!==sha(x.meta))throw Error('Asset source changed; prepare package again.');
     }
     guard();
     fs.mkdirSync(target); // exclusive: existing directory is never overwritten
@@ -624,7 +649,7 @@ function writeAssetPackage(folder,plan,{project,guard=()=>{}}){
         try{fs.writeFileSync(fd,bytes);}finally{fs.closeSync(fd);}
     };
     try{
-        for(const [rel,x] of plan.files){guard();write('assets/'+rel,x.bytes);write('assets/'+rel+'.meta',x.meta);}
+        for(const [rel,x] of plan.files){guard();write('assets/'+rel,x.bytes);if(x.meta!==null)write('assets/'+rel+'.meta',x.meta);}
         write('authoring-group.json',plan.authoring);write('asset-mapping.json',plan.mapping);
         write('manifest.json',JSON.stringify(plan.manifest,null,2)+'\n');
         return {folder:target,files:plan.files.size,bytes:plan.total,unresolved:plan.manifest.unresolved.length,warnings:plan.manifest.warnings.length};
@@ -656,7 +681,7 @@ const isHash=h=>typeof h==='string'&&/^[0-9a-f]{64}$/.test(h);
 const boundedText=(s,n)=>typeof s==='string'&&s.length>0&&s.length<=n;
 function validateAssetPackageManifest(value,model){
     exactRecord(value,['format','version','groupVersion','coverage','complete','required','entries','unresolved','warnings','authoringSha256','mappingSha256','files'],'package manifest');
-    if(value.format!==FORMAT||!((value.version===1&&value.coverage==='explicit-serialized-uuid-references-only')||(value.version===2&&value.coverage==='explicit-uuid-and-local-gltf-resources')||(value.version===3&&value.coverage==='explicit-uuid-and-local-gltf-glb-resources')||(value.version===4&&value.coverage==='explicit-uuid-and-local-model-resources')||(value.version===5&&value.coverage==='explicit-uuid-and-local-model-media-resources')||(value.version===6&&value.coverage==='explicit-uuid-local-model-and-linked-embedded-media')||(value.version===7&&value.coverage==='explicit-uuid-local-model-and-linked-ascii-binary-media'))||value.groupVersion!==model.version||value.complete!==false||
+    if(value.format!==FORMAT||!((value.version===1&&value.coverage==='explicit-serialized-uuid-references-only')||(value.version===2&&value.coverage==='explicit-uuid-and-local-gltf-resources')||(value.version===3&&value.coverage==='explicit-uuid-and-local-gltf-glb-resources')||(value.version===4&&value.coverage==='explicit-uuid-and-local-model-resources')||(value.version===5&&value.coverage==='explicit-uuid-and-local-model-media-resources')||(value.version===6&&value.coverage==='explicit-uuid-local-model-and-linked-embedded-media')||(value.version===7&&value.coverage==='explicit-uuid-local-model-and-linked-ascii-binary-media')||(value.version===8&&value.coverage==='explicit-uuid-local-model-media-and-unindexed-bin'))||value.groupVersion!==model.version||value.complete!==false||
        !isHash(value.authoringSha256)||!isHash(value.mappingSha256)||!Array.isArray(value.files)||!value.files.length||value.files.length>MAX_ASSETS||
        !Array.isArray(value.entries)||!Array.isArray(value.unresolved)||value.entries.length+value.unresolved.length>MAX_ASSETS||
        !Array.isArray(value.warnings)||value.warnings.length>512||!value.warnings.every(w=>boundedText(w,1024)))
@@ -673,16 +698,17 @@ function validateAssetPackageManifest(value,model){
     for(const item of value.files){
         exactRecord(item,['path','sourceUuid','bytes','sha256','metaBytes','metaSha256'],'package file');
         const name=packageAssetPath(item.path);
-        if(!isRootUuid(item.sourceUuid)||rootIds.has(item.sourceUuid)||!Number.isInteger(item.bytes)||item.bytes<1||item.bytes>MAX_FILE||
-            !Number.isInteger(item.metaBytes)||item.metaBytes<1||item.metaBytes>MAX_SCAN||!isHash(item.sha256)||!isHash(item.metaSha256))
+        const raw=value.version>=8&&item.sourceUuid===null&&path.posix.extname(name).toLowerCase()==='.bin'&&item.metaBytes===0&&item.metaSha256===null;
+        if(!Number.isInteger(item.bytes)||item.bytes<1||item.bytes>MAX_FILE||!isHash(item.sha256)||
+            !raw&&(!isRootUuid(item.sourceUuid)||rootIds.has(item.sourceUuid)||!Number.isInteger(item.metaBytes)||item.metaBytes<1||item.metaBytes>MAX_SCAN||!isHash(item.metaSha256)))
             throw Error('Invalid package file metadata.');
         total+=item.bytes+item.metaBytes;if(total>MAX_BYTES)throw Error('Package byte budget exceeded.');
-        for(const file of [name,name+'.meta']){
+        for(const file of raw?[name]:[name,name+'.meta']){
             const parts=file.split('/');
             for(let k=1;k<parts.length;k++)addPath(parts.slice(0,k).join('/'),false);
             addPath(file,true);
         }
-        files.set(name,item);rootIds.add(item.sourceUuid);
+        files.set(name,item);if(!raw)rootIds.add(item.sourceUuid);
     }
     const entries=new Map(),linked=new Set();
     for(const entry of value.entries){
@@ -694,7 +720,7 @@ function validateAssetPackageManifest(value,model){
         entries.set(entry.uuid,entry);linked.add(entry.path);
     }
     for(const [uuid] of direct)if(!entries.has(uuid))throw Error('Required asset absent from package: '+uuid);
-    if(linked.size!==files.size)throw Error('Unreferenced package source file.');
+    if([...files.values()].some(f=>f.sourceUuid!==null&&!linked.has(f.path)))throw Error('Unreferenced package source file.');
     const unresolved=new Set();
     for(const entry of value.unresolved){
         exactRecord(entry,['uuid','from','reason'],'unresolved dependency');
@@ -726,20 +752,24 @@ function readVerifiedAssetPackage(manifestFile){
     if(map.entries.length!==manifest.required||map.entries.some(row=>row.sourceUuid!==row.targetUuid))throw Error('Source package mapping must be a complete identity mapping.');
     const files=new Map();
     for(const item of checked.files.values()){
-        const file=path.join(folder,item.path),bytes=readStable(folder,file,item.bytes),meta=readStable(folder,file+'.meta',item.metaBytes);
-        if(bytes.length!==item.bytes||meta.length!==item.metaBytes||sha(bytes)!==item.sha256||sha(meta)!==item.metaSha256)throw Error('Package asset checksum mismatch: '+item.path);
-        verifyMeta(meta,item.sourceUuid);
+        const file=path.join(folder,item.path),bytes=readStable(folder,file,item.bytes),meta=item.sourceUuid===null?null:readStable(folder,file+'.meta',item.metaBytes);
+        if(bytes.length!==item.bytes||sha(bytes)!==item.sha256||meta!==null&&(meta.length!==item.metaBytes||sha(meta)!==item.metaSha256))throw Error('Package asset checksum mismatch: '+item.path);
+        if(meta!==null)verifyMeta(meta,item.sourceUuid);
         files.set(item.path,{...item,bytesData:bytes,metaData:meta});
     }
     // Ensure declared coverage matches actual serialized references; never trust a
     // manifest that simply omits an observed dependency. Opaque sources stay partial.
-    const observed=new Set([...checked.entries.keys(),...manifest.unresolved.map(x=>x.uuid)]);
+    const observed=new Set([...checked.entries.keys(),...manifest.unresolved.map(x=>x.uuid)]),rawReferenced=new Set();
+    const verifyModel=resources=>{
+        verifyGltfResourceCoverage(resources,files);
+        for(const ref of resources)if(ref.kind==='buffer'&&files.get(ref.path)?.sourceUuid===null)rawReferenced.add(ref.path);
+    };
     for(const item of files.values()){
         const ext=path.extname(item.path).toLowerCase();
-        if(ext==='.gltf')verifyGltfResourceCoverage(scanGltfExternalResources(item.bytesData,item.path),files);
+        if(ext==='.gltf')verifyModel(scanGltfExternalResources(item.bytesData,item.path));
         if(ext==='.fbx')verifyGltfResourceCoverage(scanFbxResources(item.bytesData,item.path).resources,files);
         if(ext==='.glb'){
-            verifyGltfResourceCoverage(scanGlbExternalResources(item.bytesData,item.path),files);
+            verifyModel(scanGlbExternalResources(item.bytesData,item.path));
             const scan=scanSerializedReferences(readGlbDocument(item.bytesData).json.toString('utf8'));
             for(const uuid of scan.refs)if(!observed.has(uuid))throw Error('Undeclared GLB serialized dependency: '+uuid);
         }
@@ -748,11 +778,12 @@ function readVerifiedAssetPackage(manifestFile){
             for(const uuid of scan.refs)if(!observed.has(uuid))throw Error('Undeclared Terrain texture dependency: '+uuid+'; re-export package.');
         }
         for(const [kind,data] of [[ext,item.bytesData],['.meta',item.metaData]]){
-            if(kind!=='.meta'&&!TEXT.has(kind)||data.length>MAX_SCAN)continue;
+            if(!data||kind!=='.meta'&&!TEXT.has(kind)||data.length>MAX_SCAN)continue;
             let scan;try{scan=scanSerializedReferences(data.toString('utf8'));}catch{continue;}
             for(const uuid of scan.refs)if(!observed.has(uuid))throw Error('Undeclared serialized package dependency: '+uuid);
         }
     }
+    for(const file of files.values())if(file.sourceUuid===null&&!rawReferenced.has(file.path))throw Error('Unreferenced unindexed binary sidecar: '+file.path);
     // Reject unlisted files/links; only manifest-listed sources may ever be installed.
     const allowed=new Set(['manifest.json','authoring-group.json','asset-mapping.json',...Array.from(checked.paths.values(),x=>x.name)]);
     const stack=[folder];let visited=0;
@@ -795,6 +826,17 @@ async function planAssetPackageImport(verified,{project,request,guard=()=>{}}){
         const reasons=[],url='db://'+file.path;
         const source=inspectDestinationPath(root,file.path),meta=inspectDestinationPath(root,file.path+'.meta');
         if(source.conflict||meta.conflict)reasons.push(source.conflict||meta.conflict);
+        if(file.sourceUuid===null){
+            const indexed=await fetch('query-uuid',url);
+            if(indexed!=null&&indexed!=='')reasons.push('unindexed sidecar path already has an AssetDB UUID');
+            if(meta.exists)reasons.push('unindexed sidecar metadata exists');
+            if(source.exists&&!reasons.length){
+                try{if(sha(readStable(root,source.file,MAX_FILE))!==file.sha256)reasons.push('existing sidecar content differs');}
+                catch{reasons.push('existing sidecar cannot be verified');}
+            }
+            items.push({path:file.path,sourceUuid:null,status:reasons.length?'conflict':source.exists?'reuse':'new',reasons:[...new Set(reasons)]});
+            continue;
+        }
         if(source.exists!==meta.exists)reasons.push('source/meta pair is incomplete');
         const existingUuid=await fetch('query-uuid',url),rootInfo=await fetch('query-asset-info',file.sourceUuid);
         if(existingUuid!=null&&existingUuid!==''&&existingUuid!==file.sourceUuid)reasons.push('path UUID collision');
@@ -896,15 +938,15 @@ async function installVerifiedAssetPackage(manifestFile,approvedPlan,{project,re
     try{
         // Recheck the complete path pair before creating either file, write meta
         // first and source immediately after it without yielding to JS.
-        for(const item of newItems){
+        for(const item of newItems.slice().sort((a,b)=>Number(a.sourceUuid!==null)-Number(b.sourceUuid!==null))){
             assertRootIdentity();
             const file=verified.files.get(item.path);
-            if(!file||sha(file.bytesData)!==file.sha256||sha(file.metaData)!==file.metaSha256)throw Error('Verified package snapshot changed.');
+            if(!file||sha(file.bytesData)!==file.sha256||file.sourceUuid!==null&&sha(file.metaData)!==file.metaSha256)throw Error('Verified package snapshot changed.');
             for(const relative of [item.path,item.path+'.meta']){
                 const dest=inspectDestinationPath(root,relative);
                 if(dest.exists||dest.conflict)throw Error('Destination appeared during install: '+relative);
             }
-            write(item.path+'.meta',file.metaData);
+            if(file.sourceUuid!==null)write(item.path+'.meta',file.metaData);
             write(item.path,file.bytesData);
         }
         await refresh();
@@ -934,6 +976,10 @@ async function installVerifiedAssetPackage(manifestFile,approvedPlan,{project,re
                 for(const record of records){
                     const found=inspectDestinationPath(root,record.relative);
                     if(!found.exists||found.conflict||!record.stat||!sameInstalledStat(record.stat,fs.lstatSync(found.file)))throw Error('File changed or disappeared.');
+                }
+                if(verified.files.get(key)?.sourceUuid===null){
+                    const meta=inspectDestinationPath(root,key+'.meta');
+                    if(meta.exists||meta.conflict)throw Error('Native sidecar metadata appeared; preserve source for recovery.');
                 }
                 for(const record of records.slice().reverse())fs.unlinkSync(record.file);
             }catch{cleanup.push(key);}

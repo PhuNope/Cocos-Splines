@@ -316,7 +316,7 @@ assert.deepEqual(scan.refs.sort(),[uuid,dep].sort());assert.deepEqual(scan.unkno
    wrongUrl=true;await assert.rejects(()=>workflow.collectAssetPackage('{}',opts),/missing or not indexed/);wrongUrl=false;
    fs.writeFileSync(path.join(root,'models/mesh.bin'),Buffer.alloc(4));await assert.rejects(()=>workflow.collectAssetPackage('{}',opts),/shorter than declared/);fs.writeFileSync(path.join(root,'models/mesh.bin'),Buffer.alloc(8));
    const gltfPlan=await workflow.collectAssetPackage('{}',opts);
-   assert.equal(gltfPlan.manifest.version,7);assert.equal(gltfPlan.manifest.complete,false);assert.equal(gltfPlan.files.size,4);
+   assert.equal(gltfPlan.manifest.version,8);assert.equal(gltfPlan.manifest.complete,false);assert.equal(gltfPlan.files.size,4);
    assert.deepEqual(gltfPlan.manifest.entries.filter(e=>e.from===modelId).map(e=>e.uuid).sort(),[binId,imageId].sort());
    const gltfFolder=path.join(project,'model.spline-package'),gltfManifest=path.join(gltfFolder,'manifest.json');
    workflow.writeAssetPackage(gltfFolder,gltfPlan,{project});
@@ -343,13 +343,58 @@ assert.deepEqual(scan.refs.sort(),[uuid,dep].sort());assert.deepEqual(scan.unkno
    assert.equal(gltfInstalled.installed,4);
    for(const [,name,,bytes] of rows)assert.deepEqual(fs.readFileSync(path.join(gltfRoot,name)),bytes);
    assert.equal((await workflow.installVerifiedAssetPackage(gltfManifest,gltfInstalled.plan,gltfOpts)).reused,4);
+   // Unindexed BIN sidecar: no fake UUID or .meta, only exact path and bytes.
+   const rawBin=path.join(root,'models/mesh.bin');
+   fs.unlinkSync(rawBin+'.meta');missingSidecar=true;
+   const rawPlan=await workflow.collectAssetPackage('{}',opts);
+   assert.equal(rawPlan.manifest.version,8);assert.equal(rawPlan.files.size,4);
+   assert.deepEqual(rawPlan.manifest.files.find(f=>f.sourceUuid===null),{path:'assets/models/mesh.bin',sourceUuid:null,bytes:8,sha256:require('node:crypto').createHash('sha256').update(Buffer.alloc(8)).digest('hex'),metaBytes:0,metaSha256:null});
+   assert(!rawPlan.manifest.entries.some(e=>e.uuid===binId));
+   const rawFolder=path.join(project,'raw-bin.spline-package'),rawManifest=path.join(rawFolder,'manifest.json');
+   fs.writeFileSync(rawBin+'.meta',JSON.stringify({uuid:binId}));
+   assert.throws(()=>workflow.writeAssetPackage(rawFolder,rawPlan,{project}),/metadata appeared/);
+   fs.unlinkSync(rawBin+'.meta');workflow.writeAssetPackage(rawFolder,rawPlan,{project});
+   assert(!fs.existsSync(path.join(rawFolder,'assets/models/mesh.bin.meta')));
+   const rawVerified=workflow.readVerifiedAssetPackage(rawManifest);
+   const originalRaw=fs.readFileSync(rawManifest),orphan=JSON.parse(originalRaw);
+   const rawExtra=path.join(rawFolder,'assets/models/orphan.bin');fs.writeFileSync(rawExtra,Buffer.alloc(8));
+   orphan.files.push({...orphan.files.find(f=>f.sourceUuid===null),path:'assets/models/orphan.bin'});
+   fs.writeFileSync(rawManifest,JSON.stringify(orphan));assert.throws(()=>workflow.readVerifiedAssetPackage(rawManifest),/Unreferenced unindexed/);
+   fs.unlinkSync(rawExtra);fs.writeFileSync(rawManifest,originalRaw);
+   const rawDest=path.join(project,'raw-destination'),rawRoot=path.join(rawDest,'assets');fs.mkdirSync(rawRoot,{recursive:true});
+   let rawIndexed=false,rawRefreshFail=false,rawGenerateMeta=false;
+   const rawRequest=async(ch,method,id)=>{
+      if(method==='refresh-asset'){
+          rawIndexed=true;
+          if(rawGenerateMeta&&fs.existsSync(path.join(rawRoot,'models/mesh.bin')))fs.writeFileSync(path.join(rawRoot,'models/mesh.bin.meta'),JSON.stringify({uuid:binId}));
+          if(rawRefreshFail){rawRefreshFail=false;return false;}return true;
+      }
+      if(!rawIndexed)return null;
+      const row=rows.find(r=>method==='query-uuid'?'db://assets/'+r[1]===id:r[0]===id);
+      if(!row||!fs.existsSync(path.join(rawRoot,row[1])))return null;
+      return gltfRequest(ch,method,id);
+   };
+   const rawOpts={project:rawDest,request:rawRequest};
+   const rawApproval=await workflow.planAssetPackageImport(rawVerified,rawOpts);assert(rawApproval.canPrepareInstall);
+   rawRefreshFail=true;await assert.rejects(()=>workflow.installVerifiedAssetPackage(rawManifest,rawApproval,rawOpts),/rolled back/);assert.deepEqual(fs.readdirSync(rawRoot),[]);
+   rawIndexed=false;
+   const rawInstalled=await workflow.installVerifiedAssetPackage(rawManifest,rawApproval,rawOpts);assert.equal(rawInstalled.installed,4);
+   assert.deepEqual(fs.readFileSync(path.join(rawRoot,'models/mesh.bin')),Buffer.alloc(8));
+   assert(!fs.existsSync(path.join(rawRoot,'models/mesh.bin.meta')));
+   assert.equal((await workflow.installVerifiedAssetPackage(rawManifest,rawInstalled.plan,rawOpts)).reused,4);
+   fs.writeFileSync(path.join(rawRoot,'models/mesh.bin'),Buffer.alloc(8,1));
+   assert.equal((await workflow.planAssetPackageImport(rawVerified,rawOpts)).canPrepareInstall,false);
+   fs.rmSync(rawRoot,{recursive:true});fs.mkdirSync(rawRoot);rawIndexed=false;rawGenerateMeta=true;
+   await assert.rejects(()=>workflow.installVerifiedAssetPackage(rawManifest,rawApproval,rawOpts),/rollback incomplete/);
+   assert(fs.existsSync(path.join(rawRoot,'models/mesh.bin'))&&fs.existsSync(path.join(rawRoot,'models/mesh.bin.meta')));
+   rawGenerateMeta=false;missingSidecar=false;fs.writeFileSync(rawBin+'.meta',JSON.stringify({uuid:binId}));
    // Same indexed sources, now with a GLB JSON chunk and embedded BIN.
    const oldModel=rows[1][1];rows[1][1]='models/model.glb';rows[1][3]=glb(glbDoc,Buffer.alloc(5));
    fs.unlinkSync(path.join(root,oldModel));fs.unlinkSync(path.join(root,oldModel+'.meta'));
    fs.writeFileSync(path.join(root,rows[1][1]),rows[1][3]);fs.writeFileSync(path.join(root,rows[1][1]+'.meta'),JSON.stringify({uuid:modelId}));
    missingSidecar=true;await assert.rejects(()=>workflow.collectAssetPackage('{}',opts),/missing or not indexed/);missingSidecar=false;
    const glbPlan=await workflow.collectAssetPackage('{}',opts);
-   assert.equal(glbPlan.manifest.version,7);assert.equal(glbPlan.files.size,4);
+   assert.equal(glbPlan.manifest.version,8);assert.equal(glbPlan.files.size,4);
    assert.deepEqual(glbPlan.manifest.entries.filter(e=>e.from===modelId).map(e=>e.uuid).sort(),[binId,imageId].sort());
    const glbFolder=path.join(project,'binary-model.spline-package'),glbManifest=path.join(glbFolder,'manifest.json');
    workflow.writeAssetPackage(glbFolder,glbPlan,{project});
@@ -383,7 +428,7 @@ assert.deepEqual(scan.refs.sort(),[uuid,dep].sort());assert.deepEqual(scan.unkno
    const fbxRequest=async(ch,method,id)=>method==='query-uuid'&&id==='db://assets/textures/a b.png'?null:gltfRequest(ch,method,id);
    await assert.rejects(()=>workflow.collectAssetPackage('{}',{project,request:fbxRequest}),/FBX media dependency is missing or not indexed/);
    const fbxPlan=await workflow.collectAssetPackage('{}',opts);
-   assert.equal(fbxPlan.manifest.version,7);assert.equal(fbxPlan.files.size,3);
+   assert.equal(fbxPlan.manifest.version,8);assert.equal(fbxPlan.files.size,3);
    assert.deepEqual(fbxPlan.manifest.entries.filter(e=>e.from===modelId).map(e=>e.uuid),[imageId]);
    const fbxFolder=path.join(project,'fbx-model.spline-package'),fbxManifest=path.join(fbxFolder,'manifest.json');
    workflow.writeAssetPackage(fbxFolder,fbxPlan,{project});
@@ -410,7 +455,7 @@ assert.deepEqual(scan.refs.sort(),[uuid,dep].sort());assert.deepEqual(scan.unkno
       rows[1][3]=binaryFbx(version,binaryRoots);fs.writeFileSync(path.join(root,rows[1][1]),rows[1][3]);
       await assert.rejects(()=>workflow.collectAssetPackage('{}',{project,request:fbxRequest}),/FBX media dependency is missing or not indexed/);
       const plan=await workflow.collectAssetPackage('{}',opts);
-      assert.equal(plan.manifest.version,7);assert.equal(plan.files.size,3);
+      assert.equal(plan.manifest.version,8);assert.equal(plan.files.size,3);
       assert(plan.manifest.warnings.some(w=>w.includes('embedded media')));
       const folder=path.join(project,'fbx-binary-'+version+'.spline-package'),manifest=path.join(folder,'manifest.json');
       workflow.writeAssetPackage(folder,plan,{project});
@@ -432,7 +477,7 @@ assert.deepEqual(scan.refs.sort(),[uuid,dep].sort());assert.deepEqual(scan.unkno
    // Proven linked embedded media needs no external source or invented UUID.
    rows[1][3]=linkedFbx(7500);fs.writeFileSync(path.join(root,rows[1][1]),rows[1][3]);
    const embeddedPlan=await workflow.collectAssetPackage('{}',{project,request:fbxRequest});
-   assert.equal(embeddedPlan.manifest.version,7);assert.equal(embeddedPlan.files.size,2);
+   assert.equal(embeddedPlan.manifest.version,8);assert.equal(embeddedPlan.files.size,2);
    assert(embeddedPlan.manifest.warnings.some(w=>w.includes('embedded media paths recognized')));
    const embeddedFolder=path.join(project,'embedded.spline-package'),embeddedManifest=path.join(embeddedFolder,'manifest.json');
    workflow.writeAssetPackage(embeddedFolder,embeddedPlan,{project});
@@ -448,7 +493,7 @@ assert.deepEqual(scan.refs.sort(),[uuid,dep].sort());assert.deepEqual(scan.unkno
    fs.writeFileSync(embeddedManifest,JSON.stringify(manifestEdit));assert.throws(()=>workflow.readVerifiedAssetPackage(embeddedManifest),/Missing FBX media dependency/);
    rows[1][3]=linkedAsciiFbx({split:true});fs.writeFileSync(path.join(root,rows[1][1]),rows[1][3]);
    const asciiEmbeddedPlan=await workflow.collectAssetPackage('{}',{project,request:fbxRequest});
-   assert.equal(asciiEmbeddedPlan.manifest.version,7);assert.equal(asciiEmbeddedPlan.files.size,2);
+   assert.equal(asciiEmbeddedPlan.manifest.version,8);assert.equal(asciiEmbeddedPlan.files.size,2);
    const asciiFolder=path.join(project,'ascii-embedded.spline-package'),asciiManifest=path.join(asciiFolder,'manifest.json');
    workflow.writeAssetPackage(asciiFolder,asciiEmbeddedPlan,{project});
    const asciiVerified=workflow.readVerifiedAssetPackage(asciiManifest);assert.equal(asciiVerified.files.size,2);

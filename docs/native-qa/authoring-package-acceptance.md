@@ -48,3 +48,7 @@ Export real binary FBX with embedded PNG/JPEG, exact Video->Texture OO reference
 ### ASCII embedded media (AP02/AP09)
 
 Test real FBX ASCII exports containing quoted Base64 Video Content with matching Texture and Video paths and OO connection. Compare native render after source-only package installation. Repeat with malformed or duplicate Content and unlinked Texture; external media must remain required. Record whether Creator supports ASCII embedded media at all, and any importer-created assets or metadata changes. NOT RUN.
+
+### Unindexed buffer sidecars (AP02/AP09)
+
+Use a real glTF/GLB external `.bin` with no `.meta` and no AssetDB UUID. Confirm V8 raw record, correct path/hash/length and no mapping entry. Install in a fresh project; check geometry and record whether the native importer generates `.meta` or indexes the buffer. If it does, expect conflict and conservative recovery; do not delete importer-created metadata. Verify reuse, missing file, conflicting bytes, and rollback. NOT RUN.
