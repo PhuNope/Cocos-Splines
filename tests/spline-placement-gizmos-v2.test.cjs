@@ -166,6 +166,18 @@ try{
   assert(calls.filter(x=>x.kind==='line').length<=64*4*7);
   assert.equal(calls.filter(x=>x.kind==='sphere').length,256);
   assert.equal(made.length,9,'No extra instantiation from labels');
+  c.showPlacementIndices=false;c.placementGizmoLimit=1;
+  const inspection=c.previewPlacementReport();
+  c.setPlacementInspection(2047,inspection);
+  const focusRev=c.placementPreviewRevision();
+  calls.length=0;c.onDrawGizmosSelected();
+  assert.equal(calls.filter(x=>x.kind==='sphere').length,1);
+  assert.equal(calls.find(x=>x.kind==='sphere').p.x,inspection.rows.at(-1).position.x);
+  assert.equal(calls.filter(x=>x.kind==='line'&&x.rgb.every(n=>n===255)).length,6);
+  assert.equal(c.getPlacementInspection(focusRev),2047);
+  c.count=6;assert.equal(c.getPlacementInspection(c.placementPreviewRevision()),null);
+  assert.throws(()=>c.setPlacementInspection(2047,c.previewPlacementReport()),/absent/);
+  c.setPlacementInspection(-1,c.previewPlacementReport());assert.equal(c.getPlacementInspection(c.placementPreviewRevision()),null);
   globalThis.Gizmos3D=null;c.onDrawGizmosSelected();
  }finally{Module._load=originalLoad;globalThis.Gizmos3D=oldGizmos;}
  const pkg=require(root+'/package.json');

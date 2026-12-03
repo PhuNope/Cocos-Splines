@@ -66,9 +66,20 @@ export class SplinePlacementGizmos {
         const limit=Math.min(256,Math.max(1,Math.floor(c.placementGizmoLimit)||96));
         const size=Math.min(2,Math.max(.02,c.placementGizmoSize||.12));
         const markers=samplePlacementMarkers(this.cachedPoints,limit);
+        const focus=c.getPlacementInspection(this.cachedRevision);
+        const focused=focus===null?undefined:this.cachedPoints.find(p=>p.index===focus);
+        // Reserve a marker slot, never exceed the existing marker cap.
+        if(focused&&!markers.some(p=>p.index===focused.index)){
+            markers[markers.length-1]=focused;
+            markers.sort((a,b)=>a.index-b.index);
+        }
         // Label only already-drawn markers; cap independent from marker budget.
         const labelLimit=Math.min(64,Math.max(1,Math.floor(c.placementLabelLimit)||32));
-        const labelled=c.showPlacementIndices?new Set(samplePlacementMarkers(markers,Math.min(labelLimit,limit)).map(p=>p.index)):null;
+        const labelled=new Set(c.showPlacementIndices?samplePlacementMarkers(markers,Math.min(labelLimit,limit)).map(p=>p.index):[]);
+        if(focused&&!labelled.has(focused.index)){
+            if(labelled.size>=Math.min(labelLimit,limit))labelled.delete(Array.from(labelled)[labelled.size-1]);
+            labelled.add(focused.index);
+        }
         for(const entry of markers){
             const p=new Vec3(entry.position.x,entry.position.y,entry.position.z);
             g.beginColor(c.node,this.colorOf(entry.reason));
@@ -81,7 +92,17 @@ export class SplinePlacementGizmos {
             }
             if(c.showPlacementFootprints&&entry.radius>size&&g.drawSphere)
                 g.drawSphere(c.node,p,entry.radius,false,12,8);
-            if(labelled?.has(entry.index))drawIndex(g,c.node,p,entry.index,size);
+            if(labelled.has(entry.index))drawIndex(g,c.node,p,entry.index,size);
+            if(entry.index===focus){
+                g.beginColor(c.node,new Color(255,255,255,255));
+                const r=size*1.8;
+                // Six axis ticks, visible with or without drawSphere.
+                for(const axis of ['x','y','z'] as const)for(const sign of [-1,1]){
+                    const a=new Vec3(p.x,p.y,p.z),b=new Vec3(p.x,p.y,p.z);
+                    a[axis]+=sign*r;b[axis]+=sign*(r+size*.6);
+                    g.drawLine(c.node,a,b);
+                }
+            }
         }
     }
 }

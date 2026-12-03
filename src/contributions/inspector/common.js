@@ -221,7 +221,7 @@ function makeInspector(type){
     }
     if(type==='objectController'){
         groups+=`<details class="spl-section" open><summary>Placement statistics · read-only</summary>
-          <div class="spl-btns"><button type="button" class="spl-btn spl-placement-analyze">Analyze Placement</button><button type="button" class="spl-btn spl-placement-csv-select" disabled>Select CSV</button></div><textarea class="spl-placement-csv" aria-label="Placement CSV" rows="5" readonly hidden></textarea>
+          <div class="spl-btns"><button type="button" class="spl-btn spl-placement-analyze">Analyze Placement</button><button type="button" class="spl-btn spl-placement-csv-select" disabled>Select CSV</button></div><textarea class="spl-placement-csv" aria-label="Placement CSV" rows="5" readonly hidden></textarea><div class="spl-btns"><input class="spl-index-input spl-placement-index" type="number" min="0" max="2047" step="1" placeholder="Index" aria-label="Candidate index"><button type="button" class="spl-btn spl-placement-inspect">Inspect</button><button type="button" class="spl-btn spl-placement-clear">Clear</button></div><div class="spl-placement-detail spl-placement-results" role="status" hidden></div>
           
           <div class="spl-placement-results" role="status">Chưa phân tích. Nhấn Analyze Placement.</div>
         </details>`;
@@ -229,6 +229,10 @@ function makeInspector(type){
         selectors.placementSummary='.spl-placement-results';
         selectors.placementCsv='.spl-placement-csv';
         selectors.placementCsvSelect='.spl-placement-csv-select';
+        selectors.placementIndex='.spl-placement-index';
+        selectors.placementInspect='.spl-placement-inspect';
+        selectors.placementClear='.spl-placement-clear';
+        selectors.placementDetail='.spl-placement-detail';
     }
     if(type==='geometryGraph'){
         groups+=`<div class="spl-btns"><button type="button" class="spl-btn spl-rebuild-graph">↻ Rebuild Graph</button></div>`;
@@ -414,7 +418,7 @@ function makeInspector(type){
                 this.$.clearSpawned.addEventListener('click',()=>void callEditor(this,'spawn-prefabs',type,'clear'));
             }
             if(type==='objectController'){
-                this.$.placementAnalyze.addEventListener('click',async()=>{
+                const analyze=async(focusIndex=null)=>{
                     const button=this.$.placementAnalyze,output=this.$.placementSummary;
                     if(button.disabled)return;
                     clearPlacementCsv(this);
@@ -422,7 +426,7 @@ function makeInspector(type){
                     button.disabled=true;
                     output.textContent='Đang tính thống kê (không tạo prefab)...';
                     try{
-                        const result=await callEditor(this,'query-placement-summary',true);
+                        const result=await callEditor(this,'query-placement-summary',true,...(focusIndex===null?[]:[focusIndex]));
                         if(this._splineDump!==dump||this._placementCsvEpoch!==epoch)return;
                         if(result?.ok!==true)throw Error(result?.error||'Unknown error');
                         const summary=formatPlacementSummary(result.summary);
@@ -430,10 +434,25 @@ function makeInspector(type){
                         output.textContent=summary;
                         if(this.$.placementCsv){this.$.placementCsv.value=csv;this.$.placementCsv.hidden=false;}
                         if(this.$.placementCsvSelect)this.$.placementCsvSelect.disabled=false;
+                        if(focusIndex!==null&&focusIndex>=0&&this.$.placementDetail){
+                            this.$.placementDetail.textContent=formatPlacementCandidate(result.rows,focusIndex);
+                            this.$.placementDetail.hidden=false;
+                        }
                     }catch(error){
                         if(this._splineDump===dump&&this._placementCsvEpoch===epoch)output.textContent='Không thể phân tích: '+String(error?.message||error);
                     }finally{button.disabled=false;}
+                };
+                this.$.placementAnalyze.addEventListener('click',()=>analyze());
+                this.$.placementInspect?.addEventListener('click',()=>{
+                    const raw=this.$.placementIndex?.value?.trim()??'';
+                    const index=Number(raw);
+                    if(!raw||!Number.isInteger(index)||index<0||index>2047){
+                        if(this.$.placementDetail){this.$.placementDetail.hidden=false;this.$.placementDetail.textContent='Enter a candidate index (0–2047).';}
+                        return;
+                    }
+                    return analyze(index);
                 });
+                this.$.placementClear?.addEventListener('click',()=>analyze(-1));
                 this.$.placementCsvSelect?.addEventListener('click',()=>{
                     const field=this.$.placementCsv;
                     if(!field||field.hidden||!field.value)return;
@@ -582,6 +601,7 @@ function clearPlacementCsv(panel){
     panel._placementCsvEpoch=(panel._placementCsvEpoch||0)+1;
     if(panel.$.placementCsv){panel.$.placementCsv.value='';panel.$.placementCsv.hidden=true;}
     if(panel.$.placementCsvSelect)panel.$.placementCsvSelect.disabled=true;
+    if(panel.$.placementDetail){panel.$.placementDetail.hidden=true;panel.$.placementDetail.textContent='';}
 }
 /** Numeric and enum-only CSV; reject malformed IPC and cross-check summary. */
 function formatPlacementCsv(summary,rows){
@@ -612,4 +632,12 @@ function formatPlacementCsv(summary,rows){
         throw Error('Placement CSV totals do not match summary.');
     return lines.join('\r\n')+'\r\n';
 }
-module.exports={makeInspector,style,callEditor,escapeHtml,formatPlacementSummary,formatPlacementCsv};
+function formatPlacementCandidate(rows,index){
+    const row=rows.find(r=>r.index===index);
+    if(!row)throw Error('Candidate index is absent from placement report.');
+    return 'Candidate #'+row.index+' | '+row.reason+'\nProgress: '+row.progress+
+        '\nWorld: '+[row.position.x,row.position.y,row.position.z].join(', ')+
+        '\nFootprint radius: '+row.radius+'\nPrefab slot: '+(row.prefabSlot??'—')+
+        '\nHighlight visible when selected and Placement Gizmos enabled.';
+}
+module.exports={makeInspector,style,callEditor,escapeHtml,formatPlacementSummary,formatPlacementCsv,formatPlacementCandidate};

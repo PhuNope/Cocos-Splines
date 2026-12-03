@@ -707,6 +707,18 @@ export class SplineObjectController extends Component {
         }));
         return createPlacementReport(diagnostics,assignments);
     }
+    // Transient editor-only focus. Not a Cocos property, never copied/spawned.
+    private placementInspection:{index:number;revision:string}|null=null;
+    public setPlacementInspection(index:number,report:PlacementReport):void{
+        this.placementInspection=null;
+        if(index===-1)return;
+        if(!Number.isInteger(index)||index<0||index>2047||!report.rows.some(r=>r.index===index))
+            throw Error('Candidate index is absent from placement report.');
+        this.placementInspection={index,revision:this.placementPreviewRevision()};
+    }
+    public getPlacementInspection(revision:string):number|null{
+        return this.placementInspection?.revision===revision?this.placementInspection.index:null;
+    }
     public placementPreviewRevision():string{
         return JSON.stringify([this.signature(),this.showPlacementGizmos,
             this.placementGizmoLimit,this.placementGizmoSize,this.showPlacementFootprints]);

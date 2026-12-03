@@ -105,3 +105,5 @@ Phase 3.8d2a adds accepted Prefab variant counts to read-only Analyze Placement 
 Phase 3.8d2b adds read-only placement CSV text to Analyze Placement, with Select CSV for manual copy/save. Full rows and summary share one evaluation; rejected slots blank; coordinates represent last available stage, not necessarily spawned objects. No automatic disk writes or native acceptance.
 
 Phase 3.8d2c adds opt-in candidate index labels (World XY line glyphs, not billboard text) to selected Placement Gizmos. At most 64 labels on existing sampled markers; default off. Native readability and save/reopen pending. Fixes stale CSV IPC signature assertion from CI 47072680188; new CI pending.
+
+Phase 3.8d2d adds fresh candidate lookup/temporary revision-bound highlight, bounded marker/label budgets, no Scene writes. Label settings remain native component properties only; existing portable authoring schemas are unchanged to preserve compatibility after CI 47074982009 failure. Native acceptance pending.

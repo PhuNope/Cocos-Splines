@@ -53,7 +53,7 @@ async function main(){
   const registry=new Map();
   const sceneRoot={uuid:'scene',components:[],children:[],isValid:true};
   const component={kind:'Splines.SplineObjectController',enabled:true,
-    summarizePlacement:()=>stats,previewPlacementReport:()=>report};
+    summarizePlacement:()=>stats,previewPlacementReport:()=>report,setPlacementInspection:(index,r)=>{assert.equal(r,report);component.focus=index;}};
   const node={uuid:'controller',isValid:true,components:[component],
     children:[],parent:sceneRoot};
   sceneRoot.children.push(node);registry.set('controller',node);
@@ -123,6 +123,7 @@ async function main(){
     placementSummary:control('placementSummary'),
     placementCsv:{...control('csv'),value:'',hidden:true,focus(){},select(){this.selected=true;}},
     placementCsvSelect:control('csvSelect'),
+    placementIndex:{...control('index'),value:'4'},placementInspect:control('inspect'),placementClear:control('clear'),placementDetail:control('detail'),
     status:control('status'),
    }};
    panel.ready.call(ui);
@@ -144,8 +145,16 @@ async function main(){
    assert.match(ui.$.placementSummary.textContent,/invalid density/);
    assert.equal(ui.$.placementAnalyze.disabled,false);
    assert.equal(calls.length,5,'Second click repeats plugin and Scene query without snapshot');
+   component.previewPlacementReport=()=>report;
+   await ui.$.placementInspect.events.click();
+   assert.equal(component.focus,4);
+   assert.match(ui.$.placementDetail.textContent,/Candidate #4/);
+   assert.match(ui.$.placementDetail.textContent,/exclusion/);
+   assert.deepEqual(calls.at(-1)[2].args,['controller',true,4]);
+   await ui.$.placementClear.events.click();
+   assert.equal(component.focus,-1);assert.equal(ui.$.placementDetail.hidden,true);
    const {formatPlacementSummary,formatPlacementCsv}=require(root+'/dist/contributions/inspector/common.js');
-   assert.equal(ui.$.placementCsv.hidden,true);assert.equal(ui.$.placementCsv.value,'');
+   assert.equal(ui.$.placementCsv.hidden,false);assert(ui.$.placementCsv.value.length>0);
    assert.equal(formatPlacementCsv(report.summary,report.rows).trim().split('\r\n').length,8);
    assert.match(formatPlacementCsv(report.summary,report.rows),/,rejected,surface/);
    assert.throws(()=>formatPlacementCsv(report.summary,report.rows.slice(1)));
@@ -275,7 +284,7 @@ async function main(){
       ['queryPlacementSummary']);
    assert(packageJSON.scripts.test.includes('placement-summary-v2.test.cjs'));
    const source=fs.readFileSync(root+'/src/main.js','utf8');
-   const start=source.indexOf('async queryPlacementSummary(includeRows=false)');
+   const start=source.indexOf('async queryPlacementSummary(includeRows=false,focusIndex=null)');
    assert(start!==-1);
    const next=source.indexOf('async spawnPrefabs',start);
    assert(!source.slice(start,next).includes('snapshot('),

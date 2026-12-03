@@ -1298,7 +1298,7 @@ function executeTool(uuid,kind,action){
  * Controller. Never Respawns, instantiates, snapshots or edits source Nodes.
  * All physics/peer/geometry validation is delegated to previewPlacement().
  */
-function queryPlacementSummary(uuid,includeRows=false){
+function queryPlacementSummary(uuid,includeRows=false,focusIndex=null){
     const node=resolve(uuid);
     if(!node||node.isValid===false)
         return {ok:false,error:'Select an active SplineObjectController Node.'};
@@ -1307,6 +1307,8 @@ function queryPlacementSummary(uuid,includeRows=false){
         return {ok:false,error:'Selected Node has no active SplineObjectController.'};
     try{
         if(typeof includeRows!=='boolean')throw Error('Invalid placement report request.');
+        if(focusIndex!==null&&(!includeRows||!Number.isInteger(focusIndex)||focusIndex<-1||focusIndex>2047))
+            throw Error('Invalid placement inspection index.');
         const report=includeRows?comp.previewPlacementReport():null;
         const summary=report?report.summary:comp.summarizePlacement();
         if(!summary||!Number.isInteger(summary.total)||summary.total<0||
@@ -1316,6 +1318,10 @@ function queryPlacementSummary(uuid,includeRows=false){
         if(report){
             if(!Array.isArray(report.rows)||report.rows.length!==summary.total)
                 throw Error('Invalid placement report row count.');
+            if(focusIndex!==null){
+                if(typeof comp.setPlacementInspection!=='function')throw Error('Placement inspection unavailable.');
+                comp.setPlacementInspection(focusIndex,report);
+            }
             return {ok:true,summary,rows:report.rows};
         }
         return {ok:true,summary};

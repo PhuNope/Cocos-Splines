@@ -269,7 +269,6 @@ const PORTABLE_COMPONENTS=Object.freeze({
         minSurfaceNormalY:['Float',0,1],skipMissingSurface:['Boolean'],alignToSurfaceNormal:['Boolean'],alignToSpline:['Boolean'],
         includeEndPoint:['Boolean'],rebuildOnChange:['Boolean'],spawnOnStart:['Boolean'],showPlacementGizmos:['Boolean'],
         placementGizmoLimit:['Integer',8,256],placementGizmoSize:['Float',.02,2],showPlacementFootprints:['Boolean'],
-        showPlacementIndices:['Boolean'],placementLabelLimit:['Integer',1,64],
         useObjectPool:['Boolean'],poolCapacity:['Integer',0,2048]},
         empty:['prefabs','prefabWeights','graphTerrainNodes','graphMaterialNodes','densityKeys','exclusions','occupancyPeerNodes','occupancySnapshotNodes','occupancySnapshotRadii','obstacleColliders','surfaceColliders']}
 });

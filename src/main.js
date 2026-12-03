@@ -2927,12 +2927,15 @@ const methods={
             return result;
         }catch(error){return {ok:false,error:String(error?.message||error)};}
     },
-    async queryPlacementSummary(includeRows=false){
+    async queryPlacementSummary(includeRows=false,focusIndex=null){
         try{
             const uuid=selected()[0];
             if(!uuid)throw Error('Chọn Node chứa SplineObjectController trước.');
             if(typeof includeRows!=='boolean')throw Error('Invalid placement report request.');
-            return includeRows?await invokeScene('queryPlacementSummary',uuid,true):await invokeScene('queryPlacementSummary',uuid);
+            if(focusIndex!==null&&(!includeRows||!Number.isInteger(focusIndex)||focusIndex<-1||focusIndex>2047))
+                throw Error('Invalid placement inspection index.');
+            return focusIndex!==null?await invokeScene('queryPlacementSummary',uuid,true,focusIndex):
+                includeRows?await invokeScene('queryPlacementSummary',uuid,true):await invokeScene('queryPlacementSummary',uuid);
         }catch(e){return alertError('query-placement-summary',e);}
     },
     async spawnPrefabs(kind,action){
