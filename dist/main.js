@@ -34,7 +34,7 @@ const {validateRouteCost,validateRoutePolicy}=require('./SplineJunctionRouteCost
 const {validateRouteAdmission}=require('./SplineRouteAdmission');
 const {validateSeamMode}=require('./SplineJunctionSeamMath');
 const {finiteQuat:validCopyQuat,planCopiedKnot}=require('./SplineTopologyCopyMath');
-const {appearanceWrites,validateContainerAppearance}=require('./SplineTopologyCopyPolicy');
+const {appearanceWrites,validateContainerAppearance,validateContinuousCopyProof}=require('./SplineTopologyCopyPolicy');
 let sharedGraphSaveBusy=false;
 let profileAssetSaveBusy=false;
 let profileAssetExportBusy=false;
@@ -2575,29 +2575,35 @@ const methods={
      * instance children, remains unchanged. No destructive delete/reorder
      * is attempted. The entire generated sibling uses one final snapshot.
      */
-    async resampleSelectedSpline(mode,target,tolerance,space='local'){
+    async resampleSelectedSpline(mode,target,tolerance,space='local',errorMode='sampled'){
         if(knotEditBusy)return alertError('resample-spline',Error('Another Knot edit is in progress.'));
         knotEditBusy=true;
         let created=null,sourceUuid=null,revision=null;
         try{
             if(!['count','spacing','simplify'].includes(mode))throw Error('Choose Count, Spacing or Simplify.');
             if(space!=='local'&&space!=='world')throw Error('Resample metric must be Local or World.');
-            if(!Number.isFinite(target)||!Number.isFinite(tolerance))
+            if(!['sampled','continuous'].includes(errorMode))throw Error('Invalid Resample error mode.');
+            if(!Number.isFinite(target)||!Number.isFinite(tolerance)||tolerance<.0001||tolerance>10000)
                 throw Error('Resample target/tolerance must be finite numbers.');
             await ensureClasses();
             const info=await selectedSpline();
             if(!info?.found)throw Error(info?.message||'Select a SplineContainer.');
             const plan=await invokeScene('queryResamplePlan',info.rootUuid,
-                {mode,target,tolerance,space});
+                {mode,target,tolerance,space,...(errorMode==='continuous'?{errorMode}:{})});
             if(!plan?.ok)throw Error(plan?.error||'Resample planner failed.');
             sourceUuid=info.rootUuid;revision=plan.revision;
+            const continuous=errorMode==='continuous';
+            if(continuous&&(plan.errorMode!==errorMode||plan.space!==space||plan.proofStage!=='planned-controls'||
+                !Number.isInteger(plan.sourceCount)||plan.sourceCount<2||plan.sourceCount>512))
+                throw Error('Missing continuous topology plan evidence.');
+            const continuousBound=continuous?validateContinuousCopyProof(plan.continuousBound,tolerance):undefined;
             const finiteVec=p=>p&&['x','y','z'].every(k=>Number.isFinite(p[k]));
             const finiteQuat=q=>finiteVec(q)&&Number.isFinite(q.w);
             if(plan.rootUuid!==sourceUuid||typeof revision!=='string'||!revision||
                 !Number.isInteger(plan.count)||plan.count<2||plan.count>128||
                 !Array.isArray(plan.knots)||plan.knots.length!==plan.count||
                 !Number.isFinite(plan.estimatedMaxError)||
-                plan.estimatedMaxError>tolerance||
+                plan.estimatedMaxError<0||(!continuous&&plan.estimatedMaxError>tolerance)||
                 !finiteVec(plan.rootTransform?.position)||
                 !finiteVec(plan.rootTransform?.scale)||
                 !finiteQuat(plan.rootTransform?.rotation)||
@@ -2671,9 +2677,12 @@ const methods={
             selectOnly(created);
             return {ok:true,root:created,count:plan.count,
                 estimatedMaxError:plan.estimatedMaxError,
+                ...(continuousBound?{errorMode,sourceCount:plan.sourceCount,continuousBound,proofStage:'planned-controls'}:{}),
                 message:'Created a separate '+(mode==='simplify'?'simplified':'resampled')+' spline with '+plan.count+
-                    ' Knots; estimated '+space+' deviation '+
-                    plan.estimatedMaxError.toFixed(5)+'. Original preserved.'+
+                    ' Knots; '+(continuousBound?('from '+plan.sourceCount+' Knots; '+space+' planned continuous squared deviation upper bound '+
+                        continuousBound.upperSquared.toExponential(6)+' (tolerance squared '+(tolerance*tolerance).toExponential(6)+
+                        '); '+continuousBound.pieces+' pieces. Serialized geometry not reverified'):
+                        ('estimated '+space+' deviation '+plan.estimatedMaxError.toFixed(5)))+'. Original preserved.'+
                     (mode==='simplify'?(' Fresh tangent handles. Skipped '+
                         (skipped?.extraRootComponents||0)+' other Container components, '+
                         (skipped?.extraKnotComponents||0)+' retained Knot components and '+

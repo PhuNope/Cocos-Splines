@@ -72,4 +72,22 @@ function omittedDataSummary(root,retained){
     }
     return {extraRootComponents,extraKnotComponents,extraKnotChildren};
 }
-module.exports={captureContainerAppearance,validateContainerAppearance,appearanceWrites,omittedDataSummary};
+// A plan proof is not a serialized Scene readback attestation.
+function validateContinuousCopyProof(proof,tolerance){
+    if(!proof||proof.status!=='within'||proof.reason!=='proved'||proof.witnessPiece!==null||
+        !finite(tolerance)||tolerance<=0||!finite(proof.upperSquared)||proof.upperSquared<0||
+        proof.upperSquared>tolerance*tolerance||!finite(proof.lowerSquared)||proof.lowerSquared<0||
+        proof.lowerSquared>proof.upperSquared||!Number.isInteger(proof.pieces)||proof.pieces<1||proof.pieces>65536||
+        proof.examinedPieces!==proof.pieces||!Number.isInteger(proof.visited)||proof.visited<proof.pieces||proof.visited>65535)
+        throw Error('Missing or invalid continuous topology plan proof.');
+    return {status:'within',reason:'proved',upperSquared:proof.upperSquared,lowerSquared:proof.lowerSquared,
+        visited:proof.visited,pieces:proof.pieces,examinedPieces:proof.examinedPieces,witnessPiece:null};
+}
+function captureCopyWorldLinear(matrix){
+    // Cocos column-major Mat4 -> row-major Core 3x3; reject projective matrices.
+    if(!Array.isArray(matrix)||matrix.length!==16||!matrix.every(finite)||
+        matrix[3]!==0||matrix[7]!==0||matrix[11]!==0||matrix[15]!==1)
+        throw Error('Continuous topology copy requires a finite affine world matrix.');
+    return [matrix[0],matrix[4],matrix[8],matrix[1],matrix[5],matrix[9],matrix[2],matrix[6],matrix[10]];
+}
+module.exports={captureContainerAppearance,validateContainerAppearance,appearanceWrites,omittedDataSummary,validateContinuousCopyProof,captureCopyWorldLinear};

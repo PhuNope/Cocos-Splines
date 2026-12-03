@@ -6,7 +6,10 @@ const v=(x,y=0,z=0)=>({x,y,z});
 const appearance={showGizmos:false,showGizmosAlways:true,
  showTangentGizmos:false,gizmoSteps:24,
  gizmoColor:{r:8,g:120,b:230,a:255}};
+const proof={status:'within',reason:'proved',upperSquared:.0001,lowerSquared:0,visited:8,pieces:4,examinedPieces:4,witnessPiece:null};
+let proofOverride;
 const makePlan=(o)=>({
+ ...(o.errorMode==='continuous'?{errorMode:'continuous',space:o.space,sourceCount:5,proofStage:'planned-controls',continuousBound:proofOverride===undefined?proof:proofOverride}:{}),
  ok:true,revision:'source-rev-1',rootUuid:'original',parentUuid:'scene',
  sourceName:'Source Spline',dimension:1,closed:false,samplesPerCurve:32,
  rootTransform:{position:{...source.position},rotation:{...source.rotation},scale:{...source.scale}},
@@ -96,7 +99,7 @@ global.Editor={Selection:ui,Message:{request}};
 const methods=require('../dist/main.js').methods;
 const reset=()=>{
  checks=0;failure=null;invalidAt=Infinity;optionsSeen=null;
- planError=null;selection=['original'];
+ planError=null;proofOverride=undefined;selection=['original'];
 };
 (async()=>{
  let result=await methods.resampleSelectedSpline('count',3,.25,'local');
@@ -210,9 +213,30 @@ const reset=()=>{
  assert(!result.ok);
  assert.equal(nodes.get('original'),JSON.stringify(source));
 
+ reset();
+ const beforeContinuous=created.length,continuousSnapshots=snapshotCount;
+ result=await methods.resampleSelectedSpline('count',3,.25,'world','continuous');
+ assert(result.ok,result.error);
+ assert.equal(optionsSeen.errorMode,'continuous');
+ assert.equal(result.proofStage,'planned-controls');
+ assert.equal(result.sourceCount,5);
+ assert.deepEqual(result.continuousBound,proof);
+ assert.match(result.message,/Serialized geometry not reverified/);
+ assert.equal(created.length,beforeContinuous+4);
+ assert.equal(snapshotCount,continuousSnapshots+1);
+ for(const invalid of [null,{...proof,status:'unresolved'},{...proof,upperSquared:1},{...proof,examinedPieces:3},{...proof,visited:1}]){
+   reset();proofOverride=invalid;
+   const before=created.length,snaps=snapshotCount;
+   result=await methods.resampleSelectedSpline('count',3,.25,'world','continuous');
+   assert(!result.ok);assert.match(result.error,/proof/);
+   assert.equal(created.length,before);assert.equal(snapshotCount,snaps);
+ }
+ reset();result=await methods.resampleSelectedSpline('count',3,.25,'local','invalid');assert(!result.ok);
  const inspector=require('../dist/contributions/inspector/Container');
  assert(inspector.template.includes('spl-resample-create'));
  assert(inspector.template.includes('spl-resample-tolerance'));
+ assert(inspector.template.includes('spl-resample-error-mode'));
+ assert(inspector.template.includes('Continuous (plan proof)'));
  assert(require('../package.json').contributions.messages['resample-selected-spline']);
 
  // Scene script fingerprint guards hierarchy reorder, World transform,
@@ -232,14 +256,15 @@ const reset=()=>{
  for(const n of knotNodes)n.components=[{kind:'Splines.SplineKnot',node:n,enabled:true,
   tension:.42,tangentsInKnotSpace:false,editTangentHandles:false}];
  rootNode.children=knotNodes;
+ let sceneOptions,sceneMetric;
  const comp={kind:'Splines.SplineContainer',node:rootNode,enabled:true,
   dimension:0,closed:false,reversed:false,samplesPerCurve:32,
   ...appearance,gizmoColor:{...appearance.gizmoColor},
   get knots(){return rootNode.children.map(k=>k.components[0]);},
   getRevision:()=>revision,
-  createResamplePlan:(opts,metric)=>makePlan(opts),
-  createSimplifyPlan:(opts,metric)=>({...makePlan({...opts,mode:'simplify'}),
-    sourceIndices:[0,1,2]}),
+  createResamplePlan:(opts,metric)=>{sceneOptions=opts;sceneMetric=metric;return makePlan(opts);},
+  createSimplifyPlan:(opts,metric)=>{sceneOptions=opts;sceneMetric=metric;return {...makePlan({...opts,mode:'simplify'}),
+    sourceIndices:[0,1,2]};},
  };
  rootNode.components=[comp];
  const originalLoad=Module._load;
@@ -253,6 +278,23 @@ const reset=()=>{
   assert(plan.ok,plan.error);
   assert(sceneMethods.queryResampleValid('root-src',plan.revision).ok);
   assert.deepEqual(plan.containerAppearance,appearance);
+  rootNode.worldMatrix.m04=-3;rootNode.worldMatrix.m01=4;
+  const continuousWorld=sceneMethods.queryResamplePlan('root-src',{mode:'count',target:3,tolerance:.1,space:'world',errorMode:'continuous',worldLinear:Array(9).fill(999)});
+  assert(continuousWorld.ok,continuousWorld.error);
+  assert.deepEqual(sceneOptions.worldLinear,[2,-3,0,4,1,0,0,0,1]);
+  assert.equal(sceneMetric,undefined);assert.equal(continuousWorld.sourceCount,3);
+  assert.equal(continuousWorld.proofStage,'planned-controls');
+  assert(sceneMethods.queryResampleValid('root-src',continuousWorld.revision).ok);
+  rootNode.worldMatrix.m04=0;rootNode.worldMatrix.m01=0;
+  assert(!sceneMethods.queryResampleValid('root-src',continuousWorld.revision).ok);
+  rootNode.worldMatrix.m03=.01;
+  assert(!sceneMethods.queryResamplePlan('root-src',{mode:'count',target:3,tolerance:.1,space:'world',errorMode:'continuous'}).ok);
+  rootNode.worldMatrix.m03=0;
+  proofOverride=null;
+  assert(!sceneMethods.queryResamplePlan('root-src',{mode:'count',target:3,tolerance:.1,space:'local',errorMode:'continuous'}).ok);
+  proofOverride=undefined;
+  const continuousLocal=sceneMethods.queryResamplePlan('root-src',{mode:'simplify',target:0,tolerance:.1,space:'local',errorMode:'continuous'});
+  assert(continuousLocal.ok,continuousLocal.error);assert.equal(sceneOptions.worldLinear,undefined);assert.equal(sceneMetric,undefined);
   comp.showGizmos=true;
   assert(!sceneMethods.queryResampleValid('root-src',plan.revision).ok,
     'Changing appearance must invalidate pending copy');

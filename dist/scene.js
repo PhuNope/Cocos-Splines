@@ -733,7 +733,7 @@ function queryArcDistribution(rootUuid,ids,space='local'){
 }
 /** Structural resampling fingerprint includes Node transforms, parent,
  * Knot order and geometry; a stale plan must not create more Scene Nodes. */
-const {captureContainerAppearance,omittedDataSummary}=require('./SplineTopologyCopyPolicy');
+const {captureContainerAppearance,omittedDataSummary,validateContinuousCopyProof,captureCopyWorldLinear}=require('./SplineTopologyCopyPolicy');
 function resampleFingerprint(root,spline) {
     if(!root||root.isValid===false||!spline||spline.enabled===false)
         throw Error('Resample source is no longer active.');
@@ -774,15 +774,25 @@ function queryResamplePlan(rootUuid,options){
         if(space!=='local'&&space!=='world')throw Error('Invalid resample space.');
         const revision=resampleFingerprint(root,spline);
         const containerAppearance=captureContainerAppearance(spline);
+        const errorMode=options.errorMode===undefined?'sampled':options.errorMode;
+        if(!['sampled','continuous'].includes(errorMode))throw Error('Invalid resample error mode.');
+        // Scene owns the matrix and budget; never trust caller coefficients.
+        const planOptions={mode:options.mode,target:options.target,tolerance:options.tolerance,space,
+            ...(errorMode==='continuous'?{errorMode}:{})};
         let metric;
         if(space==='world'){
             const frame=queryKnotEditFrame(rootUuid);
             if(!frame.ok)throw Error(frame.error);
             const matrix=frame.matrix.slice();
-            matrix[12]=matrix[13]=matrix[14]=0;
-            metric=require('./SplineKnotEditMath').transformFrame(matrix).toWorld;
+            if(errorMode==='continuous')planOptions.worldLinear=captureCopyWorldLinear(matrix);
+            else{
+                matrix[12]=matrix[13]=matrix[14]=0;
+                metric=require('./SplineKnotEditMath').transformFrame(matrix).toWorld;
+            }
         }
-        const result=simplifying?spline.createSimplifyPlan(options,metric):spline.createResamplePlan(options,metric);
+        const sourceCount=spline.knots.length;
+        const result=simplifying?spline.createSimplifyPlan(planOptions,metric):spline.createResamplePlan(planOptions,metric);
+        const continuousBound=errorMode==='continuous'?validateContinuousCopyProof(result?.continuousBound,options.tolerance):undefined;
         let retainedKnots,omittedData;
         if(simplifying){
             const ordered=spline.knots;
@@ -829,7 +839,8 @@ function queryResamplePlan(rootUuid,options){
             rootUuid:root.uuid,sourceName:root.name,
             dimension:spline.dimension,
             closed:spline.closed,samplesPerCurve:spline.samplesPerCurve,
-            rootTransform:tr,containerAppearance,
+            rootTransform:tr,containerAppearance,sourceCount,errorMode,space,
+            ...(continuousBound?{continuousBound,proofStage:'planned-controls'}:{}),
             ...(simplifying?{retainedKnots,omittedData}:{})};
     }catch(error){return {ok:false,error:String(error?.message||error)};}
 }
