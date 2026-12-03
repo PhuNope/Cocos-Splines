@@ -89,3 +89,5 @@ Phase 2.25d2a adds bounded per-operation proof reuse without changing logical wo
 Phase 2.25d2b caches correspondence span blocks without altering continuous proof coverage or work budgets. Stationary source/target cells fall back to the original sweep. Benchmark disables both caches for comparison and checks exact output parity; report includes built/reused piece counters. Native acceptance and measured speedup not established.
 
 Phase 2.25d3a replaces per-subdivision nested allocations with lazy depth-bounded reusable typed-array workspace. Exact prior DFS parity tested against frozen test-only reference; microprofile reports observational timings. Existing proof/cache budgets and Scene readback remain unchanged. No measured native speedup claim.
+
+Phase 2.25d3b adds four-way comparison and nested-reference microprofile, JSON and Markdown reports with independent CI artifact. Prior CI run 47063359651 confirms workload-dependent cache overhead; no universal speedup or heap-byte measurement. Default capacities unchanged; new comparison CI/native acceptance pending.

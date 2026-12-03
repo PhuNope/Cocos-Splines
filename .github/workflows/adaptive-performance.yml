@@ -1,0 +1,33 @@
+name: Adaptive performance comparison
+on:
+  push:
+    branches: [v2]
+    paths:
+      - 'assets/splines/Core/SplineCubicDeviation.ts'
+      - 'assets/splines/Core/SplineResampleMath.ts'
+      - 'assets/splines/Core/SplineMath.ts'
+      - 'scripts/profile-adaptive.cjs'
+      - 'tests/fixtures/cubic-subdivision-reference.ts'
+      - '.github/workflows/adaptive-performance.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save --no-package-lock --ignore-scripts typescript@5.9.3
+      - run: npm run profile:adaptive
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cocos-splines-adaptive-profile-${{ github.sha }}
+          path: |
+            builds/adaptive-profile-v2.json
+            builds/adaptive-profile-v2.md
+          if-no-files-found: error
+          retention-days: 14

@@ -30,12 +30,24 @@ function stats(values){
  const sorted=values.slice().sort((a,b)=>a-b);
  return {samples:sorted.length,minMs:sorted[0],medianMs:sorted[Math.floor(sorted.length/2)],maxMs:sorted.at(-1)};
 }
+const ratio=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&b>0?a/b:null;
+const variants={
+ uncached:{proofCacheEntries:0,correspondenceCachePieces:0},
+ proofOnly:{correspondenceCachePieces:0},
+ correspondenceOnly:{proofCacheEntries:0},
+ complete:{}
+};
+const omitCache=({adaptiveCache,correspondenceCache,...value})=>value;
 try{
  // Compile only the pure math dependency graph, not engine stubs.
  cp.execFileSync('tsc',['--strict','--target','ES2020','--module','commonjs',
   '--rootDir',core,'--outDir',tmp,path.join(core,'SplineResampleMath.ts')],{stdio:'pipe'});
  const {adaptiveResampleSpline}=require(path.join(tmp,'SplineResampleMath.js'));
  const {verifyTopologyReadback,boundPairedCubicDeviation}=require(path.join(tmp,'SplineCubicDeviation.js'));
+ const refOut=path.join(tmp,'reference');
+ cp.execFileSync('tsc',['--strict','--target','ES2020','--module','commonjs','--outDir',refOut,
+  path.join(root,'tests/fixtures/cubic-subdivision-reference.ts')],{stdio:'pipe'});
+ const {referenceBound}=require(path.join(refOut,'cubic-subdivision-reference.js'));
  const subdivisionCases=[{name:'within',tolerance:.3},{name:'witness',tolerance:.2},{name:'budget',tolerance:.3,maxNodes:2}];
  const subdivision={};
  const zero=[v(),v(),v(),v()],curve=[v(),v(0,1),v(0,-1),v()];
@@ -43,20 +55,31 @@ try{
   const options={maxDepth:24,...(c.maxNodes?{maxNodes:c.maxNodes}:{})};
   const reference=boundPairedCubicDeviation(zero,curve,c.tolerance,options);
   assert.equal(reference.status,c.name==='within'?'within':c.name==='witness'?'exceeds':'unresolved');
-  const latency=[];
+  const latency={workspace:[],nestedReference:[]};
+  const methods={workspace:()=>boundPairedCubicDeviation(zero,curve,c.tolerance,options),
+   nestedReference:()=>referenceBound(zero,curve,c.tolerance,24,c.maxNodes??8191)};
   for(let i=-1;i<3;i++){
-   const start=performance.now();
-   for(let j=0;j<256;j++)assert.deepEqual(boundPairedCubicDeviation(zero,curve,c.tolerance,options),reference);
-   if(i>=0)latency.push((performance.now()-start)/256);
+   const order=i%2===0?Object.keys(methods):Object.keys(methods).reverse();
+   for(const name of order){
+    assert.deepEqual(methods[name](),reference);
+    const start=performance.now();
+    let last;
+    for(let j=0;j<256;j++)last=methods[name]();
+    const elapsed=(performance.now()-start)/256;
+    assert.deepEqual(last,reference);
+    if(i>=0)latency[name].push(elapsed);
+   }
   }
-  subdivision[c.name]={proof:reference,latency:stats(latency)};
+  subdivision[c.name]={proof:reference,latency:{workspace:stats(latency.workspace),nestedReference:stats(latency.nestedReference)},
+   speedup:ratio(stats(latency.nestedReference).medianMs,stats(latency.workspace).medianMs)};
   console.log('SUBDIVISION PROFILE '+c.name+' '+JSON.stringify(subdivision[c.name]));
  }
  const report={};
  for(const s of scenarios){
   const original=JSON.stringify(s.source),options={tolerance:s.tolerance,samplesPerCurve:steps,
    cornerAngleDegrees:s.cornerAngleDegrees??45,...(s.worldLinear?{space:'world',worldLinear:s.worldLinear}:{})};
-  const timings={seed:[],complete:[],uncached:[],readback:[]};
+  const timings={seed:[],complete:[],uncached:[],proofOnly:[],correspondenceOnly:[],readback:[]};
+  let variantReference;
   let reference,seedReference,readbackReference;
   // One warmup, then three measured independent runs. Every run uses
   // a fresh per-call cache; warmup cannot affect correctness gates.
@@ -64,13 +87,25 @@ try{
    let start=performance.now();
    const seed=adaptiveResampleSpline(s.source,s.closed,{...options,maxRefinementAttempts:0});
    const seedMs=performance.now()-start;
-   start=performance.now();
-   const result=adaptiveResampleSpline(s.source,s.closed,options);
-   const fullMs=performance.now()-start;
-   start=performance.now();
-   const uncached=adaptiveResampleSpline(s.source,s.closed,{...options,proofCacheEntries:0,correspondenceCachePieces:0});
-   const uncachedMs=performance.now()-start;
-   const omitCache=({adaptiveCache,correspondenceCache,...value})=>value;
+   const names=Object.keys(variants),offset=(run+1)%names.length;
+   const values={},elapsed={};
+   // Rotate configuration order across warmup + three measured rounds.
+   for(const name of [...names.slice(offset),...names.slice(0,offset)]){
+    start=performance.now();
+    values[name]=adaptiveResampleSpline(s.source,s.closed,{...options,...variants[name]});
+    elapsed[name]=performance.now()-start;
+   }
+   const {complete:result,uncached}=values;
+   for(const name of names){
+    const value=values[name];
+    assert.deepEqual(omitCache(value),omitCache(uncached),s.name+' '+name+' changed result');
+    assert(value.adaptiveCache.computedNodes<=uncached.adaptiveCache.computedNodes);
+    assert(value.correspondenceCache.builtPieces<=uncached.correspondenceCache.builtPieces);
+    if(variantReference)assert.deepEqual(value,variantReference[name],s.name+' '+name+' nondeterministic');
+   }
+   if(!variantReference)variantReference=values;
+   assert.equal(values.proofOnly.correspondenceCache.spanHits,0);
+   assert.equal(values.correspondenceOnly.adaptiveCache.proofHits,0);
    assert.deepEqual(omitCache(result),omitCache(uncached),s.name+' cache changed result');
    assert(result.adaptiveCache.computedNodes<=uncached.adaptiveCache.computedNodes);
    assert(result.correspondenceCache.builtPieces<=uncached.correspondenceCache.builtPieces);
@@ -114,23 +149,52 @@ try{
     assert.deepEqual(seed,seedReference,s.name+' nondeterministic seed');
     assert.deepEqual(readback,readbackReference,s.name+' nondeterministic readback');
    }else{reference=result;seedReference=seed;readbackReference=readback;}
-   if(run>=0){timings.seed.push(seedMs);timings.complete.push(fullMs);timings.uncached.push(uncachedMs);timings.readback.push(readbackMs);}
+   if(run>=0){timings.seed.push(seedMs);for(const name of names)timings[name].push(elapsed[name]);timings.readback.push(readbackMs);}
   }
   const row={sourceKnots:s.source.length,outputKnots:reference.count,seedKnots:seedReference.count,
    closed:s.closed,space:s.worldLinear?'world':'local',tolerance:s.tolerance,
    arcSamples:(s.closed?s.source.length:s.source.length-1)*steps,
    seedWork:seedReference.adaptiveWork,completeWork:reference.adaptiveWork,cache:reference.adaptiveCache,correspondenceCache:reference.correspondenceCache,uncachedCorrespondencePieces:reference.correspondenceCache.builtPieces+reference.correspondenceCache.reusedPieces,uncachedComputedNodes:reference.adaptiveWork.proofNodes,
    proofPieces:reference.continuousBound.pieces,upperSquared:reference.continuousBound.upperSquared,
-   readbackNodes:readbackReference.visited,latency:{seed:stats(timings.seed),complete:stats(timings.complete),uncached:stats(timings.uncached),readback:stats(timings.readback)}};
+   readbackNodes:readbackReference.visited,latency:Object.fromEntries(Object.entries(timings).map(([name,values])=>[name,stats(values)])),
+   comparison:Object.fromEntries(Object.keys(variants).map(name=>{
+    const value=variantReference[name],median=stats(timings[name]).medianMs;
+    return [name,{medianMs:median,speedup:ratio(stats(timings.uncached).medianMs,median),
+      computedNodes:value.adaptiveCache.computedNodes,builtPieces:value.correspondenceCache.builtPieces,
+      proofHits:value.adaptiveCache.proofHits,spanHits:value.correspondenceCache.spanHits,
+      sourceEntries:value.adaptiveCache.sourceEntries,proofEntries:value.adaptiveCache.proofEntries,
+      storedPieces:value.correspondenceCache.storedPieces}];
+   }))};
   report[s.name]=row;
   console.log('ADAPTIVE PROFILE '+s.name+' '+JSON.stringify(row));
  }
  const output=path.join(root,'builds','adaptive-profile-v2.json');
  fs.mkdirSync(path.dirname(output),{recursive:true});
- fs.writeFileSync(output,JSON.stringify({schema:'cocos-splines/adaptive-profile/v1',
+ fs.writeFileSync(output,JSON.stringify({schema:'cocos-splines/adaptive-profile/v2',
   environment:'node-headless-not-native-cocos',node:process.version,platform:process.platform,
   arch:process.arch,commit:process.env.GITHUB_SHA||process.env.BUILD_SHA||null,
   notes:'Wall-clock timings are observational. Seed and complete are independent runs; their difference is not an isolated pruning timing. Work counts gate CI.',
   subdivision,scenarios:report},null,2)+'\n');
+ const fmt=n=>n===null?'n/a':n.toFixed(3);
+ const md=['# Adaptive performance comparison','',
+  'Node headless only; timing is observational, not a native Creator SLA.',
+  'Speedup = uncached median / variant median. Above 1 is faster; below 1 is slower.',
+  'Same-run comparisons, rotating order, three measured rounds per variant.','',
+  '| Scenario | Uncached ms | Proof only ms | Correspondence only ms | Both ms | Both speedup | Proof nodes saved | Pieces saved |',
+  '|---|---:|---:|---:|---:|---:|---:|---:|'];
+ for(const [name,row] of Object.entries(report)){
+  const c=row.comparison,u=c.uncached,b=c.complete;
+  md.push('| '+[name,fmt(u.medianMs),fmt(c.proofOnly.medianMs),fmt(c.correspondenceOnly.medianMs),
+   fmt(b.medianMs),fmt(b.speedup),u.computedNodes-b.computedNodes,u.builtPieces-b.builtPieces].join(' | ')+' |');
+ }
+ md.push('','## Subdivision microprofile','',
+  '| Case | Nested reference ms | Workspace ms | Speedup |','|---|---:|---:|---:|');
+ for(const [name,row] of Object.entries(subdivision))md.push('| '+[name,fmt(row.latency.nestedReference.medianMs),
+  fmt(row.latency.workspace.medianMs),fmt(row.speedup)].join(' | ')+' |');
+ md.push('','Every cache variant and subdivision reference must produce identical proof results. Cache entry counts are not measured heap bytes.',
+  'No automatic default-capacity tuning is performed. Repeat across runners before choosing a latency policy.','');
+ const summary=md.join('\n');
+ fs.writeFileSync(path.join(root,'builds','adaptive-profile-v2.md'),summary);
+ if(process.env.GITHUB_STEP_SUMMARY)fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,summary);
  console.log('ADAPTIVE PROFILE PASS: '+scenarios.length+' scenarios; '+output);
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}
