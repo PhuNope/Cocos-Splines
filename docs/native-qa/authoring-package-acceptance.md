@@ -72,3 +72,7 @@ Review `metadataDiagnostic.keyReview.before/after`: `unique-keys`, `duplicate-ke
 ### Dependency identity evidence (AP07/AP08)
 
 Inspect `metadataDiagnostic.referenceReview` on changed valid metadata pairs. Compare distinct additions/removals and occurrence changes, normalized UUID samples, scan statuses and unknown counts. Exercise a newly inserted/deleted parent object, compact UUID spelling, repeated references and opaque importer fields. Verify any referenced UUID against native AssetDB and actual imported asset behavior separately. `completeCoverage:false` is intentional; no exception to byte equality. Native NOT RUN.
+
+### Subasset mapping evidence (AP02/AP07/AP08)
+
+Use a real model with Mesh/Material/Texture subassets. Compare `metadataDiagnostic.subassetReview` before/after UUID bindings, key digests, counts and importer/type hints; test swapped keys with identical UUID sets, missing entries and duplicate bindings. Match each typed manifest entry to actual AssetDB and rendered data separately. This is top-level metadata evidence only; native NOT RUN.

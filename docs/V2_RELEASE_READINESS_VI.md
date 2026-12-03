@@ -47,3 +47,5 @@ Metadata review evidence now records source hashes and typed AssetDB readback fo
 Metadata review now checks duplicate decoded JSON keys on both changed metadata snapshots, with bounded token/depth limits. Ambiguous or incomplete evidence cannot qualify for normalization review; unchanged byte-equality import policy and native NOT RUN status are preserved.
 
 Changed metadata pairs now include bounded explicit dependency identity diagnostics. Recognized UUID additions/removals or occurrence changes block identity review; opaque and incomplete scans cannot promote candidates. Coverage remains partial, byte-equality policy unchanged, native NOT RUN.
+
+Subasset mapping diagnostics compare top-level subMetas key-to-UUID bindings and importer/type hints, including swapped mappings with unchanged UUID counts. Invalid/duplicate/incomplete evidence cannot promote review candidates. Native type and render acceptance remain NOT RUN; byte-equality policy unchanged.
