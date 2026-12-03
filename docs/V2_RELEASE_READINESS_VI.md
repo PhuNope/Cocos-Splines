@@ -99,3 +99,5 @@ Phase 2.25d4b selects default cache capacities from source grid size and proof b
 Phase 2.25e1 adds five importable Adaptive geometry fixtures to Install Examples and AR01–AR10 native checklist under Topology/AdaptiveResample. Headless fixture proof/readback and install payload regressions added. Capacity performance CI 47069216377 PASS; dense 128/256 reduce to 3 knots but cache overhead remains (111.422 vs 94.767 ms, 211.041 vs 190.434 ms). Native AR01–AR10 NOT RUN. No tag/release.
 
 Phase 2.25e2 adds offline AR01–AR10 evidence manifests and reports (geometry drift, source/copy topology and transform checks, undo/reopen comparisons, reported rejection/observations, bounded SHA-256 evidence files). Absolute 1e-7 geometry comparison is not continuous proof; reports always NOT_CERTIFIED. Native acceptance pending; no tag/release.
+
+Phase 3.8d2a adds accepted Prefab variant counts to read-only Analyze Placement for ordinary and Population Graph placement. Original slot indexes preserved; counts describe planned accepted instances, not existing spawned Nodes. No new serialized fields. Native acceptance pending; Adaptive native AR01–AR10 still NOT RUN.

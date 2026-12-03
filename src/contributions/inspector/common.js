@@ -526,6 +526,20 @@ function formatPlacementSummary(stats){
     if(sum!==stats.total||stats.byReason.accepted!==stats.accepted)
         throw Error('Placement reason totals do not match candidate count.');
     const pct=stats.total?Math.round(stats.accepted/stats.total*1000)/10:0;
+    let variantText='';
+    if(stats.prefabVariants!==undefined){
+        const variants=stats.prefabVariants;
+        if(!Array.isArray(variants)||variants.length>2048)throw Error('Invalid Prefab variant summary.');
+        let last=-1,total=0;
+        const lines=variants.map(v=>{
+            if(!v||!Number.isSafeInteger(v.slot)||v.slot<=last||!Number.isInteger(v.accepted)||v.accepted<1||v.accepted>stats.accepted)
+                throw Error('Invalid Prefab variant count or order.');
+            last=v.slot;total+=v.accepted;
+            return 'Slot '+v.slot+': '+v.accepted;
+        });
+        if(total!==stats.accepted)throw Error('Prefab variant totals do not match accepted candidates.');
+        variantText='\n\nPrefab variants (accepted only; authored slot index):\n'+(lines.length?lines.join('\n'):'No accepted placements.');
+    }
     let graphText='';
     if(stats.graphStages!==undefined){
         const stages=stats.graphStages;
@@ -547,6 +561,6 @@ function formatPlacementSummary(stats){
         graphText='\n\nGraph stages (candidate counts; source path omitted):\n'+stageRows.join('\n')+'\nRange rejections are included in Exclusion.';
     }
     return 'Total: '+stats.total+'  |  Accepted: '+stats.accepted+' ('+pct+'%)  |  Rejected: '+
-        stats.rejected+'\n'+rows.join('\n')+graphText+'\nSnapshot: press Analyze Placement again to refresh.';
+        stats.rejected+'\n' +rows.join('\n')+variantText+graphText+'\nSnapshot: press Analyze Placement again to refresh.';
 }
 module.exports={makeInspector,style,callEditor,escapeHtml,formatPlacementSummary};

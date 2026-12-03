@@ -99,6 +99,26 @@ export interface PlacementSummary {
     /** At most three original candidate indexes per rejection reason. */
     examples:Record<Exclude<PlacementReason,'accepted'>,number[]>;
     graphStages?:PopulationGraphStageSummary[];
+    /** Accepted placements grouped by original authored zero-based Prefab slot. */
+    prefabVariants?:PrefabVariantSummary[];
+}
+export interface PrefabVariantSummary {slot:number;accepted:number}
+/** Sparse accepted-only histogram; never infer variants for rejected candidates.
+ * The assignment list must describe exactly the accepted diagnostic indexes.
+ */
+export function summarizePrefabVariants(items:ReadonlyArray<PlacementDiagnostic>,
+    assignments:ReadonlyArray<{index:number;prefabSlot:number}>):PrefabVariantSummary[]{
+    if(!Array.isArray(items)||items.length>2048||!Array.isArray(assignments)||assignments.length>2048)
+        throw Error('Invalid Prefab variant summary bounds.');
+    const accepted=new Set(items.filter(d=>d.reason==='accepted').map(d=>d.index));
+    const bySlot=new Map<number,number>();
+    for(const item of assignments){
+        if(!item||!accepted.delete(item.index)||!Number.isSafeInteger(item.prefabSlot)||item.prefabSlot<0)
+            throw Error('Invalid accepted Prefab variant assignment.');
+        bySlot.set(item.prefabSlot,(bySlot.get(item.prefabSlot)??0)+1);
+    }
+    if(accepted.size)throw Error('Incomplete accepted Prefab variant assignments.');
+    return Array.from(bySlot,([slot,accepted])=>({slot,accepted})).sort((a,b)=>a.slot-b.slot);
 }
 /** Exact totals for all preflight candidates, NOT the sampled Gizmo markers.
  * Validates reason/index contracts before returning a compact, serializable

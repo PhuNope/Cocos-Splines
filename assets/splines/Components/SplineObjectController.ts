@@ -5,7 +5,7 @@ import { SplineModifiers } from './SplineModifiers';
 import { SplineNoise } from './SplineNoise';
 import { InstantiateMethod } from './SplineInstantiate';
 import {PopulationCandidate,PopulationDensityKey,PopulationExclusion,PopulationPolicy,PopulationRejectReason,planPopulation} from '../Core/SplinePopulationMath';
-import {PlacementDiagnostic,PlacementSummary,attributePlacementDiagnostics,summarizePlacementDiagnostics} from '../Core/SplinePlacementDiagnostics';
+import {PlacementDiagnostic,PlacementSummary,attributePlacementDiagnostics,summarizePlacementDiagnostics,summarizePrefabVariants} from '../Core/SplinePlacementDiagnostics';
 import {registerGizmos} from 'db://cocos-gizmos/RegisterGizmos';
 import {SplinePlacementGizmos} from '../Editor/SplinePlacementGizmos';
 import {PopulationWorldAabb,filterObstacleCandidates,validatePrefabWeights,selectWeightedPrefab} from '../Core/SplinePopulationPlacementMath';
@@ -234,6 +234,10 @@ export class SplineObjectController extends Component {
     /** Last automatic graph rebuild error; runtime does not spam the console. */
     public getPopulationGraphError():string{return this._graphWarning;}
     public getPopulationGraphMetrics():PopulationGraphMetrics{return {...this._graphMetrics};}
+    private pickPrefabIndex(count:number,weights:number[]|null,index:number):number {
+        return weights?selectWeightedPrefab(weights,this.rand(index,0)):
+            Math.min(count-1,Math.floor(this.rand(index,0)*count));
+    }
     private rand(index:number,channel:number):number{
         let v=(this.seed|0)^Math.imul(index+13,0x9e3779b9)^Math.imul(channel+7,0x85ebca6b);
         v=Math.imul(v^(v>>>16),0x7feb352d);v=Math.imul(v^(v>>>15),0x846ca68b);
@@ -684,9 +688,18 @@ export class SplineObjectController extends Component {
     public summarizePlacement():PlacementSummary{
         if(this.usePopulationGraph){
             const graph=this.prepareGraphPlacement(true);
-            return {...summarizePlacementDiagnostics(graph.diagnostics!),graphStages:graph.stages!};
+            return {...summarizePlacementDiagnostics(graph.diagnostics!),graphStages:graph.stages!,
+                prefabVariants:summarizePrefabVariants(graph.diagnostics!,graph.instances)};
         }
-        return summarizePlacementDiagnostics(this.previewPlacement());
+        const prepared=this.preparePlacement(true);
+        const diagnostics=prepared?.diagnostics??[];
+        const summary=summarizePlacementDiagnostics(diagnostics);
+        if(!prepared)return {...summary,prefabVariants:[]};
+        const slots=this.prefabs.map((p,i)=>p?i:-1).filter(i=>i>=0);
+        const assignments=diagnostics.filter(d=>d.reason==='accepted').map(d=>({
+            index:d.index,prefabSlot:slots[this.pickPrefabIndex(prepared.variants.length,prepared.weights,d.index)]
+        }));
+        return {...summary,prefabVariants:summarizePrefabVariants(diagnostics,assignments)};
     }
     public placementPreviewRevision():string{
         return JSON.stringify([this.signature(),this.showPlacementGizmos,
@@ -763,9 +776,7 @@ export class SplineObjectController extends Component {
                 const pos=spline.evaluateWorldPosition(progress);Vec3.add(pos,pos,delta);
                 candidates.push({index:i,progress,position:{x:pos.x,y:pos.y,z:pos.z}});
                 if(autoFootprints){
-                    const selectedVariant=weights?
-                        selectWeightedPrefab(weights,this.rand(i,0)):
-                        Math.min(variants.length-1,Math.floor(this.rand(i,0)*variants.length));
+                    const selectedVariant=this.pickPrefabIndex(variants.length,weights,i);
                     const scaleFactor=this.scaleMultiplier*(1+jitter(7,this.randomScale));
                     const modifierScale={
                         x:modifier?.scale.x||1,y:modifier?.scale.y||1,z:modifier?.scale.z||1,
@@ -1088,9 +1099,7 @@ export class SplineObjectController extends Component {
             const progress=start+(spline.length>1e-8?d/spline.length:0);
             const modifier=this.modifiers?.sample(progress);
             const noise=this.noise?.sample(progress);
-            const variantIndex=weights?
-                selectWeightedPrefab(weights,this.rand(i,0)):
-                Math.min(variants.length-1,Math.floor(this.rand(i,0)*variants.length));
+            const variantIndex=this.pickPrefabIndex(variants.length,weights,i);
             const template=variants[variantIndex];
             const name=`Spline Object ${String(i).padStart(3,'0')}`;
             const configure=(node:Node)=>{

@@ -7,7 +7,7 @@ async function main(){
  try{
   cp.execFileSync('tsc',['-p',root+'/tsconfig.runtime.json',
     '--noEmit','false','--outDir',tmp],{stdio:'pipe'});
-  const {summarizePlacementDiagnostics,PLACEMENT_REASONS}=
+  const {summarizePlacementDiagnostics,summarizePrefabVariants,PLACEMENT_REASONS}=
     require(tmp+'/Core/SplinePlacementDiagnostics.js');
   const pt=(index,reason)=>({index,progress:index/9,
     position:{x:index,y:0,z:0},radius:0.25,reason});
@@ -30,6 +30,12 @@ async function main(){
   assert.equal(big.total,2048);
   assert.equal(big.byReason.spacing,2048);
   assert.deepEqual(big.examples.spacing,[0,1,2],'Return at most three rejected indexes per class');
+  assert.deepEqual(summarizePrefabVariants(rows,[{index:0,prefabSlot:4}]),[{slot:4,accepted:1}]);
+  assert.deepEqual(summarizePrefabVariants([],[]),[]);
+  assert.throws(()=>summarizePrefabVariants(rows,[]),/Incomplete/);
+  assert.throws(()=>summarizePrefabVariants(rows,[{index:1,prefabSlot:0}]),/assignment/);
+  assert.throws(()=>summarizePrefabVariants(rows,[{index:0,prefabSlot:-1}]),/assignment/);
+  assert.throws(()=>summarizePrefabVariants(rows,[{index:0,prefabSlot:0},{index:0,prefabSlot:0}]),/assignment/);
   const empty=summarizePlacementDiagnostics([]);
   assert.equal(empty.total,0);assert.equal(empty.accepted,0);
   assert.deepEqual(empty.examples.colliDER,undefined);
@@ -129,6 +135,11 @@ async function main(){
    assert.equal(calls.length,5,'Second click repeats plugin and Scene query without snapshot');
    const {formatPlacementSummary}=require(root+'/dist/contributions/inspector/common.js');
    assert.match(formatPlacementSummary(empty),/Total: 0/);
+   assert.match(formatPlacementSummary({...stats,prefabVariants:[{slot:4,accepted:1}]}),/Slot 4: 1/);
+   assert.match(formatPlacementSummary({...empty,prefabVariants:[]}),/No accepted placements/);
+   assert.throws(()=>formatPlacementSummary({...stats,prefabVariants:[]}),/totals/);
+   assert.throws(()=>formatPlacementSummary({...stats,prefabVariants:[{slot:4,accepted:1},{slot:4,accepted:1}]}),/order/);
+   assert.throws(()=>formatPlacementSummary({...stats,prefabVariants:[{slot:-1,accepted:1}]}));
    assert.throws(()=>formatPlacementSummary({...stats,rejected:99}));
    assert.throws(()=>formatPlacementSummary({...stats,byReason:{...stats.byReason,spacing:NaN}}));
    const graphSummary={...empty,total:3,accepted:1,rejected:2,byReason:{...empty.byReason,accepted:1,exclusion:1,surface:1},examples:{...empty.examples,exclusion:[2],surface:[0]},graphStages:[{id:'dist',type:'count',input:0,output:3,rejected:0,examples:[]},{id:'range',type:'range',input:3,output:2,rejected:1,examples:[2]},{id:'ground',type:'surface',input:2,output:1,rejected:1,examples:[0]},{id:'prefab',type:'prefab',input:1,output:1,rejected:0,examples:[]},{id:'out',type:'output',input:1,output:1,rejected:0,examples:[]}]};
