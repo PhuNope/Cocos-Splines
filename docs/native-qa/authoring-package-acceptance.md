@@ -1,0 +1,22 @@
+# Native Authoring Group / Asset Package acceptance — Creator 3.8.8
+
+Status: **NOT RUN**. Headless package tests use synthetic asset bytes and simulated AssetDB. This checklist is for actual Creator projects, not a claim of native acceptance.
+
+Record exact PREVIEW_BUILD.txt SHA, Creator version, matching Gizmos version, OS, Physics backend, source/destination project, asset paths/UUIDs, graph JSON and console log. Use disposable backed-up projects. Keep source package outside assets. No tag or release is created by these cases.
+
+| ID | Native action | Required evidence / expected result | Status |
+| --- | --- | --- | --- |
+| AP01 | Export V12 Prefab and V13 Material packages | Original source/meta bytes, manifest hashes, correct typed direct UUIDs | NOT RUN |
+| AP02 | Export V14 imported Mesh subasset and V15 shared JsonAsset | Source model + meta copied once; exact subasset UUID and graph text preserved | NOT RUN |
+| AP03 | Export V22 Terrain Density and V25 Terrain/Collider pair | .terrain source/meta and typed UUID; verify height/weights/layers and pair identity | NOT RUN |
+| AP04 | Export V23 Material Density mesh and materials | CPU-readable mesh, primitive order, material slot identity and placement indices | NOT RUN |
+| AP05 | Verify package in fresh destination, resolve dependencies, confirm install | Review partial warnings; correct AssetDB UUID/type/path; exact source and metadata bytes | NOT RUN |
+| AP06 | Reinstall identical package | Reuse only, no overwrite or refresh required | NOT RUN |
+| AP07 | Existing same path/different UUID, same UUID/different path, altered metadata | Read-only conflict plan; installation blocked; original files unchanged | NOT RUN |
+| AP08 | Native importer normalizes metadata on first import | Capture before/after bytes and hashes, preserve changed pair, report incomplete rollback; no automatic exception | NOT RUN |
+| AP09 | Missing transitive texture/opaque model dependency | Missing explicit dependencies block; manual review of opaque dependencies; no full coverage claim | NOT RUN |
+| AP10 | Import verified group after package installation | Exact authoring readback, local transforms, references, graph rebuild, no automatic scene import by package itself | NOT RUN |
+| AP11 | Undo/Redo then save/close/reopen and Prefab instantiate | Reference identity within wrapper, slot order, graph settings and no missing scripts/assets | NOT RUN |
+| AP12 | V24 explicit batch respawn and V25 surface raycast with supported backend | Compare candidate indices, priority order and actual hit positions before/after import | NOT RUN |
+
+For each case attach source/destination manifest, plan, log, screenshot or serialized readback, and record PASS/FAIL/NOT RUN with reproduction. For AP08 attach exact metadata diff and importer/type/version; do not relax the byte equality policy without specific evidence and a reviewed rule. A successful installation does not prove that all external binary dependencies are present. Keep native acceptance open until these cases are executed and reviewed.

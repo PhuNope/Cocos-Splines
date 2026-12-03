@@ -25,6 +25,10 @@ Roadmap lịch sử vẫn chứa các mục chưa đánh dấu, kể cả yêu c
 
 Xem [roadmap](UNITY_PARITY_ROADMAP_VI.md), [native QA](../examples/installable/Performance/NATIVE_QA.md), [comparison](native-qa/README.md).
 
+## Asset package acceptance
+
+Headless V1–V25 matrix covers real parser and filesystem package operations with simulated AssetDB. `.terrain` binaries are accepted but dependency coverage remains partial. Metadata normalization is a blocking conflict, not automatically accepted. Native evidence and cross-project cases: [authoring package acceptance](native-qa/authoring-package-acceptance.md), all NOT RUN until executed on Creator.
+
 ## Checklist nâng cấp
 
 Backup project/scene/prefab trước khi thay extension; cài đúng Cocos-Gizmos, giữ UUID metadata, không copy đè examples đã sửa; kiểm tra serialized enum/default và component references. Không tự động migration các custom script hoặc scene legacy. Chạy N01–N10 trên bản ZIP chính xác dự kiến chốt. Không có tuyên bố Unity parity 100% hay native performance pass.

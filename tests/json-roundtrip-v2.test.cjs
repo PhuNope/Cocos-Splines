@@ -1403,6 +1403,7 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
   result=await methods.importSplineAuthoringGroupJSON(groupV25Text);assert.equal(result.ok,false);assert.equal(next,missing25);failGraphInputAsset=false;
   selected=['source'];failGraphInputRestore=true;
   result=await methods.importSplineAuthoringGroupJSON(groupV25Text);assert.equal(result.ok,false);assert.equal(removed,removed25+1);assert.equal(snapshots,shots25+1);failGraphInputRestore=false;
+  await require('./authoring-asset-package-integration.cjs')([groupText,groupV2Text,groupV3Text,groupV4Text,groupV5Text,groupV6Text,groupV7Text,groupV8Text,groupV9Text,groupV10Text,groupV11Text,groupV12Text,groupV13Text,groupV14Text,groupV15Text,groupV16Text,groupV17Text,groupV18Text,groupV19Text,groupV20Text,groupV21Text,groupV22Text,groupV23Text,groupV24Text,groupV25Text]);
   const cfg=require('../package.json').contributions.messages;
   assert.deepEqual(cfg['inspect-spline-authoring-group-assets'].methods,['inspectSplineAuthoringGroupAssets']);
   assert.deepEqual(cfg['import-spline-authoring-group-json'].methods,['importSplineAuthoringGroupJSON']);

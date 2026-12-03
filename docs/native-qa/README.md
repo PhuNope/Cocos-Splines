@@ -629,3 +629,7 @@ Use `join-prefab-knot-override-template.json` with the existing `validate-join-p
 ### Prefab asset association evidence (opt-in)
 
 Set `requirePrefabAssociation: true` in either override manifest to require reported linkage. New Join QA snapshots read Creator 3.8.8 engine-internal `Node.prefab`, `PrefabInfo.root`, `asset._uuid`, and `fileId` without writing them. Only complete root-owned direct Knot mappings are supported; absent/partial metadata, nested roots, duplicate file IDs or inaccessible getter return unavailable (explicit null prefab is unlinked). The target and control must report the manifest asset UUID and identical ordered root/knot file IDs at baseline, with stable association across all five stages. Original can be unlinked or linked to the same mapping; unavailable original blocks the opt-in review. Old manifests omit the flag and retain previous behavior. Reported linkage is not asset database existence or serialized prefab file proof; native metadata/Save/Reopen must still be observed on actual Creator. No runtime API change. NOT_CERTIFIED.
+
+## Authoring Group / Asset Package acceptance
+
+See [Authoring Package acceptance matrix](authoring-package-acceptance.md). The headless V1–V25 fixture matrix does not certify native asset importers, Physics, Undo/Redo or Prefab persistence.

@@ -4,7 +4,7 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const {parseSplineAuthoringGroupJSON,serializeSplineAuthoringGroupJSON,collectPortableAssetReferences,createPortableAssetMapping,parsePortableAssetMapping}=require('./SplineJsonInterop');
 const FORMAT='cocos-splines/asset-package',MAX_ASSETS=512,MAX_BYTES=128*1024*1024,MAX_FILE=64*1024*1024,MAX_SCAN=8*1024*1024;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:@[0-9a-f]{1,32})?$/;
-const EXT=new Set(['.prefab','.mtl','.json','.asset','.fbx','.gltf','.glb','.png','.jpg','.jpeg','.webp','.tga','.bmp','.hdr','.exr','.mesh','.ktx','.ktx2','.dds','.effect','.bin','.wav','.mp3','.ogg']);
+const EXT=new Set(['.prefab','.mtl','.json','.asset','.fbx','.gltf','.glb','.png','.jpg','.jpeg','.webp','.tga','.bmp','.hdr','.exr','.mesh','.ktx','.ktx2','.dds','.effect','.bin','.terrain','.wav','.mp3','.ogg']);
 const TEXT=new Set(['.prefab','.mtl','.json','.asset','.gltf']);
 const MODEL=new Set(['.fbx','.gltf','.glb','.mesh']);
 const sha=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
@@ -124,6 +124,7 @@ async function collectAssetPackage(input,{project,request,guard=()=>{}}){
         verifyMeta(meta,rootUuid);
         files.set(rel,{bytes,meta,source:file,uuid:rootUuid});
         if(MODEL.has(ext))addWarning('Model dependency coverage is incomplete: assets/'+rel);
+        if(ext==='.terrain')addWarning('Terrain binary dependency coverage is incomplete; layer textures and importer dependencies must be checked in Creator: assets/'+rel);
         if(ext==='.prefab')addWarning('Prefab script/component classes must already exist in destination: assets/'+rel);
         if(ext==='.effect')addWarning('Effect include dependencies are not traversed: assets/'+rel);
         for(const [kind,data] of [[ext,bytes],['.meta',meta]]){
@@ -345,8 +346,8 @@ async function planAssetPackageImport(verified,{project,request,guard=()=>{}}){
         const exists=source.exists&&meta.exists;
         if(exists&&!reasons.length){
             try{
-                if(sha(readStable(root,source.file,file.bytes))!==file.sha256||sha(readStable(root,meta.file,file.metaBytes))!==file.metaSha256)
-                    reasons.push('existing source/meta content differs');
+                if(sha(readStable(root,source.file,MAX_FILE))!==file.sha256)reasons.push('existing source content differs');
+                if(sha(readStable(root,meta.file,MAX_SCAN))!==file.metaSha256)reasons.push('existing metadata content differs; importer normalization is not automatically accepted');
             }catch{reasons.push('existing source/meta cannot be verified');}
             if(existingUuid!==file.sourceUuid||rootInfo?.uuid!==file.sourceUuid)reasons.push('existing asset not indexed with expected UUID');
         }else if(!exists&&(rootInfo!=null||existingUuid!=null&&existingUuid!==''))reasons.push('AssetDB record exists without matching source/meta pair');
