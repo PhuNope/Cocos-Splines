@@ -330,7 +330,7 @@ export function buildArcCubicCorrespondence(lut:ArcLUT,targetDistances:readonly 
  */
 export function verifyTopologyReadback(source:readonly M.KnotData[],target:readonly M.KnotData[],
     closed:boolean,samplesPerCurve:number,tolerance:number,worldLinear?:AffineLinearMetric,
-    sourceIndices?:readonly number[]):PiecewiseDeviationBound {
+    sourceIndices?:readonly number[],adaptiveBoundaries?:readonly number[]):PiecewiseDeviationBound {
     if(typeof closed!=='boolean'||!Array.isArray(source)||!Array.isArray(target)||
         source.length<(closed?3:2)||source.length>512||target.length<(closed?3:2)||target.length>128||
         !Number.isInteger(samplesPerCurve)||samplesPerCurve<4||samplesPerCurve>256)
@@ -347,7 +347,12 @@ export function verifyTopologyReadback(source:readonly M.KnotData[],target:reado
     const a=Array.from({length:segments},(_,i)=>M.segment(lut.knots,i,closed));
     const b=Array.from({length:count},(_,i)=>M.segment(actual,i,closed));
     let pieces:CubicCorrespondencePiece[];
-    if(sourceIndices===undefined){
+    if(adaptiveBoundaries!==undefined){
+        if(sourceIndices!==undefined||!Array.isArray(adaptiveBoundaries)||adaptiveBoundaries.length!==count+1||
+            Array.from(adaptiveBoundaries).some((d,i)=>!Number.isFinite(d)||(i>0&&d<=adaptiveBoundaries[i-1])))
+            throw Error('Invalid adaptive topology readback boundaries.');
+        pieces=buildArcCubicCorrespondence(lut,adaptiveBoundaries).pieces;
+    }else if(sourceIndices===undefined){
         const spacing=lut.total/count;
         pieces=buildArcCubicCorrespondence(lut,Array.from({length:count+1},(_,i)=>i===count?lut.total:spacing*i)).pieces;
     }else{

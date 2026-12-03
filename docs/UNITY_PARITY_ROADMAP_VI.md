@@ -708,3 +708,6 @@ Chỉ xóa khi đã xác định call sites, API thay thế, tests và migration
 - [ ] Phase 2.24c2b2 — verify actual reconstructed Scene geometry and shared world transform before snapshot, including retained rotated handles, 2D projection and rounding; rollback on proof/readback failure; native Creator acceptance.
 
 - [x] Phase 2.24c2b2a — pre-snapshot Scene readback proof: rebuild source correspondence, evaluate actual target Knot controls using Container collect (rotation, linked handles, plane projection), exact sibling world matrix and ordered generated Knot IDs, source/target revision checks, rollback on failed or missing proof. Mock Editor and core regression added. Save/reopen, native Undo/Redo and asynchronous Scene mutation acceptance still pending.
+
+- [x] Phase 2.25a — adaptive nonuniform resample core: minimum topology seed, split a proven failing span, prefer authored knot distance near span midpoint, cache fitted spans, global fitting/proof work limits, complete reconstructed cubic proof, explicit adaptive distance boundaries and readback support. Deterministic greedy search, not globally minimum knots. Local/explicit affine World supported; no Inspector action yet.
+- [ ] Phase 2.25b — expose adaptive tolerance/max Knot control in Inspector and route adaptive boundaries through guarded Scene readback; native acceptance.

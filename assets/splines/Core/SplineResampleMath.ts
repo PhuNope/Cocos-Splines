@@ -14,7 +14,7 @@
  */
 import * as M from './SplineMath';
 import {applyAffineLinear,snapshotAffineLinear,buildArcCubicCorrespondence,boundPiecewiseCubicDeviation} from './SplineCubicDeviation';
-import type {AffineLinearMetric,CubicDeviationOptions,PiecewiseDeviationBound} from './SplineCubicDeviation';
+import type {AffineLinearMetric,CubicDeviationOptions,PiecewiseDeviationBound,CubicControls} from './SplineCubicDeviation';
 export interface ResampleOptions {
     mode:'count'|'spacing';
     target:number;
@@ -177,4 +177,123 @@ export function resampleSpline(
             ' exceeds tolerance '+options.tolerance+'. Increase Knot count or tolerance.');
     return {knots,count,closed,sourceLength:length,
         actualSpacing:distanceSpan,estimatedMaxError:maxError,testSamples,...(continuousBound?{continuousBound}:{})};
+}
+
+/** Adaptive fitting with nonuniform arc-distance span boundaries.
+ * Start with the minimum topology, split the span containing a proven
+ * violation, and re-prove the complete reconstructed curve. This is a
+ * bounded greedy search, not a globally minimal-knot optimizer.
+ */
+export interface AdaptiveResampleOptions {
+    tolerance:number;
+    space?:'local'|'world';
+    worldLinear?:AffineLinearMetric;
+    samplesPerCurve?:number;
+    maxKnots?:number;
+    maxFits?:number;
+    /** Aggregate correspondence/proof work across all attempts. */
+    maxProofWork?:number;
+    maxDepth?:number;
+}
+export interface AdaptiveResampleResult extends ResampleResult {
+    continuousBound:PiecewiseDeviationBound;
+    /** Approximate source chord distances, including both endpoints. */
+    adaptiveBoundaries:number[];
+    adaptiveWork:{attempts:number;fits:number;proofWork:number;proofNodes:number;knotBoundarySplits:number};
+}
+export function adaptiveResampleSpline(source:readonly M.KnotData[],closed:boolean,
+    options:AdaptiveResampleOptions):AdaptiveResampleResult {
+    if(typeof closed!=='boolean'||!Array.isArray(source)||source.length<(closed?3:2)||source.length>512||
+        !Array.from(source).every(validKnot))throw Error('Adaptive Resample requires finite source Knots.');
+    if(!options||!Number.isFinite(options.tolerance)||options.tolerance<.0001||options.tolerance>10000||
+        (options.space!==undefined&&options.space!=='local'&&options.space!=='world'))
+        throw Error('Invalid Adaptive Resample tolerance or space.');
+    if((options.space==='world')!==(options.worldLinear!==undefined))
+        throw Error('Adaptive Resample World requires an explicit affine matrix.');
+    const matrix=options.worldLinear===undefined?undefined:snapshotAffineLinear(options.worldLinear);
+    const metric=matrix?(p:M.V3)=>applyAffineLinear(matrix,p):localMetric;
+    const maxKnots=options.maxKnots??128,maxFits=options.maxFits??256,
+        maxProofWork=options.maxProofWork??262144,maxDepth=options.maxDepth??16;
+    const minimum=closed?3:2,rawSteps=options.samplesPerCurve??64;
+    if(!Number.isInteger(maxKnots)||maxKnots<minimum||maxKnots>128||
+        !Number.isInteger(maxFits)||maxFits<1||maxFits>512||
+        !Number.isInteger(maxProofWork)||maxProofWork<1||maxProofWork>1048576||
+        !Number.isInteger(maxDepth)||maxDepth<0||maxDepth>24||
+        !Number.isInteger(rawSteps)||rawSteps<4||rawSteps>256)
+        throw Error('Invalid Adaptive Resample work budget.');
+    const steps=Math.max(32,rawSteps),segments=closed?source.length:source.length-1;
+    if(steps*segments>65536)throw Error('Adaptive Resample exceeds arc sample budget.');
+    const lut=M.buildArcLUT(source.slice(),closed,steps,metric),length=lut.total;
+    if(!Number.isFinite(length)||length<=1e-6)throw Error('Cannot adaptively resample zero-length or invalid spline.');
+    const sourceControls=Array.from({length:segments},(_,i)=>M.segment(lut.knots,i,closed));
+    const initialSpans=closed?3:1;
+    const boundaries=Array.from({length:initialSpans+1},(_,i)=>i===initialSpans?length:length*i/initialSpans);
+    const cache=new Map<string,ReturnType<typeof solveSpan>>();
+    let attempts=0,fits=0,proofWork=0,proofNodes=0,knotBoundarySplits=0;
+    while(true){
+        const spanCount=boundaries.length-1,count=closed?spanCount:spanCount+1;
+        const correspondence=buildArcCubicCorrespondence(lut,boundaries);
+        const remaining=maxProofWork-proofWork;
+        if(correspondence.pieces.length>Math.min(remaining,65535))
+            throw Error('Adaptive Resample proof work budget exhausted; tolerance not proved.');
+        const spans=[] as ReturnType<typeof solveSpan>[];
+        for(let i=0;i<spanCount;i++){
+            const start=boundaries[i],end=boundaries[i+1],key=start+':'+end;
+            let span=cache.get(key);
+            if(!span){
+                if(fits>=maxFits)throw Error('Adaptive Resample fitting budget exhausted; tolerance not proved.');
+                fits++;
+                span=solveSpan(lut,start,end,24,true);
+                cache.set(key,span);
+            }
+            spans.push(span);
+        }
+        const knots:M.KnotData[]=Array.from({length:count},(_,i)=>{
+            const prev=spans[(i+spanCount-1)%spanCount],next=spans[i%spanCount];
+            const pos=!closed&&i===count-1?prev.p3:next.p0;
+            return {position:point(pos.x,pos.y,pos.z),mode:4,tension:1/3,
+                tangentIn:closed||i>0?M.sub(prev.p2,prev.p3):point(),
+                tangentOut:closed||i<spanCount?M.sub(next.p1,next.p0):point()};
+        });
+        const targetControls:CubicControls[]=Array.from({length:spanCount},(_,i)=>M.segment(knots,i,closed));
+        const proof=boundPiecewiseCubicDeviation(sourceControls,targetControls,correspondence.pieces,options.tolerance,
+            {closed,worldLinear:matrix,maxDepth,maxNodes:Math.min(65535,remaining)});
+        attempts++;proofNodes+=proof.visited;proofWork+=Math.max(proof.visited,correspondence.pieces.length);
+        if(proof.status==='within'){
+            let estimatedMaxError=0,testSamples=0;
+            // Sample the actual represented pairing, including stationary cells.
+            for(const {source:a,target:b} of correspondence.pieces){
+                for(const u of [0,.5,1]){
+                    const p=M.bezier(...sourceControls[a.segment],a.from+(a.to-a.from)*u);
+                    const q=M.bezier(...targetControls[b.segment],b.from+(b.to-b.from)*u);
+                    const error=M.distance(metric(p),metric(q));
+                    if(!Number.isFinite(error))throw Error('Invalid Adaptive Resample sample metric.');
+                    estimatedMaxError=Math.max(estimatedMaxError,error);testSamples++;
+                }
+            }
+            return {knots,count,closed,sourceLength:length,actualSpacing:length/spanCount,
+                estimatedMaxError,testSamples,continuousBound:proof,adaptiveBoundaries:boundaries.slice(),
+                adaptiveWork:{attempts,fits,proofWork,proofNodes,knotBoundarySplits}};
+        }
+        // An unresolved proof has no reliable witness; fail closed instead
+        // of treating a budget or numeric failure as geometric evidence.
+        if(proof.status!=='exceeds'||proof.witnessPiece===null)
+            throw Error('Adaptive Resample deviation unresolved ('+proof.reason+'); tolerance not proved.');
+        if(count>=maxKnots)throw Error('Adaptive Resample Knot limit reached; tolerance not proved.');
+        const index=correspondence.pieces[proof.witnessPiece].target.segment;
+        const lo=boundaries[index],hi=boundaries[index+1],width=hi-lo,mid=lo+width*.5;
+        let split=mid,best=Infinity;
+        // Prefer an authored knot within the central part of the failing
+        // span. This can preserve corners instead of splitting near them.
+        // Equal-distance ties are deterministic (earliest source knot).
+        for(let i=1;i<segments;i++){
+            const d=lut.lengths[i*steps];
+            if(d<lo+width*.15||d>hi-width*.15||!(d>lo&&d<hi))continue;
+            const score=Math.abs(d-mid);
+            if(score<best){best=score;split=d;}
+        }
+        if(!(split>lo&&split<hi))throw Error('Adaptive Resample split has no representable progress.');
+        if(best!==Infinity)knotBoundarySplits++;
+        boundaries.splice(index+1,0,split);
+    }
 }

@@ -5,7 +5,7 @@ const project=path.resolve(__dirname,'..'),tmp=fs.mkdtempSync(path.join(os.tmpdi
 try{
  cp.execFileSync('tsc',['-p',path.join(project,'tsconfig.runtime.json'),
   '--noEmit','false','--outDir',tmp]);
- const {resampleSpline}=require(path.join(tmp,'Core/SplineResampleMath.js'));
+ const {resampleSpline,adaptiveResampleSpline}=require(path.join(tmp,'Core/SplineResampleMath.js'));
  const M=require(path.join(tmp,'Core/SplineMath.js'));
  const v=(x=0,y=0,z=0)=>({x,y,z}),linear=(x)=>({
   position:v(x),tangentIn:v(),tangentOut:v(),mode:1,
@@ -118,5 +118,34 @@ try{
  assert.throws(()=>resampleSpline(straight,false,worldContinuous,p=>p),/custom callback/);
  assert.throws(()=>resampleSpline(straight,false,{...worldContinuous,worldLinear:[1,2]}),/affine/);
  assert.throws(()=>resampleSpline(straight,false,{...worldContinuous,worldLinear:Array(9).fill(0)}),/zero-length/);
+ // Adaptive nonuniform fit: proof is mandatory and unchanged source is verified.
+ const {verifyTopologyReadback}=require(path.join(tmp,'Core/SplineCubicDeviation.js'));
+ const adaptLine=adaptiveResampleSpline(straight,false,{tolerance:.005});
+ assert.equal(adaptLine.count,2);assert.equal(adaptLine.continuousBound.status,'within');
+ assert.deepEqual(adaptLine.adaptiveBoundaries,[0,adaptLine.sourceLength]);
+ const adaptiveCorner=[linear(0),linear(8),{...linear(8),position:v(8,2)}];
+ const originalCorner=JSON.stringify(adaptiveCorner);
+ const adaptive=adaptiveResampleSpline(adaptiveCorner,false,{tolerance:.02});
+ assert(adaptive.count>=3);assert(adaptive.adaptiveWork.knotBoundarySplits>=1);
+ assert(adaptive.adaptiveBoundaries.some(d=>Math.abs(d-8)<1e-8));
+ assert(adaptive.continuousBound.upperSquared<=.02**2);
+ assert.equal(JSON.stringify(adaptiveCorner),originalCorner);
+ assert.equal(verifyTopologyReadback(adaptiveCorner,adaptive.knots,false,64,.02,undefined,undefined,adaptive.adaptiveBoundaries).status,'within');
+ assert.deepEqual(adaptiveResampleSpline(adaptiveCorner,false,{tolerance:.02}),adaptive);
+ const widths=adaptive.adaptiveBoundaries.slice(1).map((x,i)=>x-adaptive.adaptiveBoundaries[i]);
+ assert(Math.max(...widths)>Math.min(...widths)*1.1);
+ const loopAdaptive=adaptiveResampleSpline(closed,true,{tolerance:.25});
+ assert(loopAdaptive.closed&&loopAdaptive.count>=3);
+ assert.equal(verifyTopologyReadback(closed,loopAdaptive.knots,true,64,.25,undefined,undefined,loopAdaptive.adaptiveBoundaries).status,'within');
+ const worldAdaptive=adaptiveResampleSpline(straight,false,{tolerance:.01,space:'world',worldLinear});
+ near(worldAdaptive.sourceLength,8);assert.equal(worldAdaptive.continuousBound.status,'within');
+ assert(worldAdaptive.adaptiveWork.proofWork<=262144);
+ assert(worldAdaptive.adaptiveWork.proofNodes<=worldAdaptive.adaptiveWork.proofWork);
+ assert.throws(()=>adaptiveResampleSpline(adaptiveCorner,false,{tolerance:.02,maxKnots:2}),/Knot limit/);
+ assert.throws(()=>adaptiveResampleSpline(adaptiveCorner,false,{tolerance:.02,maxFits:1}),/fitting budget/);
+ assert.throws(()=>adaptiveResampleSpline(straight,false,{tolerance:.005,maxProofWork:1}),/proof work budget/);
+ assert.throws(()=>adaptiveResampleSpline(straight,false,{tolerance:.005,space:'world'}),/affine/);
+ assert.throws(()=>adaptiveResampleSpline(straight,false,{tolerance:.005,maxKnots:129}),/budget/);
+ assert.throws(()=>verifyTopologyReadback(adaptiveCorner,adaptive.knots,false,64,.02,undefined,undefined,[0,0,10]),/boundaries/);
  console.log('RESAMPLE MATH PASS: Count/spacing, affine World length, curved fit, closed seam, tolerance, finite/2D guards.');
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

@@ -69,3 +69,5 @@ Phase 2.24c2a adds continuous World core mode via explicit `worldLinear` row-maj
 Phase 2.24c2b1 exposes Continuous (plan proof) in the Resample Spline inspector and captures the authoritative Scene affine linear matrix for World mode. Proof payload is validated before allocation; existing source revision and one-snapshot copy transaction remain. The UI explicitly labels planned-control proof only; serialized engine geometry and native Undo/Redo acceptance are still unverified.
 
 Phase 2.24c2b2a re-proves actual in-memory Scene evaluator geometry before the Undo snapshot for Continuous topology copies. Requires exact shared world frame and generated Knot identity/order; failed readback uses existing guarded cleanup. Does not certify disk serialization, save/reopen or mutations after readback. Native acceptance NOT RUN.
+
+Phase 2.25a implements adaptive nonuniform resampling in Core API with mandatory continuous proof and bounded greedy work. Adaptive boundaries are accepted by the readback verifier; Editor transport/UI and native acceptance remain pending. Existing Count/Spacing/Simplify behavior unchanged.
