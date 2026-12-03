@@ -243,3 +243,5 @@ Use **Create PBR LOD QA Fixture** from the extension menu to generate reference/
 The Native LOD fixture also includes NativeLodCameraProbe.ts and NativeLodProbeMath.ts for opt-in Play-mode camera switching evidence. See NativeLodQaFixture.md.
 
 For asymmetric PBR texture import QA, choose Texture Reference / Texture Alternate in Create PBR LOD QA Fixture. See `GeometryGraph/NativePbrTextureQaFixture.md` for expected PNG quadrants, normal orientation and native evidence instructions.
+
+**Adaptive Resample:** `Topology/AdaptiveResample/AdaptiveResampleSetup.md` with five importable geometry JSON fixtures (Open 3D, XY, closed XZ, dense cubic, nonuniform World scale). Use Cocos Splines JSON → Import JSON as new Spline, then Adaptive Inspector. Native AR01–AR10 remain NOT RUN. Reinstall adds missing files without replacing user edits.

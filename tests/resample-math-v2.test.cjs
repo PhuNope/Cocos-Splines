@@ -270,5 +270,31 @@ try{
  assert.deepEqual(withoutCache(lazy),withoutCache(noCaches));
  assert.equal(noCaches.adaptiveCache.proofEntries,0);assert.equal(noCaches.correspondenceCache.storedPieces,0);
  assert.throws(()=>adaptiveResampleSpline(straight,false,{tolerance:.01,cacheAdmission:'invalid'}),/admission/);
+ // Actual installable JSON fixtures, interpreted as resolved Broken knots.
+ const {parseSplineJSON}=require('../src/SplineJsonInterop');
+ const fixtureFolder=path.join(project,'examples/installable/Topology/AdaptiveResample');
+ function checkFixture(file,tolerance,cornerAngleDegrees,expectedCount,expectedCorners,world=false){
+  const model=parseSplineJSON(fs.readFileSync(path.join(fixtureFolder,file),'utf8'));
+  const source=model.knots.map(k=>({position:v(...k.position),tangentIn:v(...k.tangentIn),tangentOut:v(...k.tangentOut),mode:4,tension:1/3}));
+  const matrix=world?[model.localTransform.scale[0],0,0,0,model.localTransform.scale[1],0,0,0,model.localTransform.scale[2]]:undefined;
+  const opts={tolerance,cornerAngleDegrees,samplesPerCurve:model.samplesPerCurve,...(matrix?{space:'world',worldLinear:matrix}:{})};
+  const plan=adaptiveResampleSpline(source,model.closed,opts);
+  if(expectedCount!==null)assert.equal(plan.count,expectedCount,file);
+  else assert(plan.count<source.length,file+' must reduce knots');
+  assert.equal(plan.adaptiveWork.protectedCorners,expectedCorners,file);
+  assert.equal(verifyTopologyReadback(source,plan.knots,model.closed,model.samplesPerCurve,tolerance,matrix,undefined,plan.adaptiveBoundaries,cornerAngleDegrees).status,'within');
+  const hidden=model.dimension===1?'z':model.dimension===2?'y':null;
+  if(hidden)assert(plan.knots.every(k=>[k.position,k.tangentIn,k.tangentOut].every(p=>p[hidden]===0)));
+  return {source,plan,opts};
+ }
+ checkFixture('Straight17.json',.02,45,2,0);
+ const fixtureCorner=checkFixture('CornerXY.json',.02,45,3,1);
+ checkFixture('ClosedRectangleXZ.json',.02,45,4,4);
+ const denseFixture=checkFixture('DenseCurve3D.json',.15,45,null,0);
+ assert(denseFixture.plan.knots.some(k=>Math.abs(k.position.z)+Math.abs(k.tangentOut.z)>0));
+ checkFixture('WorldCornerXY.json',10,45,2,0);
+ checkFixture('WorldCornerXY.json',10,45,3,1,true);
+ checkFixture('CornerXY.json',10,0,2,0);
+ assert.throws(()=>adaptiveResampleSpline(fixtureCorner.source,false,{...fixtureCorner.opts,maxKnots:2}),/protected corners/);
  console.log('RESAMPLE MATH PASS: Count/spacing, affine World length, curved fit, closed seam, tolerance, finite/2D guards.');
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

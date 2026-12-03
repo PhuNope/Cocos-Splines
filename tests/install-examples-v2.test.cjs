@@ -36,6 +36,16 @@ try {
  assert(fs.existsSync(path.join(first.folder,'Performance/NativeLodChunkProbeMath.ts')));
  assert(fs.existsSync(path.join(first.folder,'Performance/NativeLodChunkProbe.ts')));
  assert(fs.existsSync(path.join(first.folder,'Performance/NATIVE_QA.md')));
+ const adaptiveFolder='Topology/AdaptiveResample';
+ for(const file of ["Straight17.json","CornerXY.json","ClosedRectangleXZ.json","DenseCurve3D.json","WorldCornerXY.json","AdaptiveResampleSetup.md"]){
+  const rel=adaptiveFolder+'/'+file;
+  assert(EXAMPLE_FILES.some(([target])=>target===rel));
+  assert.deepEqual(fs.readFileSync(path.join(first.folder,rel)),fs.readFileSync(path.join(root,'examples/installable',rel)));
+ }
+ const adaptiveGuide=fs.readFileSync(path.join(first.folder,adaptiveFolder,'AdaptiveResampleSetup.md'),'utf8');
+ assert(adaptiveGuide.includes('AR01–AR10')&&adaptiveGuide.includes('NOT RUN'));
+ const {parseSplineJSON}=require('../src/SplineJsonInterop');
+ for(const file of ["Straight17.json","CornerXY.json","ClosedRectangleXZ.json","DenseCurve3D.json","WorldCornerXY.json"])assert(parseSplineJSON(fs.readFileSync(path.join(first.folder,adaptiveFolder,file),'utf8')).knots.length>=2);
  assert(fs.existsSync(path.join(first.folder,'GeometryGraph/NativeLodQaFixture.md')));
  assert(fs.existsSync(path.join(first.folder,'GeometryGraph/NativePbrTextureQaFixture.md')));
  assert(fs.existsSync(path.join(first.folder,'GeometryGraph/NativeLodCameraProbe.ts')));
