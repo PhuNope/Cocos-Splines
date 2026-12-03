@@ -73,3 +73,5 @@ Phase 2.24c2b2a re-proves actual in-memory Scene evaluator geometry before the U
 Phase 2.25a implements adaptive nonuniform resampling in Core API with mandatory continuous proof and bounded greedy work. Adaptive boundaries are accepted by the readback verifier; Editor transport/UI and native acceptance remain pending. Existing Count/Spacing/Simplify behavior unchanged.
 
 Phase 2.25b exposes Adaptive in the Resample Spline inspector. Max Knots is a cap; error check is forced Continuous; exact adaptive boundaries reach Scene readback before snapshot. No fallback to uniform or sampled mode. Native acceptance NOT RUN.
+
+Phase 2.25c1 adds optional bounded post-proof Knot pruning to Adaptive. It retains the last complete proof if refinement fails or runs out of budget; reports trial/removal counts and early stop. Editor uses fixed 32-trial cap and existing readback. Native acceptance NOT RUN.

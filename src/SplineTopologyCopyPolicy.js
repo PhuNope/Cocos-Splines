@@ -102,11 +102,13 @@ function validateAdaptiveCopyBoundaries(value,count,closed,sourceLength){
     return value.slice();
 }
 function validateAdaptiveCopyWork(work){
-    const limits={attempts:128,fits:256,proofWork:262144,proofNodes:262144,knotBoundarySplits:127};
+    const limits={attempts:128,fits:256,proofWork:262144,proofNodes:262144,knotBoundarySplits:127,
+        refinementAttempts:32,removedKnots:32};
     if(!work||Object.keys(limits).some(k=>!Number.isInteger(work[k])||work[k]<0||work[k]>limits[k])||
        work.attempts<1||work.fits<1||work.proofNodes<1||work.proofNodes>work.proofWork||
-       work.knotBoundarySplits>=work.attempts)
+       work.knotBoundarySplits>=work.attempts||work.removedKnots>work.refinementAttempts||
+       work.removedKnots>=work.attempts||typeof work.refinementLimited!=='boolean')
         throw Error('Invalid adaptive topology work evidence.');
-    return Object.fromEntries(Object.keys(limits).map(k=>[k,work[k]]));
+    return {...Object.fromEntries(Object.keys(limits).map(k=>[k,work[k]])),refinementLimited:work.refinementLimited};
 }
 module.exports={validateAdaptiveCopyBoundaries,validateAdaptiveCopyWork,captureContainerAppearance,validateContainerAppearance,appearanceWrites,omittedDataSummary,validateContinuousCopyProof,captureCopyWorldLinear};

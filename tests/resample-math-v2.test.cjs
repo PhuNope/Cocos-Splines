@@ -147,5 +147,28 @@ try{
  assert.throws(()=>adaptiveResampleSpline(straight,false,{tolerance:.005,space:'world'}),/affine/);
  assert.throws(()=>adaptiveResampleSpline(straight,false,{tolerance:.005,maxKnots:129}),/budget/);
  assert.throws(()=>verifyTopologyReadback(adaptiveCorner,adaptive.knots,false,64,.02,undefined,undefined,[0,0,10]),/boundaries/);
+ // Refinement never sacrifices the proved seed or exceeds shared budgets.
+ const unrefined=adaptiveResampleSpline(adaptiveCorner,false,{tolerance:.02,maxRefinementAttempts:0});
+ assert.equal(unrefined.adaptiveWork.refinementAttempts,0);
+ assert.equal(unrefined.adaptiveWork.removedKnots,0);
+ assert.equal(adaptive.count,unrefined.count-adaptive.adaptiveWork.removedKnots);
+ assert(adaptive.adaptiveWork.refinementAttempts>0);
+ assert(adaptive.adaptiveWork.refinementAttempts<=32);
+ assert.equal(adaptive.adaptiveBoundaries[0],0);
+ assert.equal(adaptive.adaptiveBoundaries.at(-1),adaptive.sourceLength);
+ assert(adaptive.adaptiveBoundaries.every(d=>unrefined.adaptiveBoundaries.includes(d)));
+ const exhausted=adaptiveResampleSpline(adaptiveCorner,false,{tolerance:.02,maxFits:unrefined.adaptiveWork.fits,maxProofWork:unrefined.adaptiveWork.proofWork});
+ assert.deepEqual(exhausted.knots,unrefined.knots);
+ assert.deepEqual(exhausted.continuousBound,unrefined.continuousBound);
+ assert.equal(exhausted.adaptiveWork.refinementLimited,true);
+ assert(exhausted.adaptiveWork.fits<=unrefined.adaptiveWork.fits);
+ assert(exhausted.adaptiveWork.proofWork<=unrefined.adaptiveWork.proofWork);
+ assert.equal(verifyTopologyReadback(adaptiveCorner,exhausted.knots,false,64,.02,undefined,undefined,exhausted.adaptiveBoundaries).status,'within');
+ const capped=adaptiveResampleSpline(closed,true,{tolerance:.25,maxRefinementAttempts:1});
+ assert(capped.adaptiveWork.refinementAttempts<=1);
+ assert(capped.count>=3);assert.deepEqual(capped.knots[0].position,v());
+ assert.equal(verifyTopologyReadback(closed,capped.knots,true,64,.25,undefined,undefined,capped.adaptiveBoundaries).status,'within');
+ assert.throws(()=>adaptiveResampleSpline(straight,false,{tolerance:.005,maxRefinementAttempts:-1}),/budget/);
+ assert.throws(()=>adaptiveResampleSpline(straight,false,{tolerance:.005,maxRefinementAttempts:129}),/budget/);
  console.log('RESAMPLE MATH PASS: Count/spacing, affine World length, curved fit, closed seam, tolerance, finite/2D guards.');
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

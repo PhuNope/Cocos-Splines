@@ -713,3 +713,5 @@ Chỉ xóa khi đã xác định call sites, API thay thế, tests và migration
 - [ ] Phase 2.25b — expose adaptive tolerance/max Knot control in Inspector and route adaptive boundaries through guarded Scene readback; native acceptance.
 
 - [x] Phase 2.25b — Adaptive Inspector mode, Max Knots cap (not target), mandatory Continuous proof, SplineContainer adaptive plan API, Scene-owned affine metric and work limits, exact nonuniform distance mapping through guarded readback, work diagnostics and mock rollback tests. Native Creator acceptance and save/reopen remain pending.
+
+- [x] Phase 2.25c1 — bounded post-proof adaptive pruning: try removing generated split boundaries before authored ones; accept only a fresh complete reconstructed proof; share fit cache and total proof work, retain last valid topology on failed/unresolved/limited refinement, preserve endpoints and closed anchor. Core maxRefinementAttempts (default 32, 0 disables); Editor diagnostics and regressions. Greedy, not global minimality; witness-driven split-position refinement remains open.

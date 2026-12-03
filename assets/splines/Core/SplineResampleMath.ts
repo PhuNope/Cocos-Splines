@@ -194,12 +194,15 @@ export interface AdaptiveResampleOptions {
     /** Aggregate correspondence/proof work across all attempts. */
     maxProofWork?:number;
     maxDepth?:number;
+    /** Optional post-proof merge trials, sharing the original work limits. 0 disables. */
+    maxRefinementAttempts?:number;
 }
 export interface AdaptiveResampleResult extends ResampleResult {
     continuousBound:PiecewiseDeviationBound;
     /** Approximate source chord distances, including both endpoints. */
     adaptiveBoundaries:number[];
-    adaptiveWork:{attempts:number;fits:number;proofWork:number;proofNodes:number;knotBoundarySplits:number};
+    adaptiveWork:{attempts:number;fits:number;proofWork:number;proofNodes:number;knotBoundarySplits:number;
+        refinementAttempts:number;removedKnots:number;refinementLimited:boolean};
 }
 export function adaptiveResampleSpline(source:readonly M.KnotData[],closed:boolean,
     options:AdaptiveResampleOptions):AdaptiveResampleResult {
@@ -213,13 +216,15 @@ export function adaptiveResampleSpline(source:readonly M.KnotData[],closed:boole
     const matrix=options.worldLinear===undefined?undefined:snapshotAffineLinear(options.worldLinear);
     const metric=matrix?(p:M.V3)=>applyAffineLinear(matrix,p):localMetric;
     const maxKnots=options.maxKnots??128,maxFits=options.maxFits??256,
-        maxProofWork=options.maxProofWork??262144,maxDepth=options.maxDepth??16;
+        maxProofWork=options.maxProofWork??262144,maxDepth=options.maxDepth??16,
+        maxRefinementAttempts=options.maxRefinementAttempts??32;
     const minimum=closed?3:2,rawSteps=options.samplesPerCurve??64;
     if(!Number.isInteger(maxKnots)||maxKnots<minimum||maxKnots>128||
         !Number.isInteger(maxFits)||maxFits<1||maxFits>512||
         !Number.isInteger(maxProofWork)||maxProofWork<1||maxProofWork>1048576||
         !Number.isInteger(maxDepth)||maxDepth<0||maxDepth>24||
-        !Number.isInteger(rawSteps)||rawSteps<4||rawSteps>256)
+        !Number.isInteger(rawSteps)||rawSteps<4||rawSteps>256||
+        !Number.isInteger(maxRefinementAttempts)||maxRefinementAttempts<0||maxRefinementAttempts>128)
         throw Error('Invalid Adaptive Resample work budget.');
     const steps=Math.max(32,rawSteps),segments=closed?source.length:source.length-1;
     if(steps*segments>65536)throw Error('Adaptive Resample exceeds arc sample budget.');
@@ -230,15 +235,20 @@ export function adaptiveResampleSpline(source:readonly M.KnotData[],closed:boole
     const boundaries=Array.from({length:initialSpans+1},(_,i)=>i===initialSpans?length:length*i/initialSpans);
     const cache=new Map<string,ReturnType<typeof solveSpan>>();
     let attempts=0,fits=0,proofWork=0,proofNodes=0,knotBoundarySplits=0;
-    while(true){
-        const spanCount=boundaries.length-1,count=closed?spanCount:spanCount+1;
-        const correspondence=buildArcCubicCorrespondence(lut,boundaries);
+    let refinementAttempts=0,removedKnots=0,refinementLimited=false;
+    const authoredDistances=new Set<number>();
+    for(let i=1;i<segments;i++)authoredDistances.add(lut.lengths[i*steps]);
+    // Full-candidate proof, shared fitting cache and cumulative work budget.
+    // Reconstruct every control from returned Knot offsets, including seam.
+    function evaluate(candidate:readonly number[]){
+        const spanCount=candidate.length-1,count=closed?spanCount:spanCount+1;
+        const correspondence=buildArcCubicCorrespondence(lut,candidate);
         const remaining=maxProofWork-proofWork;
         if(correspondence.pieces.length>Math.min(remaining,65535))
             throw Error('Adaptive Resample proof work budget exhausted; tolerance not proved.');
         const spans=[] as ReturnType<typeof solveSpan>[];
         for(let i=0;i<spanCount;i++){
-            const start=boundaries[i],end=boundaries[i+1],key=start+':'+end;
+            const start=candidate[i],end=candidate[i+1],key=start+':'+end;
             let span=cache.get(key);
             if(!span){
                 if(fits>=maxFits)throw Error('Adaptive Resample fitting budget exhausted; tolerance not proved.');
@@ -258,8 +268,60 @@ export function adaptiveResampleSpline(source:readonly M.KnotData[],closed:boole
         const targetControls:CubicControls[]=Array.from({length:spanCount},(_,i)=>M.segment(knots,i,closed));
         const proof=boundPiecewiseCubicDeviation(sourceControls,targetControls,correspondence.pieces,options.tolerance,
             {closed,worldLinear:matrix,maxDepth,maxNodes:Math.min(65535,remaining)});
-        attempts++;proofNodes+=proof.visited;proofWork+=Math.max(proof.visited,correspondence.pieces.length);
+        proofNodes+=proof.visited;proofWork+=Math.max(proof.visited,correspondence.pieces.length);
+        return {knots,count,spanCount,targetControls,correspondence,proof};
+    }
+    type Candidate=ReturnType<typeof evaluate>;
+    function refine(initial:Candidate):Candidate{
+        let accepted=initial;
+        if(maxRefinementAttempts===0)return accepted;
+        // Prefer removing generated splits, then authored-knot boundaries.
+        // Never remove the open endpoints or closed anchor at distance zero.
+        // Only replace the last proved candidate on a new complete proof.
+        const rejected=new Set<string>();
+        while(accepted.count>minimum){
+            const order=boundaries.slice(1,-1).map((d,i)=>({d,index:i+1,authored:authoredDistances.has(d)}))
+                .sort((a,b)=>Number(a.authored)-Number(b.authored)||a.index-b.index);
+            let improved=false;
+            for(const {index} of order){
+                const key=boundaries.slice(index-1,index+2).join(':');
+                if(rejected.has(key))continue;
+                if(refinementAttempts>=maxRefinementAttempts||fits>=maxFits||proofWork>=maxProofWork){
+                    refinementLimited=true;return accepted;
+                }
+                const trial=boundaries.slice();
+                trial.splice(index,1);
+                refinementAttempts++;
+                let result:Candidate;
+                try{result=evaluate(trial);}
+                catch(_){
+                    // A failed trial must never discard the already proved
+                    // result. Stop rather than repeatedly retry a bad fit
+                    // or an exhausted numeric/work budget.
+                    refinementLimited=true;return accepted;
+                }
+                if(result.proof.status==='within'){
+                    boundaries.splice(index,1);
+                    accepted=result;removedKnots++;improved=true;break;
+                }
+                if(result.proof.status==='unresolved'){
+                    refinementLimited=true;return accepted;
+                }
+                // The two merged spans are the only changed local fit.
+                // A previously rejected adjacent triple need not be retried.
+                rejected.add(key);
+            }
+            if(!improved)break;
+        }
+        return accepted;
+    }
+    while(true){
+        const candidate=evaluate(boundaries);
+        attempts++;
+        const {proof,correspondence,count}=candidate;
         if(proof.status==='within'){
+            const final=refine(candidate);
+            const {knots,count,spanCount,targetControls,correspondence,proof}=final;
             let estimatedMaxError=0,testSamples=0;
             // Sample the actual represented pairing, including stationary cells.
             for(const {source:a,target:b} of correspondence.pieces){
@@ -273,7 +335,7 @@ export function adaptiveResampleSpline(source:readonly M.KnotData[],closed:boole
             }
             return {knots,count,closed,sourceLength:length,actualSpacing:length/spanCount,
                 estimatedMaxError,testSamples,continuousBound:proof,adaptiveBoundaries:boundaries.slice(),
-                adaptiveWork:{attempts,fits,proofWork,proofNodes,knotBoundarySplits}};
+                adaptiveWork:{attempts,fits,proofWork,proofNodes,knotBoundarySplits,refinementAttempts,removedKnots,refinementLimited}};
         }
         // An unresolved proof has no reliable witness; fail closed instead
         // of treating a budget or numeric failure as geometric evidence.
