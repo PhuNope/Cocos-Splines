@@ -103,3 +103,5 @@ Phase 2.25e2 adds offline AR01–AR10 evidence manifests and reports (geometry d
 Phase 3.8d2a adds accepted Prefab variant counts to read-only Analyze Placement for ordinary and Population Graph placement. Original slot indexes preserved; counts describe planned accepted instances, not existing spawned Nodes. No new serialized fields. Native acceptance pending; Adaptive native AR01–AR10 still NOT RUN.
 
 Phase 3.8d2b adds read-only placement CSV text to Analyze Placement, with Select CSV for manual copy/save. Full rows and summary share one evaluation; rejected slots blank; coordinates represent last available stage, not necessarily spawned objects. No automatic disk writes or native acceptance.
+
+Phase 3.8d2c adds opt-in candidate index labels (World XY line glyphs, not billboard text) to selected Placement Gizmos. At most 64 labels on existing sampled markers; default off. Native readability and save/reopen pending. Fixes stale CSV IPC signature assertion from CI 47072680188; new CI pending.

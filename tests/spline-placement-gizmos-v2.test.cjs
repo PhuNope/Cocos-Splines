@@ -86,6 +86,8 @@ try{
    evaluateRotation:()=>new Quat()};
   c.prefabs=[{}];c.count=6;c.alignToSpline=false;
   assert.equal(c.showPlacementGizmos,false);
+  assert.equal(c.showPlacementIndices,false);
+  assert.equal(c.placementLabelLimit,32);
   const off=c.previewPlacement();
   assert.equal(off.length,6,'Read-only preview all candidates even with no filters');
   assert(off.every(p=>p.reason==='accepted'));
@@ -144,12 +146,32 @@ try{
   c.showPlacementFootprints=true;
   c.placementGizmoLimit=12;
   calls.length=0;c.onDrawGizmosSelected();assert(calls.length<=12);
+  // Line labels are presentation-only and refer to sampled original indexes.
+  c.showPlacementFootprints=false;c.count=6;c.placementGizmoLimit=6;
+  c.enablePopulationRules=true;c.minWorldSpacing=3;
+  c.showPlacementIndices=true;c.placementLabelLimit=2;
+  const labelRevision=c.placementPreviewRevision();
+  calls.length=0;c.onDrawGizmosSelected();
+  assert.equal(calls.filter(x=>x.kind==='sphere').length,6);
+  const strokes=calls.filter(x=>x.kind==='line');
+  // Representative accepted #0 (six strokes), spacing-rejected #1 (two).
+  assert.equal(strokes.length,8);
+  assert.equal(strokes.filter(x=>x.rgb[1]===220).length,6);
+  assert.equal(strokes.filter(x=>x.rgb[1]===158).length,2);
+  assert(strokes.every(x=>Number.isFinite(x.a.x)&&Number.isFinite(x.b.y)));
+  c.showPlacementIndices=false;assert.equal(c.placementPreviewRevision(),labelRevision);
+  calls.length=0;c.onDrawGizmosSelected();assert.equal(calls.filter(x=>x.kind==='line').length,0);
+  c.showPlacementIndices=true;c.count=2048;c.enablePopulationRules=false;c.placementGizmoLimit=256;c.placementLabelLimit=1000;
+  calls.length=0;c.onDrawGizmosSelected();
+  assert(calls.filter(x=>x.kind==='line').length<=64*4*7);
+  assert.equal(calls.filter(x=>x.kind==='sphere').length,256);
+  assert.equal(made.length,9,'No extra instantiation from labels');
   globalThis.Gizmos3D=null;c.onDrawGizmosSelected();
  }finally{Module._load=originalLoad;globalThis.Gizmos3D=oldGizmos;}
  const pkg=require(root+'/package.json');
  assert(pkg.scripts.test.includes('spline-placement-gizmos-v2.test.cjs'));
  const ui=require(root+'/dist/contributions/inspector/ObjectController.js');
- for(const field of ['showPlacementGizmos','placementGizmoLimit','placementGizmoSize','showPlacementFootprints'])
+ for(const field of ['showPlacementGizmos','placementGizmoLimit','placementGizmoSize','showPlacementFootprints','showPlacementIndices','placementLabelLimit'])
   assert(ui.template.includes('spl-field-'+field));
  const source=fs.readFileSync(root+'/assets/splines/Components/SplineObjectController.ts','utf8');
  assert(source.includes('@registerGizmos(SplinePlacementGizmos)'));

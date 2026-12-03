@@ -275,7 +275,7 @@ async function main(){
       ['queryPlacementSummary']);
    assert(packageJSON.scripts.test.includes('placement-summary-v2.test.cjs'));
    const source=fs.readFileSync(root+'/src/main.js','utf8');
-   const start=source.indexOf('async queryPlacementSummary()');
+   const start=source.indexOf('async queryPlacementSummary(includeRows=false)');
    assert(start!==-1);
    const next=source.indexOf('async spawnPrefabs',start);
    assert(!source.slice(start,next).includes('snapshot('),

@@ -2,6 +2,25 @@ import {Color,Vec3} from 'cc';
 import type {SplineObjectController} from '../Components/SplineObjectController';
 import {samplePlacementMarkers,type PlacementDiagnostic,type PlacementReason} from '../Core/SplinePlacementDiagnostics';
 
+// Seven-segment decimal glyphs using the already-supported line primitive.
+const DIGITS=['abcdef','bc','abdeg','abcdg','bcfg','acdfg','acdefg','abc','abcdefg','abcdfg'];
+const SEGMENTS:Readonly<Record<string,readonly [number,number,number,number]>>={
+    a:[0,2,1,2],b:[1,2,1,1],c:[1,1,1,0],d:[1,0,0,0],
+    e:[0,0,0,1],f:[0,1,0,2],g:[0,1,1,1],
+};
+/** Selected-only world XY index strokes; no text API or additional Nodes. */
+function drawIndex(g:any,node:SplineObjectController['node'],p:Vec3,index:number,size:number):void{
+    if(!Number.isInteger(index)||index<0||index>2047)return;
+    const digits=String(index),unit=size*.45,origin=p.x-(digits.length*1.35-.35)*unit*.5;
+    const y=p.y+size*1.4;
+    for(let i=0;i<digits.length;i++){
+        const x=origin+i*unit*1.35;
+        for(const segment of DIGITS[Number(digits[i])]){
+            const [ax,ay,bx,by]=SEGMENTS[segment];
+            g.drawLine(node,new Vec3(x+ax*unit,y+ay*unit,p.z),new Vec3(x+bx*unit,y+by*unit,p.z));
+        }
+    }
+}
 /** Cocos-Gizmos v3 drawer. Read-only: never runs Respawn, writes a Knot, creates
  * a Node or performs a Scene snapshot. Full candidate planning is cached by
  * the component's placement revision, then drawing is capped at 256 markers.
@@ -46,7 +65,11 @@ export class SplinePlacementGizmos {
         }
         const limit=Math.min(256,Math.max(1,Math.floor(c.placementGizmoLimit)||96));
         const size=Math.min(2,Math.max(.02,c.placementGizmoSize||.12));
-        for(const entry of samplePlacementMarkers(this.cachedPoints,limit)){
+        const markers=samplePlacementMarkers(this.cachedPoints,limit);
+        // Label only already-drawn markers; cap independent from marker budget.
+        const labelLimit=Math.min(64,Math.max(1,Math.floor(c.placementLabelLimit)||32));
+        const labelled=c.showPlacementIndices?new Set(samplePlacementMarkers(markers,Math.min(labelLimit,limit)).map(p=>p.index)):null;
+        for(const entry of markers){
             const p=new Vec3(entry.position.x,entry.position.y,entry.position.z);
             g.beginColor(c.node,this.colorOf(entry.reason));
             if(g.drawSphere)g.drawSphere(c.node,p,size,false,8,6);
@@ -58,6 +81,7 @@ export class SplinePlacementGizmos {
             }
             if(c.showPlacementFootprints&&entry.radius>size&&g.drawSphere)
                 g.drawSphere(c.node,p,entry.radius,false,12,8);
+            if(labelled?.has(entry.index))drawIndex(g,c.node,p,entry.index,size);
         }
     }
 }

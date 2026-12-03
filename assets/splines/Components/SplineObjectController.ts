@@ -209,6 +209,10 @@ export class SplineObjectController extends Component {
     placementGizmoSize=.12;
     @property({tooltip:'Draw estimated prefab sphere footprints in Scene view, when available.'})
     showPlacementFootprints=false;
+    @property({tooltip:'Show candidate indexes using World XY line glyphs.'})
+    showPlacementIndices=false;
+    @property({min:1,max:64,step:1,tooltip:'Maximum candidate index labels on drawn markers.'})
+    placementLabelLimit=32;
     @property({tooltip:'Runtime-only bounded prefab reuse for ordinary and graph placement.'}) useObjectPool=false;
     @property({min:0,max:2048,step:1,tooltip:'Total idle instances across prefab variants.'}) poolCapacity=64;
     @property({type:Node,visible:false}) spawnedRoot:Node|null=null;
