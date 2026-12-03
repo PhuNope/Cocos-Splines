@@ -61,7 +61,7 @@ function auditPackage(root,{installExamples=false,preview=false}={}){
         regular(root,source);
     }
     for(const file of ['docs/native-qa/compare-native-profiles.cjs','docs/native-qa/review-native-performance.cjs','docs/native-qa/review-native-geometry.cjs','docs/native-qa/geometry-review-template.json','docs/native-qa/performance-review-template.json','docs/native-qa/compare-lod-health.cjs','docs/native-qa/lod-qa-acceptance.cjs','docs/native-qa/validate-lod-camera-probe.cjs','docs/native-qa/compare-lod-textures.cjs','docs/native-qa/compare-lod-serialization.cjs','docs/native-qa/validate-lod-serialization-sequence.cjs','docs/native-qa/validate-lod-creation-lifecycle.cjs','docs/native-qa/lod-qa-cases.json','dist/SplineLodHealthReport.js','docs/native-qa/comparison-template.json','docs/native-qa/README.md','docs/native-qa/population-qa-acceptance.cjs','docs/native-qa/placement-snapshot-diff.cjs','docs/native-qa/compare-population-profiles.cjs','docs/native-qa/POPULATION_PERFORMANCE.md','docs/native-qa/POPULATION_QA_REVIEW.md',
-        'examples/installable/Performance/NativeProfilingSetup.ts','examples/installable/Performance/NATIVE_QA.md'])regular(root,file);
+        'examples/installable/Performance/NativePopulationProbe.ts','examples/installable/Performance/NativePopulationProbeMath.ts','examples/installable/Performance/PopulationBenchmarkEmpty.prefab','examples/installable/Performance/PopulationBenchmarkSetup.md','examples/installable/Performance/NativeProfilingSetup.ts','examples/installable/Performance/NATIVE_QA.md'])regular(root,file);
     if(installExamples){
         const project=fs.mkdtempSync(path.join(os.tmpdir(),'splines-package-audit-'));
         try{

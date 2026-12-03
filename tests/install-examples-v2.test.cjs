@@ -36,6 +36,30 @@ try {
  assert(fs.existsSync(path.join(first.folder,'Performance/NativeLodChunkProbeMath.ts')));
  assert(fs.existsSync(path.join(first.folder,'Performance/NativeLodChunkProbe.ts')));
  assert(fs.existsSync(path.join(first.folder,'Performance/NATIVE_QA.md')));
+
+ for(const file of ['NativePopulationProbeMath.ts','NativePopulationProbe.ts','PopulationBenchmarkEmpty.prefab','PopulationBenchmarkSetup.md']){
+  const rel='Performance/'+file;
+  assert(EXAMPLE_FILES.some(([target,source])=>target===rel&&source==='examples/installable/'+rel));
+  assert.deepEqual(fs.readFileSync(path.join(first.folder,rel)),fs.readFileSync(path.join(root,'examples/installable',rel)));
+ }
+ const fixture=JSON.parse(fs.readFileSync(path.join(first.folder,'Performance/PopulationBenchmarkEmpty.prefab'),'utf8'));
+ assert.equal(fixture.length,3);
+ assert.equal(fixture[0].__type__,'cc.Prefab');assert.deepEqual(fixture[0].data,{__id__:1});
+ assert.equal(fixture[1].__type__,'cc.Node');assert.equal(fixture[1]._active,true);
+ assert.deepEqual(fixture[1]._children,[]);assert.deepEqual(fixture[1]._components,[]);
+ assert.deepEqual(fixture[1]._prefab,{__id__:2});
+ assert.equal(fixture[2].__type__,'cc.PrefabInfo');assert.deepEqual(fixture[2].root,{__id__:1});assert.deepEqual(fixture[2].asset,{__id__:0});
+ assert(!JSON.stringify(fixture).includes('__uuid__'));
+ const exConfig=JSON.parse(fs.readFileSync(path.join(root,'tests/tsconfig.docs-examples.json'),'utf8'));
+ for(const f of ['NativePopulationProbe.ts','NativePopulationProbeMath.ts'])assert(exConfig.include.includes('../examples/installable/Performance/'+f));
+ const prefabPath=path.join(first.folder,'Performance/PopulationBenchmarkEmpty.prefab'),originalPrefab=fs.readFileSync(prefabPath,'utf8');
+ fs.writeFileSync(prefabPath,originalPrefab+'\n ');
+ fs.writeFileSync(prefabPath+'.meta','{"uuid":"project-owned-fixture"}');
+ const repeatPopulation=installSplineExamples({projectPath:project,extensionRoot:root});
+ assert.equal(repeatPopulation.installed,0);assert.equal(repeatPopulation.updated,0);
+ assert.equal(fs.readFileSync(prefabPath,'utf8'),originalPrefab+'\n ');
+ assert.equal(fs.readFileSync(prefabPath+'.meta','utf8'),'{"uuid":"project-owned-fixture"}');
+
  const adaptiveFolder='Topology/AdaptiveResample';
  for(const file of ["Straight17.json","CornerXY.json","ClosedRectangleXZ.json","DenseCurve3D.json","WorldCornerXY.json","AdaptiveResampleSetup.md"]){
   const rel=adaptiveFolder+'/'+file;

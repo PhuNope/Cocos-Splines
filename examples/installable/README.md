@@ -2,7 +2,7 @@
 
 Installed from **Extension → Cocos Splines → Install Examples**.
 
-These are **project-owned scripts** (not linked to the extension package). You can edit or remove them freely. Re-running Install Examples skips existing files except known, byte-identical legacy Gallery and Train scripts. It never overwrites user changes or existing .meta UUIDs. This installer does NOT create a .scene/.prefab asset — create your own empty scene first.
+These are **project-owned scripts** (not linked to the extension package). You can edit or remove them freely. Re-running Install Examples skips existing files except known, byte-identical legacy Gallery and Train scripts. It never overwrites user changes or existing .meta UUIDs. The installer does not create a Scene. It copies a dependency-free test Prefab asset for the Population benchmark; Creator imports it and assigns project-owned metadata. Create your own empty scene first.
 
 ## Cocos Creator 3.8.8 Train script fix
 
@@ -247,3 +247,6 @@ For asymmetric PBR texture import QA, choose Texture Reference / Texture Alterna
 **Adaptive Resample:** `Topology/AdaptiveResample/AdaptiveResampleSetup.md` with five importable geometry JSON fixtures (Open 3D, XY, closed XZ, dense cubic, nonuniform World scale). Use Cocos Splines JSON → Import JSON as new Spline, then Adaptive Inspector. Native AR01–AR10 remain NOT RUN. Reinstall adds missing files without replacing user edits.
 
 **Population Diagnostics:** `Population/Diagnostics/PopulationDiagnosticsSetup.md` provides a 10-unit spline, combined Graph preset, expected CSV and PD01–PD10 native acceptance recipe. Includes weighted slots, density, collider, spacing, shared occupancy, index inspection and save/reopen. Native NOT RUN.
+
+### Population benchmark fixture
+See [Performance/PopulationBenchmarkSetup.md](Performance/PopulationBenchmarkSetup.md). Install Examples copies the probe, its math helper and `PopulationBenchmarkEmpty.prefab`. Separate from the visual gallery; use a disposable empty Scene. Native import and execution are NOT RUN.
