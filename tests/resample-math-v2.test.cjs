@@ -216,7 +216,7 @@ try{
  assert.equal(verifyTopologyReadback(diagonal,worldCorner.knots,false,64,10,scaleY,undefined,worldCorner.adaptiveBoundaries,45).status,'within');
  assert.throws(()=>adaptiveResampleSpline(straight,false,{tolerance:.1,cornerAngleDegrees:181}),/corner angle/);
  // Cached vs uncached is bit-for-bit identical excluding cache telemetry.
- const withoutCache=({adaptiveCache,...result})=>result;
+ const withoutCache=({adaptiveCache,correspondenceCache,...result})=>result;
  const uncached=adaptiveResampleSpline(rounded,false,{tolerance:.05,proofCacheEntries:0});
  const cached=adaptiveResampleSpline(rounded,false,{tolerance:.05});
  assert.deepEqual(withoutCache(cached),withoutCache(uncached));
@@ -225,5 +225,12 @@ try{
  assert.equal(uncached.adaptiveCache.computedNodes,uncached.adaptiveWork.proofNodes);
  assert.equal(uncached.adaptiveCache.proofHits,0);
  assert.throws(()=>adaptiveResampleSpline(straight,false,{tolerance:.01,proofCacheEntries:-1}),/capacity/);
+ const noArcCache=adaptiveResampleSpline(rounded,false,{tolerance:.05,correspondenceCachePieces:0});
+ assert.deepEqual(withoutCache(cached),withoutCache(noArcCache));
+ assert(cached.correspondenceCache.spanHits>0);
+ assert(cached.correspondenceCache.builtPieces<noArcCache.correspondenceCache.builtPieces);
+ assert(cached.correspondenceCache.storedPieces<=32768);
+ assert.equal(noArcCache.correspondenceCache.spanHits,0);
+ assert.throws(()=>adaptiveResampleSpline(straight,false,{tolerance:.01,correspondenceCachePieces:-1}),/capacity/);
  console.log('RESAMPLE MATH PASS: Count/spacing, affine World length, curved fit, closed seam, tolerance, finite/2D guards.');
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

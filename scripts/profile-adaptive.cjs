@@ -52,11 +52,14 @@ try{
    const result=adaptiveResampleSpline(s.source,s.closed,options);
    const fullMs=performance.now()-start;
    start=performance.now();
-   const uncached=adaptiveResampleSpline(s.source,s.closed,{...options,proofCacheEntries:0});
+   const uncached=adaptiveResampleSpline(s.source,s.closed,{...options,proofCacheEntries:0,correspondenceCachePieces:0});
    const uncachedMs=performance.now()-start;
-   const omitCache=({adaptiveCache,...value})=>value;
+   const omitCache=({adaptiveCache,correspondenceCache,...value})=>value;
    assert.deepEqual(omitCache(result),omitCache(uncached),s.name+' cache changed result');
    assert(result.adaptiveCache.computedNodes<=uncached.adaptiveCache.computedNodes);
+   assert(result.correspondenceCache.builtPieces<=uncached.correspondenceCache.builtPieces);
+   assert(result.correspondenceCache.storedPieces<=32768);
+   assert.equal(uncached.correspondenceCache.spanHits,0);
    assert.equal(uncached.adaptiveCache.computedNodes,uncached.adaptiveWork.proofNodes);
    start=performance.now();
    const readback=verifyTopologyReadback(s.source,result.knots,s.closed,steps,s.tolerance,
@@ -100,7 +103,7 @@ try{
   const row={sourceKnots:s.source.length,outputKnots:reference.count,seedKnots:seedReference.count,
    closed:s.closed,space:s.worldLinear?'world':'local',tolerance:s.tolerance,
    arcSamples:(s.closed?s.source.length:s.source.length-1)*steps,
-   seedWork:seedReference.adaptiveWork,completeWork:reference.adaptiveWork,cache:reference.adaptiveCache,uncachedComputedNodes:reference.adaptiveWork.proofNodes,
+   seedWork:seedReference.adaptiveWork,completeWork:reference.adaptiveWork,cache:reference.adaptiveCache,correspondenceCache:reference.correspondenceCache,uncachedCorrespondencePieces:reference.correspondenceCache.builtPieces+reference.correspondenceCache.reusedPieces,uncachedComputedNodes:reference.adaptiveWork.proofNodes,
    proofPieces:reference.continuousBound.pieces,upperSquared:reference.continuousBound.upperSquared,
    readbackNodes:readbackReference.visited,latency:{seed:stats(timings.seed),complete:stats(timings.complete),uncached:stats(timings.uncached),readback:stats(timings.readback)}};
   report[s.name]=row;

@@ -314,7 +314,7 @@ export interface ArcCorrespondence {
 }
 type DistanceCell={segment:number;from:number;to:number;start:number;end:number};
 const maxCorrespondencePieces=65536;
-export function buildArcCubicCorrespondence(lut:ArcLUT,targetDistances:readonly number[]):ArcCorrespondence {
+function validateArcSource(lut:ArcLUT):number {
     if(!lut||typeof lut.closed!=='boolean'||!Number.isInteger(lut.segments)||lut.segments<1||lut.segments>512||
         !Number.isInteger(lut.steps)||lut.steps<4||lut.steps>256||
         !Number.isFinite(lut.total)||lut.total<=0||
@@ -329,6 +329,9 @@ export function buildArcCubicCorrespondence(lut:ArcLUT,targetDistances:readonly 
             (i>0&&lut.lengths[i]<lut.lengths[i-1]))
             throw Error('Arc correspondence requires uniform parameters and monotone finite lengths.');
     }
+    return n;
+}
+function validateArcTargets(lut:ArcLUT,targetDistances:readonly number[]):void {
     if(!Array.isArray(targetDistances)||targetDistances.length<2||targetDistances.length>513||
         targetDistances[0]!==0||targetDistances[targetDistances.length-1]!==lut.total)
         throw Error('Invalid target arc correspondence coverage.');
@@ -336,6 +339,10 @@ export function buildArcCubicCorrespondence(lut:ArcLUT,targetDistances:readonly 
         if(!Number.isFinite(targetDistances[i])||(i>0&&targetDistances[i]<targetDistances[i-1]))
             throw Error('Target arc correspondence distances must be monotone and finite.');
     }
+}
+export function buildArcCubicCorrespondence(lut:ArcLUT,targetDistances:readonly number[]):ArcCorrespondence {
+    const n=validateArcSource(lut);
+    validateArcTargets(lut,targetDistances);
     const targetCount=targetDistances.length-1;
     // Use integer grid indices to get exact segment boundaries, avoiding
     // t*segments rounding across an internal knot or the closed seam.
@@ -390,6 +397,78 @@ export function buildArcCubicCorrespondence(lut:ArcLUT,targetDistances:readonly 
     validateCoverage(pieces,'source',lut.segments);
     validateCoverage(pieces,'target',targetCount);
     return {pieces,sourceSegments:lut.segments,targetSegments:targetCount,closed:lut.closed,sourceZeroCells,targetZeroSpans};
+}
+
+export interface ArcCorrespondenceCacheStats {
+    calls:number;spanHits:number;spanMisses:number;builtPieces:number;reusedPieces:number;
+    fallbackCalls:number;entries:number;storedPieces:number;
+}
+/** Per-operation span correspondence cache. Source grid is snapshotted.
+ * The strictly increasing distance case is separable at target boundaries;
+ * zero-length cells/spans retain the original ordered sweep. Cache storage
+ * is bounded by piece count, and returned mutable objects never alias it.
+ */
+export function createArcCorrespondenceSession(lut:ArcLUT,capacity=32768){
+    if(!Number.isInteger(capacity)||capacity<0||capacity>65536)throw Error('Invalid arc correspondence cache capacity.');
+    const n=validateArcSource(lut);
+    const grid:ArcLUT={...lut,ts:lut.ts.slice(),lengths:lut.lengths.slice()};
+    const lengths=grid.lengths,steps=grid.steps;
+    const hasStationary=lengths.some((d,i)=>i>0&&d===lengths[i-1]);
+    const blocks=new Map<string,CubicCorrespondencePiece[]>();
+    let calls=0,spanHits=0,spanMisses=0,builtPieces=0,reusedPieces=0,fallbackCalls=0,storedPieces=0;
+    // Upper bound chooses the NEXT source cell at an exact grid boundary.
+    function cellIndex(d:number):number {
+        let lo=0,hi=n;
+        while(lo<hi){const mid=(lo+hi+1)>>>1;if(lengths[mid]<=d)lo=mid;else hi=mid-1;}
+        return Math.min(n-1,lo);
+    }
+    function buildSpan(start:number,end:number):CubicCorrespondencePiece[]{
+        const block:CubicCorrespondencePiece[]=[];
+        let i=cellIndex(start),d=start,tu=0;
+        const at=(from:number,to:number,a:number,b:number,value:number,previous:number)=>
+            value===b?to:Math.max(previous,Math.min(to,from+(to-from)*((value-a)/(b-a))));
+        let from=(i%steps)/steps,to=(i%steps+1)/steps;
+        let su=at(from,to,lengths[i],lengths[i+1],d,from);
+        while(d<end){
+            const next=Math.min(lengths[i+1],end);
+            if(!(next>d))throw Error('Arc correspondence distance did not advance.');
+            const sTo=at(from,to,lengths[i],lengths[i+1],next,su),tTo=at(0,1,start,end,next,tu);
+            if(su===sTo&&tu===tTo)throw Error('Arc correspondence lost parameter progress.');
+            if(block.length>=maxCorrespondencePieces)throw Error('Arc correspondence exceeds piece budget.');
+            block.push({source:{segment:Math.floor(i/steps),from:su,to:sTo},target:{segment:0,from:tu,to:tTo}});
+            d=next;su=sTo;tu=tTo;
+            if(d===lengths[i+1]&&d<end){i++;from=(i%steps)/steps;to=(i%steps+1)/steps;su=from;}
+        }
+        return block;
+    }
+    return {
+        build(targetDistances:readonly number[]):ArcCorrespondence {
+            validateArcTargets(grid,targetDistances);calls++;
+            if(capacity===0||hasStationary||targetDistances.some((d,i)=>i>0&&d===targetDistances[i-1])){
+                fallbackCalls++;
+                const result=buildArcCubicCorrespondence(grid,targetDistances);
+                builtPieces+=result.pieces.length;return result;
+            }
+            const pieces:CubicCorrespondencePiece[]=[],targetCount=targetDistances.length-1;
+            for(let i=0;i<targetCount;i++){
+                const lo=targetDistances[i],hi=targetDistances[i+1],key=numberKey(lo)+':'+numberKey(hi);
+                let block=blocks.get(key);
+                if(block){spanHits++;reusedPieces+=block.length;}
+                else{
+                    spanMisses++;block=buildSpan(lo,hi);builtPieces+=block.length;
+                    if(storedPieces+block.length<=capacity){blocks.set(key,block);storedPieces+=block.length;}
+                }
+                if(pieces.length+block.length>maxCorrespondencePieces)throw Error('Arc correspondence exceeds piece budget.');
+                for(const p of block)pieces.push({source:{...p.source},target:{...p.target,segment:i}});
+            }
+            validateCoverage(pieces,'source',grid.segments);
+            validateCoverage(pieces,'target',targetCount);
+            return {pieces,sourceSegments:grid.segments,targetSegments:targetCount,closed:grid.closed,sourceZeroCells:0,targetZeroSpans:0};
+        },
+        stats():ArcCorrespondenceCacheStats {
+            return {calls,spanHits,spanMisses,builtPieces,reusedPieces,fallbackCalls,entries:blocks.size,storedPieces};
+        }
+    };
 }
 
 /** Default authored corner threshold in the selected metric. Zero disables. */

@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),cp=require('node:child_process'),fs=r
 const root=path.resolve(__dirname,'..'),tmp=fs.mkdtempSync(path.join(os.tmpdir(),'spline-cubic-bound-'));
 try{
  cp.execFileSync('tsc',['-p',path.join(root,'tsconfig.runtime.json'),'--noEmit','false','--outDir',tmp]);
- const {boundPairedCubicDeviation:bound,boundPiecewiseCubicDeviation:piecewise,buildArcCubicCorrespondence:arcPairs,createPiecewiseDeviationSession}=require(path.join(tmp,'Core/SplineCubicDeviation.js'));
+ const {boundPairedCubicDeviation:bound,boundPiecewiseCubicDeviation:piecewise,buildArcCubicCorrespondence:arcPairs,createPiecewiseDeviationSession,createArcCorrespondenceSession}=require(path.join(tmp,'Core/SplineCubicDeviation.js'));
  const M=require(path.join(tmp,'Core/SplineMath.js'));
  const v=(x=0,y=0,z=0)=>({x,y,z}),zero=[v(),v(),v(),v()];
  const c=[v(),v(0,1),v(0,-1),v()];
@@ -137,6 +137,42 @@ try{
  const nonDyadic=M.buildArcLUT([knot(0),knot(3),knot(6)],false,7);
  const nonDyadicPairs=arcPairs(nonDyadic,[0,2.1,nonDyadic.total]);
  assert.equal(piecewise([line(0,3),line(3,6)],[line(0,2.1),line(2.1,6)],nonDyadicPairs.pieces,1e-8).status,'within');
+ // Span cache parity with exact legacy sweep, including target index shifts,
+ // non-dyadic grids, source mutation isolation, output aliasing and zero cells.
+ const arcSession=createArcCorrespondenceSession(nonDyadic,128);
+ const bounds=[0,1.3,4.7,nonDyadic.total];
+ const expected=arcPairs(nonDyadic,bounds);
+ const cachedArc=arcSession.build(bounds);
+ assert.deepEqual(cachedArc,expected);
+ cachedArc.pieces[0].source.from=.9;
+ assert.deepEqual(arcSession.build(bounds),expected);
+ const shiftedBounds=[0,.5,1.3,4.7,nonDyadic.total];
+ assert.deepEqual(arcSession.build(shiftedBounds),arcPairs(nonDyadic,shiftedBounds));
+ assert(arcSession.stats().spanHits>=5);
+ assert(arcSession.stats().reusedPieces>0);
+ assert(arcSession.stats().storedPieces<=128);
+ for(let i=0;i<80;i++){
+   const cuts=[0,...Array.from({length:1+i%8},()=>((rand()+2)/4)*nonDyadic.total),nonDyadic.total].sort((a,b)=>a-b);
+   assert.deepEqual(arcSession.build(cuts),arcPairs(nonDyadic,cuts));
+ }
+ const tinyArc=createArcCorrespondenceSession(uniformLut,1);
+ assert.deepEqual(tinyArc.build([0,6]),arcPairs(uniformLut,[0,6]));
+ assert(tinyArc.stats().storedPieces<=1);
+ const mutableGrid={...uniformLut,lengths:uniformLut.lengths.slice(),ts:uniformLut.ts.slice()};
+ const isolated=createArcCorrespondenceSession(mutableGrid);
+ mutableGrid.lengths[1]=999;mutableGrid.ts[1]=.9;
+ assert.deepEqual(isolated.build([0,6]),arcPairs(uniformLut,[0,6]));
+ const stationaryArc=createArcCorrespondenceSession(flatLut);
+ assert.deepEqual(stationaryArc.build([0,0,3,3]),flat);
+ assert.equal(stationaryArc.stats().fallbackCalls,1);
+ assert.deepEqual(arcSession.build([0,0,nonDyadic.total]),arcPairs(nonDyadic,[0,0,nonDyadic.total]));
+ const closedArc=createArcCorrespondenceSession(loopLut);
+ assert.deepEqual(closedArc.build([0,1.5,3,4.5,6]),autoLoop);
+ assert.throws(()=>arcSession.build([0,7,6]),/monotone/);
+ assert.throws(()=>createArcCorrespondenceSession(uniformLut,65537),/capacity/);
+ const offArc=createArcCorrespondenceSession(uniformLut,0);
+ assert.deepEqual(offArc.build([0,6]),arcPairs(uniformLut,[0,6]));
+ assert.equal(offArc.stats().fallbackCalls,1);
  // Explicit affine linear metric is applied to the interval difference.
  const matrix=[0,-3,0,2,0,0,0,0,.5];
  const offset=[v(1),v(1),v(1),v(1)];
