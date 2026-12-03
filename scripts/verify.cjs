@@ -149,6 +149,8 @@ checkRel('docs/native-qa/comparison-template.json');
 checkRel('docs/native-qa/README.md');
 checkRel('docs/native-qa/population-qa-acceptance.cjs');
 checkRel('docs/native-qa/placement-snapshot-diff.cjs');
+checkRel('docs/native-qa/compare-population-profiles.cjs');
+checkRel('docs/native-qa/POPULATION_PERFORMANCE.md');
 checkRel('docs/native-qa/POPULATION_QA_REVIEW.md');
 checkRel('dist/SplineExampleScene.js');
 checkRel('dist/SplineExampleSceneWorkflow.js');
