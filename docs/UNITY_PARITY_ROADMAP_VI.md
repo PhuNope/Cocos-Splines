@@ -698,3 +698,6 @@ Chỉ xóa khi đã xác định call sites, API thay thế, tests và migration
 
 - [x] Phase 2.24b2b — opt-in continuous local Resample core validation via `errorMode:'continuous'`; complete LUT correspondence, pinned open/closed endpoints, final reconstructed Broken-mode cubic controls, fail-closed within/exceeds/unresolved, bounded proof budget, dense independent verification and regression cases. Sampled default preserved; arbitrary metric callbacks/world mode rejected for continuous proof.
 - [ ] Phase 2.24c — integrate continuous local Simplify validation with per-merge/final correspondence and bounded total work, then explicit affine world metric and Inspector controls.
+
+- [x] Phase 2.24c1 — opt-in continuous local Simplify core: verify reconstructed candidate merge against original span, cache candidate outcomes, preserve untouched cubic parameterization and zero-length LUT cells, reserve final proof work, verify complete reconstructed output including closed seam. Sampled default unchanged; bounded greedy optimization may retain more knots. Regression cases added.
+- [ ] Phase 2.24c2 — explicit affine world-space metric proof with transform rounding and native Inspector integration; evaluate adaptive optimization and certified output persistence.

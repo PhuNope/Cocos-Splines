@@ -61,3 +61,5 @@ Phase 2.24b1 adds an explicit piecewise correspondence verifier, including cover
 Phase 2.24b2a generates complete monotone cubic ranges from uniform source ArcLUT cells and target fit-distance boundaries. Zero-distance cells/spans remain in the correspondence and must be checked, not treated as constant geometry. Existing sampled Resample/Simplify behavior remains unchanged pending integration.
 
 Phase 2.24b2b integrates opt-in continuous local Resample core proof (`errorMode:'continuous'`); success returns `continuousBound` on final reconstructed cubics. Rejected/unresolved proofs throw. Sampled estimate remains separate and default; world/custom metrics and native serialized/Inspector acceptance are not covered. No runtime component schema change.
+
+Phase 2.24c1 adds opt-in continuous local Simplify. Candidate merges and final reconstructed controls are checked against the original source; bounded total work and reserved final proof may retain extra knots. Existing sampled mode remains default. Native/World Inspector integration not yet covered.
