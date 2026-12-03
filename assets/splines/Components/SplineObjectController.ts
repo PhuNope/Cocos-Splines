@@ -5,7 +5,7 @@ import { SplineModifiers } from './SplineModifiers';
 import { SplineNoise } from './SplineNoise';
 import { InstantiateMethod } from './SplineInstantiate';
 import {PopulationCandidate,PopulationDensityKey,PopulationExclusion,PopulationPolicy,PopulationRejectReason,planPopulation} from '../Core/SplinePopulationMath';
-import {PlacementDiagnostic,PlacementSummary,attributePlacementDiagnostics,summarizePlacementDiagnostics,summarizePrefabVariants} from '../Core/SplinePlacementDiagnostics';
+import {PlacementDiagnostic,PlacementSummary,attributePlacementDiagnostics,summarizePlacementDiagnostics,createPlacementReport,PlacementReport} from '../Core/SplinePlacementDiagnostics';
 import {registerGizmos} from 'db://cocos-gizmos/RegisterGizmos';
 import {SplinePlacementGizmos} from '../Editor/SplinePlacementGizmos';
 import {PopulationWorldAabb,filterObstacleCandidates,validatePrefabWeights,selectWeightedPrefab} from '../Core/SplinePopulationPlacementMath';
@@ -686,20 +686,22 @@ export class SplineObjectController extends Component {
     }
     /** Read-only exact candidate counts (not the limited drawn Gizmo markers). */
     public summarizePlacement():PlacementSummary{
+        return this.previewPlacementReport().summary;
+    }
+    /** Full read-only trace, including the actual accepted prefab slot. */
+    public previewPlacementReport():PlacementReport{
         if(this.usePopulationGraph){
             const graph=this.prepareGraphPlacement(true);
-            return {...summarizePlacementDiagnostics(graph.diagnostics!),graphStages:graph.stages!,
-                prefabVariants:summarizePrefabVariants(graph.diagnostics!,graph.instances)};
+            return createPlacementReport(graph.diagnostics!,graph.instances,graph.stages);
         }
         const prepared=this.preparePlacement(true);
         const diagnostics=prepared?.diagnostics??[];
-        const summary=summarizePlacementDiagnostics(diagnostics);
-        if(!prepared)return {...summary,prefabVariants:[]};
+        if(!prepared)return createPlacementReport([],[]);
         const slots=this.prefabs.map((p,i)=>p?i:-1).filter(i=>i>=0);
         const assignments=diagnostics.filter(d=>d.reason==='accepted').map(d=>({
             index:d.index,prefabSlot:slots[this.pickPrefabIndex(prepared.variants.length,prepared.weights,d.index)]
         }));
-        return {...summary,prefabVariants:summarizePrefabVariants(diagnostics,assignments)};
+        return createPlacementReport(diagnostics,assignments);
     }
     public placementPreviewRevision():string{
         return JSON.stringify([this.signature(),this.showPlacementGizmos,

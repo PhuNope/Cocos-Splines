@@ -101,3 +101,5 @@ Phase 2.25e1 adds five importable Adaptive geometry fixtures to Install Examples
 Phase 2.25e2 adds offline AR01–AR10 evidence manifests and reports (geometry drift, source/copy topology and transform checks, undo/reopen comparisons, reported rejection/observations, bounded SHA-256 evidence files). Absolute 1e-7 geometry comparison is not continuous proof; reports always NOT_CERTIFIED. Native acceptance pending; no tag/release.
 
 Phase 3.8d2a adds accepted Prefab variant counts to read-only Analyze Placement for ordinary and Population Graph placement. Original slot indexes preserved; counts describe planned accepted instances, not existing spawned Nodes. No new serialized fields. Native acceptance pending; Adaptive native AR01–AR10 still NOT RUN.
+
+Phase 3.8d2b adds read-only placement CSV text to Analyze Placement, with Select CSV for manual copy/save. Full rows and summary share one evaluation; rejected slots blank; coordinates represent last available stage, not necessarily spawned objects. No automatic disk writes or native acceptance.

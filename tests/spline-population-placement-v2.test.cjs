@@ -104,6 +104,9 @@ try {
     const beforeSummary=controller.spawnedRoot.children.slice(),madeCount=made.length;
     const expected=['A','B','C'].map((id,slot)=>({slot,accepted:sampleWeighted.filter(x=>x===id).length})).filter(x=>x.accepted);
     assert.deepEqual(controller.summarizePlacement().prefabVariants,expected);
+    const report=controller.previewPlacementReport();
+    assert.deepEqual(report.summary.prefabVariants,expected);
+    assert.deepEqual(report.rows.map(r=>['A','B','C'][r.prefabSlot]),sampleWeighted);
     assert.equal(made.length,madeCount,'Analysis must not instantiate');
     assert.deepEqual(controller.spawnedRoot.children,beforeSummary);
     const originalPrefabs=controller.prefabs,originalWeights=controller.prefabWeights;
@@ -142,7 +145,8 @@ try {
     assert.deepEqual(controller.spawnedRoot.children.map(n=>n.name),
       ['Spline Object 000','Spline Object 003','Spline Object 005'],
       'World spacing is applied only after obstacle filtering');
-    const filtered=controller.summarizePlacement();
+    const filteredReport=controller.previewPlacementReport(),filtered=filteredReport.summary;
+    assert(filteredReport.rows.filter(r=>r.reason!=='accepted').every(r=>r.prefabSlot===null));
     assert.equal(filtered.accepted,3);
     assert.equal(filtered.prefabVariants.reduce((n,v)=>n+v.accepted,0),3);
     // With x4 blocked and spacing3: x0, x6, x10 survive (indexes 0,3,5).

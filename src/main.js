@@ -2927,11 +2927,12 @@ const methods={
             return result;
         }catch(error){return {ok:false,error:String(error?.message||error)};}
     },
-    async queryPlacementSummary(){
+    async queryPlacementSummary(includeRows=false){
         try{
             const uuid=selected()[0];
             if(!uuid)throw Error('Chọn Node chứa SplineObjectController trước.');
-            return await invokeScene('queryPlacementSummary',uuid);
+            if(typeof includeRows!=='boolean')throw Error('Invalid placement report request.');
+            return includeRows?await invokeScene('queryPlacementSummary',uuid,true):await invokeScene('queryPlacementSummary',uuid);
         }catch(e){return alertError('query-placement-summary',e);}
     },
     async spawnPrefabs(kind,action){

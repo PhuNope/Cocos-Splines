@@ -221,12 +221,14 @@ function makeInspector(type){
     }
     if(type==='objectController'){
         groups+=`<details class="spl-section" open><summary>Placement statistics · read-only</summary>
-          <div class="spl-btns"><button type="button" class="spl-btn spl-placement-analyze">Analyze Placement</button></div>
+          <div class="spl-btns"><button type="button" class="spl-btn spl-placement-analyze">Analyze Placement</button><button type="button" class="spl-btn spl-placement-csv-select" disabled>Select CSV</button></div><textarea class="spl-placement-csv" aria-label="Placement CSV" rows="5" readonly hidden></textarea>
           
           <div class="spl-placement-results" role="status">Chưa phân tích. Nhấn Analyze Placement.</div>
         </details>`;
         selectors.placementAnalyze='.spl-placement-analyze';
         selectors.placementSummary='.spl-placement-results';
+        selectors.placementCsv='.spl-placement-csv';
+        selectors.placementCsvSelect='.spl-placement-csv-select';
     }
     if(type==='geometryGraph'){
         groups+=`<div class="spl-btns"><button type="button" class="spl-btn spl-rebuild-graph">↻ Rebuild Graph</button></div>`;
@@ -370,6 +372,7 @@ function makeInspector(type){
     return {
         template,style,$:selectors,
         update(dump){
+            if(type==='objectController'&&this._splineDump!==dump)clearPlacementCsv(this);
             this._splineDump=dump;
             if(type==='knot'){
                 const v=key=>dump?.value?.[key]?.value;
@@ -413,16 +416,27 @@ function makeInspector(type){
                 this.$.placementAnalyze.addEventListener('click',async()=>{
                     const button=this.$.placementAnalyze,output=this.$.placementSummary;
                     if(button.disabled)return;
+                    clearPlacementCsv(this);
+                    const dump=this._splineDump,epoch=this._placementCsvEpoch;
                     button.disabled=true;
                     output.textContent='Đang tính thống kê (không tạo prefab)...';
                     try{
-                        const result=await callEditor(this,'query-placement-summary');
-                        output.textContent=result?.ok===true?
-                            formatPlacementSummary(result.summary):
-                            'Không thể phân tích: '+String(result?.error||'Unknown error');
+                        const result=await callEditor(this,'query-placement-summary',true);
+                        if(this._splineDump!==dump||this._placementCsvEpoch!==epoch)return;
+                        if(result?.ok!==true)throw Error(result?.error||'Unknown error');
+                        const summary=formatPlacementSummary(result.summary);
+                        const csv=formatPlacementCsv(result.summary,result.rows);
+                        output.textContent=summary;
+                        if(this.$.placementCsv){this.$.placementCsv.value=csv;this.$.placementCsv.hidden=false;}
+                        if(this.$.placementCsvSelect)this.$.placementCsvSelect.disabled=false;
                     }catch(error){
-                        output.textContent='Không thể phân tích: '+String(error?.message||error);
+                        if(this._splineDump===dump&&this._placementCsvEpoch===epoch)output.textContent='Không thể phân tích: '+String(error?.message||error);
                     }finally{button.disabled=false;}
+                });
+                this.$.placementCsvSelect?.addEventListener('click',()=>{
+                    const field=this.$.placementCsv;
+                    if(!field||field.hidden||!field.value)return;
+                    field.focus();field.select();
                 });
             }
             if(type==='geometryGraph'){
@@ -483,7 +497,7 @@ function makeInspector(type){
                 this.$.selectOut.addEventListener('click',()=>void callEditor(this,'select-tangent-handle','out'));
             }
         },
-        close(){this._splineDump=null;this._previewState=null;this._previewWasOn=false;},
+        close(){if(type==='objectController')clearPlacementCsv(this);this._splineDump=null;this._previewState=null;this._previewWasOn=false;},
     };
 }
 async function callEditor(inspector,message,...args){
@@ -563,4 +577,38 @@ function formatPlacementSummary(stats){
     return 'Total: '+stats.total+'  |  Accepted: '+stats.accepted+' ('+pct+'%)  |  Rejected: '+
         stats.rejected+'\n' +rows.join('\n')+variantText+graphText+'\nSnapshot: press Analyze Placement again to refresh.';
 }
-module.exports={makeInspector,style,callEditor,escapeHtml,formatPlacementSummary};
+function clearPlacementCsv(panel){
+    panel._placementCsvEpoch=(panel._placementCsvEpoch||0)+1;
+    if(panel.$.placementCsv){panel.$.placementCsv.value='';panel.$.placementCsv.hidden=true;}
+    if(panel.$.placementCsvSelect)panel.$.placementCsvSelect.disabled=true;
+}
+/** Numeric and enum-only CSV; reject malformed IPC and cross-check summary. */
+function formatPlacementCsv(summary,rows){
+    formatPlacementSummary(summary);
+    if(!Array.isArray(rows)||rows.length!==summary.total||rows.length>2048||
+       !Array.isArray(summary.prefabVariants))throw Error('Invalid placement CSV snapshot.');
+    const reasons=['accepted','surface','collider','peer','exclusion','density','spacing'];
+    const counts=Object.fromEntries(reasons.map(r=>[r,0])),slots=new Map();
+    let last=-1;
+    const lines=['candidate_index,progress,world_x,world_y,world_z,footprint_radius,prefab_slot,status,reason'];
+    for(const row of rows){
+        const p=row?.position;
+        if(!row||!Number.isInteger(row.index)||row.index<=last||row.index>2047||
+           !Number.isFinite(row.progress)||row.progress<0||row.progress>1||
+           !p||![p.x,p.y,p.z].every(v=>Number.isFinite(v)&&Math.abs(v)<=1e7)||
+           !Number.isFinite(row.radius)||row.radius<0||row.radius>100||!reasons.includes(row.reason))
+            throw Error('Invalid placement CSV row.');
+        const accepted=row.reason==='accepted',slot=row.prefabSlot;
+        if(accepted?(!Number.isSafeInteger(slot)||slot<0):slot!==null)
+            throw Error('Invalid placement CSV prefab slot.');
+        if(accepted)slots.set(slot,(slots.get(slot)||0)+1);
+        counts[row.reason]++;last=row.index;
+        lines.push([row.index,row.progress,p.x,p.y,p.z,row.radius,slot??'',accepted?'accepted':'rejected',row.reason].join(','));
+    }
+    if(reasons.some(r=>counts[r]!==summary.byReason[r])||
+       slots.size!==summary.prefabVariants.length||
+       summary.prefabVariants.some(v=>slots.get(v.slot)!==v.accepted))
+        throw Error('Placement CSV totals do not match summary.');
+    return lines.join('\r\n')+'\r\n';
+}
+module.exports={makeInspector,style,callEditor,escapeHtml,formatPlacementSummary,formatPlacementCsv};

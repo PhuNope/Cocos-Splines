@@ -152,6 +152,19 @@ export function summarizePlacementDiagnostics(
     return {total:items.length,accepted,rejected:items.length-accepted,
         byReason:counts,examples};
 }
+export interface PlacementReportRow extends PlacementDiagnostic {prefabSlot:number|null}
+export interface PlacementReport {summary:PlacementSummary;rows:PlacementReportRow[]}
+/** One validated, detached snapshot of the complete placement trace. */
+export function createPlacementReport(items:ReadonlyArray<PlacementDiagnostic>,
+    assignments:ReadonlyArray<{index:number;prefabSlot:number}>,graphStages?:PopulationGraphStageSummary[]):PlacementReport {
+    const summary=summarizePlacementDiagnostics(items);
+    summary.prefabVariants=summarizePrefabVariants(items,assignments);
+    if(graphStages!==undefined)summary.graphStages=graphStages.map(s=>({...s,examples:s.examples.slice()}));
+    const slots=new Map(assignments.map(a=>[a.index,a.prefabSlot]));
+    return {summary,rows:items.map(d=>({index:d.index,progress:d.progress,
+        position:{x:d.position.x,y:d.position.y,z:d.position.z},radius:d.radius,reason:d.reason,
+        prefabSlot:slots.get(d.index)??null}))};
+}
 /** Preview has at most N markers with representation across reason classes.
  * Never drops a complete reason class when N >= the number of present classes.
  */

@@ -7,7 +7,7 @@ async function main(){
  try{
   cp.execFileSync('tsc',['-p',root+'/tsconfig.runtime.json',
     '--noEmit','false','--outDir',tmp],{stdio:'pipe'});
-  const {summarizePlacementDiagnostics,summarizePrefabVariants,PLACEMENT_REASONS}=
+  const {summarizePlacementDiagnostics,summarizePrefabVariants,createPlacementReport,PLACEMENT_REASONS}=
     require(tmp+'/Core/SplinePlacementDiagnostics.js');
   const pt=(index,reason)=>({index,progress:index/9,
     position:{x:index,y:0,z:0},radius:0.25,reason});
@@ -36,6 +36,12 @@ async function main(){
   assert.throws(()=>summarizePrefabVariants(rows,[{index:1,prefabSlot:0}]),/assignment/);
   assert.throws(()=>summarizePrefabVariants(rows,[{index:0,prefabSlot:-1}]),/assignment/);
   assert.throws(()=>summarizePrefabVariants(rows,[{index:0,prefabSlot:0},{index:0,prefabSlot:0}]),/assignment/);
+  const report=createPlacementReport(rows,[{index:0,prefabSlot:4}]);
+  assert.equal(report.rows[0].prefabSlot,4);
+  assert(report.rows.slice(1).every(r=>r.prefabSlot===null));
+  assert.deepEqual(report.summary.prefabVariants,[{slot:4,accepted:1}]);
+  report.rows[0].position.x=99;assert.equal(rows[0].position.x,0);
+  report.rows[0].position.x=0;
   const empty=summarizePlacementDiagnostics([]);
   assert.equal(empty.total,0);assert.equal(empty.accepted,0);
   assert.deepEqual(empty.examples.colliDER,undefined);
@@ -47,7 +53,7 @@ async function main(){
   const registry=new Map();
   const sceneRoot={uuid:'scene',components:[],children:[],isValid:true};
   const component={kind:'Splines.SplineObjectController',enabled:true,
-    summarizePlacement:()=>stats};
+    summarizePlacement:()=>stats,previewPlacementReport:()=>report};
   const node={uuid:'controller',isValid:true,components:[component],
     children:[],parent:sceneRoot};
   sceneRoot.children.push(node);registry.set('controller',node);
@@ -84,7 +90,7 @@ async function main(){
     Message:{request:async (...args)=>{
      calls.push(args);
      if(args[0]==='cocos-splines'&&args[1]==='query-placement-summary')
-      return extension.methods.queryPlacementSummary();
+      return extension.methods.queryPlacementSummary(...args.slice(2));
      if(args[0]==='scene'&&args[1]==='execute-scene-script'){
       const payload=args[2];
       assert.equal(payload.name,'cocos-splines');
@@ -115,6 +121,8 @@ async function main(){
     clearSpawned:control('clearSpawned'),
     placementAnalyze:control('placementAnalyze'),
     placementSummary:control('placementSummary'),
+    placementCsv:{...control('csv'),value:'',hidden:true,focus(){},select(){this.selected=true;}},
+    placementCsvSelect:control('csvSelect'),
     status:control('status'),
    }};
    panel.ready.call(ui);
@@ -127,13 +135,23 @@ async function main(){
    assert.match(ui.$.placementSummary.textContent,/Spacing: 1/);
    assert.match(ui.$.placementSummary.textContent,/index 6/);
    assert.equal(ui.$.placementAnalyze.disabled,false);
+   assert.equal(ui.$.placementCsv.hidden,false);
+   assert.match(ui.$.placementCsv.value,/0,0,0,0,0,0.25,4,accepted,accepted/);
+   ui.$.placementCsvSelect.events.click();assert.equal(ui.$.placementCsv.selected,true);
    assert.equal(calls.length,3,'Inspector click uses plugin and read-only Scene query');
-   component.summarizePlacement=()=>{throw Error('invalid density');};
+   component.previewPlacementReport=()=>{throw Error('invalid density');};
    await ui.$.placementAnalyze.events.click();
    assert.match(ui.$.placementSummary.textContent,/invalid density/);
    assert.equal(ui.$.placementAnalyze.disabled,false);
    assert.equal(calls.length,5,'Second click repeats plugin and Scene query without snapshot');
-   const {formatPlacementSummary}=require(root+'/dist/contributions/inspector/common.js');
+   const {formatPlacementSummary,formatPlacementCsv}=require(root+'/dist/contributions/inspector/common.js');
+   assert.equal(ui.$.placementCsv.hidden,true);assert.equal(ui.$.placementCsv.value,'');
+   assert.equal(formatPlacementCsv(report.summary,report.rows).trim().split('\r\n').length,8);
+   assert.match(formatPlacementCsv(report.summary,report.rows),/,rejected,surface/);
+   assert.throws(()=>formatPlacementCsv(report.summary,report.rows.slice(1)));
+   assert.throws(()=>formatPlacementCsv(report.summary,report.rows.map((r,i)=>i===0?{...r,prefabSlot:5}:r)),/totals/);
+   assert.throws(()=>formatPlacementCsv(report.summary,report.rows.map((r,i)=>i===1?{...r,prefabSlot:4}:r)),/slot/);
+   assert.equal(formatPlacementCsv(createPlacementReport([],[]).summary,[]).trim().split('\r\n').length,1);
    assert.match(formatPlacementSummary(empty),/Total: 0/);
    assert.match(formatPlacementSummary({...stats,prefabVariants:[{slot:4,accepted:1}]}),/Slot 4: 1/);
    assert.match(formatPlacementSummary({...empty,prefabVariants:[]}),/No accepted placements/);
