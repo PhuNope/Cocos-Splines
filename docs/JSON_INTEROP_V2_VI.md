@@ -248,3 +248,7 @@ Changed, valid, duplicate-free metadata pairs now include `metadataDiagnostic.re
 ## Subasset mapping review
 
 Changed metadata pairs also report `metadataDiagnostic.subassetReview` for the top-level `subMetas` map. Compare original map keys with normalized UUIDs and optional importer/type hints, including key additions/removals, UUID rebinding and hint changes. The UUID multiset may remain identical while mappings change. Up to 24 sorted key-digest samples; 2,048 rows per snapshot, keys up to 256 characters. Invalid rows, duplicate UUID bindings and ambiguous/limited scans cannot promote normalization candidates. Importer/type hints are not native type proof; nested importer-specific tables and complete dependency coverage remain unverified. No byte-equality exception, manifest V9 unchanged.
+
+## Reference path / slot review
+
+`metadataDiagnostic.referenceReview.slotReview` compares recognized normalized UUIDs at exact typed JSON locations, using incremental SHA-256 path digests. Object key order is ignored; array index, object key, UUID-map key role and value role are distinct. Reports added/removed/rebound locations and up to 24 sorted digest/UUID samples, even if overall UUID counts match. Reuses existing scan budgets and statuses; ambiguous/limited scans cannot promote candidates. Only explicit recognized reference fields are covered; native material/texture slot meaning is not inferred. No byte-equality exception; manifest V9 unchanged.

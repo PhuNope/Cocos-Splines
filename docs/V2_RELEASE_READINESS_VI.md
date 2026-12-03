@@ -49,3 +49,5 @@ Metadata review now checks duplicate decoded JSON keys on both changed metadata 
 Changed metadata pairs now include bounded explicit dependency identity diagnostics. Recognized UUID additions/removals or occurrence changes block identity review; opaque and incomplete scans cannot promote candidates. Coverage remains partial, byte-equality policy unchanged, native NOT RUN.
 
 Subasset mapping diagnostics compare top-level subMetas key-to-UUID bindings and importer/type hints, including swapped mappings with unchanged UUID counts. Invalid/duplicate/incomplete evidence cannot promote review candidates. Native type and render acceptance remain NOT RUN; byte-equality policy unchanged.
+
+Reference slot diagnostics now detect relocated/rebound recognized UUIDs even with equal aggregate counts. Typed JSON paths distinguish array indices, object keys and UUID-map key/value roles; native slot semantics remain unverified. Byte-equality policy unchanged.

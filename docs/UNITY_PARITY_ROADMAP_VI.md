@@ -682,3 +682,5 @@ Chỉ xóa khi đã xác định call sites, API thay thế, tests và migration
 - [x] Authoring Asset Package metadata dependency identity diagnostics — bounded explicit UUID/dependency scan on both changed metadata snapshots, normalized compact UUIDs, added/removed/occurrence deltas, bounded samples, opaque/ambiguous/limit evidence cannot qualify for normalization review; parent-object reference changes block identity review. Regression cases added; native acceptance pending.
 
 - [x] Authoring Asset Package subasset mapping diagnostics — bounded top-level subMetas key/normalized UUID comparison, importer/type hints, key additions/removals/rebinding, duplicate/invalid evidence gates and bounded key-digest samples; no normalization exception. Regression cases added; native acceptance pending.
+
+- [x] Authoring Asset Package reference path/slot diagnostics — bounded typed JSON path digest comparison of normalized recognized UUID locations, added/removed/rebound counts and capped samples, array order and map-key/value role distinction, fail-closed review gate; regression cases added. Native acceptance pending.

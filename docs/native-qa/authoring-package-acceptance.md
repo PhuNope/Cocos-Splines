@@ -76,3 +76,7 @@ Inspect `metadataDiagnostic.referenceReview` on changed valid metadata pairs. Co
 ### Subasset mapping evidence (AP02/AP07/AP08)
 
 Use a real model with Mesh/Material/Texture subassets. Compare `metadataDiagnostic.subassetReview` before/after UUID bindings, key digests, counts and importer/type hints; test swapped keys with identical UUID sets, missing entries and duplicate bindings. Match each typed manifest entry to actual AssetDB and rendered data separately. This is top-level metadata evidence only; native NOT RUN.
+
+### Reference path/slot evidence (AP07/AP08)
+
+Compare `metadataDiagnostic.referenceReview.slotReview` for swapped reference values, relocated parent objects and reordered dependency arrays. Confirm actual Material/Texture assignment in native Creator; the diagnostic compares JSON locations, not runtime slot semantics. Record digest samples and scan statuses; native NOT RUN.

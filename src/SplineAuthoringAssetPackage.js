@@ -555,18 +555,23 @@ function reviewJsonKeys(text){
 // Root identity is compared separately. Normalized UUIDs are the only values
 // exposed; unfamiliar reference shapes are counted without echoing their data.
 function scanMetadataReferences(root){
-    const counts=new Map(),stack=[{value:root,depth:0,mode:0}];let visited=0,unknown=0;
-    const add=value=>{
+    // Incremental typed path digests keep memory bounded even for long keys.
+    // JSON.stringify preserves lone UTF-16 surrogates and delimiter boundaries.
+    const rootPath=sha(Buffer.from('metadata-reference-path-v1'));
+    const childPath=(parent,kind,key)=>sha(Buffer.from(JSON.stringify([parent,kind,key])));
+    const counts=new Map(),slots=new Map(),stack=[{value:root,depth:0,mode:0,pathId:rootPath}];let visited=0,unknown=0;
+    const add=(value,pathId,kind)=>{
         const id=normalizeReference(value);
         if(!id){unknown++;return;}
         counts.set(id,(counts.get(id)||0)+1);
+        slots.set(childPath(pathId,kind,''),id);
     };
     while(stack.length){
-        const {value,depth,mode}=stack.pop();
+        const {value,depth,mode,pathId}=stack.pop();
         if(++visited>20000||depth>64)return {status:'limit-exceeded'};
         if(value===null)continue;
         if(typeof value!=='object'){
-            if(mode)add(value);
+            if(mode)add(value,pathId,'value');
             continue;
         }
         if(mode===1)unknown++; // A singular UUID field is not a container.
@@ -576,13 +581,34 @@ function scanMetadataReferences(root){
             if(depth===0&&key==='uuid')continue;
             const child=value[key];
             // Some dependency tables use UUIDs as map keys.
-            if(mode===2&&!Array.isArray(value)&&normalizeReference(key))add(key);
+            const array=Array.isArray(value);
+            const childId=childPath(pathId,array?'index':'property',key);
+            if(mode===2&&!array&&normalizeReference(key))add(key,childId,'map-key');
             const next=/^(?:dependencies|deps)$/i.test(key)?2:
                 /^(?:uuid|__uuid__|assetUuid)$/i.test(key)?1:mode===2?2:0;
-            stack.push({value:child,depth:depth+1,mode:next});
+            stack.push({value:child,depth:depth+1,mode:next,pathId:childId});
         }
     }
-    return {status:unknown?'partial':'scanned',counts,unknown};
+    return {status:unknown?'partial':'scanned',counts,slots,unknown};
+}
+// Compare recognized references at exact typed JSON locations. Array order
+// matters; object enumeration order does not. Values and UUID-map keys have
+// distinct role digests, so both can coexist at one property.
+function compareReferenceSlots(a,b){
+    const result={beforeStatus:a.status,afterStatus:b.status,completeCoverage:false,
+        beforeCount:a.slots?.size??null,afterCount:b.slots?.size??null,
+        changed:null,added:0,removed:0,rebound:0,samples:[],truncated:false};
+    if(!a.slots||!b.slots)return result;
+    for(const pathSha256 of [...new Set([...a.slots.keys(),...b.slots.keys()])].sort()){
+        const previous=a.slots.get(pathSha256),current=b.slots.get(pathSha256);
+        if(previous===current)continue;
+        const kind=previous===undefined?'added':current===undefined?'removed':'rebound';
+        result[kind]++;
+        if(result.samples.length<24)result.samples.push({pathSha256,kind,before:previous??null,after:current??null});
+        else result.truncated=true;
+    }
+    result.changed=result.added+result.removed+result.rebound>0;
+    return result;
 }
 function compareMetadataReferences(before,after){
     const scan=parsed=>parsed?.keyReview==='unique-keys'?scanMetadataReferences(parsed.value):
@@ -592,6 +618,7 @@ function compareMetadataReferences(before,after){
         beforeUnknown:a.unknown??null,afterUnknown:b.unknown??null,
         beforeDistinct:a.counts?.size??null,afterDistinct:b.counts?.size??null,
         changed:null,added:0,removed:0,occurrenceChanges:0,samples:[],truncated:false};
+    result.slotReview=compareReferenceSlots(a,b);
     if(!a.counts||!b.counts)return result;
     for(const uuid of [...new Set([...a.counts.keys(),...b.counts.keys()])].sort()){
         const previous=a.counts.get(uuid)||0,current=b.counts.get(uuid)||0;
@@ -715,7 +742,7 @@ function buildMetadataReview(file,diagnostic,observed,reasons){
     const indexed=file.sourceUuid!==null;
     const identityMatches=indexed&&observed.pathUuid===file.sourceUuid&&observed.rootUuid===file.sourceUuid&&observed.rootUrlMatches===true&&observed.entries.every(e=>e.matches);
     let decision='blocked-incomplete-evidence';
-    if(!indexed||diagnostic.classification==='root-uuid-changed'||diagnostic.categories.includes('subasset')||diagnostic.categories.includes('reference')||diagnostic.referenceReview?.changed===true||diagnostic.subassetReview?.changed===true)decision='blocked-identity-or-registration';
+    if(!indexed||diagnostic.classification==='root-uuid-changed'||diagnostic.categories.includes('subasset')||diagnostic.categories.includes('reference')||diagnostic.referenceReview?.changed===true||diagnostic.referenceReview?.slotReview?.changed===true||diagnostic.subassetReview?.changed===true)decision='blocked-identity-or-registration';
     else if(Object.values(diagnostic.keyReview??{}).includes('duplicate-key'))decision='blocked-ambiguous-metadata';
     else if(diagnostic.keyReview?.before==='unique-keys'&&diagnostic.keyReview?.after==='unique-keys'&&diagnostic.referenceReview?.beforeStatus==='scanned'&&diagnostic.referenceReview?.afterStatus==='scanned'&&diagnostic.subassetReview?.beforeStatus==='scanned'&&diagnostic.subassetReview?.afterStatus==='scanned'&&sourceMatches&&identityMatches&&reasons.every(r=>r==='existing metadata content differs; importer normalization is not automatically accepted')&&!diagnostic.truncated){
         if(diagnostic.classification==='parsed-json-equivalent'&&diagnostic.lexicalWhitespaceOnly===true)decision='whitespace-only-review-candidate';
