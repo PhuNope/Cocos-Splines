@@ -1165,6 +1165,53 @@ function assertInstallPlanUnchanged(expected,current){
 function sameInstalledStat(a,b){
     return a.dev===b.dev&&a.ino===b.ino&&a.size===b.size&&a.mtimeMs===b.mtimeMs&&a.ctimeMs===b.ctimeMs;
 }
+// Read-only, point-in-time recovery inventory. Never authorize deletion or
+// restoration from a hash match; even matching files may now have live users.
+function buildPackageRecovery(verified,root,originalRoot,groups,cleanup,guard){
+    let remaining=MAX_BYTES;
+    const safe=()=>{
+        guard();
+        const st=fs.lstatSync(root);
+        return st.isDirectory()&&!st.isSymbolicLink()&&fs.realpathSync(root)===root&&st.dev===originalRoot.dev&&st.ino===originalRoot.ino;
+    };
+    const inspect=(relative,expected,record,maxBytes)=>{
+        const result={status:'unverified',expectedSha256:expected,observedSha256:null,transactionStatMatches:null};
+        try{
+            if(!safe())return {...result,status:'root-changed'};
+            const found=inspectDestinationPath(root,relative);
+            if(found.conflict)return {...result,status:'path-conflict'};
+            if(!found.exists)return {...result,status:'absent'};
+            const st=fs.lstatSync(found.file);
+            if(st.size>remaining||st.size>maxBytes)return {...result,status:'budget-exceeded'};
+            // Charge attempted reads even if the file changes mid-read.
+            remaining-=st.size;
+            const bytes=readStable(root,found.file,Math.min(maxBytes,st.size));
+            const after=fs.lstatSync(found.file);
+            if(!safe()||!sameInstalledStat(st,after))return result;
+            result.observedSha256=sha(bytes);
+            result.transactionStatMatches=record?.stat?sameInstalledStat(record.stat,after):null;
+            result.status=expected===null?'unexpected-file':result.observedSha256===expected?'matches-package':'content-changed';
+        }catch{/* Stale scene/root/path or inaccessible file: no claims. */}
+        return result;
+    };
+    const items=[];
+    for(const [relative,records] of [...groups].sort(([a],[b])=>a<b?-1:a>b?1:0)){
+        const file=verified.files.get(relative);
+        if(!file)continue;
+        const source=inspect(relative,file.sha256,records.find(r=>r.relative===relative),MAX_FILE);
+        const metadata=inspect(relative+'.meta',file.metaSha256??null,records.find(r=>r.relative===relative+'.meta'),MAX_SCAN);
+        const bothAbsent=source.status==='absent'&&metadata.status==='absent';
+        const action=bothAbsent?'replan-before-retry':'preserve-and-review';
+        items.push({path:relative,sourceUuid:file.sourceUuid,source,metadata,action});
+    }
+    return {format:'cocos-splines/asset-package-recovery',version:1,stage:'after-rollback-refresh-attempt',
+        manifestSha256:verified.manifestSha256,readOnly:true,automaticRecovery:false,nativeAcceptance:'NOT RUN',
+        items,cleanupCount:cleanup.length,cleanupSample:cleanup.slice(0,16),cleanupTruncated:cleanup.length>16,
+        assetDbRefreshRequired:cleanup.includes('AssetDB refresh required'),
+        nextSteps:['Back up the destination project and preserve the original package.',
+            'Review retained source/meta pairs and AssetDB identity in Creator; do not overwrite or delete from this report.',
+            'Run Verify Package / Plan Import again after manual resolution; retry only with a fresh conflict-free plan.']};
+}
 async function installVerifiedAssetPackage(manifestFile,approvedPlan,{project,request,guard=()=>{}}){
     guard();
     const verified=readVerifiedAssetPackage(manifestFile);
@@ -1287,7 +1334,11 @@ async function installVerifiedAssetPackage(manifestFile,approvedPlan,{project,re
             try{await refresh();}catch{cleanup.push('AssetDB refresh required');}
         }
         const failure=Error(String(error?.message||error)+(cleanup.length?'; rollback incomplete; review: '+cleanup.slice(0,16).join(', ')+(cleanup.length>16?' …':''):createdFiles.length?' (new files rolled back)':''));
-        if(error?.packagePlan)failure.packageDiagnostic={stage:'post-refresh-before-rollback',plan:error.packagePlan,rollbackIncomplete:cleanup.length>0,retainedPaths:cleanup.slice(0,16)};
+        if(error?.packagePlan||createdFiles.length||createdDirs.length){
+            failure.packageDiagnostic={stage:error?.packagePlan?'post-refresh-before-rollback':'install-failure-before-plan',
+                ...(error?.packagePlan?{plan:error.packagePlan}:{}),rollbackIncomplete:cleanup.length>0,retainedPaths:cleanup.slice(0,16),
+                recovery:buildPackageRecovery(verified,root,originalRoot,groups,cleanup,guard)};
+        }
         throw failure;
     }
 }

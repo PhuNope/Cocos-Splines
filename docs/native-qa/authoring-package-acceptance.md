@@ -80,3 +80,7 @@ Use a real model with Mesh/Material/Texture subassets. Compare `metadataDiagnost
 ### Reference path/slot evidence (AP07/AP08)
 
 Compare `metadataDiagnostic.referenceReview.slotReview` for swapped reference values, relocated parent objects and reordered dependency arrays. Confirm actual Material/Texture assignment in native Creator; the diagnostic compares JSON locations, not runtime slot semantics. Record digest samples and scan statuses; native NOT RUN.
+
+### Recovery inventory (AP08)
+
+Simulate interrupted refresh, metadata rewrite and raw-sidecar registration. Save `packageDiagnostic.recovery` separately from any pre-rollback plan, check each touched source/meta pair against actual on-disk hashes, and verify pre-existing files are not included. Confirm incomplete rollback and refresh-required flags; report is read-only and never a recovery authorization. Back up files and replan after manual resolution. Native NOT RUN.

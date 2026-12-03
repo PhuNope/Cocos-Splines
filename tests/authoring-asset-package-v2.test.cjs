@@ -444,7 +444,16 @@ assert.deepEqual(scan.refs.sort(),[uuid,dep].sort());assert.deepEqual(scan.unkno
    const partialApproval=await workflow.planAssetPackageImport(verified,installOptions);
    assert.deepEqual(partialApproval.counts,{new:1,reuse:1,conflict:0});
    failRefresh=true;
-   await assert.rejects(()=>workflow.installVerifiedAssetPackage(manifestFile,partialApproval,installOptions),/rolled back/);
+   await assert.rejects(()=>workflow.installVerifiedAssetPackage(manifestFile,partialApproval,installOptions),error=>{
+     assert.match(error.message,/rolled back/);
+     const recovery=error.packageDiagnostic.recovery;
+     assert.equal(recovery.items.length,1);
+     assert.equal(recovery.items[0].source.status,'absent');
+     assert.equal(recovery.items[0].metadata.status,'absent');
+     assert.equal(recovery.items[0].action,'replan-before-retry');
+     assert.equal(recovery.cleanupCount,0);
+     return true;
+   });
    assert.deepEqual(fs.readdirSync(installRoot).sort(),['A.prefab','A.prefab.meta']);
    // Simulate another writer changing a newly installed file while refreshing.
    const changedRequest=async(...args)=>{
@@ -453,7 +462,25 @@ assert.deepEqual(scan.refs.sort(),[uuid,dep].sort());assert.deepEqual(scan.unkno
      }
      return installRequest(...args);
    };
-   await assert.rejects(()=>workflow.installVerifiedAssetPackage(manifestFile,partialApproval,{...installOptions,request:changedRequest}),/rollback incomplete/);
+   await assert.rejects(()=>workflow.installVerifiedAssetPackage(manifestFile,partialApproval,{...installOptions,request:changedRequest}),error=>{
+     assert.match(error.message,/rollback incomplete/);
+     const diagnostic=error.packageDiagnostic,recovery=diagnostic.recovery;
+     assert.equal(diagnostic.stage,'install-failure-before-plan');
+     assert.equal(diagnostic.plan,undefined);
+     assert.equal(recovery.readOnly,true);assert.equal(recovery.automaticRecovery,false);
+     assert.equal(recovery.manifestSha256,verified.manifestSha256);
+     assert.equal(recovery.items.length,1);
+     const row=recovery.items[0];
+     assert.equal(row.path,'assets/B.mtl');
+     assert.equal(row.source.status,'content-changed');
+     assert.equal(row.source.transactionStatMatches,false);
+     assert.equal(row.metadata.status,'matches-package');
+     assert.equal(row.metadata.transactionStatMatches,true);
+     assert.equal(row.action,'preserve-and-review');
+     assert.equal(recovery.assetDbRefreshRequired,true);
+     assert(!JSON.stringify(recovery).includes('external edit'));
+     return true;
+   });
    assert(fs.readFileSync(path.join(installRoot,'B.mtl'),'utf8').endsWith(' external edit'));
    assert(fs.existsSync(path.join(installRoot,'B.mtl.meta')));
    const corrupt=JSON.parse(manifestRaw);corrupt.files[0].path='assets/../outside.prefab';
@@ -571,6 +598,13 @@ assert.deepEqual(scan.refs.sort(),[uuid,dep].sort());assert.deepEqual(scan.unkno
       assert.equal(rawEvidence.metadataReview.decision,'blocked-identity-or-registration');
       assert.equal(rawEvidence.metadataReview.sourceMatches,true);
       assert.equal(rawEvidence.metadataReview.identityMatches,false);
+      const recovery=error.packageDiagnostic.recovery;
+      const rawRow=recovery.items.find(x=>x.path==='assets/models/mesh.bin');
+      assert.equal(rawRow.source.status,'matches-package');
+      assert.equal(rawRow.metadata.status,'unexpected-file');
+      assert.equal(rawRow.metadata.expectedSha256,null);
+      assert.equal(rawRow.metadata.transactionStatMatches,null);
+      assert.equal(rawRow.action,'preserve-and-review');
       assert(error.packageDiagnostic.rollbackIncomplete);return true;
    });
    assert(fs.existsSync(path.join(rawRoot,'models/mesh.bin'))&&fs.existsSync(path.join(rawRoot,'models/mesh.bin.meta')));
