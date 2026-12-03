@@ -43,3 +43,5 @@ V9 extends raw sidecars to model-referenced unindexed images and FBX audio. Nati
 Importer metadata diagnostics report bounded field categories and hashes in Inspector Plan Import, including pre-rollback evidence. No automatic acceptance of normalized/generated metadata; native validation pending.
 
 Metadata review evidence now records source hashes and typed AssetDB readback for changed metadata, with whitespace-only versus structural/identity review classification. No normalization exception enabled; native evidence remains outstanding.
+
+Metadata review now checks duplicate decoded JSON keys on both changed metadata snapshots, with bounded token/depth limits. Ambiguous or incomplete evidence cannot qualify for normalization review; unchanged byte-equality import policy and native NOT RUN status are preserved.

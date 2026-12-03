@@ -676,3 +676,5 @@ Chỉ xóa khi đã xác định call sites, API thay thế, tests và migration
 - [x] Native 3.8.8 feedback — audit all serialized component/example property decorators: CCFloat for prefabWeights and conflictRoadHalfWidths, CCInteger for greenExits, correct stale Train HTML examples; TypeScript AST regression rejects JS primitive constructors, empty decorator calls and ambiguous array/null defaults. Native verification pending.
 
 - [x] Native 3.8.8 feedback — remove redundant scalar ValueType decorator metadata on 20 instantiated Vec3/Color properties across 11 runtime files; preserve tooltip, names, initial values, array/reference metadata and .meta UUIDs. Extend AST property regression with positive and negative fixtures. Native verification pending.
+
+- [x] Authoring Asset Package metadata review hardening — bounded original-token duplicate JSON key scan (decoded names per object), before/after diagnostic status, ambiguous/incomplete evidence cannot qualify as normalization review candidate; existing byte-equality import policy unchanged. Headless regression added; native AP07/AP08 remain NOT RUN.

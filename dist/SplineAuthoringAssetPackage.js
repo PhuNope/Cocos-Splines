@@ -514,6 +514,43 @@ function sameJsonTokenBytes(a,b){
     }
     return !quoted;
 }
+// Input has already passed strict UTF-8 decoding and JSON.parse. Scan the
+// original tokens because JSON.parse silently collapses repeated object keys.
+// Report status only: never expose duplicate key names or metadata values.
+function reviewJsonKeys(text){
+    const stack=[];let tokens=0;
+    const space=c=>c===32||c===9||c===10||c===13;
+    for(let i=0;i<text.length;){
+        const c=text.charCodeAt(i++);
+        if(space(c))continue;
+        if(++tokens>100000)return 'limit-exceeded';
+        if(c===123||c===91){
+            if(stack.length>=64)return 'limit-exceeded';
+            stack.push(c===123?new Set():null);
+        }else if(c===125||c===93){
+            stack.pop();
+        }else if(c===34){
+            const start=i-1;
+            while(i<text.length){
+                const next=text.charCodeAt(i++);
+                if(next===92)i++;
+                else if(next===34)break;
+            }
+            let j=i;while(j<text.length&&space(text.charCodeAt(j)))j++;
+            if(text.charCodeAt(j)===58){
+                const keys=stack[stack.length-1];
+                if(!keys)return 'limit-exceeded';
+                const key=JSON.parse(text.slice(start,i));
+                if(keys.has(key))return 'duplicate-key';
+                keys.add(key);
+            }
+        }else if(c===45||c>=48&&c<=57||c===116||c===102||c===110){
+            // Validated primitive: consume to the next structural delimiter.
+            while(i<text.length&&!space(text.charCodeAt(i))&&!',]}'.includes(text[i]))i++;
+        }
+    }
+    return 'unique-keys';
+}
 // Read-only diagnostics, not a metadata normalization allowlist.
 function compareAssetMetadata(before,after){
     const result={beforeSha256:before===null?null:sha(before),afterSha256:after===null?null:sha(after),
@@ -522,11 +559,14 @@ function compareAssetMetadata(before,after){
     const parse=bytes=>{
         if(!Buffer.isBuffer(bytes)||bytes.length>MAX_SCAN)return null;
         try{
-            const value=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
-            return value&&typeof value==='object'&&!Array.isArray(value)&&isRootUuid(value.uuid)?value:null;
+            const text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+            const value=JSON.parse(text);
+            return value&&typeof value==='object'&&!Array.isArray(value)&&isRootUuid(value.uuid)?{value,keyReview:reviewJsonKeys(text)}:null;
         }catch{return null;}
     };
-    const a=before===null?null:parse(before),b=after===null?null:parse(after);
+    const beforeParsed=before===null?null:parse(before),afterParsed=after===null?null:parse(after);
+    const a=beforeParsed?.value??null,b=afterParsed?.value??null;
+    result.keyReview={before:beforeParsed?.keyReview??(before===null?'absent':'invalid'),after:afterParsed?.keyReview??(after===null?'absent':'invalid')};
     if(before!==null&&!a||after!==null&&!b){result.classification='invalid-metadata';result.categories=['invalid'];return result;}
     if(before===null||after===null){result.classification=before===null?'generated-metadata':'missing-metadata';result.categories=['identity'];return result;}
     const categories=new Set(),stack=[{a,b,p:[]}];let visited=0;
@@ -570,7 +610,8 @@ function buildMetadataReview(file,diagnostic,observed,reasons){
     const identityMatches=indexed&&observed.pathUuid===file.sourceUuid&&observed.rootUuid===file.sourceUuid&&observed.rootUrlMatches===true&&observed.entries.every(e=>e.matches);
     let decision='blocked-incomplete-evidence';
     if(!indexed||diagnostic.classification==='root-uuid-changed'||diagnostic.categories.includes('subasset')||diagnostic.categories.includes('reference'))decision='blocked-identity-or-registration';
-    else if(sourceMatches&&identityMatches&&reasons.every(r=>r==='existing metadata content differs; importer normalization is not automatically accepted')&&!diagnostic.truncated){
+    else if(Object.values(diagnostic.keyReview??{}).includes('duplicate-key'))decision='blocked-ambiguous-metadata';
+    else if(diagnostic.keyReview?.before==='unique-keys'&&diagnostic.keyReview?.after==='unique-keys'&&sourceMatches&&identityMatches&&reasons.every(r=>r==='existing metadata content differs; importer normalization is not automatically accepted')&&!diagnostic.truncated){
         if(diagnostic.classification==='parsed-json-equivalent'&&diagnostic.lexicalWhitespaceOnly===true)decision='whitespace-only-review-candidate';
         else if(['parsed-json-equivalent','metadata-fields-changed'].includes(diagnostic.classification))decision='structural-review-required';
     }

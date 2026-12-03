@@ -64,3 +64,7 @@ Save Verify Package / Plan Import JSON before installing. If refresh changes met
 ### Normalization review candidate evidence (AP07/AP08)
 
 Inspect metadataReview in Plan Import or post-refresh-before-rollback. Compare expected/observed source and metadata hashes, path/root UUID and rootUrlMatches, expected/observed entry UUID/type values and sourceMatches/identityMatches. A whitespace-only-review-candidate is still blocked; record actual Creator/importer version, raw metadata diff, duplicate-key review, dependency and rendering evidence before proposing any acceptance exception. Structural changes and sidecar registration need separate evidence; all native checks remain NOT RUN.
+
+### Duplicate JSON key evidence (AP07/AP08)
+
+Review `metadataDiagnostic.keyReview.before/after`: `unique-keys`, `duplicate-key`, `limit-exceeded`, `invalid`, or `absent`. Repeated decoded names in the same object (including Unicode escapes) block normalization review as `blocked-ambiguous-metadata` unless a stronger identity/registration conflict applies. A scan limit cannot qualify as a review candidate. The bounded scan reports no key names or values; this is diagnostic-only, not a new import exception or a validation of unchanged metadata. Test both original and importer-modified metadata; native acceptance NOT RUN.
