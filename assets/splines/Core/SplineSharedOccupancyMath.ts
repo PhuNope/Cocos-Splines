@@ -16,7 +16,8 @@ const validPosition=(v:PopulationVector):boolean=>!!v&&
     finite(v.x)&&finite(v.y)&&finite(v.z)&&
     Math.abs(v.x)<=1e7&&Math.abs(v.y)<=1e7&&Math.abs(v.z)<=1e7;
 const validRadius=(x:number):boolean=>finite(x)&&x>=0&&x<=100;
-const gridKey=(x:number,y:number,z:number):string=>x+','+y+','+z;
+type OccupancyZCells=Map<number,SharedOccupant[]>;
+type OccupancyYCells=Map<number,OccupancyZCells>;
 /** Returns the original candidates in original order, not reindexed.
  * Any touching footprint spheres are considered colliding. A shared spatial
  * grid keeps typical candidate/occupant checks near O(N), with a worst case
@@ -47,20 +48,31 @@ export function filterSharedOccupancy(
     }
     if(!occupied.length||!candidates.length)return candidates.slice();
     const cell=Math.max(0.001,maxCandidateRadius+maxOccupiedRadius+clearance);
-    const keyFor=(v:PopulationVector,dx=0,dy=0,dz=0):string=>
-        gridKey(Math.floor(v.x/cell)+dx,Math.floor(v.y/cell)+dy,Math.floor(v.z/cell)+dz);
-    const grid=new Map<string,SharedOccupant[]>();
+    // Exact signed integer cell coordinates (within 1e10 under the existing
+    // bounds). Nested numeric maps avoid string keys, repeated floor calls
+    // and repeated x/y lookups for empty columns. No packed-key collisions.
+    const grid=new Map<number,OccupancyYCells>();
     for(const item of occupied){
-        const key=keyFor(item.position),list=grid.get(key);
+        const p=item.position,x=Math.floor(p.x/cell),y=Math.floor(p.y/cell),z=Math.floor(p.z/cell);
+        let ys=grid.get(x);
+        if(!ys){ys=new Map();grid.set(x,ys);}
+        let zs=ys.get(y);
+        if(!zs){zs=new Map();ys.set(y,zs);}
+        const list=zs.get(z);
         if(list)list.push(item);
-        else grid.set(key,[item]);
+        else zs.set(z,[item]);
     }
     return candidates.filter(candidate=>{
         const center=candidate.position;
-        for(let dx=-1;dx<=1;dx++)
-            for(let dy=-1;dy<=1;dy++)
+        const cx=Math.floor(center.x/cell),cy=Math.floor(center.y/cell),cz=Math.floor(center.z/cell);
+        for(let dx=-1;dx<=1;dx++){
+            const ys=grid.get(cx+dx);
+            if(!ys)continue;
+            for(let dy=-1;dy<=1;dy++){
+                const zs=ys.get(cy+dy);
+                if(!zs)continue;
                 for(let dz=-1;dz<=1;dz++){
-                    const entries=grid.get(keyFor(center,dx,dy,dz));
+                    const entries=zs.get(cz+dz);
                     if(!entries)continue;
                     for(const item of entries){
                         const x=center.x-item.position.x,
@@ -70,6 +82,8 @@ export function filterSharedOccupancy(
                         if(x*x+y*y+z*z<=radius*radius)return false;
                     }
                 }
+            }
+        }
         return true;
     });
 }

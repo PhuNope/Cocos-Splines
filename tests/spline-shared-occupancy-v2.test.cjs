@@ -28,6 +28,40 @@ try{
  const before=JSON.stringify({candidates,peers});
  filterSharedOccupancy(candidates,peers,.5);
  assert.equal(JSON.stringify({candidates,peers}),before,'Pure core must be read-only');
+
+ // Frozen grid parity and independent exhaustive sphere oracle for valid inputs.
+ const {referenceSharedOccupancy}=require('./fixtures/shared-occupancy-reference.cjs');
+ const brute=(cs,os,clearance)=>cs.filter(c=>!os.some(o=>{
+  const x=c.position.x-o.position.x,y=c.position.y-o.position.y,z=c.position.z-o.position.z,r=clearance+c.radius+o.radius;
+  return x*x+y*y+z*z<=r*r;
+ }));
+ const parity=(cs,os,clearance)=>{
+  const input=JSON.stringify([cs,os]);
+  const actual=filterSharedOccupancy(cs,os,clearance),expected=referenceSharedOccupancy(cs,os,clearance);
+  assert.deepEqual(actual,expected);assert.deepEqual(actual,brute(cs,os,clearance));
+  actual.forEach((item,i)=>assert.equal(item,expected[i]));
+  assert.equal(JSON.stringify([cs,os]),input);
+ };
+ let rng=0xced1f00d;
+ const random=()=>{rng=(Math.imul(rng,1664525)+1013904223)>>>0;return rng/4294967296;};
+ for(let pass=0;pass<180;pass++){
+  const extent=[.001,.02,2,200,1e6][pass%5],clearance=[0,.0001,.25,4,10000][pass%5];
+  const center=()=>({x:(random()*2-1)*extent,y:(random()*2-1)*extent,z:(random()*2-1)*extent});
+  const radius=()=>pass%3===0?0:Math.min(100,random()*extent);
+  const cs=Array.from({length:48},(_,i)=>({index:i*2,progress:i/47,position:center(),radius:radius()}));
+  const os=Array.from({length:64},()=>({position:center(),radius:radius()}));
+  if(pass%2===0)os.push({position:{...cs[0].position},radius:0});
+  parity(cs,os,clearance);
+ }
+ const boundaryCandidates=[-2,-1,-.001,0,.001,1,2,1e7,-1e7].map((x,index)=>({index,progress:index/8,position:pos(x),radius:0}));
+ parity(boundaryCandidates,[{position:pos(0),radius:0},{position:pos(1e7),radius:0},{position:pos(-1e7),radius:0}],0);
+ parity(boundaryCandidates,[{position:pos(0),radius:1}],0);
+ const denseCandidates=Array.from({length:2048},(_,index)=>({index,progress:index/2047,position:{x:index*.01,y:0,z:0},radius:.1}));
+ const manyPeers=Array.from({length:32768},(_,i)=>({position:{x:i%64,y:100+Math.floor(i/64),z:-100},radius:.1}));
+ // Full-cap sparse input: old-grid parity, avoid 67M brute-force checks in the suite.
+ assert.deepEqual(filterSharedOccupancy(denseCandidates,manyPeers,.25),referenceSharedOccupancy(denseCandidates,manyPeers,.25));
+ parity(denseCandidates.slice(0,64),Array.from({length:512},(_,i)=>({position:pos(i*.0001),radius:.001})),0);
+
  class Vec3 {
   constructor(x=0,y=0,z=0){Object.assign(this,{x,y,z});}
   clone(){return new Vec3(this.x,this.y,this.z);}

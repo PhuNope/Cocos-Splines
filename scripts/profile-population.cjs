@@ -16,7 +16,9 @@ try{
  const {populationGate}=require(path.join(tmp,'Core/SplinePopulationMath.js'));
  const {createPlacementReport}=require(path.join(tmp,'Core/SplinePlacementDiagnostics.js'));
  const {formatPlacementCsv}=require(path.join(root,'dist/contributions/inspector/common.js'));
- const results=[];
+ const results=[],occupancyComparison=[];
+ const {filterSharedOccupancy}=require(path.join(tmp,'Core/SplineSharedOccupancyMath.js'));
+ const {referenceSharedOccupancy}=require('../tests/fixtures/shared-occupancy-reference.cjs');
  function fixture(n,kind){
   const active=k=>kind===k||kind==='combined';
   const nodes=[{id:'source',type:'spline'},{id:'dist',type:'count',input:'source',count:n,includeEnd:true}];
@@ -109,14 +111,32 @@ try{
    byReason:report.summary.byReason,stages:reference.stages.map(s=>[s.id,s.input,s.output,s.rejected]),
    csvSha256:crypto.createHash('sha256').update(csv).digest('hex'),metrics:profiles,latency:Object.fromEntries(modes.map(m=>[m,stats(timings[m])]))};
   results.push(row);
+  if(kind==='peer'){
+   const candidates=Array.from({length:n},(_,index)=>({index,progress:index/(n-1),position:v(2*index),radius:.5}));
+   const occupied=f.ctx.occupancy.occupants,clearance=.25,expected=referenceSharedOccupancy(candidates,occupied,clearance);
+   const modes={reference:referenceSharedOccupancy,optimized:filterSharedOccupancy};
+   const times={reference:[],optimized:[]},names=Object.keys(modes);
+   for(let pass=0;pass<warmup+samples;pass++)for(let j=0;j<names.length;j++){
+    const key=names[(j+pass)%names.length],start=performance.now();
+    const result=modes[key](candidates,occupied,clearance),elapsed=performance.now()-start;
+    assert.deepEqual(result,expected);
+    if(pass>=warmup)times[key].push(elapsed);
+   }
+   const reference=stats(times.reference),optimized=stats(times.optimized);
+   occupancyComparison.push({candidates:n,peers:occupied.length,accepted:expected.length,reference,optimized,observedSpeedup:reference.medianMs/Math.max(optimized.medianMs,Number.EPSILON)});
+   console.log('OCCUPANCY GRID PROFILE',n,'referenceMedianMs='+reference.medianMs.toFixed(3),'optimizedMedianMs='+optimized.medianMs.toFixed(3));
+  }
+
   console.log('POPULATION PROFILE',kind,n,'accepted='+row.accepted,'coldTraceMedianMs='+row.latency.coldTrace.medianMs.toFixed(3),'warmTraceMedianMs='+row.latency.warmTrace.medianMs.toFixed(3));
  }
  const output={schema:'cocos-splines/population-profile/v1',environment:'node-headless-not-native-cocos',nativeAcceptance:'NOT_CERTIFIED',node:process.version,platform:process.platform,arch:process.arch,commit:process.env.GITHUB_SHA||process.env.BUILD_SHA||null,generatedAt:new Date().toISOString(),
-  samples,warmup,notes:'Core graph evaluation only, synthetic host snapshots, no native scene collection/physics. Timings are observational. Deterministic oracle, cache and CSV parity are the only gates.',scenarios:results};
+  samples,warmup,notes:'Core graph evaluation only, synthetic host snapshots, no native scene collection/physics. Timings are observational. Deterministic oracle, cache and CSV parity are the only gates.',scenarios:results,occupancyComparison,occupancyComparisonNotes:'Frozen prior valid-input grid reference excludes validation; optimized includes validation. Observational same-process comparison only.'};
  const dir=path.join(root,'builds');fs.mkdirSync(dir,{recursive:true});
  fs.writeFileSync(path.join(dir,'population-profile-v2.json'),JSON.stringify(output,null,2)+'\n');
  const lines=['# Population Graph headless baseline','','Observational median milliseconds; NOT_CERTIFIED. No native physics or Scene collection.','','| Scenario | Candidates | Accepted | Cold | Cold trace | Warm | Warm trace | Prefab edit + trace | Report CSV |','|---|---:|---:|---:|---:|---:|---:|---:|---:|'];
  for(const r of results)lines.push('| '+[r.kind,r.candidates,r.accepted,...['cold','coldTrace','warm','warmTrace','prefabEdit','reportCsv'].map(m=>r.latency[m].medianMs.toFixed(3))].join(' | ')+' |');
+ lines.push('','## Shared Occupancy grid comparison','','Prior grid reference (valid inputs only, excludes validation) versus production optimized (includes validation). Observational.','','| Candidates | Reference median ms | Optimized median ms | Observed speedup |','|---:|---:|---:|---:|');
+ for(const r of occupancyComparison)lines.push('| '+[r.candidates,r.reference.medianMs.toFixed(3),r.optimized.medianMs.toFixed(3),r.observedSpeedup.toFixed(2)+'x'].join(' | ')+' |');
  fs.writeFileSync(path.join(dir,'population-profile-v2.md'),lines.join('\n')+'\n');
  console.log('POPULATION PROFILE PASS: '+results.length+' scenarios; deterministic oracle and cache parity; NOT_CERTIFIED.');
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}
