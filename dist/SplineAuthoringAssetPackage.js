@@ -438,6 +438,16 @@ function scanFbxResources(bytes,sourcePath){
     if(Buffer.isBuffer(bytes)&&bytes.length>=23&&bytes.subarray(0,23).equals(FBX_BINARY_MAGIC))return scanFbxBinaryResources(bytes,sourcePath);
     return scanFbxAsciiResources(bytes,sourcePath);
 }
+// Raw model sidecars are path dependencies, not UUID references.
+const FBX_AUDIO_EXT=new Set(['.wav','.mp3','.ogg']);
+function isRawModelResource(ref){
+    const ext=path.posix.extname(ref.path).toLowerCase();
+    return ref.kind==='buffer'?ext==='.bin':ref.kind==='image'?GLTF_IMAGE_EXT.has(ext):ref.kind==='fbx-media'&&(GLTF_IMAGE_EXT.has(ext)||FBX_AUDIO_EXT.has(ext));
+}
+function isRawManifestExtension(name,version){
+    const ext=path.posix.extname(name).toLowerCase();
+    return version>=8&&ext==='.bin'||version>=9&&(GLTF_IMAGE_EXT.has(ext)||FBX_AUDIO_EXT.has(ext));
+}
 function verifyGltfResourceCoverage(resources,files){
     for(const ref of resources){
         const file=files.get(ref.path);
@@ -546,15 +556,15 @@ async function collectAssetPackage(input,{project,request,guard=()=>{}}){
             for(const ref of resources){
                 const queried=await fetch('query-uuid','db://'+ref.path);
                 const dep=queried==null||queried===''?null:queried;
-                if(dep===null&&ref.kind==='buffer'&&path.posix.extname(ref.path).toLowerCase()==='.bin'){
+                if(dep===null&&isRawModelResource(ref)){
                     const source=inspectDestinationPath(root,ref.path),meta=inspectDestinationPath(root,ref.path+'.meta');
-                    if(source.conflict||meta.conflict||!source.exists||meta.exists)throw Error('glTF external dependency is missing or not indexed consistently: '+ref.path);
+                    if(source.conflict||meta.conflict||!source.exists||meta.exists)throw Error((ref.kind==='fbx-media'?'FBX media':'glTF external')+' dependency is missing or not indexed consistently: '+ref.path);
                     const rel=ref.path.slice(7),previous=files.get(rel);
                     if(previous&&previous.uuid!==null)throw Error('Model external dependency identity changed: '+ref.path);
                     if(!previous){
                         const data=readStable(root,source.file,MAX_BYTES-total);total+=data.length;
                         files.set(rel,{bytes:data,meta:null,source:source.file,uuid:null});
-                        addWarning('Unindexed glTF/GLB binary sidecar; original path and bytes only, native importer behavior unverified: '+ref.path);
+                        addWarning('Unindexed model sidecar ('+ref.kind+'); original path and bytes only, native importer behavior unverified: '+ref.path);
                     }
                     const prior=modelResources.get(ref.path);
                     if(prior&&prior.uuid!==null)throw Error('Model external dependency identity changed: '+ref.path);
@@ -611,7 +621,7 @@ async function collectAssetPackage(input,{project,request,guard=()=>{}}){
         if(indexed!=null&&indexed!==''||meta.exists||meta.conflict)throw Error('Unindexed sidecar changed during collection: '+rel);
     }
     const authoring=serializeSplineAuthoringGroupJSON(model),mapping=JSON.stringify(createPortableAssetMapping(model),null,2)+'\n';
-    const manifest={format:FORMAT,version:8,groupVersion:model.version,coverage:'explicit-uuid-local-model-media-and-unindexed-bin',
+    const manifest={format:FORMAT,version:9,groupVersion:model.version,coverage:'explicit-uuid-local-model-media-and-unindexed-sidecars',
         complete:false,required:direct.length,entries,unresolved,warnings:[...warnings],
         authoringSha256:sha(Buffer.from(authoring)),mappingSha256:sha(Buffer.from(mapping)),
         files:[...files].map(([rel,x])=>({path:'assets/'+rel,sourceUuid:x.uuid,bytes:x.bytes.length,sha256:sha(x.bytes),metaBytes:x.meta?.length||0,metaSha256:x.meta===null?null:sha(x.meta)}))};
@@ -681,7 +691,7 @@ const isHash=h=>typeof h==='string'&&/^[0-9a-f]{64}$/.test(h);
 const boundedText=(s,n)=>typeof s==='string'&&s.length>0&&s.length<=n;
 function validateAssetPackageManifest(value,model){
     exactRecord(value,['format','version','groupVersion','coverage','complete','required','entries','unresolved','warnings','authoringSha256','mappingSha256','files'],'package manifest');
-    if(value.format!==FORMAT||!((value.version===1&&value.coverage==='explicit-serialized-uuid-references-only')||(value.version===2&&value.coverage==='explicit-uuid-and-local-gltf-resources')||(value.version===3&&value.coverage==='explicit-uuid-and-local-gltf-glb-resources')||(value.version===4&&value.coverage==='explicit-uuid-and-local-model-resources')||(value.version===5&&value.coverage==='explicit-uuid-and-local-model-media-resources')||(value.version===6&&value.coverage==='explicit-uuid-local-model-and-linked-embedded-media')||(value.version===7&&value.coverage==='explicit-uuid-local-model-and-linked-ascii-binary-media')||(value.version===8&&value.coverage==='explicit-uuid-local-model-media-and-unindexed-bin'))||value.groupVersion!==model.version||value.complete!==false||
+    if(value.format!==FORMAT||!((value.version===1&&value.coverage==='explicit-serialized-uuid-references-only')||(value.version===2&&value.coverage==='explicit-uuid-and-local-gltf-resources')||(value.version===3&&value.coverage==='explicit-uuid-and-local-gltf-glb-resources')||(value.version===4&&value.coverage==='explicit-uuid-and-local-model-resources')||(value.version===5&&value.coverage==='explicit-uuid-and-local-model-media-resources')||(value.version===6&&value.coverage==='explicit-uuid-local-model-and-linked-embedded-media')||(value.version===7&&value.coverage==='explicit-uuid-local-model-and-linked-ascii-binary-media')||(value.version===8&&value.coverage==='explicit-uuid-local-model-media-and-unindexed-bin')||(value.version===9&&value.coverage==='explicit-uuid-local-model-media-and-unindexed-sidecars'))||value.groupVersion!==model.version||value.complete!==false||
        !isHash(value.authoringSha256)||!isHash(value.mappingSha256)||!Array.isArray(value.files)||!value.files.length||value.files.length>MAX_ASSETS||
        !Array.isArray(value.entries)||!Array.isArray(value.unresolved)||value.entries.length+value.unresolved.length>MAX_ASSETS||
        !Array.isArray(value.warnings)||value.warnings.length>512||!value.warnings.every(w=>boundedText(w,1024)))
@@ -698,7 +708,7 @@ function validateAssetPackageManifest(value,model){
     for(const item of value.files){
         exactRecord(item,['path','sourceUuid','bytes','sha256','metaBytes','metaSha256'],'package file');
         const name=packageAssetPath(item.path);
-        const raw=value.version>=8&&item.sourceUuid===null&&path.posix.extname(name).toLowerCase()==='.bin'&&item.metaBytes===0&&item.metaSha256===null;
+        const raw=item.sourceUuid===null&&isRawManifestExtension(name,value.version)&&item.metaBytes===0&&item.metaSha256===null;
         if(!Number.isInteger(item.bytes)||item.bytes<1||item.bytes>MAX_FILE||!isHash(item.sha256)||
             !raw&&(!isRootUuid(item.sourceUuid)||rootIds.has(item.sourceUuid)||!Number.isInteger(item.metaBytes)||item.metaBytes<1||item.metaBytes>MAX_SCAN||!isHash(item.metaSha256)))
             throw Error('Invalid package file metadata.');
@@ -762,12 +772,12 @@ function readVerifiedAssetPackage(manifestFile){
     const observed=new Set([...checked.entries.keys(),...manifest.unresolved.map(x=>x.uuid)]),rawReferenced=new Set();
     const verifyModel=resources=>{
         verifyGltfResourceCoverage(resources,files);
-        for(const ref of resources)if(ref.kind==='buffer'&&files.get(ref.path)?.sourceUuid===null)rawReferenced.add(ref.path);
+        for(const ref of resources)if(isRawModelResource(ref)&&files.get(ref.path)?.sourceUuid===null)rawReferenced.add(ref.path);
     };
     for(const item of files.values()){
         const ext=path.extname(item.path).toLowerCase();
         if(ext==='.gltf')verifyModel(scanGltfExternalResources(item.bytesData,item.path));
-        if(ext==='.fbx')verifyGltfResourceCoverage(scanFbxResources(item.bytesData,item.path).resources,files);
+        if(ext==='.fbx')verifyModel(scanFbxResources(item.bytesData,item.path).resources);
         if(ext==='.glb'){
             verifyModel(scanGlbExternalResources(item.bytesData,item.path));
             const scan=scanSerializedReferences(readGlbDocument(item.bytesData).json.toString('utf8'));
@@ -783,7 +793,7 @@ function readVerifiedAssetPackage(manifestFile){
             for(const uuid of scan.refs)if(!observed.has(uuid))throw Error('Undeclared serialized package dependency: '+uuid);
         }
     }
-    for(const file of files.values())if(file.sourceUuid===null&&!rawReferenced.has(file.path))throw Error('Unreferenced unindexed binary sidecar: '+file.path);
+    for(const file of files.values())if(file.sourceUuid===null&&!rawReferenced.has(file.path))throw Error('Unreferenced unindexed model sidecar: '+file.path);
     // Reject unlisted files/links; only manifest-listed sources may ever be installed.
     const allowed=new Set(['manifest.json','authoring-group.json','asset-mapping.json',...Array.from(checked.paths.values(),x=>x.name)]);
     const stack=[folder];let visited=0;

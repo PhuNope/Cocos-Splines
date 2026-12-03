@@ -37,3 +37,5 @@ Backup project/scene/prefab trước khi thay extension; cài đúng Cocos-Gizmo
 Linked embedded FBX binary PNG/JPEG paths have a conservative OO/identity/signature coverage rule; native importer and decoding evidence still pending. ASCII embedded PNG/JPEG now shares the conservative binary relationship resolver; Creator decoding and importer acceptance are still pending.
 
 V8 supports referenced unindexed `.bin` buffers without fabricated metadata/UUID; native indexing behavior and unindexed image/media policy remain pending.
+
+V9 extends raw sidecars to model-referenced unindexed images and FBX audio. Native registration/metadata generation remains a blocking conflict; native acceptance pending.

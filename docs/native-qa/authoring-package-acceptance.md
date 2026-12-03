@@ -52,3 +52,7 @@ Test real FBX ASCII exports containing quoted Base64 Video Content with matching
 ### Unindexed buffer sidecars (AP02/AP09)
 
 Use a real glTF/GLB external `.bin` with no `.meta` and no AssetDB UUID. Confirm V8 raw record, correct path/hash/length and no mapping entry. Install in a fresh project; check geometry and record whether the native importer generates `.meta` or indexes the buffer. If it does, expect conflict and conservative recovery; do not delete importer-created metadata. Verify reuse, missing file, conflicting bytes, and rollback. NOT RUN.
+
+### Unindexed texture/media sidecars (AP02/AP09)
+
+Use actual glTF/GLB images and FBX ASCII/Binary media with neither UUID nor metadata. Verify raw paths/hashes and native rendered results. If Creator registers media or generates metadata, current policy reports conflict and preserves affected files. Record importer version and generated metadata; test missing media, stale metadata, reuse and embedded image exclusion. NOT RUN.
