@@ -796,7 +796,7 @@ assert.throws(()=>restorePortableColliderMesh(newMeshNode21,meshInput.uuid,{...m
 assert.equal(newMesh21.mesh,null);assert(restorePortableColliderMesh(newMeshNode21,meshInput.uuid,meshInput,classOfRecord));assert.equal(newMesh21.mesh,meshInput);
 assert.throws(()=>restorePortableColliderMesh(newMeshNode21,meshInput.uuid,meshInput,classOfRecord),/empty Mesh slot/);
 // V22: explicit saved Terrain density source, ordered slots and typed assets.
-const terrainAsset22={kind:'cc.TerrainAsset',uuid:'77777777-7777-4777-8777-777777777777',tileSize:1,blockCount:[1,1],weightMapSize:2,weights:[255,0,0,0],heights:[100],layerBuffer:[7,19,-1,-1]};
+const terrainAsset22={kind:'cc.TerrainAsset',uuid:'c2222222-2222-4222-8222-222222222222',tileSize:1,blockCount:[1,1],weightMapSize:2,weights:[255,0,0,0],heights:[100],layerBuffer:[7,19,-1,-1]};
 const terrainNode22={...asTransform(nodeTransform),name:'Terrain V22',parent:parentBranch17,children:[],components:[]};
 const terrain22={kind:'cc.Terrain',enabled:true,valid:true,_asset:terrainAsset22,effectAsset:null,receiveShadow:true,useNormalMap:false,usePBR:true,lodEnable:false,LodBias:0,tileSize:1,blockCount:[1,1],weightMapSize:2,weights:[255,0,0,0],heights:[100],getBlockLayers:()=>[7,19,-1,-1]};
 terrainNode22.components=[terrain22];parentBranch17.children.push(terrainNode22);
