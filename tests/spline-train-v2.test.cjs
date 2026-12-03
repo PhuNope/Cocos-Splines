@@ -55,7 +55,7 @@ try{
   return original.call(this,name,parent,isMain);
  };
  try{
-  const {SplineTrainController}=require(dir+'/Components/SplineTrainController.js');
+  const {SplineTrainController,SplineTrainBogieBinding}=require(dir+'/Components/SplineTrainController.js');
   const spline=(start,end)=>({start,end,arc:[{progress:0,distance:0},{progress:1,distance:Math.abs(end-start)}],count:2,node:new Node(),enabled:true});
   const a=spline(0,10),b=spline(30,10),train=new SplineTrainController();
   train.legs=[{spline:a,backwards:false},{spline:b,backwards:true}];train.cars=[new Node(),new Node(),new Node()];
@@ -95,6 +95,50 @@ try{
   orient.orientationSpan=NaN;assert.equal(orient.seekRouteDistance(2),false);assert.match(orient.lastError,/orientation span/);
   orient.orientationSpan=2;orient.enableTraffic=true;assert.equal(orient.seekRouteDistance(2),false);assert.match(orient.lastError,/non-traffic/);
   orient.enableTraffic=false;orient.orientationSpan=0;assert(orient.seekRouteDistance(2));
+
+  // Optional direct-child bogie pivots are sampled independently; car
+  // identity, not array index, selects the binding.
+  const visual=new SplineTrainController();
+  visual.legs=[{spline:a,backwards:false},{spline:b,backwards:true}];
+  visual.cars=[new Node(),new Node()];visual.centerSpacing=4;visual.orientationSpan=4;
+  const body=visual.cars[1],front=new Node(),rear=new Node();
+  front.parent=body;rear.parent=body;
+  const binding=new SplineTrainBogieBinding();binding.car=body;binding.front=front;binding.rear=rear;
+  visual.bogieBindings=[binding];
+  assert(visual.seekRouteDistance(14),visual.lastError);
+  assert.deepEqual(visual.cars.map(c=>c.worldPosition.x),[14,10]);
+  assert.equal(front.worldPosition.x,12);assert.equal(rear.worldPosition.x,8);
+  assert.equal(front.worldRotation.axes.z.x,1);assert.equal(rear.worldRotation.axes.z.x,1);
+  visual.alignToRoute=false;const bodyRotation=body.worldRotation;
+  assert(visual.seekRouteDistance(16));assert.equal(body.worldRotation,bodyRotation);
+  assert.equal(front.worldPosition.x,14);assert.equal(rear.worldPosition.x,10);
+  visual.alignToRoute=true;
+  // A failed rear write must restore the body before restoring its children.
+  const order=[],nodes=[...visual.cars,front,rear],old=nodes.map(n=>[n.worldPosition.clone(),n.worldRotation.clone()]);
+  for(const [i,n] of nodes.entries()){
+   const set=n.setWorldPosition.bind(n);n.setWorldPosition=p=>{order.push(i);set(p);};
+  }
+  rear.fail=true;assert.equal(visual.seekRouteDistance(18),false);
+  assert.deepEqual(nodes.map(n=>[n.worldPosition,n.worldRotation]),old);
+  assert.deepEqual(order.slice(-4),[1,0,2,3]);assert.equal(visual.currentDistance,16);
+  const rejected=()=>{
+   const prior=nodes.map(n=>n.worldPosition.clone());order.length=0;
+   assert.equal(visual.seekRouteDistance(18),false);assert.deepEqual(nodes.map(n=>n.worldPosition),prior);assert.equal(order.length,0);
+  };
+  binding.rear=front;rejected();binding.rear=rear;
+  rear.parent=visual.cars[0];rejected();rear.parent=body;
+  binding.car=new Node();rejected();binding.car=body;
+  binding.rotationOffset.x=NaN;rejected();binding.rotationOffset.x=0;
+  visual.orientationSpan=0;rejected();visual.orientationSpan=4;
+  visual.enableTraffic=true;rejected();visual.enableTraffic=false;
+  // Open end clamps to route; reversing car order still follows identity.
+  visual.cars.reverse();assert(visual.seekRouteDistance(30));
+  assert.equal(front.worldPosition.x,30);assert.equal(rear.worldPosition.x,28);
+  assert.equal(body.worldPosition.x,30);
+  assert(visual.seekRouteDistance(4));assert.equal(front.worldPosition.x,6);assert.equal(rear.worldPosition.x,2);
+  visual.bogieBindings=[];const savedFront=front.worldPosition.clone();
+  assert(visual.seekRouteDistance(12));assert.deepEqual(front.worldPosition,savedFront);
+
   const {splineTrafficGate:gate}=require(dir+'/Core/SplineTrafficGate.js');
   const junction=(from,to,reverse=false)=>{const j={node:new Node(),enabled:true,connections:[{spline:from,getProgress:()=>1},{spline:to,getProgress:()=>reverse?1:0,exitDirection:reverse?2:1,maxFollowers:1,trafficSignal:0}]};activeJunctions.add(j);return j;};
   const x=spline(0,10),y=spline(10,13),z=spline(13,40),j1=junction(x,y),j2=junction(y,z);

@@ -18,10 +18,18 @@ export class SplineTrainLeg {
     @property({type:CCInteger,min:0,tooltip:'Link index on the previous leg at its travel endpoint.'}) junctionEntryIndex=0;
     @property({type:CCInteger,min:0,tooltip:'Destination link index at this leg start.'}) junctionExitIndex=1;
 }
+/** Optional visual bogie pair, keyed by car identity (not array index). */
+@ccclass('Splines.SplineTrainBogieBinding')
+export class SplineTrainBogieBinding {
+    @property({type:Node,tooltip:'Car body from the Cars array.'}) car:Node|null=null;
+    @property({type:Node,tooltip:'Front bogie pivot, a direct child of Car.'}) front:Node|null=null;
+    @property({type:Node,tooltip:'Rear bogie pivot, a direct child of Car.'}) rear:Node|null=null;
+    @property({tooltip:'Local Euler correction for both bogie pivots.'}) rotationOffset=new Vec3();
+}
 type FrameField=ReturnType<typeof createWorldFrameField>;
 interface PreparedLeg {spline:SplineContainer;backwards:boolean;arc:ReturnType<typeof headwayWorldArc>;field:FrameField}
 interface PreparedRoute {legs:PreparedLeg[];metric:TrainRouteMetric;gap:number;angle:number}
-interface Pose {node:Node;position:Vec3;rotation:Quat}
+interface Pose {node:Node;position:Vec3;rotation:Quat;rotate:boolean}
 export interface TrainHistoryLeg {spline:SplineContainer;backwards:boolean;start:number;end:number;entryJunction:SplineJunction|null;junctionEntryIndex:number;junctionExitIndex:number}
 const v=(p:{x:number;y:number;z:number},sign=1)=>new Vec3(p.x*sign,p.y*sign,p.z*sign);
 const finite=(p:{x:number;y:number;z:number})=>[p.x,p.y,p.z].every(Number.isFinite);
@@ -46,7 +54,9 @@ export class SplineTrainController extends Component {
     @property({type:CCBoolean,tooltip:'Only continuous closed routes can loop.'}) loopRoute=false;
     @property({type:CCBoolean}) playOnStart=true;
     @property({type:CCBoolean}) alignToRoute=true;
-    @property({min:0,max:10000,tooltip:'Optional world-arc separation of virtual front/rear orientation samples. 0 uses center tangent. Fixed non-traffic routes only; centers and spacing unchanged.'}) orientationSpan=0;
+    @property({min:0,max:10000,tooltip:'World-arc span between orientation samples. 0 uses tangent. Fixed non-traffic only.'}) orientationSpan=0;
+    @property({type:[SplineTrainBogieBinding],tooltip:'Optional front/rear visual pivots for selected cars. Requires positive Orientation Span.'})
+    bogieBindings:SplineTrainBogieBinding[]=[];
     @property({tooltip:'Additional local Euler rotation applied to every car.'}) rotationOffset=new Vec3();
     @property({min:0,max:1,tooltip:'Maximum world gap between consecutive route leg endpoints.'}) maxJoinGap=.01;
     @property({min:0,max:180,tooltip:'Maximum travel tangent angle between route legs.'}) maxJoinAngle=30;
@@ -107,6 +117,7 @@ export class SplineTrainController extends Component {
             for(const other of carSet)if(ancestor(car,other)||ancestor(other,car))throw Error('Train cars must not be ancestors of each other.');
             carSet.add(car);
         }
+        this.validateBogieBindings(carSet,config);
         const cached=this.route,old=new Map<SplineContainer,PreparedLeg>();
         for(const l of cached?.legs??[])old.set(l.spline,l);
         const prepared:PreparedLeg[]=[];
@@ -137,6 +148,27 @@ export class SplineTrainController extends Component {
                 throw Error('Train route discontinuity at leg '+(i+1)+': gap or tangent angle exceeds limit.');
         }
         return {legs:prepared,metric:compileTrainRoute(prepared,this.loopRoute),gap:this.maxJoinGap,angle:this.maxJoinAngle};
+    }
+    private validateBogieBindings(cars:ReadonlySet<Node>,config:ReadonlyArray<SplineTrainLeg>):void{
+        if(!Array.isArray(this.bogieBindings)||this.bogieBindings.length>cars.size)
+            throw Error('Invalid train bogie binding count.');
+        if(!this.bogieBindings.length)return;
+        if(this.orientationSpan<=0||this.enableTraffic||this.dynamicRouting)
+            throw Error('Train bogie bindings require positive Orientation Span and a fixed non-traffic route.');
+        const bound=new Set<Node>(),pivots=new Set<Node>();
+        for(const binding of this.bogieBindings){
+            const car=binding?.car,front=binding?.front,rear=binding?.rear;
+            if(!car||!cars.has(car)||bound.has(car)||!front||!rear||front===rear||
+                !finite(binding.rotationOffset))
+                throw Error('Invalid or duplicate train bogie binding.');
+            bound.add(car);
+            for(const pivot of [front,rear]){
+                if(pivot.isValid===false||pivot.parent!==car||cars.has(pivot)||pivots.has(pivot)||
+                    ancestor(pivot,this.node)||config.some(l=>l?.spline&&ancestor(pivot,l.spline.node)))
+                    throw Error('Train bogie pivots must be unique direct children, outside route/controller sources.');
+                pivots.add(pivot);
+            }
+        }
     }
     private trafficTransitions(route:PreparedRoute,configs:ReadonlyArray<SplineTrainLeg>=this.legs,committedCount=0):TrainTrafficTransition[]{
         if(route.metric.loop&&this.dynamicRouting)throw Error('Dynamic train traffic currently requires an open route.');
@@ -294,27 +326,54 @@ export class SplineTrainController extends Component {
         if(this.orientationSpan>0&&this.orientationSpan>=route.metric.length)
             throw Error('Train orientation span must be shorter than the route.');
         const half=this.orientationSpan/2;
-        const pointAt=(distance:number)=>{
-            const sample=locateTrainDistance(route.metric,distance);
-            return route.legs[sample.legIndex].field.at(sample.progress).position;
+        const frameAt=(distance:number)=>{
+            const sample=locateTrainDistance(route.metric,distance),leg=route.legs[sample.legIndex];
+            return {frame:leg.field.at(sample.progress),sign:leg.backwards?-1:1};
         };
+        const byCar=new Map(this.bogieBindings.map(b=>[b.car!,b]));
+        const bogies:Pose[]=[];
         const delta=Quat.fromEuler(new Quat(),this.rotationOffset.x,this.rotationOffset.y,this.rotationOffset.z);
         const poses:Pose[]=locations.map((p,i)=>{
             const leg=route.legs[p.legIndex],f=leg.field.at(p.progress),sign=leg.backwards?-1:1;
             if(!finite(f.position)||!finite(f.right)||!finite(f.up)||!finite(f.tangent))throw Error('Invalid train pose.');
-            const axes=this.alignToRoute&&half>0?trainChordAxes(pointAt(p.routeDistance-half),pointAt(p.routeDistance+half),v(f.tangent,sign),f.up):null;
+            const binding=byCar.get(this.cars[i]);
+            const samplePair=half>0&&(this.alignToRoute||binding)?{
+                rear:frameAt(p.routeDistance-half),front:frameAt(p.routeDistance+half)
+            }:null;
+            const axes=this.alignToRoute&&samplePair?trainChordAxes(samplePair.rear.frame.position,samplePair.front.frame.position,v(f.tangent,sign),f.up):null;
+            if(binding&&samplePair){
+                const offset=binding.rotationOffset,correction=Quat.fromEuler(new Quat(),offset.x,offset.y,offset.z);
+                for(const side of ['front','rear'] as const){
+                    const {frame,sign:direction}=samplePair[side];
+                    if(!finite(frame.position)||!finite(frame.right)||!finite(frame.up)||!finite(frame.tangent))
+                        throw Error('Invalid train bogie pose.');
+                    const q=Quat.fromAxes(new Quat(),v(frame.right,direction),v(frame.up),v(frame.tangent,direction));
+                    const rotation=Quat.multiply(new Quat(),q,correction);
+                    if(![rotation.x,rotation.y,rotation.z,rotation.w].every(Number.isFinite))
+                        throw Error('Invalid train bogie rotation.');
+                    bogies.push({node:binding[side]!,position:v(frame.position),rotation,rotate:true});
+                }
+            }
             const q=axes?Quat.fromAxes(new Quat(),v(axes.right),v(axes.up),v(axes.forward)):
                 Quat.fromAxes(new Quat(),v(f.right,sign),v(f.up),v(f.tangent,sign));
             const rotation=this.alignToRoute?Quat.multiply(new Quat(),q,delta):this.cars[i].worldRotation.clone();
             if(![rotation.x,rotation.y,rotation.z,rotation.w].every(Number.isFinite))throw Error('Invalid train rotation.');
-            return {node:this.cars[i],position:v(f.position),rotation};
+            return {node:this.cars[i],position:v(f.position),rotation,rotate:this.alignToRoute};
         });
+        const bodyCount=poses.length;
+        poses.push(...bogies);
+        // Capture children before moving any body. Apply bodies first and
+        // restore bodies before children so inherited transforms do not
+        // invalidate a restored bogie world pose.
         const before=poses.map(p=>({node:p.node,position:p.node.worldPosition.clone(),rotation:p.node.worldRotation.clone()}));
         let touched=0;
         try{
-            for(const pose of poses){touched++;pose.node.setWorldPosition(pose.position);if(this.alignToRoute)pose.node.setWorldRotation(pose.rotation);}
+            for(const pose of poses){touched++;pose.node.setWorldPosition(pose.position);if(pose.rotate)pose.node.setWorldRotation(pose.rotation);}
         }catch(error){
-            for(let i=touched-1;i>=0;i--){const p=before[i];try{p.node.setWorldPosition(p.position);p.node.setWorldRotation(p.rotation);}catch{}}
+            const restore=(i:number)=>{const p=before[i];try{p.node.setWorldPosition(p.position);p.node.setWorldRotation(p.rotation);}catch{}};
+            for(let i=Math.min(touched,bodyCount)-1;i>=0;i--)restore(i);
+            // Even an unwritten child may have moved with its parent.
+            for(let i=bodyCount;i<before.length;i++)restore(i);
             throw error;
         }
         this.route=route;this.head=head;this.locations=locations;this.error='';

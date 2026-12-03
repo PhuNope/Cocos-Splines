@@ -6,6 +6,8 @@ const {ccclass,property}=_decorator;
  * example: restart on demand, pause, resume, or seek a world-arc coordinate.
  * Fixed non-traffic route: set Train Controller Orientation Span (e.g. 2)
  * for virtual front/rear chord orientation; 0 preserves center tangent.
+ * Optionally add Bogie Bindings rows on the train, with a car and its two
+ * direct-child pivots. The controller places/rotates those pivots on the rail.
  */
 @ccclass('CocosSplinesTrainControllerExampleV2')
 export class CocosSplinesTrainControllerExampleV2 extends Component {
