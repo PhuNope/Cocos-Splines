@@ -68,3 +68,7 @@ Inspect metadataReview in Plan Import or post-refresh-before-rollback. Compare e
 ### Duplicate JSON key evidence (AP07/AP08)
 
 Review `metadataDiagnostic.keyReview.before/after`: `unique-keys`, `duplicate-key`, `limit-exceeded`, `invalid`, or `absent`. Repeated decoded names in the same object (including Unicode escapes) block normalization review as `blocked-ambiguous-metadata` unless a stronger identity/registration conflict applies. A scan limit cannot qualify as a review candidate. The bounded scan reports no key names or values; this is diagnostic-only, not a new import exception or a validation of unchanged metadata. Test both original and importer-modified metadata; native acceptance NOT RUN.
+
+### Dependency identity evidence (AP07/AP08)
+
+Inspect `metadataDiagnostic.referenceReview` on changed valid metadata pairs. Compare distinct additions/removals and occurrence changes, normalized UUID samples, scan statuses and unknown counts. Exercise a newly inserted/deleted parent object, compact UUID spelling, repeated references and opaque importer fields. Verify any referenced UUID against native AssetDB and actual imported asset behavior separately. `completeCoverage:false` is intentional; no exception to byte equality. Native NOT RUN.

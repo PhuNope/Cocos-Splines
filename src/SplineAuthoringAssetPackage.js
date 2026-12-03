@@ -551,6 +551,60 @@ function reviewJsonKeys(text){
     }
     return 'unique-keys';
 }
+// Inspect explicit UUID fields and dependency containers, not arbitrary strings.
+// Root identity is compared separately. Normalized UUIDs are the only values
+// exposed; unfamiliar reference shapes are counted without echoing their data.
+function scanMetadataReferences(root){
+    const counts=new Map(),stack=[{value:root,depth:0,mode:0}];let visited=0,unknown=0;
+    const add=value=>{
+        const id=normalizeReference(value);
+        if(!id){unknown++;return;}
+        counts.set(id,(counts.get(id)||0)+1);
+    };
+    while(stack.length){
+        const {value,depth,mode}=stack.pop();
+        if(++visited>20000||depth>64)return {status:'limit-exceeded'};
+        if(value===null)continue;
+        if(typeof value!=='object'){
+            if(mode)add(value);
+            continue;
+        }
+        if(mode===1)unknown++; // A singular UUID field is not a container.
+        const keys=Object.keys(value);
+        if(keys.length+visited+stack.length>20000)return {status:'limit-exceeded'};
+        for(const key of keys){
+            if(depth===0&&key==='uuid')continue;
+            const child=value[key];
+            // Some dependency tables use UUIDs as map keys.
+            if(mode===2&&!Array.isArray(value)&&normalizeReference(key))add(key);
+            const next=/^(?:dependencies|deps)$/i.test(key)?2:
+                /^(?:uuid|__uuid__|assetUuid)$/i.test(key)?1:mode===2?2:0;
+            stack.push({value:child,depth:depth+1,mode:next});
+        }
+    }
+    return {status:unknown?'partial':'scanned',counts,unknown};
+}
+function compareMetadataReferences(before,after){
+    const scan=parsed=>parsed?.keyReview==='unique-keys'?scanMetadataReferences(parsed.value):
+        {status:parsed?'ambiguous-or-unreviewed':'invalid-or-absent'};
+    const a=scan(before),b=scan(after);
+    const result={beforeStatus:a.status,afterStatus:b.status,completeCoverage:false,
+        beforeUnknown:a.unknown??null,afterUnknown:b.unknown??null,
+        beforeDistinct:a.counts?.size??null,afterDistinct:b.counts?.size??null,
+        changed:null,added:0,removed:0,occurrenceChanges:0,samples:[],truncated:false};
+    if(!a.counts||!b.counts)return result;
+    for(const uuid of [...new Set([...a.counts.keys(),...b.counts.keys()])].sort()){
+        const previous=a.counts.get(uuid)||0,current=b.counts.get(uuid)||0;
+        if(previous===current)continue;
+        if(!previous)result.added++;
+        else if(!current)result.removed++;
+        else result.occurrenceChanges++;
+        if(result.samples.length<24)result.samples.push({uuid,before:previous,after:current});
+        else result.truncated=true;
+    }
+    result.changed=result.added+result.removed+result.occurrenceChanges>0;
+    return result;
+}
 // Read-only diagnostics, not a metadata normalization allowlist.
 function compareAssetMetadata(before,after){
     const result={beforeSha256:before===null?null:sha(before),afterSha256:after===null?null:sha(after),
@@ -569,6 +623,7 @@ function compareAssetMetadata(before,after){
     result.keyReview={before:beforeParsed?.keyReview??(before===null?'absent':'invalid'),after:afterParsed?.keyReview??(after===null?'absent':'invalid')};
     if(before!==null&&!a||after!==null&&!b){result.classification='invalid-metadata';result.categories=['invalid'];return result;}
     if(before===null||after===null){result.classification=before===null?'generated-metadata':'missing-metadata';result.categories=['identity'];return result;}
+    result.referenceReview=compareMetadataReferences(beforeParsed,afterParsed);
     const categories=new Set(),stack=[{a,b,p:[]}];let visited=0;
     const category=p=>{
         if(p[0]==='uuid')return 'root-identity';
@@ -609,9 +664,9 @@ function buildMetadataReview(file,diagnostic,observed,reasons){
     const indexed=file.sourceUuid!==null;
     const identityMatches=indexed&&observed.pathUuid===file.sourceUuid&&observed.rootUuid===file.sourceUuid&&observed.rootUrlMatches===true&&observed.entries.every(e=>e.matches);
     let decision='blocked-incomplete-evidence';
-    if(!indexed||diagnostic.classification==='root-uuid-changed'||diagnostic.categories.includes('subasset')||diagnostic.categories.includes('reference'))decision='blocked-identity-or-registration';
+    if(!indexed||diagnostic.classification==='root-uuid-changed'||diagnostic.categories.includes('subasset')||diagnostic.categories.includes('reference')||diagnostic.referenceReview?.changed===true)decision='blocked-identity-or-registration';
     else if(Object.values(diagnostic.keyReview??{}).includes('duplicate-key'))decision='blocked-ambiguous-metadata';
-    else if(diagnostic.keyReview?.before==='unique-keys'&&diagnostic.keyReview?.after==='unique-keys'&&sourceMatches&&identityMatches&&reasons.every(r=>r==='existing metadata content differs; importer normalization is not automatically accepted')&&!diagnostic.truncated){
+    else if(diagnostic.keyReview?.before==='unique-keys'&&diagnostic.keyReview?.after==='unique-keys'&&diagnostic.referenceReview?.beforeStatus==='scanned'&&diagnostic.referenceReview?.afterStatus==='scanned'&&sourceMatches&&identityMatches&&reasons.every(r=>r==='existing metadata content differs; importer normalization is not automatically accepted')&&!diagnostic.truncated){
         if(diagnostic.classification==='parsed-json-equivalent'&&diagnostic.lexicalWhitespaceOnly===true)decision='whitespace-only-review-candidate';
         else if(['parsed-json-equivalent','metadata-fields-changed'].includes(diagnostic.classification))decision='structural-review-required';
     }

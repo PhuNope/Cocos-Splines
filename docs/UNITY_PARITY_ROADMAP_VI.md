@@ -678,3 +678,5 @@ Chỉ xóa khi đã xác định call sites, API thay thế, tests và migration
 - [x] Native 3.8.8 feedback — remove redundant scalar ValueType decorator metadata on 20 instantiated Vec3/Color properties across 11 runtime files; preserve tooltip, names, initial values, array/reference metadata and .meta UUIDs. Extend AST property regression with positive and negative fixtures. Native verification pending.
 
 - [x] Authoring Asset Package metadata review hardening — bounded original-token duplicate JSON key scan (decoded names per object), before/after diagnostic status, ambiguous/incomplete evidence cannot qualify as normalization review candidate; existing byte-equality import policy unchanged. Headless regression added; native AP07/AP08 remain NOT RUN.
+
+- [x] Authoring Asset Package metadata dependency identity diagnostics — bounded explicit UUID/dependency scan on both changed metadata snapshots, normalized compact UUIDs, added/removed/occurrence deltas, bounded samples, opaque/ambiguous/limit evidence cannot qualify for normalization review; parent-object reference changes block identity review. Regression cases added; native acceptance pending.

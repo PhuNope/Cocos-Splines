@@ -45,3 +45,5 @@ Importer metadata diagnostics report bounded field categories and hashes in Insp
 Metadata review evidence now records source hashes and typed AssetDB readback for changed metadata, with whitespace-only versus structural/identity review classification. No normalization exception enabled; native evidence remains outstanding.
 
 Metadata review now checks duplicate decoded JSON keys on both changed metadata snapshots, with bounded token/depth limits. Ambiguous or incomplete evidence cannot qualify for normalization review; unchanged byte-equality import policy and native NOT RUN status are preserved.
+
+Changed metadata pairs now include bounded explicit dependency identity diagnostics. Recognized UUID additions/removals or occurrence changes block identity review; opaque and incomplete scans cannot promote candidates. Coverage remains partial, byte-equality policy unchanged, native NOT RUN.
