@@ -55,3 +55,5 @@ Reference slot diagnostics now detect relocated/rebound recognized UUIDs even wi
 Failed installs now retain a read-only recovery inventory after rollback/refresh attempt even without a pre-rollback plan. Matching hashes do not authorize repair or deletion; manual resolution and a fresh plan are required. Native NOT RUN.
 
 Advanced authoring Phase 2.24a adds a continuous paired-cubic bound foundation, not a complete spline certification. Existing Resample/Simplify sampled tolerance remains unchanged until piecewise correspondence and final-control validation are integrated.
+
+Phase 2.24b1 adds an explicit piecewise correspondence verifier, including coverage/closed seam checks and interval-enclosed range restriction. Caller-provided common-metric cubics and monotone ranges only; LUT correspondence generation, world transform uncertainty and Editor integration remain pending. Existing sampled tolerance unchanged.

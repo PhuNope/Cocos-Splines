@@ -689,3 +689,6 @@ Chỉ xóa khi đã xác định call sites, API thay thế, tests và migration
 
 - [x] Phase 2.24a — continuous paired-cubic deviation foundation: convex hull of difference cubic, adaptive De Casteljau subdivision, outward binary64 intervals and squared threshold comparisons, bounded depth/node budget, explicit within/exceeds/unresolved, dense oracle regressions. Common-metric controls only; not yet integrated with LUT piecewise correspondence, Resample/Simplify Inspector or native transforms.
 - [ ] Phase 2.24b — construct complete piecewise parameter correspondence (including closed seam and degenerate LUT intervals), validate final reconstructed controls in metric space and integrate opt-in continuous bounds into Resample/Simplify. Native acceptance pending.
+
+- [x] Phase 2.24b1 — explicit complete monotone piecewise cubic correspondence verifier: exact range coverage, closed seam checks, stationary ranges, outward interval blossom restriction, global node budget, per-piece witness. Caller supplies ranges in a common metric; no inferred arc-length mapping yet.
+- [ ] Phase 2.24b2 — derive full correspondence from original arc LUT and candidate fit spans, handle zero-length LUT runs without dropping intervals; integrate opt-in checks against reconstructed output controls.
