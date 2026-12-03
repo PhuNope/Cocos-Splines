@@ -6,17 +6,24 @@
  * pinned, the two control vectors are solved independently (Broken mode),
  * and sampled error is measured in the selected local/world metric.
  *
- * The computed deviation is a DENSE SAMPLE estimate, NOT a certified
- * continuous Hausdorff bound. The source remains untouched. Consumers must
- * reject errors above the caller's explicit tolerance before creating Nodes.
+ * Default deviation is a dense sample estimate. Opt-in continuous mode
+ * proves a complete paired-parametric bound on reconstructed local cubics,
+ * or rejects the result. Neither mode computes exact Hausdorff distance.
+ * Continuous mode deliberately refuses arbitrary metric callbacks until
+ * affine world-transform evidence is supported. The source stays untouched.
  */
 import * as M from './SplineMath';
+import {buildArcCubicCorrespondence,boundPiecewiseCubicDeviation} from './SplineCubicDeviation';
+import type {CubicDeviationOptions,PiecewiseDeviationBound} from './SplineCubicDeviation';
 export interface ResampleOptions {
     mode:'count'|'spacing';
     target:number;
     tolerance:number;
     space?:'local'|'world';
     samplesPerCurve?:number;
+    /** Opt-in local continuous proof; default remains sampled. */
+    errorMode?:'sampled'|'continuous';
+    continuousBudget?:CubicDeviationOptions;
 }
 export interface ResampleResult {
     knots:M.KnotData[];
@@ -26,7 +33,10 @@ export interface ResampleResult {
     actualSpacing:number;
     estimatedMaxError:number;
     testSamples:number;
+    /** Present only for an accepted continuous-mode result. */
+    continuousBound?:PiecewiseDeviationBound;
 }
+const localMetric=(p:M.V3):M.V3=>p;
 const AXES=['x','y','z'] as const;
 const finite=(p:M.V3):boolean=>!!p&&AXES.every(k=>Number.isFinite(p[k]));
 const validKnot=(k:M.KnotData):boolean=>!!k&&finite(k.position)&&
@@ -39,10 +49,10 @@ const triple=(v:M.V3,w:M.V3,s:number):M.V3=>
     point(v.x+s*w.x,v.y+s*w.y,v.z+s*w.z);
 const cubic=(a:M.V3,b:M.V3,c:M.V3,d:M.V3,t:number):M.V3=>
     M.bezier(a,b,c,d,t);
-function solveSpan(lut:M.ArcLUT,start:number,end:number,samples:number):
+function solveSpan(lut:M.ArcLUT,start:number,end:number,samples:number,pinEndpoints=false):
     {p0:M.V3;p1:M.V3;p2:M.V3;p3:M.V3}{
-    const p0=M.sampleDistance(lut,start).position;
-    const p3=M.sampleDistance(lut,end).position;
+    const p0=pinEndpoints&&start===0?lut.knots[0].position:M.sampleDistance(lut,start).position;
+    const p3=pinEndpoints&&end===lut.total?lut.knots[lut.closed?0:lut.knots.length-1].position:M.sampleDistance(lut,end).position;
     let aa=0,ab=0,bb=0;
     const va=point(),vb=point();
     for(let i=1;i<samples;i++){
@@ -70,7 +80,7 @@ export function resampleSpline(
     source:readonly M.KnotData[],
     closed:boolean,
     options:ResampleOptions,
-    metric:(p:M.V3)=>M.V3=p=>p,
+    metric:(p:M.V3)=>M.V3=localMetric,
 ):ResampleResult {
     if(typeof closed!=='boolean'||!Array.isArray(source)||
        source.length<2||source.length>512||source.some(k=>!validKnot(k)))
@@ -83,6 +93,13 @@ export function resampleSpline(
         throw Error('Invalid resample metric.');
     if(options.space!==undefined&&options.space!=='local'&&options.space!=='world')
         throw Error('Resample metric must be local or world.');
+    if(options.errorMode!==undefined&&options.errorMode!=='sampled'&&options.errorMode!=='continuous')
+        throw Error('Invalid Resample error mode.');
+    const continuous=options.errorMode==='continuous';
+    if(continuous&&(options.space==='world'||metric!==localMetric))
+        throw Error('Continuous Resample requires the built-in local metric; world/custom metric is not supported yet.');
+    if(!continuous&&options.continuousBudget!==undefined)
+        throw Error('Continuous budget requires continuous Resample mode.');
     const steps=Math.max(32,Math.min(256,Math.floor(options.samplesPerCurve??64)));
     const segments=closed?source.length:source.length-1;
     if(steps*segments>65536)
@@ -104,9 +121,10 @@ export function resampleSpline(
         throw Error('Resample Knot count must be 2–128 (open) or 3–128 (closed).');
     const spanCount=closed?count:count-1;
     const distanceSpan=length/spanCount;
+    const boundaries=Array.from({length:spanCount+1},(_,i)=>continuous&&i===spanCount?length:distanceSpan*i);
     const spans=[] as ReturnType<typeof solveSpan>[];
     for(let i=0;i<spanCount;i++)
-        spans.push(solveSpan(lut,distanceSpan*i,distanceSpan*(i+1),24));
+        spans.push(solveSpan(lut,boundaries[i],boundaries[i+1],24,continuous));
     const knots:M.KnotData[]=[];
     for(let i=0;i<count;i++){
         const prev=spans[(i-1+spanCount)%spanCount],next=spans[i%spanCount];
@@ -117,14 +135,27 @@ export function resampleSpline(
             tangentIn:incoming,tangentOut:outgoing,
             mode:4,tension:1/3});
     }
+    // Certify the actual returned knot offsets after reconstruction, not the
+    // intermediate least-squares controls, which can differ at the seam.
+    let continuousBound:PiecewiseDeviationBound|undefined;
+    const finalControls=continuous?Array.from({length:spanCount},(_,i)=>M.segment(knots,i,closed)):undefined;
+    if(finalControls){
+        const sourceControls=Array.from({length:lut.segments},(_,i)=>M.segment(lut.knots,i,closed));
+        const correspondence=buildArcCubicCorrespondence(lut,boundaries);
+        continuousBound=boundPiecewiseCubicDeviation(sourceControls,finalControls,correspondence.pieces,options.tolerance,
+            {...options.continuousBudget,maxNodes:options.continuousBudget?.maxNodes??65535,closed});
+        if(continuousBound.status!=='within')
+            throw Error('Continuous Resample deviation '+continuousBound.status+' ('+continuousBound.reason+
+                '); tolerance not proved. Increase Knot count, tolerance or proof budget.');
+    }
     let maxError=0,testSamples=0;
     // Deliberately compare corresponding equal-arc fractions. This is a
     // conservative sampled *parametric* deviation, not a proven global bound.
     for(let i=0;i<spanCount;i++){
         const seg=spans[i];
         for(let j=0;j<=48;j++){
-            const u=j/48,d=distanceSpan*(i+u);
-            const fitted=cubic(seg.p0,seg.p1,seg.p2,seg.p3,u);
+            const u=j/48,d=continuous?boundaries[i]+(boundaries[i+1]-boundaries[i])*u:distanceSpan*(i+u);
+            const fitted=finalControls?M.bezier(...finalControls[i],u):cubic(seg.p0,seg.p1,seg.p2,seg.p3,u);
             const original=M.sampleDistance(lut,Math.min(length,d)).position;
             const measuredA=metric(original),measuredB=metric(fitted);
             if(!finite(measuredA)||!finite(measuredB))
@@ -133,9 +164,9 @@ export function resampleSpline(
             testSamples++;
         }
     }
-    if(maxError>options.tolerance)
+    if(!continuous&&maxError>options.tolerance)
         throw Error('Resample deviation '+maxError.toFixed(5)+
             ' exceeds tolerance '+options.tolerance+'. Increase Knot count or tolerance.');
     return {knots,count,closed,sourceLength:length,
-        actualSpacing:distanceSpan,estimatedMaxError:maxError,testSamples};
+        actualSpacing:distanceSpan,estimatedMaxError:maxError,testSamples,...(continuousBound?{continuousBound}:{})};
 }

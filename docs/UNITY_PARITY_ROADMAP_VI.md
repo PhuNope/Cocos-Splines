@@ -695,3 +695,6 @@ Chỉ xóa khi đã xác định call sites, API thay thế, tests và migration
 
 - [x] Phase 2.24b2a — automatic source arc LUT / candidate fit distance correspondence, uniform-grid exact segment boundaries, monotone sweep, stationary source/target spans retained, closed anchor, bounded piece count and malformed LUT rejection. Chord approximation only; no claim of exact arc distance or engine-space certification.
 - [ ] Phase 2.24b2b — wire opt-in continuous verification of final reconstructed Resample controls (local first), expose diagnostics and reject unresolved proofs; then Simplify and explicit world metric handling.
+
+- [x] Phase 2.24b2b — opt-in continuous local Resample core validation via `errorMode:'continuous'`; complete LUT correspondence, pinned open/closed endpoints, final reconstructed Broken-mode cubic controls, fail-closed within/exceeds/unresolved, bounded proof budget, dense independent verification and regression cases. Sampled default preserved; arbitrary metric callbacks/world mode rejected for continuous proof.
+- [ ] Phase 2.24c — integrate continuous local Simplify validation with per-merge/final correspondence and bounded total work, then explicit affine world metric and Inspector controls.

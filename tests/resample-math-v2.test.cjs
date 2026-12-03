@@ -72,5 +72,41 @@ try{
  result=resampleSpline(xy,false,options('count',6,.1));
  assert(result.knots.every(k=>k.position.z===0&&k.tangentIn.z===0&&k.tangentOut.z===0));
 
+ // Opt-in proof checks returned cubic controls, not only fitted sample points.
+ const continuous=(mode,target,tolerance)=>({...options(mode,target,tolerance),errorMode:'continuous'});
+ const snapshot=JSON.stringify(rounded);
+ const proved=resampleSpline(rounded,false,continuous('count',12,.25));
+ assert.equal(proved.continuousBound.status,'within');
+ assert(proved.continuousBound.upperSquared<=.25**2);
+ assert.equal(proved.continuousBound.examinedPieces,proved.continuousBound.pieces);
+ assert.equal(JSON.stringify(rounded),snapshot);
+ const {buildArcCubicCorrespondence}=require(path.join(tmp,'Core/SplineCubicDeviation.js'));
+ const sourceLut=M.buildArcLUT(rounded,false,64);
+ const boundaries=Array.from({length:proved.count},(_,i)=>i===proved.count-1?sourceLut.total:proved.actualSpacing*i);
+ const correspondence=buildArcCubicCorrespondence(sourceLut,boundaries);
+ let observed=0;
+ for(const {source:a,target:b} of correspondence.pieces){
+   for(let j=0;j<=16;j++){
+     const t=j/16;
+     const p=M.bezier(...M.segment(sourceLut.knots,a.segment,false),a.from+(a.to-a.from)*t);
+     const q=M.bezier(...M.segment(proved.knots,b.segment,false),b.from+(b.to-b.from)*t);
+     observed=Math.max(observed,M.distance(p,q)**2);
+   }
+ }
+ assert(observed<=proved.continuousBound.upperSquared+1e-12);
+ const straightProof=resampleSpline(straight,false,continuous('spacing',1,.005));
+ assert.equal(straightProof.count,5);assert.equal(straightProof.continuousBound.status,'within');
+ const closedProof=resampleSpline(closed,true,continuous('count',16,1));
+ assert.equal(closedProof.continuousBound.status,'within');assert.equal(closedProof.count,16);
+ const stationary=resampleSpline([linear(0),linear(4),linear(4)],false,continuous('count',9,.005));
+ assert.equal(stationary.continuousBound.status,'within');
+ assert.deepEqual(stationary.knots.at(-1).position,v(4));
+ assert.throws(()=>resampleSpline(corner,false,continuous('count',2,.0001)),/Continuous Resample deviation/);
+ assert.throws(()=>resampleSpline(straight,false,{...continuous('count',9,.005),continuousBudget:{maxNodes:1}}),/unresolved/);
+ assert.throws(()=>resampleSpline(straight,false,{...continuous('count',9,.005),space:'world'}),/built-in local metric/);
+ assert.throws(()=>resampleSpline(straight,false,continuous('count',9,.005),p=>p),/built-in local metric/);
+ assert.throws(()=>resampleSpline(straight,false,{...options('count',9),errorMode:'invalid'}),/error mode/);
+ assert.throws(()=>resampleSpline(straight,false,{...options('count',9),continuousBudget:{maxNodes:10}}),/requires continuous/);
+ assert.equal(resampleSpline(straight,false,options('count',9,.005)).continuousBound,undefined);
  console.log('RESAMPLE MATH PASS: Count/spacing, affine World length, curved fit, closed seam, tolerance, finite/2D guards.');
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}
