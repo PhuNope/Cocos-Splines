@@ -6,6 +6,22 @@ assert.equal(normalizeReference(uuid),uuid);
 assert.equal(normalizeReference('00AAAAAAAAAAAAAAAAAAAA'),'00000000-0000-0000-0000-000000000000');
 assert.equal(normalizeReference('00000AAAAAAAAAAAAAAAAAA'),'00000000-0000-0000-0000-000000000000');
 assert.equal(normalizeReference('bad'),null);
+const {scanTerrainReferences}=require('../src/SplineAuthoringAssetPackage'),terrainFixture=require('./fixtures/terrain-binary-fixture.cjs');
+const compact='00AAAAAAAAAAAAAAAAAAAA';
+for(let version=1;version<=8;version++){
+ const bytes=terrainFixture(version,[{detail:uuid,normal:dep},{detail:compact,normal:dep}],32);
+ const terrain=scanTerrainReferences(bytes);assert.equal(terrain.version,version);assert(terrain.supported);
+ assert.deepEqual(terrain.refs,version<3?[]:version===3?[uuid,normalizeReference(compact)]:[uuid,dep,normalizeReference(compact)]);
+}
+assert.deepEqual(scanTerrainReferences(terrainFixture(0)).refs,[]);
+assert.equal(scanTerrainReferences(terrainFixture(9)).supported,false);
+assert.equal(scanTerrainReferences(Buffer.from([1,2])).supported,false);
+assert.deepEqual(scanTerrainReferences(terrainFixture(8,[{detail:'bad'}])).unknown,['"bad"']);
+const validTerrain=terrainFixture(8,[{detail:uuid,normal:dep}]);
+assert.throws(()=>scanTerrainReferences(validTerrain.subarray(0,-1)),/Malformed Terrain/);
+const negativeTerrain=Buffer.from(validTerrain);negativeTerrain.writeInt32LE(-1,24);assert.throws(()=>scanTerrainReferences(negativeTerrain),/height count/);
+const hugeTerrain=Buffer.from(validTerrain);hugeTerrain.writeInt32LE(0x7fffffff,24);assert.throws(()=>scanTerrainReferences(hugeTerrain),/height count/);
+assert.throws(()=>scanTerrainReferences(Buffer.concat([validTerrain,Buffer.from([1])])),/trailing data/);
 const scan=scanSerializedReferences(JSON.stringify([{__uuid__:uuid},{nested:{__uuid__:dep}},{__uuid__:uuid},{__uuid__:'bad'},{text:missing}]));
 assert.deepEqual(scan.refs.sort(),[uuid,dep].sort());assert.deepEqual(scan.unknown,['bad']);
 

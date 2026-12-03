@@ -139,7 +139,8 @@ Deterministic sampling/cache, nearest point, spline data, noise layers, connecto
 - [x] Phase 3.7b4j4b2a — read-only package manifest/checksum validation, declared dependency linkage, destination UUID/path/content collision plan, Inspector review and regression fixtures.
 - [x] Phase 3.7b4j4b2b — explicit confirmed source/meta installation, fresh plan, exclusive writes, refresh/readback, conservative owned-file rollback and regression fixtures (native acceptance pending).
 - [x] Phase 3.7b4j4b3a — headless V1–V25 real-parser/source package matrix, .terrain binary support with explicit partial coverage, metadata-only conflict diagnostics and conservative rollback fixtures.
-- [ ] Phase 3.7b4j4b3b — native asset package acceptance, evidence-based importer-normalized metadata policy and full dependency coverage.
+- [x] Phase 3.7b4j4b3b1 — bounded Creator 3.8.8 Terrain binary layer texture UUID scan, explicit AssetDB traversal, verification of declared binary dependencies and synthetic/integration regression fixtures.
+- [ ] Phase 3.7b4j4b3b2 — model/external texture dependency discovery, native asset package acceptance, evidence-based importer-normalized metadata policy and full dependency coverage.
 - [x] Phase 3.7b4k1 — opt-in Group V16 Population internal Modifier/Noise/retained parent Node refs, typed preorder tables, deferred wrapper-scoped binding and regression fixtures.
 - [x] Phase 3.7b4k2a — opt-in Group V17 referenced genuinely empty Population parent leaves and ancestor paths, deferred pruning, bounded preorder indices, strict orphan rejection, existing deferred wrapper binding, Inspector schema option and regression fixtures. Native acceptance pending.
 - [x] Phase 3.7b4k2b1 — opt-in Group V18 Population Graph Obstacle Filter with ordered internal dedicated static BoxCollider targets, bounded native settings, deferred wrapper-scoped restore, no orphan records, Inspector schema and regression fixtures. Native acceptance pending.

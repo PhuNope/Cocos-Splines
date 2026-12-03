@@ -16,7 +16,8 @@ module.exports=async function verifyAuthoringPackageMatrix(fixtures){
     const refsByVersion=models.map(model=>interop.collectPortableAssetReferences(model));
     const assets=new Map(),files=new Map();
     const typeExt={'cc.Prefab':'.prefab','cc.Material':'.mtl','cc.Mesh':'.fbx','cc.JsonAsset':'.json','cc.TerrainAsset':'.terrain'};
-    const texture='d1111111-1111-4111-8111-111111111111';
+    const texture='d1111111-1111-4111-8111-111111111111',detail='d2222222-2222-4222-8222-222222222222',normal='d3333333-3333-4333-8333-333333333333';
+    const terrainFixture=require('./fixtures/terrain-binary-fixture.cjs');
     try{
         for(const ref of refsByVersion.flat()){
             if(assets.has(ref.uuid)){assert.equal(assets.get(ref.uuid).type,ref.type);continue;}
@@ -24,7 +25,7 @@ module.exports=async function verifyAuthoringPackageMatrix(fixtures){
             if(!files.has(sourceUuid)){
                 const name=sourceUuid+ext;
                 // Opaque sentinel bytes exercise file preservation, not native parsing.
-                const bytes=['.terrain','.fbx'].includes(ext)?Buffer.from([0x54,0x45,0x52,0x52,0,255]):Buffer.from(JSON.stringify({fixture:ref.type}));
+                const bytes=ext==='.terrain'?terrainFixture(8,[{detail,normal},{detail,normal}],64):ext==='.fbx'?Buffer.from([0x54,0x45,0x52,0x52,0,255]):Buffer.from(JSON.stringify({fixture:ref.type}));
                 const metadata={uuid:sourceUuid};
                 if(ext==='.terrain')metadata.userData={texture:{__uuid__:texture}};
                 fs.writeFileSync(path.join(src,name),bytes);fs.writeFileSync(path.join(src,name+'.meta'),JSON.stringify(metadata));
@@ -32,6 +33,8 @@ module.exports=async function verifyAuthoringPackageMatrix(fixtures){
             }
             assets.set(ref.uuid,{uuid:ref.uuid,type:ref.type,sourceUuid});
         }
+        const detailName=detail+'.png';fs.writeFileSync(path.join(src,detailName),Buffer.from([137,80,78,71]));fs.writeFileSync(path.join(src,detailName+'.meta'),JSON.stringify({uuid:detail}));
+        files.set(detail,{name:detailName,uuid:detail,type:'cc.Texture2D'});
         const sourceRequest=async(_ch,method,id)=>{
             const asset=assets.get(id)||files.get(id);
             if(!asset)return null;
@@ -53,7 +56,7 @@ module.exports=async function verifyAuthoringPackageMatrix(fixtures){
             assert(interop.assertAuthoringGroupParity(models[i],checked.model));
             const expected=interop.createPortableAssetMapping(models[i]);
             assert.deepEqual(JSON.parse(fs.readFileSync(path.join(folder,'asset-mapping.json'),'utf8')),expected);
-            assert.equal(checked.files.size,new Set(refs.map(r=>r.uuid.split('@')[0])).size);
+            assert.equal(checked.files.size,new Set(refs.map(r=>r.uuid.split('@')[0])).size+(refs.some(r=>r.type==='cc.TerrainAsset')?1:0));
             const dest=path.join(root,'dest'+version),destAssets=path.join(dest,'assets');fs.mkdirSync(destAssets,{recursive:true});
             let refreshed=false,hasTexture=false,normalizeMeta=false;
             const destRequest=async(_ch,method,id)=>{
@@ -68,7 +71,7 @@ module.exports=async function verifyAuthoringPackageMatrix(fixtures){
                     }
                     return true;
                 }
-                if(id===texture&&method==='query-asset-info')return hasTexture?{uuid:texture,type:'cc.Texture2D'}:null;
+                if([texture,normal].includes(id)&&method==='query-asset-info')return hasTexture?{uuid:id,type:'cc.Texture2D'}:null;
                 if(!refreshed)return null;
                 if(method==='query-uuid'){
                     const f=[...files.values()].find(x=>'db://assets/'+x.name===id);
@@ -84,7 +87,12 @@ module.exports=async function verifyAuthoringPackageMatrix(fixtures){
             let approval=await pkg.planAssetPackageImport(checked,opts);
             if(refs.some(r=>r.type==='cc.TerrainAsset')){
                 assert(plan.manifest.warnings.some(w=>w.includes('Terrain binary dependency coverage')));
-                assert.equal(plan.manifest.unresolved.length,1);assert.equal(plan.manifest.unresolved[0].uuid,texture);
+                assert.deepEqual(plan.manifest.unresolved.map(x=>x.uuid).sort(),[texture,normal].sort());
+                assert(plan.manifest.entries.some(e=>e.uuid===detail&&!e.required&&e.type==='cc.Texture2D'));
+                const original=fs.readFileSync(manifest),omitted=JSON.parse(original);
+                omitted.unresolved=omitted.unresolved.filter(e=>e.uuid!==normal);
+                fs.writeFileSync(manifest,JSON.stringify(omitted));assert.throws(()=>pkg.readVerifiedAssetPackage(manifest),/Undeclared Terrain texture dependency/);
+                fs.writeFileSync(manifest,original);
                 assert.equal(approval.canPrepareInstall,false);hasTexture=true;
                 approval=await pkg.planAssetPackageImport(checked,opts);
                 assert.equal(approval.dependencies[0].status,'present-unverified');

@@ -41,6 +41,51 @@ function scanSerializedReferences(text){
     }
     return {refs:[...refs],unknown:[...unknown]};
 }
+// Creator 3.8.8 TerrainAsset native layout (terrain-asset.ts, versions 1–8).
+// Read only declared texture IDs; skip numeric buffers without allocating arrays.
+function scanTerrainReferences(bytes){
+    if(!Buffer.isBuffer(bytes)||bytes.length>MAX_FILE)throw Error('Invalid Terrain binary scan input.');
+    if(bytes.length<4)return {version:null,refs:[],unknown:[],supported:false};
+    const tag=bytes.readUInt32LE(0),version=tag-0x01010000;
+    if(tag===0x01010111)return {version:0,refs:[],unknown:[],supported:true};
+    if(version<1||version>8)return {version:null,refs:[],unknown:[],supported:false};
+    let offset=4;
+    const refs=new Set(),unknown=new Set();
+    const skip=n=>{
+        if(!Number.isSafeInteger(n)||n<0||n>bytes.length-offset)throw Error('Malformed Terrain binary: truncated or invalid field.');
+        const start=offset;offset+=n;return start;
+    };
+    const int=()=>bytes.readInt32LE(skip(4));
+    const count=(limit,label)=>{
+        const n=int();if(n<0||n>limit)throw Error('Malformed Terrain binary: invalid '+label+' count.');return n;
+    };
+    const scalar=()=>version>=7?bytes.readDoubleLE(skip(8)):bytes.readFloatLE(skip(4));
+    const finite=()=>{if(!Number.isFinite(scalar()))throw Error('Malformed Terrain binary: nonfinite scalar.');};
+    finite(); // terrain tile size
+    skip(12); // block count and weight/light map sizes
+    const array=(width,label)=>skip(count(Math.floor(MAX_FILE/width),label)*width);
+    array(2,'height');
+    if(version>=6)array(4,'normal');
+    array(1,'weight');
+    if(version>=2)array(2,'layer buffer');
+    const readRef=()=>{
+        const len=count(128,'texture ID byte'),start=skip(len);
+        if(!len)return;
+        const raw=bytes.toString('latin1',start,start+len),uuid=normalizeReference(raw);
+        if(uuid)refs.add(uuid);else unknown.add(JSON.stringify(raw).slice(0,100));
+    };
+    if(version>=3){
+        const layers=count(256,'layer info');
+        for(let i=0;i<layers;i++){
+            skip(4);finite();readRef();
+            if(version>=4){readRef();finite();finite();}
+        }
+    }
+    // Creator exports a capacity-sized buffer, not just the occupied prefix.
+    // Do not interpret its zero padding as additional dependency records.
+    for(let i=offset;i<bytes.length;i++)if(bytes[i]!==0)throw Error('Malformed Terrain binary: unexpected trailing data.');
+    return {version,refs:[...refs],unknown:[...unknown],supported:true};
+}
 function within(root,file){
     const rel=path.relative(root,file);
     return !!rel&&rel!=='..'&&!rel.startsWith('..'+path.sep)&&!path.isAbsolute(rel);
@@ -124,9 +169,19 @@ async function collectAssetPackage(input,{project,request,guard=()=>{}}){
         verifyMeta(meta,rootUuid);
         files.set(rel,{bytes,meta,source:file,uuid:rootUuid});
         if(MODEL.has(ext))addWarning('Model dependency coverage is incomplete: assets/'+rel);
-        if(ext==='.terrain')addWarning('Terrain binary dependency coverage is incomplete; layer textures and importer dependencies must be checked in Creator: assets/'+rel);
+        if(ext==='.terrain')addWarning('Terrain binary dependency coverage is partial; importer and nonserialized dependencies must be checked in Creator: assets/'+rel);
         if(ext==='.prefab')addWarning('Prefab script/component classes must already exist in destination: assets/'+rel);
         if(ext==='.effect')addWarning('Effect include dependencies are not traversed: assets/'+rel);
+        if(ext==='.terrain'){
+            const scan=scanTerrainReferences(bytes);
+            if(!scan.supported)addWarning('Unsupported Terrain binary version: assets/'+rel);
+            else if(scan.version>0&&scan.version<3)addWarning('Legacy Terrain binary has no embedded layer texture IDs: assets/'+rel);
+            for(const raw of scan.unknown)addWarning('Unsupported Terrain texture UUID reference: '+raw);
+            for(const dep of scan.refs){
+                if(!seen.has(dep)&&!queue.some(q=>q.uuid===dep))queue.push({uuid:dep,from:uuid});
+                if(queue.length>MAX_ASSETS)throw Error('Asset package exceeds 512 dependency UUIDs.');
+            }
+        }
         for(const [kind,data] of [[ext,bytes],['.meta',meta]]){
             if(kind!=='.meta'&&!TEXT.has(kind))continue;
             if(data.length>MAX_SCAN){addWarning('Skipped large serialized dependency scan: assets/'+rel+kind);continue;}
@@ -289,6 +344,10 @@ function readVerifiedAssetPackage(manifestFile){
     const observed=new Set([...checked.entries.keys(),...manifest.unresolved.map(x=>x.uuid)]);
     for(const item of files.values()){
         const ext=path.extname(item.path).toLowerCase();
+        if(ext==='.terrain'){
+            const scan=scanTerrainReferences(item.bytesData);
+            for(const uuid of scan.refs)if(!observed.has(uuid))throw Error('Undeclared Terrain texture dependency: '+uuid+'; re-export package.');
+        }
         for(const [kind,data] of [[ext,item.bytesData],['.meta',item.metaData]]){
             if(kind!=='.meta'&&!TEXT.has(kind)||data.length>MAX_SCAN)continue;
             let scan;try{scan=scanSerializedReferences(data.toString('utf8'));}catch{continue;}
@@ -500,6 +559,6 @@ async function installVerifiedAssetPackage(manifestFile,approvedPlan,{project,re
         throw Error(String(error?.message||error)+(createdFiles.length?' (new files rolled back)':''));
     }
 }
-module.exports={FORMAT,normalizeReference,scanSerializedReferences,collectAssetPackage,writeAssetPackage,packageAssetPath,validateAssetPackageManifest,readVerifiedAssetPackage,planAssetPackageImport,assertInstallPlanUnchanged,installVerifiedAssetPackage};
+module.exports={FORMAT,normalizeReference,scanTerrainReferences,scanSerializedReferences,collectAssetPackage,writeAssetPackage,packageAssetPath,validateAssetPackageManifest,readVerifiedAssetPackage,planAssetPackageImport,assertInstallPlanUnchanged,installVerifiedAssetPackage};
 
 

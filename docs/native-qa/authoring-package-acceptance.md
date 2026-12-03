@@ -20,3 +20,7 @@ Record exact PREVIEW_BUILD.txt SHA, Creator version, matching Gizmos version, OS
 | AP12 | V24 explicit batch respawn and V25 surface raycast with supported backend | Compare candidate indices, priority order and actual hit positions before/after import | NOT RUN |
 
 For each case attach source/destination manifest, plan, log, screenshot or serialized readback, and record PASS/FAIL/NOT RUN with reproduction. For AP08 attach exact metadata diff and importer/type/version; do not relax the byte equality policy without specific evidence and a reviewed rule. A successful installation does not prove that all external binary dependencies are present. Keep native acceptance open until these cases are executed and reviewed.
+
+### Terrain binary dependency evidence (AP03/AP09)
+
+Use an actual saved `.terrain` containing distinct detail and normal textures, including imported texture subassets. Record the native Terrain version, source UUIDs, manifest entries, unresolved rows and exact source/meta hashes. Remove one destination texture and verify preparation is blocked. Resolve it and retry; check rendered layers and native raycast. Test a pre-scanner package: if an embedded UUID is missing from the manifest, Verify Package must reject and request re-export. This remains NOT RUN.
