@@ -102,5 +102,37 @@ try{
  assert.equal(gateRun('check',fullPath,budgetPath,path.join(dir,'over.json')).status,1);
  console.log('NATIVE POPULATION BUDGET PASS: raw evidence replay, 24 rules, 120 checks, repeat/sample floors, absolute/relative/cap gates, CLI; NOT_CERTIFIED.');
 
+
+ // Acceptance pack replays the budget and PD reviewer; incomplete PD
+ // remains blocked even when all 120 performance budgets are satisfied.
+ const acceptCli=path.resolve(__dirname,'../docs/native-qa/review-population-acceptance.cjs'),accept=require(acceptCli);
+ const {createManifest}=require('../docs/native-qa/population-qa-acceptance.cjs');
+ for(const r of policy.rules)r.maxIncreaseAbsoluteMs=100;
+ fs.writeFileSync(budgetPath,JSON.stringify(policy));
+ const pd=createManifest({buildSha:full.candidate.build,creator:'same',gizmos:'same',os:'same',pluginVersion:'2.0.0',scene:'placement'});
+ fs.writeFileSync(path.join(dir,'placement.json'),JSON.stringify(pd));
+ const pack=accept.template();Object.assign(pack,{candidateBuild:full.candidate.build,operator:'QA',performanceManifest:'full.json',budgets:'budgets.json',placementManifest:'placement.json'});
+ let reviewed=accept.reviewAcceptance(pack,dir);
+ assert.equal(reviewed.performance.status,'WITHIN_REPORTED_BUDGET');assert.equal(reviewed.status,'INCOMPLETE_OR_INCONSISTENT');
+ assert.equal(reviewed.placement.totals['NOT RUN'],10);assert.equal(reviewed.observations.length,7);
+ assert.equal(reviewed.nativeAcceptance,'NOT_CERTIFIED');assert.equal(reviewed.releaseApproval,'NOT_GRANTED');
+ pack.observations[0].status='PASS';pack.observations[0].notes='Reported import';
+ assert.throws(()=>accept.reviewAcceptance(pack,dir),/independent evidence/);
+ fs.writeFileSync(path.join(dir,'import.log'),'synthetic import observation');
+ pack.observations[0].evidence=['import.log'];
+ reviewed=accept.reviewAcceptance(pack,dir);assert.equal(reviewed.observations[0].evidence[0].sha256.length,64);
+ pack.candidateBuild='d'.repeat(40);reviewed=accept.reviewAcceptance(pack,dir);
+ assert(reviewed.issues.some(x=>x.includes('Performance candidate build'))&&reviewed.issues.some(x=>x.includes('Placement evidence build')));
+ pack.candidateBuild=full.candidate.build;
+ pack.observations[0].evidence=['../outside.log'];assert.throws(()=>accept.reviewAcceptance(pack,dir),/traversal/);
+ pack.observations[0].evidence=['import.log'];
+ fs.writeFileSync(path.join(dir,'acceptance.json'),JSON.stringify(pack));
+ const arun=(...args)=>cp.spawnSync(process.execPath,[acceptCli,...args],{encoding:'utf8'});
+ const aout=path.join(dir,'acceptance-result.json');
+ assert.equal(arun('review',path.join(dir,'acceptance.json'),aout).status,1);
+ assert.equal(arun('review',path.join(dir,'acceptance.json'),aout).status,2);
+ assert.equal(arun('init',path.join(dir,'acceptance-template.json')).status,0);
+ console.log('NATIVE POPULATION ACCEPTANCE PASS: raw budget replay, PD evidence binding, manual observations, build mismatch and CLI; NOT_CERTIFIED.');
+
  console.log('NATIVE POPULATION REVIEW PASS: 20-case matrix, raw counts/timing, pool continuity, incomplete/invalid evidence, CLI; NOT_CERTIFIED.');
 }finally{fs.rmSync(dir,{recursive:true,force:true});}
