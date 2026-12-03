@@ -440,25 +440,36 @@ export class PopulationGraphRunner {
     }
     /** Derive trace from the exact cached stage values; never rerun a filter or raycast. */
     private trace(plan:PopulationGraphPlan,entries:Map<string,CacheEntry>,instances:PopulationGraphInstance[]):{diagnostics:PlacementDiagnostic[];stages:PopulationGraphStageSummary[]}{
-        const diagnostics=new Map<number,PlacementDiagnostic>(),stages:PopulationGraphStageSummary[]=[];
-        const queriedRadii=new Map<number,number>();
+        // Distribution owns bounded, ordered indexes (0..2047). Every
+        // subsequent stage preserves their order and can only remove indexes.
+        // Use direct indexing and a merge scan instead of per-stage Sets,
+        // rejected arrays, example slices and a final sort.
+        const diagnostics:Array<PlacementDiagnostic|undefined>=[],stages:PopulationGraphStageSummary[]=[];
+        const queriedRadii:number[]=[];
         for(const n of plan.nodes){
             const entry=entries.get(n.id)!,before=n.input===undefined?undefined:entries.get(n.input)?.value,after=entry.value;
             if(after.kind==='path')continue;
             const incoming=before&&before.kind!=='path'?before.points:[],outgoing=after.points;
-            if(entry.radii)for(const [index,radius] of entry.radii)queriedRadii.set(index,Math.max(queriedRadii.get(index)??0,radius));
-            const kept=new Set(outgoing.map(p=>p.index));
-            const rejected=incoming.filter(p=>!kept.has(p.index));
-            for(const p of rejected){
-                const reason:PlacementReason|undefined=n.type==='range'?'exclusion':n.type==='surface'?(entry.reasons?.get(p.index)??'surface'):n.type==='obstacle'?'collider':n.type==='sharedOccupancy'?'peer':entry.reasons?.get(p.index);
-                if(!reason||diagnostics.has(p.index))throw Error('Population Graph incomplete rejection attribution.');
-                diagnostics.set(p.index,{index:p.index,progress:p.progress,position:copyVec(p.position),radius:queriedRadii.get(p.index)??0,reason});
+            if(entry.radii)for(const [index,radius] of entry.radii)queriedRadii[index]=Math.max(queriedRadii[index]??0,radius);
+            let rejected=0;
+            const examples:number[]=[];
+            // Distribution has path input; output aliases its parent.
+            if(before&&before.kind!=='path'&&incoming!==outgoing){
+                let j=0;
+                for(const p of incoming){
+                    if(j<outgoing.length&&outgoing[j].index===p.index){j++;continue;}
+                    const reason:PlacementReason|undefined=n.type==='range'?'exclusion':n.type==='surface'?(entry.reasons?.get(p.index)??'surface'):n.type==='obstacle'?'collider':n.type==='sharedOccupancy'?'peer':entry.reasons?.get(p.index);
+                    if(!reason||diagnostics[p.index]!==undefined)throw Error('Population Graph incomplete rejection attribution.');
+                    diagnostics[p.index]={index:p.index,progress:p.progress,position:copyVec(p.position),radius:queriedRadii[p.index]??0,reason};
+                    rejected++;
+                    if(examples.length<3)examples.push(p.index);
+                }
+                if(j!==outgoing.length)throw Error('Population Graph invalid ordered trace stage.');
             }
-            stages.push({id:n.id,type:n.type,input:incoming.length,output:outgoing.length,rejected:rejected.length,
-                examples:rejected.slice(0,3).map(p=>p.index)});
+            stages.push({id:n.id,type:n.type,input:incoming.length,output:outgoing.length,rejected,examples});
         }
-        for(const p of instances)diagnostics.set(p.index,{index:p.index,progress:p.progress,position:copyVec(p.position),radius:queriedRadii.get(p.index)??0,reason:'accepted'});
-        return {diagnostics:[...diagnostics.values()].sort((a,b)=>a.index-b.index),stages};
+        for(const p of instances)diagnostics[p.index]={index:p.index,progress:p.progress,position:copyVec(p.position),radius:queriedRadii[p.index]??0,reason:'accepted'};
+        return {diagnostics:diagnostics.filter((d):d is PlacementDiagnostic=>d!==undefined),stages};
     }
 }
 export const DEFAULT_POPULATION_GRAPH=JSON.stringify({version:1,output:'output',nodes:[

@@ -549,6 +549,51 @@ try{
   assert.deepEqual(actualRows[i].slice(6),expectedRows[i].slice(6));
  }
  assert.deepEqual(createPlacementReport(diagnosticRunner.evaluate(diagnosticPlan,diagnosticContext,true).diagnostics,diagnosticResult.instances,diagnosticResult.stages),diagnosticReport);
+
+ // Frozen previous trace vs optimized trace using real compiled graph/cache.
+ const {referenceTrace}=require('./fixtures/population-trace-reference.cjs');
+ const compareTrace=(p,c)=>{
+  const current=new PopulationGraphRunner(),prior=new PopulationGraphRunner();
+  prior.trace=referenceTrace;
+  const a=current.evaluate(p,c,true),b=prior.evaluate(p,c,true);
+  assert.deepEqual(a,b);
+  assert.deepEqual(current.evaluate(p,c,true),prior.evaluate(p,c,true));
+  assert.deepEqual(current.evaluate(p,c),prior.evaluate(p,c));
+  return a;
+ };
+ compareTrace(diagnosticPlan,diagnosticContext);
+ compareTrace(autoPlan,autoCtx);
+ compareTrace(plan,ctx);
+ // Sparse indexes after early rejection, later transforms and multiple
+ // occupancy stages; maximum radius must retain its previous value.
+ const sparsePlan=compilePopulationGraph({version:1,output:'out',nodes:[
+  {id:'path',type:'spline'},{id:'dist',type:'count',input:'path',count:2048},
+  {id:'range',type:'range',input:'dist',startProgress:.1,endProgress:.9},
+  {id:'peer1',type:'sharedOccupancy',input:'range',footprintRadius:.5,clearance:0},
+  {id:'shift',type:'offset',input:'peer1',offset:{x:0,y:3,z:0},space:'world'},
+  {id:'peer2',type:'sharedOccupancy',input:'shift',footprintRadius:.1,clearance:0},
+  {id:'mask',type:'density',input:'peer2',density:.5,seed:13},
+  {id:'variant',type:'prefab',input:'mask',weights:[0,1],seed:0},
+  {id:'out',type:'output',input:'variant'}]});
+ const sparseContext={...ctx,sources:[{frames:[frame(0),frame(4094)],revision:'long-trace',closed:false}],
+  occupancy:{revision:'trace-peer',occupants:[{position:v(1000),radius:1},{position:v(2000,3),radius:1}]}};
+ const sparse=compareTrace(sparsePlan,sparseContext);
+ assert.equal(sparse.diagnostics.length,2048);
+ assert.deepEqual(sparse.diagnostics.map(d=>d.index),Array.from({length:2048},(_,i)=>i));
+ assert(sparse.diagnostics.some(d=>d.reason==='peer'));
+ assert(sparse.diagnostics.filter(d=>d.reason==='accepted').every(d=>d.radius===.5&&d.position.y===3));
+ const zeroPlan=compilePopulationGraph({version:1,output:'out',nodes:[
+  {id:'path',type:'spline'},{id:'dist',type:'count',input:'path',count:2048},
+  {id:'mask',type:'density',input:'dist',density:0},
+  {id:'variant',type:'prefab',input:'mask',weights:[0,1]},
+  {id:'out',type:'output',input:'variant'}]});
+ assert.equal(compareTrace(zeroPlan,ctx).instances.length,0);
+ const detached=new PopulationGraphRunner(),snap=detached.evaluate(sparsePlan,sparseContext,true);
+ const savedTrace=JSON.parse(JSON.stringify({diagnostics:snap.diagnostics,stages:snap.stages}));
+ snap.diagnostics[0].position.x=999;snap.diagnostics[0].radius=99;snap.stages[1].examples.push(999);
+ const nextTrace=detached.evaluate(sparsePlan,sparseContext,true);
+ assert.deepEqual({diagnostics:nextTrace.diagnostics,stages:nextTrace.stages},savedTrace);
+
  // Fake Inspector: native dump commit, read-only shared asset, invalid edits.
  const panel=require(root+'/dist/contributions/inspector/ObjectController.js');
  const el=()=>({events:{},innerHTML:'',textContent:'',value:'',disabled:false,hidden:false,addEventListener(k,fn){this.events[k]=fn;},render(){},querySelectorAll(){return this.widgets||[];}});
