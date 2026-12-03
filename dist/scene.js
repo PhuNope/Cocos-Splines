@@ -733,7 +733,7 @@ function queryArcDistribution(rootUuid,ids,space='local'){
 }
 /** Structural resampling fingerprint includes Node transforms, parent,
  * Knot order and geometry; a stale plan must not create more Scene Nodes. */
-const {captureContainerAppearance,omittedDataSummary,validateContinuousCopyProof,captureCopyWorldLinear}=require('./SplineTopologyCopyPolicy');
+const {captureContainerAppearance,omittedDataSummary,validateContinuousCopyProof,captureCopyWorldLinear,validateAdaptiveCopyBoundaries,validateAdaptiveCopyWork}=require('./SplineTopologyCopyPolicy');
 function resampleFingerprint(root,spline) {
     if(!root||root.isValid===false||!spline||spline.enabled===false)
         throw Error('Resample source is no longer active.');
@@ -767,8 +767,11 @@ function queryResamplePlan(rootUuid,options){
        !options||typeof options!=='object')
         return {ok:false,error:'Invalid SplineContainer or resample options.'};
     try{
-        const simplifying=options.mode==='simplify';
-        if(typeof (simplifying?spline.createSimplifyPlan:spline.createResamplePlan)!=='function')
+        const simplifying=options.mode==='simplify',adaptive=options.mode==='adaptive';
+        if(!['count','spacing','simplify','adaptive'].includes(options.mode))throw Error('Invalid topology mode.');
+        if(adaptive&&(!Number.isInteger(options.target)||options.target<(spline.closed?3:2)||options.target>128))
+            throw Error('Adaptive Max Knots must be 2–128 (3–128 for closed).');
+        if(typeof (adaptive?spline.createAdaptiveResamplePlan:simplifying?spline.createSimplifyPlan:spline.createResamplePlan)!=='function')
             throw Error('Spline topology planner unavailable; import scripts and retry.');
         const space=options.space||'local';
         if(space!=='local'&&space!=='world')throw Error('Invalid resample space.');
@@ -776,6 +779,7 @@ function queryResamplePlan(rootUuid,options){
         const containerAppearance=captureContainerAppearance(spline);
         const errorMode=options.errorMode===undefined?'sampled':options.errorMode;
         if(!['sampled','continuous'].includes(errorMode))throw Error('Invalid resample error mode.');
+        if(adaptive&&errorMode!=='continuous')throw Error('Adaptive requires Continuous error check.');
         // Scene owns the matrix and budget; never trust caller coefficients.
         const planOptions={mode:options.mode,target:options.target,tolerance:options.tolerance,space,
             ...(errorMode==='continuous'?{errorMode}:{})};
@@ -791,7 +795,15 @@ function queryResamplePlan(rootUuid,options){
             }
         }
         const sourceCount=spline.knots.length;
-        const result=simplifying?spline.createSimplifyPlan(planOptions,metric):spline.createResamplePlan(planOptions,metric);
+        const result=adaptive?spline.createAdaptiveResamplePlan({tolerance:options.tolerance,space,
+            maxKnots:options.target,...(planOptions.worldLinear?{worldLinear:planOptions.worldLinear}:{})}):
+            simplifying?spline.createSimplifyPlan(planOptions,metric):spline.createResamplePlan(planOptions,metric);
+        let adaptiveEvidence;
+        if(adaptive){
+            if(result.count>options.target)throw Error('Adaptive result exceeds Max Knots.');
+            adaptiveEvidence={adaptiveBoundaries:validateAdaptiveCopyBoundaries(result.adaptiveBoundaries,result.count,spline.closed,result.sourceLength),
+                adaptiveWork:validateAdaptiveCopyWork(result.adaptiveWork)};
+        }
         const continuousBound=errorMode==='continuous'?validateContinuousCopyProof(result?.continuousBound,options.tolerance):undefined;
         let retainedKnots,omittedData;
         if(simplifying){
@@ -841,6 +853,7 @@ function queryResamplePlan(rootUuid,options){
             closed:spline.closed,samplesPerCurve:spline.samplesPerCurve,
             rootTransform:tr,containerAppearance,sourceCount,errorMode,space,
             ...(continuousBound?{continuousBound,proofStage:'planned-controls'}:{}),
+            ...adaptiveEvidence,
             ...(simplifying?{retainedKnots,omittedData}:{})};
     }catch(error){return {ok:false,error:String(error?.message||error)};}
 }
@@ -857,7 +870,7 @@ function queryResampleValid(rootUuid,revision){
  * Re-prove the original-to-actual geometry, never just compare plan hashes. */
 function queryTopologyCopyReadback(sourceUuid,targetUuid,revision,options){
     try{
-        if(!options||!['local','world'].includes(options.space)||!['count','spacing','simplify'].includes(options.mode)||
+        if(!options||!['local','world'].includes(options.space)||!['count','spacing','simplify','adaptive'].includes(options.mode)||
             !Number.isFinite(options.tolerance)||options.tolerance<.0001||options.tolerance>10000||
             !Array.isArray(options.knotUuids)||options.knotUuids.length<2||options.knotUuids.length>128||
             new Set(options.knotUuids).size!==options.knotUuids.length||options.knotUuids.some(x=>typeof x!=='string'||!x))
@@ -882,7 +895,10 @@ function queryTopologyCopyReadback(sourceUuid,targetUuid,revision,options){
         const matrix=options.space==='world'?captureCopyWorldLinear(a.matrix):undefined;
         const indices=options.mode==='simplify'?options.sourceIndices:undefined;
         if(options.mode==='simplify'&&!Array.isArray(indices))throw Error('Missing Simplify readback source indices.');
-        const continuousBound=validateContinuousCopyProof(spline.verifyTopologyCopyReadback(copy,options.tolerance,matrix,indices),options.tolerance);
+        const boundaries=options.mode==='adaptive'?validateAdaptiveCopyBoundaries(options.adaptiveBoundaries,copy.knots.length,copy.closed):undefined;
+        if(options.mode!=='adaptive'&&options.adaptiveBoundaries!==undefined||options.mode!=='simplify'&&options.sourceIndices!==undefined)
+            throw Error('Unexpected topology readback mapping.');
+        const continuousBound=validateContinuousCopyProof(spline.verifyTopologyCopyReadback(copy,options.tolerance,matrix,indices,boundaries),options.tolerance);
         if(resampleFingerprint(source,spline)!==revision||resampleFingerprint(target,copy)!==targetRevision)
             throw Error('Topology copy changed during readback.');
         return {ok:true,sourceUuid,targetUuid,revision,targetRevision,proofStage:'scene-readback',continuousBound};

@@ -34,7 +34,7 @@ const {validateRouteCost,validateRoutePolicy}=require('./SplineJunctionRouteCost
 const {validateRouteAdmission}=require('./SplineRouteAdmission');
 const {validateSeamMode}=require('./SplineJunctionSeamMath');
 const {finiteQuat:validCopyQuat,planCopiedKnot}=require('./SplineTopologyCopyMath');
-const {appearanceWrites,validateContainerAppearance,validateContinuousCopyProof}=require('./SplineTopologyCopyPolicy');
+const {appearanceWrites,validateContainerAppearance,validateContinuousCopyProof,validateAdaptiveCopyBoundaries,validateAdaptiveCopyWork}=require('./SplineTopologyCopyPolicy');
 let sharedGraphSaveBusy=false;
 let profileAssetSaveBusy=false;
 let profileAssetExportBusy=false;
@@ -2580,7 +2580,10 @@ const methods={
         knotEditBusy=true;
         let created=null,sourceUuid=null,revision=null;
         try{
-            if(!['count','spacing','simplify'].includes(mode))throw Error('Choose Count, Spacing or Simplify.');
+            if(!['count','spacing','simplify','adaptive'].includes(mode))throw Error('Choose Count, Spacing, Simplify or Adaptive.');
+            const adaptive=mode==='adaptive';
+            if(adaptive&&(errorMode!=='continuous'||!Number.isInteger(target)||target<2||target>128))
+                throw Error('Adaptive requires Continuous error check and Max Knots 2–128.');
             if(space!=='local'&&space!=='world')throw Error('Resample metric must be Local or World.');
             if(!['sampled','continuous'].includes(errorMode))throw Error('Invalid Resample error mode.');
             if(!Number.isFinite(target)||!Number.isFinite(tolerance)||tolerance<.0001||tolerance>10000)
@@ -2616,6 +2619,12 @@ const methods={
                          !['handleIn','handleOut','tangentsInKnotSpace','editTangentHandles'].every(field=>typeof k[field]==='boolean')||
                          !Number.isFinite(k.tension)||k.tension<0||k.tension>1000))))
                 throw Error('Invalid or stale resample result from Scene.');
+            let adaptiveEvidence;
+            if(adaptive){
+                if(plan.count>target)throw Error('Adaptive result exceeds Max Knots.');
+                adaptiveEvidence={adaptiveBoundaries:validateAdaptiveCopyBoundaries(plan.adaptiveBoundaries,plan.count,plan.closed,plan.sourceLength),
+                    adaptiveWork:validateAdaptiveCopyWork(plan.adaptiveWork)};
+            }
             const assertOriginal=async()=>{
                 const check=await invokeScene('queryResampleValid',sourceUuid,revision);
                 if(!check?.ok)throw Error(check?.error||'Original spline changed during resample.');
@@ -2628,7 +2637,7 @@ const methods={
                 throw Error('Invalid source omission report.');
             await assertOriginal();
             created=await makeNode(plan.parentUuid,
-                String(plan.sourceName||'Spline').slice(0,72)+(mode==='simplify'?' (Simplified)':' (Resampled)'));
+                String(plan.sourceName||'Spline').slice(0,72)+(adaptive?' (Adaptive)':mode==='simplify'?' (Simplified)':' (Resampled)'));
             await component(created,'Splines.SplineContainer');
             await setNodeSerialized(created,'position','cc.Vec3',plan.rootTransform.position);
             await setNodeSerialized(created,'rotation','cc.Quat',plan.rootTransform.rotation);
@@ -2678,7 +2687,7 @@ const methods={
             let readbackBound;
             if(continuous){
                 const checked=await invokeScene('queryTopologyCopyReadback',sourceUuid,created,revision,
-                    {mode,space,tolerance,knotUuids:createdKnots,...(mode==='simplify'?{sourceIndices:plan.sourceIndices}:{})});
+                    {mode,space,tolerance,knotUuids:createdKnots,...(mode==='simplify'?{sourceIndices:plan.sourceIndices}:{}),...(adaptive?{adaptiveBoundaries:adaptiveEvidence.adaptiveBoundaries}:{})});
                 if(!checked?.ok)throw Error(checked?.error||'Continuous topology Scene readback failed.');
                 if(checked.sourceUuid!==sourceUuid||checked.targetUuid!==created||checked.revision!==revision||
                     checked.proofStage!=='scene-readback'||typeof checked.targetRevision!=='string'||!checked.targetRevision)
@@ -2688,13 +2697,13 @@ const methods={
             await snapshot();
             selectOnly(created);
             return {ok:true,root:created,count:plan.count,
-                estimatedMaxError:plan.estimatedMaxError,
+                estimatedMaxError:plan.estimatedMaxError,...adaptiveEvidence,
                 ...(readbackBound?{errorMode,sourceCount:plan.sourceCount,continuousBound:readbackBound,plannedContinuousBound:continuousBound,proofStage:'scene-readback'}:{}),
-                message:'Created a separate '+(mode==='simplify'?'simplified':'resampled')+' spline with '+plan.count+
+                message:'Created a separate '+(adaptive?'adaptive resampled':mode==='simplify'?'simplified':'resampled')+' spline with '+plan.count+
                     ' Knots; '+(readbackBound?('from '+plan.sourceCount+' Knots; '+space+' Scene readback continuous squared deviation upper bound '+
                         readbackBound.upperSquared.toExponential(6)+' (tolerance squared '+(tolerance*tolerance).toExponential(6)+
                         '); '+readbackBound.pieces+' pieces. Verified before snapshot; save/reopen not tested'):
-                        ('estimated '+space+' deviation '+plan.estimatedMaxError.toFixed(5)))+'. Original preserved.'+
+                        ('estimated '+space+' deviation '+plan.estimatedMaxError.toFixed(5)))+'. Original preserved.'+(adaptive?(' Adaptive fits '+adaptiveEvidence.adaptiveWork.fits+', attempts '+adaptiveEvidence.adaptiveWork.attempts+', Max Knots '+target+'.'):'')+
                     (mode==='simplify'?(' Fresh tangent handles. Skipped '+
                         (skipped?.extraRootComponents||0)+' other Container components, '+
                         (skipped?.extraKnotComponents||0)+' retained Knot components and '+

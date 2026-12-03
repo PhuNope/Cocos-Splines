@@ -1,7 +1,7 @@
 import { _decorator, Component, Vec3, Quat, Enum, Color } from 'cc';
 import { SplineKnot, TangentMode } from './SplineKnot';
 import * as M from './SplineMath';
-import {resampleSpline, ResampleOptions, ResampleResult} from './SplineResampleMath';
+import {resampleSpline, adaptiveResampleSpline, ResampleOptions, ResampleResult, AdaptiveResampleOptions, AdaptiveResampleResult} from './SplineResampleMath';
 import {simplifySpline, SimplifyOptions} from './SplineSimplifyMath';
 import {verifyTopologyReadback} from './SplineCubicDeviation';
 import type {AffineLinearMetric,PiecewiseDeviationBound} from './SplineCubicDeviation';
@@ -132,13 +132,18 @@ export class SplineContainer extends Component {
         return simplifySpline(this.collect(),this.closed,
             {...options,samplesPerCurve:this.samplesPerCurve},metric);
     }
+    /** Mandatory continuous proof; maxKnots is a limit, not a target count. */
+    public createAdaptiveResamplePlan(options:AdaptiveResampleOptions):AdaptiveResampleResult {
+        return adaptiveResampleSpline(this.collect(),this.closed,
+            {...options,samplesPerCurve:this.samplesPerCurve});
+    }
     /** Read current evaluator controls, including actual handle rotation and
      * plane projection; called by the Editor before its undo snapshot. */
     public verifyTopologyCopyReadback(target:SplineContainer,tolerance:number,worldLinear?:AffineLinearMetric,
-        sourceIndices?:readonly number[]):PiecewiseDeviationBound {
+        sourceIndices?:readonly number[],adaptiveBoundaries?:readonly number[]):PiecewiseDeviationBound {
         if(!target||target===this||target.closed!==this.closed||target.dimension!==this.dimension||target.reversed)
             throw Error('Incompatible topology copy readback.');
-        return verifyTopologyReadback(this.collect(),target.collect(),this.closed,this.samplesPerCurve,tolerance,worldLinear,sourceIndices);
+        return verifyTopologyReadback(this.collect(),target.collect(),this.closed,this.samplesPerCurve,tolerance,worldLinear,sourceIndices,adaptiveBoundaries);
     }
     public get length():number{return this.ensure().total;}
     public get count():number{return this.knots.length;}

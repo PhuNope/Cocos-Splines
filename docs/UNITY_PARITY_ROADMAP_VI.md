@@ -711,3 +711,5 @@ Chỉ xóa khi đã xác định call sites, API thay thế, tests và migration
 
 - [x] Phase 2.25a — adaptive nonuniform resample core: minimum topology seed, split a proven failing span, prefer authored knot distance near span midpoint, cache fitted spans, global fitting/proof work limits, complete reconstructed cubic proof, explicit adaptive distance boundaries and readback support. Deterministic greedy search, not globally minimum knots. Local/explicit affine World supported; no Inspector action yet.
 - [ ] Phase 2.25b — expose adaptive tolerance/max Knot control in Inspector and route adaptive boundaries through guarded Scene readback; native acceptance.
+
+- [x] Phase 2.25b — Adaptive Inspector mode, Max Knots cap (not target), mandatory Continuous proof, SplineContainer adaptive plan API, Scene-owned affine metric and work limits, exact nonuniform distance mapping through guarded readback, work diagnostics and mock rollback tests. Native Creator acceptance and save/reopen remain pending.

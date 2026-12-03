@@ -90,4 +90,23 @@ function captureCopyWorldLinear(matrix){
         throw Error('Continuous topology copy requires a finite affine world matrix.');
     return [matrix[0],matrix[4],matrix[8],matrix[1],matrix[5],matrix[9],matrix[2],matrix[6],matrix[10]];
 }
-module.exports={captureContainerAppearance,validateContainerAppearance,appearanceWrites,omittedDataSummary,validateContinuousCopyProof,captureCopyWorldLinear};
+// Transport the exact nonuniform distance mapping; do not reconstruct
+// adaptive boundaries from average spacing or rounded status text.
+function validateAdaptiveCopyBoundaries(value,count,closed,sourceLength){
+    if(typeof closed!=='boolean'||!Number.isInteger(count)||count<(closed?3:2)||count>128||
+        !Array.isArray(value)||value.length!==count+(closed?1:0)||value[0]!==0||
+        !finite(value[value.length-1])||value[value.length-1]<=0||
+        (sourceLength!==undefined&&(!finite(sourceLength)||sourceLength!==value[value.length-1]))||
+        Array.from(value).some((d,i)=>!finite(d)||(i>0&&d<=value[i-1])))
+        throw Error('Invalid adaptive topology copy boundaries.');
+    return value.slice();
+}
+function validateAdaptiveCopyWork(work){
+    const limits={attempts:128,fits:256,proofWork:262144,proofNodes:262144,knotBoundarySplits:127};
+    if(!work||Object.keys(limits).some(k=>!Number.isInteger(work[k])||work[k]<0||work[k]>limits[k])||
+       work.attempts<1||work.fits<1||work.proofNodes<1||work.proofNodes>work.proofWork||
+       work.knotBoundarySplits>=work.attempts)
+        throw Error('Invalid adaptive topology work evidence.');
+    return Object.fromEntries(Object.keys(limits).map(k=>[k,work[k]]));
+}
+module.exports={validateAdaptiveCopyBoundaries,validateAdaptiveCopyWork,captureContainerAppearance,validateContainerAppearance,appearanceWrites,omittedDataSummary,validateContinuousCopyProof,captureCopyWorldLinear};

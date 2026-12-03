@@ -7,8 +7,10 @@ const appearance={showGizmos:false,showGizmosAlways:true,
  showTangentGizmos:false,gizmoSteps:24,
  gizmoColor:{r:8,g:120,b:230,a:255}};
 const proof={status:'within',reason:'proved',upperSquared:.0001,lowerSquared:0,visited:8,pieces:4,examinedPieces:4,witnessPiece:null};
-let proofOverride,readbackOverride;
+let proofOverride,readbackOverride,adaptiveOverride;
+const adaptiveWork={attempts:2,fits:3,proofWork:16,proofNodes:12,knotBoundarySplits:1};
 const makePlan=(o)=>({
+ ...(o.mode==='adaptive'?{adaptiveBoundaries:adaptiveOverride===undefined?[0,1,4]:adaptiveOverride,adaptiveWork}:{}),
  ...(o.errorMode==='continuous'?{errorMode:'continuous',space:o.space,sourceCount:5,proofStage:'planned-controls',continuousBound:proofOverride===undefined?proof:proofOverride}:{}),
  ok:true,revision:'source-rev-1',rootUuid:'original',parentUuid:'scene',
  sourceName:'Source Spline',dimension:1,closed:false,samplesPerCurve:32,
@@ -46,6 +48,7 @@ const request=async(channel,method,arg)=>{
    const [sourceUuid,targetUuid,revision,opts]=arg.args;
    assert.equal(sourceUuid,'original');assert.equal(opts.knotUuids.length,3);
    assert(opts.knotUuids.every(id=>nodes.get(id)?.parent===targetUuid));
+   if(opts.mode==='adaptive')assert.deepEqual(opts.adaptiveBoundaries,[0,1,4]);
    return readbackOverride===undefined?{ok:true,sourceUuid,targetUuid,revision,targetRevision:'actual-rev',proofStage:'scene-readback',continuousBound:proof}:readbackOverride;
   }
   if(arg.method==='queryResampleValid'){
@@ -105,7 +108,7 @@ global.Editor={Selection:ui,Message:{request}};
 const methods=require('../dist/main.js').methods;
 const reset=()=>{
  checks=0;failure=null;invalidAt=Infinity;optionsSeen=null;
- planError=null;proofOverride=undefined;readbackOverride=undefined;selection=['original'];
+ planError=null;proofOverride=undefined;readbackOverride=undefined;adaptiveOverride=undefined;selection=['original'];
 };
 (async()=>{
  let result=await methods.resampleSelectedSpline('count',3,.25,'local');
@@ -244,11 +247,33 @@ const reset=()=>{
    assert(!result.ok);assert.equal(removed.length,before+1);assert.equal(snapshotCount,snaps);
  }
  reset();result=await methods.resampleSelectedSpline('count',3,.25,'local','invalid');assert(!result.ok);
+ reset();
+ let adaptiveBefore=created.length,adaptiveSnaps=snapshotCount;
+ result=await methods.resampleSelectedSpline('adaptive',8,.25,'world','continuous');
+ assert(result.ok,result.error);assert.equal(result.proofStage,'scene-readback');
+ assert.deepEqual(result.adaptiveBoundaries,[0,1,4]);assert.deepEqual(result.adaptiveWork,adaptiveWork);
+ assert.equal(created.length,adaptiveBefore+4);assert.equal(snapshotCount,adaptiveSnaps+1);
+ assert.match(created[adaptiveBefore].name,/Adaptive/);
+ for(const invalid of [null,[0,0,4],[0,1,5],[0,4]]){
+   reset();adaptiveOverride=invalid;adaptiveBefore=created.length;adaptiveSnaps=snapshotCount;
+   result=await methods.resampleSelectedSpline('adaptive',8,.25,'world','continuous');
+   assert(!result.ok);assert.equal(created.length,adaptiveBefore);assert.equal(snapshotCount,adaptiveSnaps);
+ }
+ reset();adaptiveBefore=created.length;
+ for(const [cap,mode] of [[8,'sampled'],[2,'continuous'],[129,'continuous']]){
+   result=await methods.resampleSelectedSpline('adaptive',cap,.25,'local',mode);assert(!result.ok);
+   assert.equal(created.length,adaptiveBefore);
+ }
+ reset();readbackOverride={ok:false,error:'Adaptive readback failed'};
+ const rollbackBefore=removed.length;adaptiveSnaps=snapshotCount;
+ result=await methods.resampleSelectedSpline('adaptive',8,.25,'local','continuous');
+ assert(!result.ok);assert.equal(removed.length,rollbackBefore+1);assert.equal(snapshotCount,adaptiveSnaps);
  const inspector=require('../dist/contributions/inspector/Container');
  assert(inspector.template.includes('spl-resample-create'));
  assert(inspector.template.includes('spl-resample-tolerance'));
  assert(inspector.template.includes('spl-resample-error-mode'));
  assert(inspector.template.includes('Continuous (Scene readback)'));
+ assert(inspector.template.includes('Adaptive (fit to tolerance)'));
  assert(require('../package.json').contributions.messages['resample-selected-spline']);
 
  // Scene script fingerprint guards hierarchy reorder, World transform,
@@ -274,7 +299,8 @@ const reset=()=>{
   ...appearance,gizmoColor:{...appearance.gizmoColor},
   get knots(){return rootNode.children.map(k=>k.components[0]);},
   getRevision:()=>revision,
-  verifyTopologyCopyReadback:(target,tolerance,matrix,indices)=>{assert.equal(target,copyComp);return proof;},
+  verifyTopologyCopyReadback:(target,tolerance,matrix,indices,boundaries)=>{assert.equal(target,copyComp);if(boundaries)assert.deepEqual(boundaries,[0,1,4]);return proof;},
+  createAdaptiveResamplePlan:opts=>{sceneOptions=opts;return makePlan({...opts,mode:'adaptive',errorMode:'continuous'});},
   createResamplePlan:(opts,metric)=>{sceneOptions=opts;sceneMetric=metric;return makePlan(opts);},
   createSimplifyPlan:(opts,metric)=>{sceneOptions=opts;sceneMetric=metric;return {...makePlan({...opts,mode:'simplify'}),
     sourceIndices:[0,1,2]};},
@@ -317,6 +343,14 @@ const reset=()=>{
   const readOpts={mode:'count',space:'world',tolerance:.1,knotUuids:copyKnots.map(n=>n.uuid)};
   const verified=sceneMethods.queryTopologyCopyReadback('root-src','copy-src',plan.revision,readOpts);
   assert(verified.ok,verified.error);assert.equal(verified.proofStage,'scene-readback');
+  const adaptivePlan=sceneMethods.queryResamplePlan('root-src',{mode:'adaptive',target:8,tolerance:.1,space:'world',errorMode:'continuous',worldLinear:Array(9).fill(999),maxFits:999});
+  assert(adaptivePlan.ok,adaptivePlan.error);assert.equal(sceneOptions.maxKnots,8);
+  assert.deepEqual(sceneOptions.worldLinear,[2,0,0,0,1,0,0,0,1]);assert.equal(sceneOptions.maxFits,undefined);
+  assert(!sceneMethods.queryResamplePlan('root-src',{mode:'adaptive',target:8,tolerance:.1}).ok);
+  assert(!sceneMethods.queryResamplePlan('root-src',{mode:'adaptive',target:2,tolerance:.1,errorMode:'continuous'}).ok);
+  assert(sceneMethods.queryTopologyCopyReadback('root-src','copy-src',adaptivePlan.revision,{...readOpts,mode:'adaptive',adaptiveBoundaries:[0,1,4]}).ok);
+  assert(!sceneMethods.queryTopologyCopyReadback('root-src','copy-src',adaptivePlan.revision,{...readOpts,mode:'adaptive'}).ok);
+  assert(!sceneMethods.queryTopologyCopyReadback('root-src','copy-src',adaptivePlan.revision,{...readOpts,adaptiveBoundaries:[0,1,4]}).ok);
   copyNode.worldMatrix.m12++;
   assert(!sceneMethods.queryTopologyCopyReadback('root-src','copy-src',plan.revision,readOpts).ok);
   copyNode.worldMatrix.m12--;

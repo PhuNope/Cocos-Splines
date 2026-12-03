@@ -3,7 +3,7 @@
 const {style,callEditor}=require('./common');
 const NAME='cocos-splines';
 const fields=['closed','reversed','samplesPerCurve','dimension','showGizmos','showGizmosAlways','showTangentGizmos','gizmoSteps','gizmoColor'];
-const $={info:'.spl-info',knots:'.spl-knots',add:'.spl-add',refresh:'.spl-refresh',reverse:'.spl-reverse',status:'.spl-status',json:'.spl-json',import:'.spl-import',nativeJson:'.spl-native-json',nativeJsonImport:'.spl-native-json-import',nativeJsonExport:'.spl-native-json-export',authorJson:'.spl-author-json',authorJsonImport:'.spl-author-json-import',authorJsonExport:'.spl-author-json-export',authorGroupJson:'.spl-author-group-json',authorGroupImport:'.spl-author-group-import',authorGroupExport:'.spl-author-group-export',authorGroupComponents:'.spl-author-group-components',authorGroupMapping:'.spl-author-group-mapping',authorGroupCheckAssets:'.spl-author-group-check-assets',authorGroupPackage:'.spl-author-group-package',authorGroupPackageReview:'.spl-author-group-package-review',authorGroupPackageInstall:'.spl-author-group-package-install',authorGroupPackagePlan:'.spl-author-group-package-plan',svg:'.spl-svg',svgImport:'.spl-svg-import',svgImportGroup:'.spl-svg-import-group',svgExport:'.spl-svg-export',svgExportGroup:'.spl-svg-export-group',svgScale:'.spl-svg-scale',svgViewport:'.spl-svg-viewport',list:'.spl-knot-list',road:'.spl-create-road',trigger:'.spl-create-trigger',junction:'.spl-create-junction',positioner:'.spl-create-positioner',projector:'.spl-create-projector',length:'.spl-create-length',path2d:'.spl-create-2d-path',deform:'.spl-create-deform',modifiers:'.spl-create-modifiers',noise:'.spl-create-noise',objectController:'.spl-create-objectcontroller',morph:'.spl-create-morph',bender:'.spl-create-bender',junctionMesh:'.spl-create-junctionmesh',gridStep:'.spl-grid-step',alignAxis:'.spl-align-axis',markAll:'.spl-mark-all',markNone:'.spl-mark-none',selectMarked:'.spl-select-marked',snapMarked:'.spl-snap-marked',alignMarked:'.spl-align-marked',distributeMarked:'.spl-distribute-marked',distributeArc:'.spl-distribute-arc',arcMetric:'.spl-arc-metric',resampleMode:'.spl-resample-mode',resampleTarget:'.spl-resample-target',resampleTolerance:'.spl-resample-tolerance',resampleSpace:'.spl-resample-space',resampleErrorMode:'.spl-resample-error-mode',resampleButton:'.spl-resample-create',coordinateSpace:'.spl-coordinate-space',moveX:'.spl-move-x',moveY:'.spl-move-y',moveZ:'.spl-move-z',moveMarked:'.spl-move-marked',surfaceTarget:'.spl-surface-target',surfaceRefresh:'.spl-surface-refresh',surfaceHeight:'.spl-surface-height',surfaceDrop:'.spl-surface-drop',surfaceSnap:'.spl-surface-snap',surfaceAlignNormal:'.spl-surface-align-normal',surfaceSmoothNormal:'.spl-surface-smooth-normal',surfaceCreaseAngle:'.spl-surface-crease-angle',surfaceWeldSeams:'.spl-surface-weld-seams'};
+const $={info:'.spl-info',knots:'.spl-knots',add:'.spl-add',refresh:'.spl-refresh',reverse:'.spl-reverse',status:'.spl-status',json:'.spl-json',import:'.spl-import',nativeJson:'.spl-native-json',nativeJsonImport:'.spl-native-json-import',nativeJsonExport:'.spl-native-json-export',authorJson:'.spl-author-json',authorJsonImport:'.spl-author-json-import',authorJsonExport:'.spl-author-json-export',authorGroupJson:'.spl-author-group-json',authorGroupImport:'.spl-author-group-import',authorGroupExport:'.spl-author-group-export',authorGroupComponents:'.spl-author-group-components',authorGroupMapping:'.spl-author-group-mapping',authorGroupCheckAssets:'.spl-author-group-check-assets',authorGroupPackage:'.spl-author-group-package',authorGroupPackageReview:'.spl-author-group-package-review',authorGroupPackageInstall:'.spl-author-group-package-install',authorGroupPackagePlan:'.spl-author-group-package-plan',svg:'.spl-svg',svgImport:'.spl-svg-import',svgImportGroup:'.spl-svg-import-group',svgExport:'.spl-svg-export',svgExportGroup:'.spl-svg-export-group',svgScale:'.spl-svg-scale',svgViewport:'.spl-svg-viewport',list:'.spl-knot-list',road:'.spl-create-road',trigger:'.spl-create-trigger',junction:'.spl-create-junction',positioner:'.spl-create-positioner',projector:'.spl-create-projector',length:'.spl-create-length',path2d:'.spl-create-2d-path',deform:'.spl-create-deform',modifiers:'.spl-create-modifiers',noise:'.spl-create-noise',objectController:'.spl-create-objectcontroller',morph:'.spl-create-morph',bender:'.spl-create-bender',junctionMesh:'.spl-create-junctionmesh',gridStep:'.spl-grid-step',alignAxis:'.spl-align-axis',markAll:'.spl-mark-all',markNone:'.spl-mark-none',selectMarked:'.spl-select-marked',snapMarked:'.spl-snap-marked',alignMarked:'.spl-align-marked',distributeMarked:'.spl-distribute-marked',distributeArc:'.spl-distribute-arc',arcMetric:'.spl-arc-metric',resampleMode:'.spl-resample-mode',resampleTarget:'.spl-resample-target',resampleTargetLabel:'.spl-resample-target-label',resampleTolerance:'.spl-resample-tolerance',resampleSpace:'.spl-resample-space',resampleErrorMode:'.spl-resample-error-mode',resampleButton:'.spl-resample-create',coordinateSpace:'.spl-coordinate-space',moveX:'.spl-move-x',moveY:'.spl-move-y',moveZ:'.spl-move-z',moveMarked:'.spl-move-marked',surfaceTarget:'.spl-surface-target',surfaceRefresh:'.spl-surface-refresh',surfaceHeight:'.spl-surface-height',surfaceDrop:'.spl-surface-drop',surfaceSnap:'.spl-surface-snap',surfaceAlignNormal:'.spl-surface-align-normal',surfaceSmoothNormal:'.spl-surface-smooth-normal',surfaceCreaseAngle:'.spl-surface-crease-angle',surfaceWeldSeams:'.spl-surface-weld-seams'};
 for(const field of fields)$['p_'+field]='.spl-field-'+field;
 const template=`<div class="spl-inspector spl-container-inspector">
   <div class="spl-header"><strong>∿ Spline Container</strong></div>
@@ -43,14 +43,14 @@ const template=`<div class="spl-inspector spl-container-inspector">
   <details class="spl-section"><summary>Resample Spline · new copy</summary>
 
      <div class="spl-btns spl-batch-inputs">
-       <label>Mode <select class="spl-resample-mode" aria-label="Resample mode"><option value="count">Knot count</option><option value="spacing">Max spacing</option><option value="simplify">Simplify (remove redundant Knots)</option></select></label>
-       <label>Target <input type="number" class="spl-resample-target" aria-label="Resample target" min="2" max="128" step="1" value="12"></label>
+       <label>Mode <select class="spl-resample-mode" aria-label="Resample mode"><option value="count">Knot count</option><option value="spacing">Max spacing</option><option value="simplify">Simplify (remove redundant Knots)</option><option value="adaptive">Adaptive (fit to tolerance)</option></select></label>
+       <label><span class="spl-resample-target-label">Target</span> <input type="number" class="spl-resample-target" aria-label="Resample target" min="2" max="128" step="1" value="12"></label>
        <label>Max error <input type="number" class="spl-resample-tolerance" aria-label="Maximum resample deviation" min="0.0001" max="10000" step="0.05" value="0.25"></label>
        <label>Arc metric <select class="spl-resample-space" aria-label="Resample distance metric"><option value="local">Local</option><option value="world">World</option></select></label>
        <label>Error check <select class="spl-resample-error-mode" aria-label="Resample error check"><option value="sampled">Sampled (default)</option><option value="continuous">Continuous (Scene readback)</option></select></label>
        <button type="button" class="spl-btn spl-resample-create">Create resampled copy</button>
      </div>
-     <p class="spl-note">Continuous checks planned and actual Scene cubic controls in Local or World space before Undo Snapshot. Failed proof rejects the copy. Save/reopen verification is separate.</p>
+     <p class="spl-note">Continuous checks planned and actual Scene cubic controls in Local or World space before Undo Snapshot. Failed proof rejects the copy. Adaptive uses Max Knots as a limit and always requires Continuous. Save/reopen verification is separate.</p>
 
    </details>
    <div class="spl-btns"><button type="button" class="spl-btn spl-add">＋ Add Knot</button><button type="button" class="spl-btn spl-refresh">↻ Refresh mesh</button><button type="button" class="spl-btn spl-reverse">⇄ Reverse direction</button></div>
@@ -299,26 +299,35 @@ module.exports={
             if(chosen().length<3)return show(this,'Mark at least three Knots to distribute.',true);
             void batch('distribute-selected-knots',this.$.alignAxis.value,space());
         });
+        let priorErrorMode=this.$.resampleErrorMode.value,wasAdaptive=false;
         this.$.resampleMode.addEventListener('change',()=>{
             const count=this.$.resampleMode.value==='count';
             const simplify=this.$.resampleMode.value==='simplify';
+            const adaptive=this.$.resampleMode.value==='adaptive';
+            if(adaptive&&!wasAdaptive)priorErrorMode=this.$.resampleErrorMode.value;
+            if(adaptive)this.$.resampleErrorMode.value='continuous';
+            else if(wasAdaptive)this.$.resampleErrorMode.value=priorErrorMode;
+            wasAdaptive=adaptive;
+            this.$.resampleErrorMode.disabled=adaptive;
+            this.$.resampleTargetLabel.textContent=adaptive?'Max Knots':'Target';
             this.$.resampleTarget.disabled=simplify;
-            this.$.resampleTarget.min=count?'2':'0.0001';
-            this.$.resampleTarget.max=count?'128':'1000000';
-            this.$.resampleTarget.step=count?'1':'0.25';
-            this.$.resampleTarget.value=count?'12':'1';
+            this.$.resampleTarget.min=count||adaptive?'2':'0.0001';
+            this.$.resampleTarget.max=count||adaptive?'128':'1000000';
+            this.$.resampleTarget.step=count||adaptive?'1':'0.25';
+            this.$.resampleTarget.value=adaptive?'128':count?'12':'1';
         });
         this.$.resampleButton.addEventListener('click',async()=>{
             if(!this._splineData?.found)return show(this,'Select a SplineContainer first.',true);
             const mode=this.$.resampleMode.value;
             const target=Number(this.$.resampleTarget.value);
             const tolerance=Number(this.$.resampleTolerance.value);
-            if(mode!=='simplify'&&(!Number.isFinite(target)||target<=0||(mode==='count'&&!Number.isInteger(target))))
+            if(mode!=='simplify'&&(!Number.isFinite(target)||target<=0||((mode==='count'||mode==='adaptive')&&!Number.isInteger(target))))
                 return show(this,'Enter a positive target (integer Knot count).',true);
+            if(mode==='adaptive'&&(target<2||target>128))return show(this,'Max Knots must be 2–128 (3–128 for closed).',true);
             if(!Number.isFinite(tolerance)||tolerance<0.0001||tolerance>10000)
                 return show(this,'Maximum deviation must be 0.0001–10000.',true);
             const result=await callEditor(this,'resample-selected-spline',mode,target,tolerance,
-                this.$.resampleSpace.value,this.$.resampleErrorMode.value);
+                this.$.resampleSpace.value,mode==='adaptive'?'continuous':this.$.resampleErrorMode.value);
             if(result?.ok){
                 show(this,result.message||'Created a separate spline.');
                 await refresh(this);
