@@ -218,7 +218,7 @@ try{
  // Cached vs uncached is bit-for-bit identical excluding cache telemetry.
  const withoutCache=({adaptiveCache,correspondenceCache,...result})=>result;
  const uncached=adaptiveResampleSpline(rounded,false,{tolerance:.05,proofCacheEntries:0});
- const cached=adaptiveResampleSpline(rounded,false,{tolerance:.05});
+ const cached=adaptiveResampleSpline(rounded,false,{tolerance:.05,cacheAdmission:'eager'});
  assert.deepEqual(withoutCache(cached),withoutCache(uncached));
  assert(cached.adaptiveCache.sourceHits>0);
  assert(cached.adaptiveCache.computedNodes<=uncached.adaptiveCache.computedNodes);
@@ -232,5 +232,26 @@ try{
  assert(cached.correspondenceCache.storedPieces<=32768);
  assert.equal(noArcCache.correspondenceCache.spanHits,0);
  assert.throws(()=>adaptiveResampleSpline(straight,false,{tolerance:.01,correspondenceCachePieces:-1}),/capacity/);
+ // Default admission retains nothing for a single-candidate success.
+ for(const one of [adaptLine,protectedFit,square]){
+   assert.equal(one.adaptiveWork.attempts,1);
+   assert.equal(one.adaptiveWork.refinementAttempts,0);
+   assert.equal(one.adaptiveCache.sourceEntries,0);
+   assert.equal(one.adaptiveCache.proofEntries,0);
+   assert.equal(one.adaptiveCache.computedNodes,one.adaptiveWork.proofNodes);
+   assert.equal(one.correspondenceCache.storedPieces,0);
+   assert.equal(one.correspondenceCache.fallbackCalls,1);
+ }
+ const lazy=adaptiveResampleSpline(rounded,false,{tolerance:.05});
+ assert.deepEqual(withoutCache(lazy),withoutCache(cached));
+ assert.deepEqual(withoutCache(lazy),withoutCache(uncached));
+ assert(lazy.adaptiveCache.proofHits>0);
+ assert(lazy.correspondenceCache.spanHits>0);
+ assert(lazy.adaptiveCache.computedNodes<=uncached.adaptiveCache.computedNodes);
+ assert(lazy.correspondenceCache.storedPieces<=32768);
+ const noCaches=adaptiveResampleSpline(rounded,false,{tolerance:.05,proofCacheEntries:0,correspondenceCachePieces:0});
+ assert.deepEqual(withoutCache(lazy),withoutCache(noCaches));
+ assert.equal(noCaches.adaptiveCache.proofEntries,0);assert.equal(noCaches.correspondenceCache.storedPieces,0);
+ assert.throws(()=>adaptiveResampleSpline(straight,false,{tolerance:.01,cacheAdmission:'invalid'}),/admission/);
  console.log('RESAMPLE MATH PASS: Count/spacing, affine World length, curved fit, closed seam, tolerance, finite/2D guards.');
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

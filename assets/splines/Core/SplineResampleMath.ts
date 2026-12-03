@@ -233,6 +233,8 @@ export interface AdaptiveResampleOptions {
     proofCacheEntries?:number;
     /** Maximum stored correspondence pieces; zero selects original sweep. */
     correspondenceCachePieces?:number;
+    /** Adaptive (default) skips cache admission for the first candidate. */
+    cacheAdmission?:'adaptive'|'eager';
 }
 export interface AdaptiveResampleResult extends ResampleResult {
     continuousBound:PiecewiseDeviationBound;
@@ -270,8 +272,11 @@ export function adaptiveResampleSpline(source:readonly M.KnotData[],closed:boole
     const lut=M.buildArcLUT(source.slice(),closed,steps,metric),length=lut.total;
     if(!Number.isFinite(length)||length<=1e-6)throw Error('Cannot adaptively resample zero-length or invalid spline.');
     const sourceControls=Array.from({length:segments},(_,i)=>M.segment(lut.knots,i,closed));
-    const arcSession=createArcCorrespondenceSession(lut,options.correspondenceCachePieces??32768);
-    const proofSession=createPiecewiseDeviationSession(sourceControls,options.tolerance,{closed,worldLinear:matrix,maxDepth},options.proofCacheEntries??4096);
+    const admission=options.cacheAdmission??'adaptive';
+    if(admission!=='adaptive'&&admission!=='eager')throw Error('Invalid Adaptive cache admission policy.');
+    const deferFirst=admission==='adaptive';
+    const arcSession=createArcCorrespondenceSession(lut,options.correspondenceCachePieces??32768,deferFirst);
+    const proofSession=createPiecewiseDeviationSession(sourceControls,options.tolerance,{closed,worldLinear:matrix,maxDepth},options.proofCacheEntries??4096,deferFirst);
     const corners=detectAdaptiveCornerAnchors(lut,options.cornerAngleDegrees??DEFAULT_ADAPTIVE_CORNER_ANGLE,matrix);
     const anchors=new Map(corners.map(c=>[c.distance,c]));
     if(closed&&anchors.has(0))anchors.set(length,anchors.get(0)!);

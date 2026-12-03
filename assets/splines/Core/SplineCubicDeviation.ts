@@ -283,18 +283,23 @@ function cachePut<T>(map:Map<string,T>,key:string,value:T,capacity:number):void 
  * cache entries. Logical visited counts and budgets remain identical
  * to the uncached verifier, including budget-limited calls. */
 export function createPiecewiseDeviationSession(source:readonly CubicControls[],tolerance:number,
-    options:PiecewiseDeviationOptions={},capacity=4096){
+    options:PiecewiseDeviationOptions={},capacity=4096,deferFirst=false){
+    if(typeof deferFirst!=='boolean')throw Error('Invalid proof cache admission.');
     if(!Number.isInteger(capacity)||capacity<0||capacity>16384)throw Error('Invalid piecewise proof cache capacity.');
     const {maxDepth,maxNodes}=validatedBudget(tolerance,options);
     if(options.closed!==undefined&&typeof options.closed!=='boolean')throw Error('Invalid closed correspondence flag.');
     const closed=options.closed===true,matrix=options.worldLinear===undefined?undefined:snapshotAffineLinear(options.worldLinear);
     validatePath(source,closed);
     const snapshot=source.map(c=>c.map(p=>({x:p.x,y:p.y,z:p.z})) as unknown as CubicControls);
-    const cache:ProofCache={capacity,source:new Map(),proof:new Map(),
+    const cache:ProofCache={capacity:deferFirst?0:capacity,source:new Map(),proof:new Map(),
         stats:{sourceHits:0,sourceMisses:0,proofHits:0,proofMisses:0,computedNodes:0,sourceEntries:0,proofEntries:0}};
     return {
         bound(target:readonly CubicControls[],pieces:readonly CubicCorrespondencePiece[],budget=maxNodes):PiecewiseDeviationBound {
-            return boundPiecewiseImpl(snapshot,target,pieces,tolerance,{closed,worldLinear:matrix,maxDepth,maxNodes:budget},cache);
+            const result=boundPiecewiseImpl(snapshot,target,pieces,tolerance,{closed,worldLinear:matrix,maxDepth,maxNodes:budget},cache);
+            // A second valid invocation is the first opportunity to admit
+            // entries in deferred mode. No first-call keys or intervals retained.
+            cache.capacity=capacity;
+            return result;
         },
         stats():PiecewiseProofCacheStats {
             return {...cache.stats,sourceEntries:cache.source.size,proofEntries:cache.proof.size};
@@ -468,7 +473,8 @@ export interface ArcCorrespondenceCacheStats {
  * zero-length cells/spans retain the original ordered sweep. Cache storage
  * is bounded by piece count, and returned mutable objects never alias it.
  */
-export function createArcCorrespondenceSession(lut:ArcLUT,capacity=32768){
+export function createArcCorrespondenceSession(lut:ArcLUT,capacity=32768,deferFirst=false){
+    if(typeof deferFirst!=='boolean')throw Error('Invalid arc cache admission.');
     if(!Number.isInteger(capacity)||capacity<0||capacity>65536)throw Error('Invalid arc correspondence cache capacity.');
     const n=validateArcSource(lut);
     const grid:ArcLUT={...lut,ts:lut.ts.slice(),lengths:lut.lengths.slice()};
@@ -504,7 +510,7 @@ export function createArcCorrespondenceSession(lut:ArcLUT,capacity=32768){
     return {
         build(targetDistances:readonly number[]):ArcCorrespondence {
             validateArcTargets(grid,targetDistances);calls++;
-            if(capacity===0||hasStationary||targetDistances.some((d,i)=>i>0&&d===targetDistances[i-1])){
+            if(capacity===0||(deferFirst&&calls===1)||hasStationary||targetDistances.some((d,i)=>i>0&&d===targetDistances[i-1])){
                 fallbackCalls++;
                 const result=buildArcCubicCorrespondence(grid,targetDistances);
                 builtPieces+=result.pieces.length;return result;

@@ -33,8 +33,9 @@ function stats(values){
 const ratio=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&b>0?a/b:null;
 const variants={
  uncached:{proofCacheEntries:0,correspondenceCachePieces:0},
- proofOnly:{correspondenceCachePieces:0},
- correspondenceOnly:{proofCacheEntries:0},
+ proofOnly:{correspondenceCachePieces:0,cacheAdmission:'eager'},
+ correspondenceOnly:{proofCacheEntries:0,cacheAdmission:'eager'},
+ eagerBoth:{cacheAdmission:'eager'},
  complete:{}
 };
 const omitCache=({adaptiveCache,correspondenceCache,...value})=>value;
@@ -78,7 +79,7 @@ try{
  for(const s of scenarios){
   const original=JSON.stringify(s.source),options={tolerance:s.tolerance,samplesPerCurve:steps,
    cornerAngleDegrees:s.cornerAngleDegrees??45,...(s.worldLinear?{space:'world',worldLinear:s.worldLinear}:{})};
-  const timings={seed:[],complete:[],uncached:[],proofOnly:[],correspondenceOnly:[],readback:[]};
+  const timings={seed:[],complete:[],uncached:[],proofOnly:[],correspondenceOnly:[],eagerBoth:[],readback:[]};
   let variantReference;
   let reference,seedReference,readbackReference;
   // One warmup, then three measured independent runs. Every run uses
@@ -134,6 +135,10 @@ try{
    assert.equal(readback.status,'within',s.name+' readback');
    assert(readback.upperSquared<=s.tolerance**2);
    if(s.linearGate){
+    assert.equal(result.adaptiveCache.sourceEntries,0,s.name+' first proof must not retain source cache');
+    assert.equal(result.adaptiveCache.proofEntries,0);
+    assert.equal(result.correspondenceCache.storedPieces,0);
+    assert.equal(result.correspondenceCache.fallbackCalls,1);
     // Exactly one fit per target span and one successful topology attempt.
     // Straight/rectangular inputs must not regress into repeated fitting.
     const pieces=(s.closed?s.source.length:s.source.length-1)*steps;
@@ -170,7 +175,7 @@ try{
  }
  const output=path.join(root,'builds','adaptive-profile-v2.json');
  fs.mkdirSync(path.dirname(output),{recursive:true});
- fs.writeFileSync(output,JSON.stringify({schema:'cocos-splines/adaptive-profile/v2',
+ fs.writeFileSync(output,JSON.stringify({schema:'cocos-splines/adaptive-profile/v3',
   environment:'node-headless-not-native-cocos',node:process.version,platform:process.platform,
   arch:process.arch,commit:process.env.GITHUB_SHA||process.env.BUILD_SHA||null,
   notes:'Wall-clock timings are observational. Seed and complete are independent runs; their difference is not an isolated pruning timing. Work counts gate CI.',
@@ -180,19 +185,19 @@ try{
   'Node headless only; timing is observational, not a native Creator SLA.',
   'Speedup = uncached median / variant median. Above 1 is faster; below 1 is slower.',
   'Same-run comparisons, rotating order, three measured rounds per variant.','',
-  '| Scenario | Uncached ms | Proof only ms | Correspondence only ms | Both ms | Both speedup | Proof nodes saved | Pieces saved |',
-  '|---|---:|---:|---:|---:|---:|---:|---:|'];
+  '| Scenario | Uncached ms | Eager proof ms | Eager arc ms | Eager both ms | Adaptive ms | Adaptive speedup | Proof nodes saved | Pieces saved |',
+  '|---|---:|---:|---:|---:|---:|---:|---:|---:|'];
  for(const [name,row] of Object.entries(report)){
   const c=row.comparison,u=c.uncached,b=c.complete;
   md.push('| '+[name,fmt(u.medianMs),fmt(c.proofOnly.medianMs),fmt(c.correspondenceOnly.medianMs),
-   fmt(b.medianMs),fmt(b.speedup),u.computedNodes-b.computedNodes,u.builtPieces-b.builtPieces].join(' | ')+' |');
+   fmt(c.eagerBoth.medianMs),fmt(b.medianMs),fmt(b.speedup),u.computedNodes-b.computedNodes,u.builtPieces-b.builtPieces].join(' | ')+' |');
  }
  md.push('','## Subdivision microprofile','',
   '| Case | Nested reference ms | Workspace ms | Speedup |','|---|---:|---:|---:|');
  for(const [name,row] of Object.entries(subdivision))md.push('| '+[name,fmt(row.latency.nestedReference.medianMs),
   fmt(row.latency.workspace.medianMs),fmt(row.speedup)].join(' | ')+' |');
  md.push('','Every cache variant and subdivision reference must produce identical proof results. Cache entry counts are not measured heap bytes.',
-  'No automatic default-capacity tuning is performed. Repeat across runners before choosing a latency policy.','');
+  'Default adaptive admission skips storing first-candidate results; eager variants preserve the previous policy for comparison. Capacities are unchanged.','');
  const summary=md.join('\n');
  fs.writeFileSync(path.join(root,'builds','adaptive-profile-v2.md'),summary);
  if(process.env.GITHUB_STEP_SUMMARY)fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,summary);

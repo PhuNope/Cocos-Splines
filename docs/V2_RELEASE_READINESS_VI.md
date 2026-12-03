@@ -91,3 +91,5 @@ Phase 2.25d2b caches correspondence span blocks without altering continuous proo
 Phase 2.25d3a replaces per-subdivision nested allocations with lazy depth-bounded reusable typed-array workspace. Exact prior DFS parity tested against frozen test-only reference; microprofile reports observational timings. Existing proof/cache budgets and Scene readback remain unchanged. No measured native speedup claim.
 
 Phase 2.25d3b adds four-way comparison and nested-reference microprofile, JSON and Markdown reports with independent CI artifact. Prior CI run 47063359651 confirms workload-dependent cache overhead; no universal speedup or heap-byte measurement. Default capacities unchanged; new comparison CI/native acceptance pending.
+
+Phase 2.25d4a defaults to deferred cache admission in Adaptive Core. No cached entries retained on first successful candidate; later candidates use original bounded cache. `cacheAdmission: 'eager'` allows comparison, not an alternative proof algorithm. Existing capacity caps, scene readback and proof limits unchanged. Five-way CI report; new timing results and native acceptance pending.

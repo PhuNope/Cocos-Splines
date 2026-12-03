@@ -77,6 +77,14 @@ try{
  assert.equal(session.stats().proofHits,2);
  assert.equal(session.stats().computedNodes,proof.visited);
  assert.deepEqual(session.bound(target,two,1),piecewise(source,target,two,1e-8,{maxNodes:1}));
+ const deferred=createPiecewiseDeviationSession(source,1e-8,{},8,true);
+ assert.deepEqual(deferred.bound(target,two),proof);
+ assert.equal(deferred.stats().sourceEntries,0);assert.equal(deferred.stats().proofEntries,0);
+ assert.equal(deferred.stats().computedNodes,proof.visited);
+ assert.deepEqual(deferred.bound(target,two),proof);
+ assert.equal(deferred.stats().proofEntries,2);assert.equal(deferred.stats().proofHits,0);
+ assert.deepEqual(deferred.bound(target,two),proof);
+ assert.equal(deferred.stats().proofHits,2);assert.equal(deferred.stats().computedNodes,proof.visited*2);
  const mutable=[line(0,6)],fixed=createPiecewiseDeviationSession(mutable,1e-8,{},1);
  mutable[0][0].x=999;
  assert.deepEqual(fixed.bound(target,two),proof);
@@ -172,6 +180,14 @@ try{
    const cuts=[0,...Array.from({length:1+i%8},()=>((rand()+2)/4)*nonDyadic.total),nonDyadic.total].sort((a,b)=>a-b);
    assert.deepEqual(arcSession.build(cuts),arcPairs(nonDyadic,cuts));
  }
+ const deferredArc=createArcCorrespondenceSession(nonDyadic,128,true);
+ assert.deepEqual(deferredArc.build(bounds),expected);
+ assert.equal(deferredArc.stats().entries,0);assert.equal(deferredArc.stats().storedPieces,0);
+ assert.equal(deferredArc.stats().fallbackCalls,1);
+ assert.deepEqual(deferredArc.build(bounds),expected);
+ assert.equal(deferredArc.stats().entries,3);
+ assert.deepEqual(deferredArc.build(shiftedBounds),arcPairs(nonDyadic,shiftedBounds));
+ assert.equal(deferredArc.stats().spanHits,2);
  const tinyArc=createArcCorrespondenceSession(uniformLut,1);
  assert.deepEqual(tinyArc.build([0,6]),arcPairs(uniformLut,[0,6]));
  assert(tinyArc.stats().storedPieces<=1);
