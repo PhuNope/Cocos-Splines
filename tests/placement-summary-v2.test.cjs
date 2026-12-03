@@ -123,6 +123,8 @@ async function main(){
     placementSummary:control('placementSummary'),
     placementCsv:{...control('csv'),value:'',hidden:true,focus(){},select(){this.selected=true;}},
     placementCsvSelect:control('csvSelect'),
+    placementEvidence:{...control('evidence'),value:'',hidden:true,focus(){},select(){this.selected=true;}},
+    placementEvidenceSelect:control('evidenceSelect'),
     placementIndex:{...control('index'),value:'4'},placementInspect:control('inspect'),placementClear:control('clear'),placementDetail:control('detail'),
     status:control('status'),
    }};
@@ -139,10 +141,21 @@ async function main(){
    assert.equal(ui.$.placementCsv.hidden,false);
    assert.match(ui.$.placementCsv.value,/0,0,0,0,0,0.25,4,accepted,accepted/);
    ui.$.placementCsvSelect.events.click();assert.equal(ui.$.placementCsv.selected,true);
+   const captured=JSON.parse(ui.$.placementEvidence.value);
+   assert.equal(captured.schema,'cocos-splines/placement-evidence/v1');
+   assert.equal(captured.capture.nodeUuid,'controller');
+   assert.equal(captured.capture.pluginVersion,require(root+'/package.json').version);
+   assert.equal(captured.mode,'ordinary');assert.equal(captured.stages,null);
+   assert.equal(captured.csv,ui.$.placementCsv.value);
+   assert.deepEqual(captured.summary.prefabVariants,[{slot:4,accepted:1}]);
+   assert.equal(ui.$.placementEvidence.hidden,false);
+   ui.$.placementEvidenceSelect.events.click();assert.equal(ui.$.placementEvidence.selected,true);
    assert.equal(calls.length,3,'Inspector click uses plugin and read-only Scene query');
    component.previewPlacementReport=()=>{throw Error('invalid density');};
    await ui.$.placementAnalyze.events.click();
    assert.match(ui.$.placementSummary.textContent,/invalid density/);
+   assert.equal(ui.$.placementEvidence.hidden,true);assert.equal(ui.$.placementEvidence.value,'');
+   assert.equal(ui.$.placementEvidenceSelect.disabled,true);
    assert.equal(ui.$.placementAnalyze.disabled,false);
    assert.equal(calls.length,5,'Second click repeats plugin and Scene query without snapshot');
    component.previewPlacementReport=()=>report;
@@ -153,7 +166,12 @@ async function main(){
    assert.deepEqual(calls.at(-1)[2].args,['controller',true,4]);
    await ui.$.placementClear.events.click();
    assert.equal(component.focus,-1);assert.equal(ui.$.placementDetail.hidden,true);
-   const {formatPlacementSummary,formatPlacementCsv}=require(root+'/dist/contributions/inspector/common.js');
+   const {formatPlacementSummary,formatPlacementCsv,formatPlacementEvidence}=require(root+'/dist/contributions/inspector/common.js');
+   assert.throws(()=>formatPlacementEvidence(report.summary,report.rows,{...captured.capture,buildSha:'abc'}),/metadata/);
+   assert.throws(()=>formatPlacementEvidence(report.summary,report.rows,{...captured.capture,capturedAt:'2026-02-30T00:00:00.000Z'}),/metadata/);
+   assert.throws(()=>formatPlacementEvidence(report.summary,report.rows.slice(1),captured.capture),/snapshot/);
+   const clean=JSON.parse(formatPlacementEvidence(report.summary,report.rows,{...captured.capture,unexpected:'not copied'}));
+   assert.equal(clean.capture.unexpected,undefined);
    assert.equal(ui.$.placementCsv.hidden,false);assert(ui.$.placementCsv.value.length>0);
    assert.equal(formatPlacementCsv(report.summary,report.rows).trim().split('\r\n').length,8);
    assert.match(formatPlacementCsv(report.summary,report.rows),/,rejected,surface/);
@@ -279,6 +297,7 @@ async function main(){
    assert.equal(editUI.$.respawn.disabled,false);
    batchPanel.close.call(editUI);
    Editor.Message.request=originalRequest;
+   panel.close.call(ui);assert.equal(ui.$.placementEvidence.hidden,true);assert.equal(ui.$.placementEvidenceSelect.disabled,true);
    const packageJSON=require(root+'/package.json');
    assert.deepEqual(packageJSON.contributions.messages['query-placement-summary'].methods,
       ['queryPlacementSummary']);

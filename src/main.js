@@ -2934,8 +2934,21 @@ const methods={
             if(typeof includeRows!=='boolean')throw Error('Invalid placement report request.');
             if(focusIndex!==null&&(!includeRows||!Number.isInteger(focusIndex)||focusIndex<-1||focusIndex>2047))
                 throw Error('Invalid placement inspection index.');
-            return focusIndex!==null?await invokeScene('queryPlacementSummary',uuid,true,focusIndex):
-                includeRows?await invokeScene('queryPlacementSummary',uuid,true):await invokeScene('queryPlacementSummary',uuid);
+            if(!includeRows)return await invokeScene('queryPlacementSummary',uuid);
+            if(selected().length!==1)throw Error('Select exactly one Object Controller for placement evidence.');
+            const result=focusIndex!==null?await invokeScene('queryPlacementSummary',uuid,true,focusIndex):
+                await invokeScene('queryPlacementSummary',uuid,true);
+            if(selected().length!==1||selected()[0]!==uuid)throw Error('Selection changed during placement query.');
+            if(result?.ok!==true)return result;
+            let buildSha=null;
+            try{
+                const fs=require('node:fs'),file=path.join(__dirname,'../PREVIEW_BUILD.txt'),stat=fs.lstatSync(file);
+                if(stat.isFile()&&stat.size<=8192){
+                    const match=fs.readFileSync(file,'utf8').match(/^Commit: ([a-f0-9]{40})\r?$/im);
+                    if(match)buildSha=match[1].toLowerCase();
+                }
+            }catch(_){/* non-preview package: no known build SHA */}
+            return {...result,capture:{nodeUuid:uuid,pluginVersion:require('../package.json').version,buildSha,capturedAt:new Date().toISOString()}};
         }catch(e){return alertError('query-placement-summary',e);}
     },
     async spawnPrefabs(kind,action){

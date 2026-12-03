@@ -221,7 +221,7 @@ function makeInspector(type){
     }
     if(type==='objectController'){
         groups+=`<details class="spl-section" open><summary>Placement statistics · read-only</summary>
-          <div class="spl-btns"><button type="button" class="spl-btn spl-placement-analyze">Analyze Placement</button><button type="button" class="spl-btn spl-placement-csv-select" disabled>Select CSV</button></div><textarea class="spl-placement-csv" aria-label="Placement CSV" rows="5" readonly hidden></textarea><div class="spl-btns"><input class="spl-index-input spl-placement-index" type="number" min="0" max="2047" step="1" placeholder="Index" aria-label="Candidate index"><button type="button" class="spl-btn spl-placement-inspect">Inspect</button><button type="button" class="spl-btn spl-placement-clear">Clear</button></div><div class="spl-placement-detail spl-placement-results" role="status" hidden></div>
+          <div class="spl-btns"><button type="button" class="spl-btn spl-placement-analyze">Analyze Placement</button><button type="button" class="spl-btn spl-placement-csv-select" disabled>Select CSV</button></div><textarea class="spl-placement-csv" aria-label="Placement CSV" rows="5" readonly hidden></textarea><div class="spl-btns"><button type="button" class="spl-btn spl-placement-evidence-select" disabled>Select QA Evidence JSON</button></div><textarea class="spl-placement-evidence" aria-label="Placement QA Evidence JSON" rows="5" readonly hidden></textarea><div class="spl-btns"><input class="spl-index-input spl-placement-index" type="number" min="0" max="2047" step="1" placeholder="Index" aria-label="Candidate index"><button type="button" class="spl-btn spl-placement-inspect">Inspect</button><button type="button" class="spl-btn spl-placement-clear">Clear</button></div><div class="spl-placement-detail spl-placement-results" role="status" hidden></div>
           
           <div class="spl-placement-results" role="status">Chưa phân tích. Nhấn Analyze Placement.</div>
         </details>`;
@@ -229,6 +229,8 @@ function makeInspector(type){
         selectors.placementSummary='.spl-placement-results';
         selectors.placementCsv='.spl-placement-csv';
         selectors.placementCsvSelect='.spl-placement-csv-select';
+         selectors.placementEvidence='.spl-placement-evidence';
+         selectors.placementEvidenceSelect='.spl-placement-evidence-select';
         selectors.placementIndex='.spl-placement-index';
         selectors.placementInspect='.spl-placement-inspect';
         selectors.placementClear='.spl-placement-clear';
@@ -431,11 +433,15 @@ function makeInspector(type){
                         if(result?.ok!==true)throw Error(result?.error||'Unknown error');
                         const summary=formatPlacementSummary(result.summary);
                         const csv=formatPlacementCsv(result.summary,result.rows);
+                         const evidence=this.$.placementEvidence?formatPlacementEvidence(result.summary,result.rows,result.capture):null;
+                         const detail=focusIndex!==null&&focusIndex>=0?formatPlacementCandidate(result.rows,focusIndex):null;
                         output.textContent=summary;
                         if(this.$.placementCsv){this.$.placementCsv.value=csv;this.$.placementCsv.hidden=false;}
                         if(this.$.placementCsvSelect)this.$.placementCsvSelect.disabled=false;
+                         if(this.$.placementEvidence){this.$.placementEvidence.value=evidence;this.$.placementEvidence.hidden=false;}
+                         if(this.$.placementEvidenceSelect)this.$.placementEvidenceSelect.disabled=false;
                         if(focusIndex!==null&&focusIndex>=0&&this.$.placementDetail){
-                            this.$.placementDetail.textContent=formatPlacementCandidate(result.rows,focusIndex);
+                            this.$.placementDetail.textContent=detail;
                             this.$.placementDetail.hidden=false;
                         }
                     }catch(error){
@@ -453,6 +459,11 @@ function makeInspector(type){
                     return analyze(index);
                 });
                 this.$.placementClear?.addEventListener('click',()=>analyze(-1));
+                this.$.placementEvidenceSelect?.addEventListener('click',()=>{
+                    const field=this.$.placementEvidence;
+                    if(!field||field.hidden||!field.value)return;
+                    field.focus();field.select();
+                });
                 this.$.placementCsvSelect?.addEventListener('click',()=>{
                     const field=this.$.placementCsv;
                     if(!field||field.hidden||!field.value)return;
@@ -601,6 +612,8 @@ function clearPlacementCsv(panel){
     panel._placementCsvEpoch=(panel._placementCsvEpoch||0)+1;
     if(panel.$.placementCsv){panel.$.placementCsv.value='';panel.$.placementCsv.hidden=true;}
     if(panel.$.placementCsvSelect)panel.$.placementCsvSelect.disabled=true;
+    if(panel.$.placementEvidence){panel.$.placementEvidence.value='';panel.$.placementEvidence.hidden=true;}
+    if(panel.$.placementEvidenceSelect)panel.$.placementEvidenceSelect.disabled=true;
     if(panel.$.placementDetail){panel.$.placementDetail.hidden=true;panel.$.placementDetail.textContent='';}
 }
 /** Numeric and enum-only CSV; reject malformed IPC and cross-check summary. */
@@ -632,6 +645,30 @@ function formatPlacementCsv(summary,rows){
         throw Error('Placement CSV totals do not match summary.');
     return lines.join('\r\n')+'\r\n';
 }
+/** Detached bounded JSON evidence from the same report as the displayed CSV. */
+function formatPlacementEvidence(summary,rows,capture){
+    const csv=formatPlacementCsv(summary,rows);
+    const bounded=(s,n)=>typeof s==='string'&&s.length>0&&s.length<=n&&!/[\u0000-\u001f\u007f]/.test(s);
+    if(!capture||!bounded(capture.nodeUuid,128)||!bounded(capture.pluginVersion,64)||
+       !(capture.buildSha===null||typeof capture.buildSha==='string'&&/^[a-f0-9]{40}$/.test(capture.buildSha))||
+       typeof capture.capturedAt!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(capture.capturedAt)||
+       !Number.isFinite(Date.parse(capture.capturedAt))||new Date(capture.capturedAt).toISOString()!==capture.capturedAt)
+        throw Error('Invalid placement evidence metadata.');
+    const reasons=['accepted','surface','collider','peer','exclusion','density','spacing'];
+    const report={
+        schema:'cocos-splines/placement-evidence/v1',
+        capture:{nodeUuid:capture.nodeUuid,pluginVersion:capture.pluginVersion,buildSha:capture.buildSha,capturedAt:capture.capturedAt},
+        mode:summary.graphStages===undefined?'ordinary':'graph',
+        summary:{total:summary.total,accepted:summary.accepted,rejected:summary.rejected,
+            byReason:Object.fromEntries(reasons.map(r=>[r,summary.byReason[r]])),
+            prefabVariants:summary.prefabVariants.map(v=>({slot:v.slot,accepted:v.accepted}))},
+        stages:summary.graphStages===undefined?null:summary.graphStages.map(s=>[s.id,s.input,s.output,s.rejected]),
+        csv
+    };
+    const json=JSON.stringify(report,null,2);
+    if(json.length>1024*1024)throw Error('Placement evidence size limit.');
+    return json;
+}
 function formatPlacementCandidate(rows,index){
     const row=rows.find(r=>r.index===index);
     if(!row)throw Error('Candidate index is absent from placement report.');
@@ -640,4 +677,4 @@ function formatPlacementCandidate(rows,index){
         '\nFootprint radius: '+row.radius+'\nPrefab slot: '+(row.prefabSlot??'—')+
         '\nHighlight visible when selected and Placement Gizmos enabled.';
 }
-module.exports={makeInspector,style,callEditor,escapeHtml,formatPlacementSummary,formatPlacementCsv,formatPlacementCandidate};
+module.exports={makeInspector,style,callEditor,escapeHtml,formatPlacementSummary,formatPlacementCsv,formatPlacementEvidence,formatPlacementCandidate};
