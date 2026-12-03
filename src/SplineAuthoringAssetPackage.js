@@ -86,6 +86,53 @@ function scanTerrainReferences(bytes){
     for(let i=offset;i<bytes.length;i++)if(bytes[i]!==0)throw Error('Malformed Terrain binary: unexpected trailing data.');
     return {version,refs:[...refs],unknown:[...unknown],supported:true};
 }
+// glTF 2.0 core external resources: no networking or arbitrary file reads.
+const GLTF_IMAGE_EXT=new Set(['.png','.jpg','.jpeg','.webp','.ktx','.ktx2','.dds','.bmp','.tga','.hdr','.exr']);
+function scanGltfExternalResources(bytes,sourcePath){
+    if(!Buffer.isBuffer(bytes)||bytes.length>MAX_SCAN)throw Error('glTF JSON exceeds scan budget.');
+    packageAssetPath(sourcePath);
+    if(path.posix.extname(sourcePath).toLowerCase()!=='.gltf')throw Error('Invalid glTF source path.');
+    let model;try{model=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));}catch{throw Error('Invalid glTF JSON.');}
+    if(!model||typeof model!=='object'||Array.isArray(model)||model.asset?.version!=='2.0')throw Error('Unsupported glTF version; expected 2.0.');
+    const resources=new Map();
+    for(const [key,kind] of [['buffers','buffer'],['images','image']]){
+        const entries=model[key]===undefined?[]:model[key];
+        if(!Array.isArray(entries)||entries.length>MAX_ASSETS)throw Error('Invalid glTF resource table: '+key);
+        for(const entry of entries){
+            if(!entry||typeof entry!=='object'||Array.isArray(entry))throw Error('Invalid glTF resource record.');
+            if(kind==='buffer'&&(!Number.isSafeInteger(entry.byteLength)||entry.byteLength<1||entry.byteLength>MAX_FILE))throw Error('Invalid glTF buffer byteLength.');
+            if(entry.uri===undefined){
+                if(kind==='image'&&Number.isInteger(entry.bufferView)&&entry.bufferView>=0)continue;
+                throw Error('Missing glTF '+kind+' URI.');
+            }
+            const uri=entry.uri;
+            if(typeof uri!=='string'||!uri.length)throw Error('Invalid glTF resource URI.');
+            if(/^data:/i.test(uri))continue; // Embedded bytes are already in the source file.
+            if(uri.length>2048||/^[a-z][a-z0-9+.-]*:/i.test(uri)||/^[\/\\]|[\\?#\x00-\x1f\x7f]/.test(uri))throw Error('Unsafe or nonlocal glTF resource URI: '+uri.slice(0,120));
+            const segments=uri.split('/').map(part=>{
+                let decoded;try{decoded=decodeURIComponent(part);}catch{throw Error('Invalid percent encoding in glTF URI.');}
+                if(!decoded||/[\/\\:#?%\x00-\x1f\x7f]/.test(decoded)||((decoded==='.'||decoded==='..')&&decoded!==part))throw Error('Unsafe glTF URI segment.');
+                return decoded;
+            });
+            const relative=path.posix.normalize(path.posix.join(path.posix.dirname(sourcePath),segments.join('/')));
+            packageAssetPath(relative);
+            const ext=path.posix.extname(relative).toLowerCase();
+            if(kind==='buffer'?ext!=='.bin':!GLTF_IMAGE_EXT.has(ext))throw Error('Unsupported glTF '+kind+' source: '+relative);
+            const previous=resources.get(relative);
+            resources.set(relative,{path:relative,kind,minBytes:Math.max(previous?.minBytes||0,kind==='buffer'?entry.byteLength:1)});
+            if(resources.size>MAX_ASSETS)throw Error('glTF external resource budget exceeded.');
+        }
+    }
+    return [...resources.values()];
+}
+function verifyGltfResourceCoverage(resources,files){
+    for(const ref of resources){
+        const file=files.get(ref.path);
+        if(!file||ref.uuid&&(file.uuid||file.sourceUuid)!==ref.uuid)throw Error('Missing glTF external dependency: '+ref.path+'; re-export package with indexed source assets.');
+        const size=Buffer.isBuffer(file.bytes)?file.bytes.length:file.bytes;
+        if(size<ref.minBytes)throw Error('glTF external buffer shorter than declared byteLength: '+ref.path);
+    }
+}
 function within(root,file){
     const rel=path.relative(root,file);
     return !!rel&&rel!=='..'&&!rel.startsWith('..'+path.sep)&&!path.isAbsolute(rel);
@@ -133,6 +180,7 @@ async function collectAssetPackage(input,{project,request,guard=()=>{}}){
     if(!direct.length)throw Error('Authoring group contains no portable asset references.');
     const queue=direct.map(r=>({uuid:r.uuid,from:null})),seen=new Set(),files=new Map(),entries=[],unresolved=[],warnings=new Set();
     let total=0;
+    const gltfResources=new Map();
     const addWarning=s=>{if(warnings.size<512)warnings.add(s);};
     const fetch=async(method,uuid)=>{guard();const value=await request('asset-db',method,uuid);guard();return value;};
     for(let cursor=0;cursor<queue.length;cursor++){
@@ -172,6 +220,18 @@ async function collectAssetPackage(input,{project,request,guard=()=>{}}){
         if(ext==='.terrain')addWarning('Terrain binary dependency coverage is partial; importer and nonserialized dependencies must be checked in Creator: assets/'+rel);
         if(ext==='.prefab')addWarning('Prefab script/component classes must already exist in destination: assets/'+rel);
         if(ext==='.effect')addWarning('Effect include dependencies are not traversed: assets/'+rel);
+        if(ext==='.gltf'){
+            const resources=scanGltfExternalResources(bytes,'assets/'+rel);
+            for(const ref of resources){
+                const dep=await fetch('query-uuid','db://'+ref.path);
+                if(typeof dep!=='string'||!UUID.test(dep)||dep.includes('@')||await fetch('query-url',dep)!=='db://'+ref.path)throw Error('glTF external dependency is missing or not indexed: '+ref.path);
+                const prior=gltfResources.get(ref.path);
+                if(prior&&prior.uuid!==dep)throw Error('glTF external dependency identity changed: '+ref.path);
+                gltfResources.set(ref.path,{...ref,uuid:dep,minBytes:Math.max(ref.minBytes,prior?.minBytes||0)});
+                if(!seen.has(dep)&&!queue.some(q=>q.uuid===dep))queue.push({uuid:dep,from:uuid});
+                if(queue.length>MAX_ASSETS||gltfResources.size>MAX_ASSETS)throw Error('Asset package exceeds 512 dependency UUIDs.');
+            }
+        }
         if(ext==='.terrain'){
             const scan=scanTerrainReferences(bytes);
             if(!scan.supported)addWarning('Unsupported Terrain binary version: assets/'+rel);
@@ -196,8 +256,9 @@ async function collectAssetPackage(input,{project,request,guard=()=>{}}){
         }
     }
     guard();
+    verifyGltfResourceCoverage(gltfResources.values(),new Map([...files].map(([rel,file])=>['assets/'+rel,file])));
     const authoring=serializeSplineAuthoringGroupJSON(model),mapping=JSON.stringify(createPortableAssetMapping(model),null,2)+'\n';
-    const manifest={format:FORMAT,version:1,groupVersion:model.version,coverage:'explicit-serialized-uuid-references-only',
+    const manifest={format:FORMAT,version:2,groupVersion:model.version,coverage:'explicit-uuid-and-local-gltf-resources',
         complete:false,required:direct.length,entries,unresolved,warnings:[...warnings],
         authoringSha256:sha(Buffer.from(authoring)),mappingSha256:sha(Buffer.from(mapping)),
         files:[...files].map(([rel,x])=>({path:'assets/'+rel,sourceUuid:x.uuid,bytes:x.bytes.length,sha256:sha(x.bytes),metaBytes:x.meta.length,metaSha256:sha(x.meta)}))};
@@ -264,7 +325,7 @@ const isHash=h=>typeof h==='string'&&/^[0-9a-f]{64}$/.test(h);
 const boundedText=(s,n)=>typeof s==='string'&&s.length>0&&s.length<=n;
 function validateAssetPackageManifest(value,model){
     exactRecord(value,['format','version','groupVersion','coverage','complete','required','entries','unresolved','warnings','authoringSha256','mappingSha256','files'],'package manifest');
-    if(value.format!==FORMAT||value.version!==1||value.groupVersion!==model.version||value.coverage!=='explicit-serialized-uuid-references-only'||value.complete!==false||
+    if(value.format!==FORMAT||!((value.version===1&&value.coverage==='explicit-serialized-uuid-references-only')||(value.version===2&&value.coverage==='explicit-uuid-and-local-gltf-resources'))||value.groupVersion!==model.version||value.complete!==false||
        !isHash(value.authoringSha256)||!isHash(value.mappingSha256)||!Array.isArray(value.files)||!value.files.length||value.files.length>MAX_ASSETS||
        !Array.isArray(value.entries)||!Array.isArray(value.unresolved)||value.entries.length+value.unresolved.length>MAX_ASSETS||
        !Array.isArray(value.warnings)||value.warnings.length>512||!value.warnings.every(w=>boundedText(w,1024)))
@@ -344,6 +405,7 @@ function readVerifiedAssetPackage(manifestFile){
     const observed=new Set([...checked.entries.keys(),...manifest.unresolved.map(x=>x.uuid)]);
     for(const item of files.values()){
         const ext=path.extname(item.path).toLowerCase();
+        if(ext==='.gltf')verifyGltfResourceCoverage(scanGltfExternalResources(item.bytesData,item.path),files);
         if(ext==='.terrain'){
             const scan=scanTerrainReferences(item.bytesData);
             for(const uuid of scan.refs)if(!observed.has(uuid))throw Error('Undeclared Terrain texture dependency: '+uuid+'; re-export package.');
@@ -559,6 +621,6 @@ async function installVerifiedAssetPackage(manifestFile,approvedPlan,{project,re
         throw Error(String(error?.message||error)+(createdFiles.length?' (new files rolled back)':''));
     }
 }
-module.exports={FORMAT,normalizeReference,scanTerrainReferences,scanSerializedReferences,collectAssetPackage,writeAssetPackage,packageAssetPath,validateAssetPackageManifest,readVerifiedAssetPackage,planAssetPackageImport,assertInstallPlanUnchanged,installVerifiedAssetPackage};
+module.exports={FORMAT,normalizeReference,scanGltfExternalResources,scanTerrainReferences,scanSerializedReferences,collectAssetPackage,writeAssetPackage,packageAssetPath,validateAssetPackageManifest,readVerifiedAssetPackage,planAssetPackageImport,assertInstallPlanUnchanged,installVerifiedAssetPackage};
 
 

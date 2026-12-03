@@ -27,7 +27,7 @@ Xem [roadmap](UNITY_PARITY_ROADMAP_VI.md), [native QA](../examples/installable/P
 
 ## Asset package acceptance
 
-Headless V1–V25 matrix covers real parser and filesystem package operations with simulated AssetDB. `.terrain` binaries are accepted and explicit detail/normal UUIDs in known Creator 3.8.8 formats are scanned, but dependency coverage remains partial. Metadata normalization is a blocking conflict, not automatically accepted. Native evidence and cross-project cases: [authoring package acceptance](native-qa/authoring-package-acceptance.md), all NOT RUN until executed on Creator.
+Headless V1–V25 matrix covers real parser and filesystem package operations with simulated AssetDB. `.terrain` binaries are accepted and explicit detail/normal UUIDs in known Creator 3.8.8 formats are scanned, but dependency coverage remains partial. Core glTF local external buffer/image paths are scanned when indexed by AssetDB; unindexed sidecars remain unsupported. Metadata normalization is a blocking conflict, not automatically accepted. Native evidence and cross-project cases: [authoring package acceptance](native-qa/authoring-package-acceptance.md), all NOT RUN until executed on Creator.
 
 ## Checklist nâng cấp
 

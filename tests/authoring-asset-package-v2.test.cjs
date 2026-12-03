@@ -22,6 +22,19 @@ assert.throws(()=>scanTerrainReferences(validTerrain.subarray(0,-1)),/Malformed 
 const negativeTerrain=Buffer.from(validTerrain);negativeTerrain.writeInt32LE(-1,24);assert.throws(()=>scanTerrainReferences(negativeTerrain),/height count/);
 const hugeTerrain=Buffer.from(validTerrain);hugeTerrain.writeInt32LE(0x7fffffff,24);assert.throws(()=>scanTerrainReferences(hugeTerrain),/height count/);
 assert.throws(()=>scanTerrainReferences(Buffer.concat([validTerrain,Buffer.from([1])])),/trailing data/);
+const {scanGltfExternalResources}=require('../src/SplineAuthoringAssetPackage');
+const gltf=(extra={})=>Buffer.from(JSON.stringify({asset:{version:'2.0'},...extra}));
+const modelPath='assets/models/model.gltf';
+assert.deepEqual(scanGltfExternalResources(gltf({buffers:[{uri:'mesh.bin',byteLength:4},{uri:'./mesh.bin',byteLength:8}],images:[{uri:'../textures/a%20b.png'},{uri:'data:image/png;base64,AA=='},{bufferView:0}]}),modelPath),[
+ {path:'assets/models/mesh.bin',kind:'buffer',minBytes:8},{path:'assets/textures/a b.png',kind:'image',minBytes:1}
+]);
+for(const uri of ['https://example.org/a.png','//host/a.png','file:///a.png','/a.png','C:/a.png','../../outside.png','%2e%2e/a.png','a%2fb.png','a%5cb.png','a.png?x','a.png#x','a%00.png','a%2520b.png','bad%','CON.png','a.js']){
+ assert.throws(()=>scanGltfExternalResources(gltf({images:[{uri}]}),modelPath),undefined,uri);
+}
+assert.throws(()=>scanGltfExternalResources(gltf({asset:{version:'1.0'}}),modelPath),/Unsupported glTF/);
+assert.throws(()=>scanGltfExternalResources(gltf({buffers:[{uri:'mesh.bin',byteLength:-1}]}),modelPath),/byteLength/);
+assert.throws(()=>scanGltfExternalResources(gltf({buffers:[{byteLength:4}]}),modelPath),/Missing glTF/);
+assert.throws(()=>scanGltfExternalResources(gltf({images:Array(513).fill({uri:'a.png'})}),modelPath),/resource table/);
 const scan=scanSerializedReferences(JSON.stringify([{__uuid__:uuid},{nested:{__uuid__:dep}},{__uuid__:uuid},{__uuid__:'bad'},{text:missing}]));
 assert.deepEqual(scan.refs.sort(),[uuid,dep].sort());assert.deepEqual(scan.unknown,['bad']);
 
@@ -160,6 +173,54 @@ assert.deepEqual(scan.refs.sort(),[uuid,dep].sort());assert.deepEqual(scan.unkno
    fs.writeFileSync(prefab+'.meta',JSON.stringify({uuid:dep}));
    await assert.rejects(()=>workflow.collectAssetPackage('{}',{project,request}),/UUID mismatch/);
    entries.delete(uuid);await assert.rejects(()=>workflow.collectAssetPackage('{}',{project,request}),/Required asset/);
+   // glTF path-based resources are real source/meta pairs, resolved via AssetDB.
+   const modelId='a1111111-1111-4111-8111-111111111111',binId='a2222222-2222-4222-8222-222222222222',imageId='a3333333-3333-4333-8333-333333333333';
+   const modelDoc={buffers:[{uri:'mesh.bin',byteLength:8}],images:[{uri:'../textures/a%20b.png'},{uri:'../textures/a%20b.png'}]};
+   fs.mkdirSync(path.join(root,'models'));fs.mkdirSync(path.join(root,'textures'));
+   const rows=[[uuid,'A.prefab','cc.Prefab',Buffer.from(JSON.stringify({__uuid__:modelId}))],[modelId,'models/model.gltf','cc.Asset',gltf(modelDoc)],[binId,'models/mesh.bin','cc.Asset',Buffer.alloc(8)],[imageId,'textures/a b.png','cc.ImageAsset',Buffer.from([137,80,78,71])]];
+   for(const [id,name,type,bytes] of rows){fs.writeFileSync(path.join(root,name),bytes);fs.writeFileSync(path.join(root,name+'.meta'),JSON.stringify({uuid:id}));}
+   let missingSidecar=false,wrongUrl=false;
+   const gltfRequest=async(_ch,method,id)=>{
+     const row=rows.find(r=>method==='query-uuid'?'db://assets/'+r[1]===id:r[0]===id);
+     if(!row||missingSidecar&&row[0]===binId)return null;
+     if(method==='query-uuid')return row[0];
+     if(method==='query-asset-info')return {uuid:row[0],type:row[2]};
+     if(method==='query-url')return 'db://assets/'+(wrongUrl&&row[0]===binId?'wrong.bin':row[1]);
+     if(method==='query-path')return path.join(root,row[1]);
+     throw Error('Unexpected request '+method);
+   };
+   const opts={project,request:gltfRequest};
+   missingSidecar=true;await assert.rejects(()=>workflow.collectAssetPackage('{}',opts),/missing or not indexed/);missingSidecar=false;
+   wrongUrl=true;await assert.rejects(()=>workflow.collectAssetPackage('{}',opts),/missing or not indexed/);wrongUrl=false;
+   fs.writeFileSync(path.join(root,'models/mesh.bin'),Buffer.alloc(4));await assert.rejects(()=>workflow.collectAssetPackage('{}',opts),/shorter than declared/);fs.writeFileSync(path.join(root,'models/mesh.bin'),Buffer.alloc(8));
+   const gltfPlan=await workflow.collectAssetPackage('{}',opts);
+   assert.equal(gltfPlan.manifest.version,2);assert.equal(gltfPlan.manifest.complete,false);assert.equal(gltfPlan.files.size,4);
+   assert.deepEqual(gltfPlan.manifest.entries.filter(e=>e.from===modelId).map(e=>e.uuid).sort(),[binId,imageId].sort());
+   const gltfFolder=path.join(project,'model.spline-package'),gltfManifest=path.join(gltfFolder,'manifest.json');
+   workflow.writeAssetPackage(gltfFolder,gltfPlan,{project});
+   const gltfVerified=workflow.readVerifiedAssetPackage(gltfManifest);assert.equal(gltfVerified.files.size,4);
+   const manifestCopy=fs.readFileSync(gltfManifest),omitted=JSON.parse(manifestCopy);
+   omitted.entries=omitted.entries.filter(e=>e.uuid!==binId);omitted.files=omitted.files.filter(e=>e.sourceUuid!==binId);
+   fs.writeFileSync(gltfManifest,JSON.stringify(omitted));assert.throws(()=>workflow.readVerifiedAssetPackage(gltfManifest),/Missing glTF external dependency/);
+   fs.writeFileSync(gltfManifest,manifestCopy);
+   const legacy=JSON.parse(manifestCopy);legacy.version=1;legacy.coverage='explicit-serialized-uuid-references-only';
+   fs.writeFileSync(gltfManifest,JSON.stringify(legacy));assert.equal(workflow.readVerifiedAssetPackage(gltfManifest).files.size,4);
+   fs.writeFileSync(gltfManifest,manifestCopy);
+   const gltfDest=path.join(project,'gltf-destination'),gltfRoot=path.join(gltfDest,'assets');fs.mkdirSync(gltfRoot,{recursive:true});
+   let indexedGltf=false;
+   const destinationRequest=async(ch,method,id)=>{
+     if(method==='refresh-asset'){indexedGltf=true;return true;}
+     if(!indexedGltf)return null;
+     const row=rows.find(r=>method==='query-uuid'?'db://assets/'+r[1]===id:r[0]===id);
+     if(!row||!fs.existsSync(path.join(gltfRoot,row[1])))return null;
+     return gltfRequest(ch,method,id);
+   };
+   const gltfOpts={project:gltfDest,request:destinationRequest},gltfApproval=await workflow.planAssetPackageImport(gltfVerified,gltfOpts);
+   assert.equal(gltfApproval.canPrepareInstall,true);
+   const gltfInstalled=await workflow.installVerifiedAssetPackage(gltfManifest,gltfApproval,gltfOpts);
+   assert.equal(gltfInstalled.installed,4);
+   for(const [,name,,bytes] of rows)assert.deepEqual(fs.readFileSync(path.join(gltfRoot,name)),bytes);
+   assert.equal((await workflow.installVerifiedAssetPackage(gltfManifest,gltfInstalled.plan,gltfOpts)).reused,4);
  }finally{fs.rmSync(project,{recursive:true,force:true});delete require.cache[modulePath];}
  console.log('AUTHORING ASSET PACKAGE V2 PASS');
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -24,3 +24,7 @@ For each case attach source/destination manifest, plan, log, screenshot or seria
 ### Terrain binary dependency evidence (AP03/AP09)
 
 Use an actual saved `.terrain` containing distinct detail and normal textures, including imported texture subassets. Record the native Terrain version, source UUIDs, manifest entries, unresolved rows and exact source/meta hashes. Remove one destination texture and verify preparation is blocked. Resolve it and retry; check rendered layers and native raycast. Test a pre-scanner package: if an embedded UUID is missing from the manifest, Verify Package must reject and request re-export. This remains NOT RUN.
+
+### glTF external resources (AP02/AP09)
+
+Use a real glTF 2.0 model with external .bin, shared texture and percent-encoded relative image path. Confirm native AssetDB indexes each source with its .meta; export/verify/install/reuse, compare relative layout and exact bytes, reopen imported mesh and check rendered materials. Missing/unindexed .bin must block export (no guessed UUID or raw sidecar installation). Test a legacy incomplete manifest and an unsafe URI; expect verification rejection. Record native importer results separately; NOT RUN.
