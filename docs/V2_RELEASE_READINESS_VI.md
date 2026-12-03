@@ -83,3 +83,5 @@ Phase 2.25c3a protects authored corner positions in Adaptive with default 45° i
 Phase 2.25c3b constrains protected corner endpoint handles and checks both actual limiting directions within 0.1° in the selected metric. Inspector Corner Angle defaults to 45°, 0 disables. Angular validation is numerical, not interval-certified; native acceptance NOT RUN.
 
 Phase 2.25d1 adds headless Adaptive profiling (`npm run profile:adaptive`, included in npm test). Report `builds/adaptive-profile-v2.json`; CI logs contain scenario timings and deterministic counters. Geometry and work gates only; no timing SLA, no native acceptance, and no claim of speedup before measured baseline comparison.
+
+Phase 2.25d2a adds bounded per-operation proof reuse without changing logical work budgets or final proof coverage. Benchmark compares cached/uncached output exactly excluding telemetry and reports actual computed nodes plus observational timings. Native acceptance and measured speedup not yet established.

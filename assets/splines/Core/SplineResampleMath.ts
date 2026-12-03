@@ -13,8 +13,8 @@
  * arbitrary metric callbacks. The source stays untouched.
  */
 import * as M from './SplineMath';
-import {applyAffineLinear,snapshotAffineLinear,buildArcCubicCorrespondence,boundPiecewiseCubicDeviation,detectAdaptiveCornerAnchors,DEFAULT_ADAPTIVE_CORNER_ANGLE,verifyAdaptiveCornerDirections} from './SplineCubicDeviation';
-import type {AffineLinearMetric,CubicDeviationOptions,PiecewiseDeviationBound,CubicControls} from './SplineCubicDeviation';
+import {applyAffineLinear,snapshotAffineLinear,buildArcCubicCorrespondence,boundPiecewiseCubicDeviation,detectAdaptiveCornerAnchors,DEFAULT_ADAPTIVE_CORNER_ANGLE,verifyAdaptiveCornerDirections,createPiecewiseDeviationSession} from './SplineCubicDeviation';
+import type {AffineLinearMetric,CubicDeviationOptions,PiecewiseDeviationBound,CubicControls,PiecewiseProofCacheStats} from './SplineCubicDeviation';
 export interface ResampleOptions {
     mode:'count'|'spacing';
     target:number;
@@ -229,11 +229,14 @@ export interface AdaptiveResampleOptions {
     maxRefinementAttempts?:number;
     /** Protect authored turns at or above this angle (default 45°, 0 disables). */
     cornerAngleDegrees?:number;
+    /** Per-cache entry cap; zero disables reuse for comparative profiling. */
+    proofCacheEntries?:number;
 }
 export interface AdaptiveResampleResult extends ResampleResult {
     continuousBound:PiecewiseDeviationBound;
     /** Approximate source chord distances, including both endpoints. */
     adaptiveBoundaries:number[];
+    adaptiveCache:PiecewiseProofCacheStats;
     adaptiveWork:{attempts:number;fits:number;proofWork:number;proofNodes:number;knotBoundarySplits:number;
         refinementAttempts:number;removedKnots:number;refinementLimited:boolean;witnessPositionSplits:number;protectedCorners:number};
 }
@@ -264,6 +267,7 @@ export function adaptiveResampleSpline(source:readonly M.KnotData[],closed:boole
     const lut=M.buildArcLUT(source.slice(),closed,steps,metric),length=lut.total;
     if(!Number.isFinite(length)||length<=1e-6)throw Error('Cannot adaptively resample zero-length or invalid spline.');
     const sourceControls=Array.from({length:segments},(_,i)=>M.segment(lut.knots,i,closed));
+    const proofSession=createPiecewiseDeviationSession(sourceControls,options.tolerance,{closed,worldLinear:matrix,maxDepth},options.proofCacheEntries??4096);
     const corners=detectAdaptiveCornerAnchors(lut,options.cornerAngleDegrees??DEFAULT_ADAPTIVE_CORNER_ANGLE,matrix);
     const anchors=new Map(corners.map(c=>[c.distance,c]));
     if(closed&&anchors.has(0))anchors.set(length,anchors.get(0)!);
@@ -321,8 +325,7 @@ export function adaptiveResampleSpline(source:readonly M.KnotData[],closed:boole
             if(i<0||i>=knots.length)throw Error('Missing adaptive protected corner.');
             verifyAdaptiveCornerDirections(anchor,targetControls[(i+spanCount-1)%spanCount],targetControls[i],matrix);
         }
-        const proof=boundPiecewiseCubicDeviation(sourceControls,targetControls,correspondence.pieces,options.tolerance,
-            {closed,worldLinear:matrix,maxDepth,maxNodes:Math.min(65535,remaining)});
+        const proof=proofSession.bound(targetControls,correspondence.pieces,Math.min(65535,remaining));
         proofNodes+=proof.visited;proofWork+=Math.max(proof.visited,correspondence.pieces.length);
         return {knots,count,spanCount,targetControls,correspondence,proof};
     }
@@ -390,7 +393,7 @@ export function adaptiveResampleSpline(source:readonly M.KnotData[],closed:boole
                 }
             }
             return {knots,count,closed,sourceLength:length,actualSpacing:length/spanCount,
-                estimatedMaxError,testSamples,continuousBound:proof,adaptiveBoundaries:boundaries.slice(),
+                estimatedMaxError,testSamples,continuousBound:proof,adaptiveBoundaries:boundaries.slice(),adaptiveCache:proofSession.stats(),
                 adaptiveWork:{attempts,fits,proofWork,proofNodes,knotBoundarySplits,refinementAttempts,removedKnots,refinementLimited,witnessPositionSplits,protectedCorners:corners.length}};
         }
         // An unresolved proof has no reliable witness; fail closed instead

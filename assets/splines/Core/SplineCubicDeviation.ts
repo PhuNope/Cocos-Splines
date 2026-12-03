@@ -207,8 +207,47 @@ function validateCoverage(pieces:readonly CubicCorrespondencePiece[],side:'sourc
     }
     if(segment!==count-1||end!==1)throw Error('Incomplete cubic correspondence coverage.');
 }
+export interface PiecewiseProofCacheStats {
+    sourceHits:number;sourceMisses:number;proofHits:number;proofMisses:number;computedNodes:number;
+    sourceEntries:number;proofEntries:number;
+}
+type ProofCache={capacity:number;source:Map<string,ICubic>;proof:Map<string,CubicDeviationBound>;
+    stats:PiecewiseProofCacheStats};
+const numberKey=(n:number)=>Object.is(n,-0)?'-0':String(n);
+const controlsKey=(c:CubicControls)=>c.map(p=>axes.map(k=>numberKey(p[k])).join(',')).join(';');
+const rangeKey=(r:CubicRange)=>numberKey(r.from)+':'+numberKey(r.to);
+function cachePut<T>(map:Map<string,T>,key:string,value:T,capacity:number):void {
+    if(map.size<capacity)map.set(key,value);
+}
+/** A bounded per-operation session, with immutable source snapshot and
+ * fixed tolerance, depth, closed flag and metric. No caller-supplied
+ * cache entries. Logical visited counts and budgets remain identical
+ * to the uncached verifier, including budget-limited calls. */
+export function createPiecewiseDeviationSession(source:readonly CubicControls[],tolerance:number,
+    options:PiecewiseDeviationOptions={},capacity=4096){
+    if(!Number.isInteger(capacity)||capacity<0||capacity>16384)throw Error('Invalid piecewise proof cache capacity.');
+    const {maxDepth,maxNodes}=validatedBudget(tolerance,options);
+    if(options.closed!==undefined&&typeof options.closed!=='boolean')throw Error('Invalid closed correspondence flag.');
+    const closed=options.closed===true,matrix=options.worldLinear===undefined?undefined:snapshotAffineLinear(options.worldLinear);
+    validatePath(source,closed);
+    const snapshot=source.map(c=>c.map(p=>({x:p.x,y:p.y,z:p.z})) as unknown as CubicControls);
+    const cache:ProofCache={capacity,source:new Map(),proof:new Map(),
+        stats:{sourceHits:0,sourceMisses:0,proofHits:0,proofMisses:0,computedNodes:0,sourceEntries:0,proofEntries:0}};
+    return {
+        bound(target:readonly CubicControls[],pieces:readonly CubicCorrespondencePiece[],budget=maxNodes):PiecewiseDeviationBound {
+            return boundPiecewiseImpl(snapshot,target,pieces,tolerance,{closed,worldLinear:matrix,maxDepth,maxNodes:budget},cache);
+        },
+        stats():PiecewiseProofCacheStats {
+            return {...cache.stats,sourceEntries:cache.source.size,proofEntries:cache.proof.size};
+        }
+    };
+}
 export function boundPiecewiseCubicDeviation(source:readonly CubicControls[],target:readonly CubicControls[],
     pieces:readonly CubicCorrespondencePiece[],tolerance:number,options:PiecewiseDeviationOptions={}):PiecewiseDeviationBound {
+    return boundPiecewiseImpl(source,target,pieces,tolerance,options);
+}
+function boundPiecewiseImpl(source:readonly CubicControls[],target:readonly CubicControls[],
+    pieces:readonly CubicCorrespondencePiece[],tolerance:number,options:PiecewiseDeviationOptions,cache?:ProofCache):PiecewiseDeviationBound {
     const {maxDepth,maxNodes}=validatedBudget(tolerance,options);
     const matrix=options.worldLinear===undefined?undefined:snapshotAffineLinear(options.worldLinear);
     if(options.closed!==undefined&&typeof options.closed!=='boolean')throw Error('Invalid closed correspondence flag.');
@@ -222,11 +261,34 @@ export function boundPiecewiseCubicDeviation(source:readonly CubicControls[],tar
         ({status,reason,visited,lowerSquared,upperSquared:status==='within'?upperSquared:null,
             pieces:pieces.length,examinedPieces,witnessPiece});
     let unresolved:CubicDeviationBound['reason']|null=null;
+    const targetKeys=cache&&cache.capacity>0?target.map(controlsKey):undefined;
     for(let i=0;i<pieces.length;i++){
         if(visited>=maxNodes)return result('unresolved','budget');
-        const {source:a,target:b}=pieces[i],x=restrict(source[a.segment],a.from,a.to),y=restrict(target[b.segment],b.from,b.to);
-        const delta=x.map((p,k)=>p.map((v,j)=>intervalDifference(v,y[k][j])) as unknown as IPoint) as unknown as ICubic;
-        const bound=boundDifference(matrix?transformDifference(delta,matrix):delta,tolerance,maxDepth,maxNodes-visited);
+        const {source:a,target:b}=pieces[i];
+        const sourceKey=targetKeys?a.segment+':'+rangeKey(a):'';
+        const proofKey=targetKeys?sourceKey+'|'+targetKeys[b.segment]+'|'+rangeKey(b):'';
+        const hit=targetKeys?cache!.proof.get(proofKey):undefined;
+        let bound:CubicDeviationBound;
+        if(hit&&hit.visited<=maxNodes-visited){
+            // Charge logical visits even on a hit; preserve proof order and
+            // exact uncached output rather than expanding the work budget.
+            cache!.stats.proofHits++;bound=hit;
+        }else{
+            if(cache)cache.stats.proofMisses++;
+            let x=targetKeys?cache!.source.get(sourceKey):undefined;
+            if(x)cache!.stats.sourceHits++;
+            else{
+                if(cache)cache.stats.sourceMisses++;
+                x=restrict(source[a.segment],a.from,a.to);
+                if(targetKeys)cachePut(cache!.source,sourceKey,x,cache!.capacity);
+            }
+            const y=restrict(target[b.segment],b.from,b.to);
+            const delta=x.map((p,k)=>p.map((v,j)=>intervalDifference(v,y[k][j])) as unknown as IPoint) as unknown as ICubic;
+            bound=boundDifference(matrix?transformDifference(delta,matrix):delta,tolerance,maxDepth,maxNodes-visited);
+            if(cache)cache.stats.computedNodes+=bound.visited;
+            // Incomplete/budget-specific results cannot be replayed.
+            if(targetKeys&&bound.status!=='unresolved')cachePut(cache!.proof,proofKey,bound,cache!.capacity);
+        }
         visited+=bound.visited;examinedPieces++;
         lowerSquared=Math.max(lowerSquared,bound.lowerSquared);
         if(bound.status==='exceeds')return {...result('exceeds','witness',i),witnessParameter:bound.witnessParameter};

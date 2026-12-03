@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),cp=require('node:child_process'),fs=r
 const root=path.resolve(__dirname,'..'),tmp=fs.mkdtempSync(path.join(os.tmpdir(),'spline-cubic-bound-'));
 try{
  cp.execFileSync('tsc',['-p',path.join(root,'tsconfig.runtime.json'),'--noEmit','false','--outDir',tmp]);
- const {boundPairedCubicDeviation:bound,boundPiecewiseCubicDeviation:piecewise,buildArcCubicCorrespondence:arcPairs}=require(path.join(tmp,'Core/SplineCubicDeviation.js'));
+ const {boundPairedCubicDeviation:bound,boundPiecewiseCubicDeviation:piecewise,buildArcCubicCorrespondence:arcPairs,createPiecewiseDeviationSession}=require(path.join(tmp,'Core/SplineCubicDeviation.js'));
  const M=require(path.join(tmp,'Core/SplineMath.js'));
  const v=(x=0,y=0,z=0)=>({x,y,z}),zero=[v(),v(),v(),v()];
  const c=[v(),v(0,1),v(0,-1),v()];
@@ -52,9 +52,31 @@ try{
  const proof=piecewise(source,target,two,1e-8);
  assert.equal(proof.status,'within');assert.equal(proof.examinedPieces,2);
  assert(proof.upperSquared<=1e-16);
+ // Cache parity: source snapshot, same controls under different indices,
+ // changed controls, tighter budget and bounded storage.
+ const session=createPiecewiseDeviationSession(source,1e-8,{},8);
+ assert.deepEqual(session.bound(target,two),proof);
+ assert.deepEqual(session.bound(target,two),proof);
+ assert.equal(session.stats().proofHits,2);
+ assert.equal(session.stats().computedNodes,proof.visited);
+ assert.deepEqual(session.bound(target,two,1),piecewise(source,target,two,1e-8,{maxNodes:1}));
+ const mutable=[line(0,6)],fixed=createPiecewiseDeviationSession(mutable,1e-8,{},1);
+ mutable[0][0].x=999;
+ assert.deepEqual(fixed.bound(target,two),proof);
+ assert.deepEqual(fixed.bound(target,two),proof);
+ assert(fixed.stats().sourceEntries<=1&&fixed.stats().proofEntries<=1);
+ const disabled=createPiecewiseDeviationSession(source,1e-8,{},0);
+ assert.deepEqual(disabled.bound(target,two),proof);
+ assert.equal(disabled.stats().proofEntries,0);
+ assert.equal(disabled.stats().computedNodes,proof.visited);
+ assert.throws(()=>createPiecewiseDeviationSession(source,1e-8,{},16385),/capacity/);
  const shifted=[line(0,3),line(3,7)];
  const violation=piecewise(source,shifted,two,.1);
  assert.equal(violation.status,'exceeds');assert.equal(violation.witnessPiece,1);
+ const shiftedExpected=piecewise(source,shifted,two,1e-8);
+ assert.deepEqual(session.bound(shifted,two),shiftedExpected);
+ assert.deepEqual(session.bound(shifted,two),shiftedExpected);
+ assert(session.stats().sourceHits>0);
  const wp=two[violation.witnessPiece],wu=violation.witnessParameter;
  assert(wu>=0&&wu<=1);
  const wd=M.distance(M.bezier(...source[wp.source.segment],wp.source.from+(wp.source.to-wp.source.from)*wu),M.bezier(...shifted[wp.target.segment],wp.target.from+(wp.target.to-wp.target.from)*wu));

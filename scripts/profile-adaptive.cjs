@@ -40,7 +40,7 @@ try{
  for(const s of scenarios){
   const original=JSON.stringify(s.source),options={tolerance:s.tolerance,samplesPerCurve:steps,
    cornerAngleDegrees:s.cornerAngleDegrees??45,...(s.worldLinear?{space:'world',worldLinear:s.worldLinear}:{})};
-  const timings={seed:[],complete:[],readback:[]};
+  const timings={seed:[],complete:[],uncached:[],readback:[]};
   let reference,seedReference,readbackReference;
   // One warmup, then three measured independent runs. Every run uses
   // a fresh per-call cache; warmup cannot affect correctness gates.
@@ -51,6 +51,13 @@ try{
    start=performance.now();
    const result=adaptiveResampleSpline(s.source,s.closed,options);
    const fullMs=performance.now()-start;
+   start=performance.now();
+   const uncached=adaptiveResampleSpline(s.source,s.closed,{...options,proofCacheEntries:0});
+   const uncachedMs=performance.now()-start;
+   const omitCache=({adaptiveCache,...value})=>value;
+   assert.deepEqual(omitCache(result),omitCache(uncached),s.name+' cache changed result');
+   assert(result.adaptiveCache.computedNodes<=uncached.adaptiveCache.computedNodes);
+   assert.equal(uncached.adaptiveCache.computedNodes,uncached.adaptiveWork.proofNodes);
    start=performance.now();
    const readback=verifyTopologyReadback(s.source,result.knots,s.closed,steps,s.tolerance,
     s.worldLinear,undefined,result.adaptiveBoundaries,options.cornerAngleDegrees);
@@ -88,14 +95,14 @@ try{
     assert.deepEqual(seed,seedReference,s.name+' nondeterministic seed');
     assert.deepEqual(readback,readbackReference,s.name+' nondeterministic readback');
    }else{reference=result;seedReference=seed;readbackReference=readback;}
-   if(run>=0){timings.seed.push(seedMs);timings.complete.push(fullMs);timings.readback.push(readbackMs);}
+   if(run>=0){timings.seed.push(seedMs);timings.complete.push(fullMs);timings.uncached.push(uncachedMs);timings.readback.push(readbackMs);}
   }
   const row={sourceKnots:s.source.length,outputKnots:reference.count,seedKnots:seedReference.count,
    closed:s.closed,space:s.worldLinear?'world':'local',tolerance:s.tolerance,
    arcSamples:(s.closed?s.source.length:s.source.length-1)*steps,
-   seedWork:seedReference.adaptiveWork,completeWork:reference.adaptiveWork,
+   seedWork:seedReference.adaptiveWork,completeWork:reference.adaptiveWork,cache:reference.adaptiveCache,uncachedComputedNodes:reference.adaptiveWork.proofNodes,
    proofPieces:reference.continuousBound.pieces,upperSquared:reference.continuousBound.upperSquared,
-   readbackNodes:readbackReference.visited,latency:{seed:stats(timings.seed),complete:stats(timings.complete),readback:stats(timings.readback)}};
+   readbackNodes:readbackReference.visited,latency:{seed:stats(timings.seed),complete:stats(timings.complete),uncached:stats(timings.uncached),readback:stats(timings.readback)}};
   report[s.name]=row;
   console.log('ADAPTIVE PROFILE '+s.name+' '+JSON.stringify(row));
  }

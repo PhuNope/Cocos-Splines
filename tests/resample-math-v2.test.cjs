@@ -215,5 +215,15 @@ try{
  assert.deepEqual(worldCorner.knots[1].position,v(4));
  assert.equal(verifyTopologyReadback(diagonal,worldCorner.knots,false,64,10,scaleY,undefined,worldCorner.adaptiveBoundaries,45).status,'within');
  assert.throws(()=>adaptiveResampleSpline(straight,false,{tolerance:.1,cornerAngleDegrees:181}),/corner angle/);
+ // Cached vs uncached is bit-for-bit identical excluding cache telemetry.
+ const withoutCache=({adaptiveCache,...result})=>result;
+ const uncached=adaptiveResampleSpline(rounded,false,{tolerance:.05,proofCacheEntries:0});
+ const cached=adaptiveResampleSpline(rounded,false,{tolerance:.05});
+ assert.deepEqual(withoutCache(cached),withoutCache(uncached));
+ assert(cached.adaptiveCache.sourceHits>0);
+ assert(cached.adaptiveCache.computedNodes<=uncached.adaptiveCache.computedNodes);
+ assert.equal(uncached.adaptiveCache.computedNodes,uncached.adaptiveWork.proofNodes);
+ assert.equal(uncached.adaptiveCache.proofHits,0);
+ assert.throws(()=>adaptiveResampleSpline(straight,false,{tolerance:.01,proofCacheEntries:-1}),/capacity/);
  console.log('RESAMPLE MATH PASS: Count/spacing, affine World length, curved fit, closed seam, tolerance, finite/2D guards.');
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}
