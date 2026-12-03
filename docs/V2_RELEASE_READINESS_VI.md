@@ -33,3 +33,5 @@ Headless V1–V25 matrix covers real parser and filesystem package operations wi
 
 Backup project/scene/prefab trước khi thay extension; cài đúng Cocos-Gizmos, giữ UUID metadata, không copy đè examples đã sửa; kiểm tra serialized enum/default và component references. Không tự động migration các custom script hoặc scene legacy. Chạy N01–N10 trên bản ZIP chính xác dự kiến chốt. Không có tuyên bố Unity parity 100% hay native performance pass.
 
+
+Linked embedded FBX binary PNG/JPEG paths have a conservative OO/identity/signature coverage rule; native importer and decoding evidence still pending. ASCII embedded media remains unsupported.

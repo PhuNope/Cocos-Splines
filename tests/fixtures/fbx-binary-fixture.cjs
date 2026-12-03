@@ -21,4 +21,5 @@ function binaryFbx(version,roots){
     for(const root of roots){const n=build(root,offset);nodes.push(n);offset+=n.length;}
     return Buffer.concat([header,...nodes,Buffer.alloc(h),Buffer.from('opaque footer')]);
 }
-module.exports={binaryFbx,str,raw};
+const id=value=>{const p=Buffer.alloc(9);p[0]=76;p.writeBigInt64LE(BigInt(value),1);return p;};
+module.exports={binaryFbx,str,raw,id};

@@ -40,3 +40,7 @@ Use a real FBX ASCII 7.x export with Texture and Video relative filenames and st
 ### FBX binary media (AP02/AP09)
 
 Use real FBX binary exports before and after version 7500 with local textures, stale absolute paths and optional embedded media. Compare manifest source/metadata hashes and rendered material results after install; ensure missing external media rejects export. Embedded Content is warning-only and does not waive external filename checks. Native tests NOT RUN.
+
+### Linked embedded FBX media (AP02/AP09)
+
+Export real binary FBX with embedded PNG/JPEG, exact Video->Texture OO references and safe relative names. Verify that the source alone installs without the external image, inspect the native material, compare rendered image and asset database, and record any extracted media or metadata mutation. Test a second unlinked Texture naming the same path and an empty Content record; they must require external source. Signature recognition does not certify decoding. NOT RUN.
