@@ -182,6 +182,67 @@ function addFbxMediaResource(media,sourcePath,resources){
     resources.set(relative,{path:relative,kind:'fbx-media',minBytes:1});
     if(resources.size>MAX_ASSETS)throw Error('FBX media dependency budget exceeded.');
 }
+function fbxImageSignature(data){
+    // Recognize only PNG/JPEG signatures with end markers. No decode or extraction.
+    if(data.length>=45&&data.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex'))&&data.toString('ascii',12,16)==='IHDR'&&data.subarray(-12).equals(Buffer.from('0000000049454e44ae426082','hex')))return 'png';
+    if(data.length>=8&&data[0]===255&&data[1]===216&&data[2]===255&&data[data.length-2]===255&&data[data.length-1]===217)return 'jpeg';
+    return null;
+}
+function resolveFbxMediaRecords(mediaRecords,connections,objectIds,sourcePath,embedded,allowEmbedded=true){
+    const resources=new Map();
+    // Establish normalized safe paths first, including for embedded media.
+    // Never waive a path based solely on basename, Content presence, or an ID
+    // that is duplicated anywhere in Objects.
+    const byId=new Map(),byPath=new Map(),incoming=new Map(),covered=new Set();
+    for(const media of mediaRecords){
+        const one=new Map();addFbxMediaResource(media,sourcePath,one);
+        media.resource=one.values().next().value;
+        if(media.resource){
+            const list=byPath.get(media.resource.path)||[];list.push(media);byPath.set(media.resource.path,list);
+        }
+        if(media.id!==null&&objectIds.get(media.id)===1)byId.set(media.id,media);
+    }
+    for(const edge of connections){
+        const list=incoming.get(edge.to)||[];list.push(edge);incoming.set(edge.to,list);
+    }
+    for(const texture of mediaRecords){
+        if(!allowEmbedded||texture.type!=='Texture'||!texture.resource||byId.get(texture.id)!==texture)continue;
+        const edges=incoming.get(texture.id)||[];
+        if(edges.length!==1)continue;
+        const video=byId.get(edges[0].from);
+        if(!video||video.type!=='Video'||video.contentCount!==1||!video.content||video.resource?.path!==texture.resource.path)continue;
+        const ext=path.posix.extname(video.resource.path).toLowerCase();
+        if(video.content==='png'?ext!=='.png':!['.jpg','.jpeg'].includes(ext))continue;
+        covered.add(texture);covered.add(video);
+    }
+    // All records naming a path must be covered, not just one of them.
+    for(const [key,records] of byPath)if(!records.every(m=>covered.has(m)))resources.set(key,records[0].resource);
+    const resolved=[...byPath].filter(([,records])=>records.every(m=>covered.has(m))).length;
+    return {supported:true,resources:[...resources.values()],embedded,...(resolved?{resolvedEmbedded:resolved}:{})};
+}
+// Parse exact signed int64 decimal IDs without Number rounding.
+function fbxAsciiId(value){
+    if(typeof value!=='string'||!/^[-+]?\d{1,19}$/.test(value))return null;
+    const id=BigInt(value);
+    return id<-(1n<<63n)||id>(1n<<63n)-1n?null:id.toString();
+}
+function fbxAsciiContent(values,overflow){
+    if(overflow)return null;
+    let start=values[0]===','?1:0;
+    const chunks=[];
+    for(let i=start;i<values.length;i++){
+        const token=values[i];
+        if((i-start)%2===1){if(token!==',')return null;continue;}
+        if(!token.startsWith('"')||!token.endsWith('"'))return null;
+        chunks.push(token.slice(1,-1));
+    }
+    if(!chunks.length||(values.length-start)%2!==1)return null;
+    const encoded=chunks.join('');
+    if(!encoded.length||encoded.length>MAX_SCAN||encoded.length%4!==0||!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded))return null;
+    const data=Buffer.from(encoded,'base64');
+    if(data.toString('base64')!==encoded)return null;
+    return fbxImageSignature(data);
+}
 function scanFbxAsciiResources(bytes,sourcePath){
     if(!Buffer.isBuffer(bytes)||bytes.length>MAX_FILE)throw Error('Invalid FBX source size.');
     packageAssetPath(sourcePath);
@@ -191,8 +252,8 @@ function scanFbxAsciiResources(bytes,sourcePath){
     if(bytes.length>MAX_SCAN)throw Error('FBX ASCII exceeds scan budget.');
     let text;try{text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{throw Error('Invalid FBX ASCII encoding.');}
     const lex=/\s+|;[^\r\n]*|"[^"\r\n]*"|[{}:,]|[^\s;\"{}:,]+/y;
-    let offset=0,count=0,previous=null,pending=null,embedded=false;
-    const stack=[],resources=new Map();
+    let offset=0,count=0,pending=null,embedded=false,allowEmbedded=true;
+    const stack=[],mediaRecords=[],connections=[],objectIds=new Map();
     const next=()=>{
         while(offset<text.length){
             if(++count>2000000)throw Error('FBX ASCII token budget exceeded.');
@@ -205,36 +266,66 @@ function scanFbxAsciiResources(bytes,sourcePath){
         }
         return null;
     };
-
-    for(let token;(token=next())!==null;){
+    const nameToken=value=>typeof value==='string'&&/^[A-Za-z_][A-Za-z0-9_]*$/.test(value);
+    const finish=()=>{
+        if(!pending)return;
+        const {name,values,overflow}=pending,scope=stack[stack.length-1],media=scope?.media,key=name.toLowerCase();
+        if(media&&['relativefilename','filename'].includes(key)){
+            if(overflow||values.length!==1||!values[0].startsWith('"'))throw Error('Invalid FBX media filename.');
+            const field=key==='relativefilename'?'relative':'filename',raw=values[0].slice(1,-1);
+            if(Object.hasOwn(media,field)&&media[field]!==raw)throw Error('Conflicting FBX media filename properties.');
+            media[field]=raw;
+        }else if(media&&key==='content'){
+            embedded=true;media.contentCount++;media.content=fbxAsciiContent(values,overflow);
+        }else if(stack.length===1&&scope.name==='Connections'&&name==='C'){
+            const from=fbxAsciiId(values[2]),to=fbxAsciiId(values[4]);
+            if(values[1]!==','||values[3]!==','||from===null||to===null){allowEmbedded=false;}
+            else connections.push({from:!overflow&&values.length===5&&values[0]==='"OO"'?from:null,to});
+            if(connections.length>200000)throw Error('FBX connection budget exceeded.');
+        }else if(stack.length===1&&scope.name==='Objects'){
+            // An object without a block could conceal an ambiguous ID.
+            const id=fbxAsciiId(values[0]);
+            if(id!==null)objectIds.set(id,(objectIds.get(id)||0)+1);
+            allowEmbedded=false;
+        }
+        pending=null;
+    };
+    let token=next();
+    while(token!==null){
+        const following=next();
+        if(nameToken(token)&&following===':'){
+            finish();pending={name:token,values:[],overflow:false};
+            token=next();continue;
+        }
+        if(token===':')throw Error('Malformed FBX ASCII property.');
         if(token==='{'){
-            if(stack.length>=64)throw Error('FBX ASCII nesting budget exceeded.');
-            const media=stack.length===1&&stack[0].name==='Objects'&&['Texture','Video'].includes(pending)?{}:null;
-            stack.push({name:pending,media});pending=null;previous=null;continue;
-        }
-        if(token==='}'){
+            if(!pending||stack.length>=64)throw Error('FBX ASCII nesting or block error.');
+            const {name,values,overflow}=pending;
+            let media=null;
+            if(stack.length===1&&stack[0].name==='Objects'){
+                const id=fbxAsciiId(values[0]);
+                if(id===null||overflow||(values.length>1&&values[1]!==','))allowEmbedded=false;
+                else objectIds.set(id,(objectIds.get(id)||0)+1);
+                if(['Texture','Video'].includes(name))media={id,type:name,content:null,contentCount:0};
+            }else if(stack[stack.length-1]?.media){
+                if(['filename','relativefilename'].includes(name.toLowerCase()))throw Error('Invalid FBX media filename block.');
+                if(name.toLowerCase()==='content'){embedded=true;stack[stack.length-1].media.contentCount++;}
+            }else if(stack.length===1&&stack[0].name==='Connections')allowEmbedded=false;
+            stack.push({name,media});pending=null;
+        }else if(token==='}'){
+            finish();
             if(!stack.length)throw Error('Malformed FBX ASCII closing brace.');
-            const record=stack.pop();if(record.media)addFbxMediaResource(record.media,sourcePath,resources);
-            pending=null;previous=null;continue;
-        }
-        if(token===':'){
-            if(!previous||!(/^[A-Za-z_][A-Za-z0-9_]*$/).test(previous))throw Error('Malformed FBX ASCII property.');
-            pending=previous;
-            const media=stack[stack.length-1]?.media;
-            const key=previous.toLowerCase();
-            if(media&&['relativefilename','filename'].includes(key)){
-                const value=next();
-                if(value===null||!value.startsWith('"'))throw Error('Invalid FBX media filename.');
-                const field=key==='relativefilename'?'relative':'filename',raw=value.slice(1,-1);
-                if(Object.hasOwn(media,field)&&media[field]!==raw)throw Error('Conflicting FBX media filename properties.');
-                media[field]=raw;
-            }else if(media&&key==='content')embedded=true;
-            previous=null;continue;
-        }
-        previous=token;
+            const record=stack.pop();
+            if(record.media){mediaRecords.push(record.media);if(mediaRecords.length>MAX_ASSETS)throw Error('FBX media record budget exceeded.');}
+        }else if(pending){
+            // Bounded scratch space: large geometry arrays are not retained.
+            if(pending.values.length<257)pending.values.push(token);else pending.overflow=true;
+        }else throw Error('Malformed FBX ASCII token outside property.');
+        token=following;
     }
+    finish();
     if(stack.length)throw Error('Malformed FBX ASCII unclosed block.');
-    return {supported:true,resources:[...resources.values()],embedded};
+    return resolveFbxMediaRecords(mediaRecords,connections,objectIds,sourcePath,embedded,allowEmbedded);
 }
 // FBX binary 7.x node framing: 32-bit offsets before 7500, 64-bit after.
 // Only Objects/Texture and Objects/Video immediate properties are visited.
@@ -251,7 +342,7 @@ function scanFbxBinaryResources(bytes,sourcePath){
     if(version<7000||version>7700||version%100!==0)return opaque;
     const wide=version>=7500,width=wide?8:4,header=3*width+1;
     let count=0,embedded=false;
-    const resources=new Map(),mediaRecords=[],connections=[],objectIds=new Map();
+    const mediaRecords=[],connections=[],objectIds=new Map();
     const uint=offset=>{
         if(!wide)return bytes.readUInt32LE(offset);
         const value=bytes.readBigUInt64LE(offset);
@@ -307,10 +398,7 @@ function scanFbxBinaryResources(bytes,sourcePath){
         const length=bytes.readUInt32LE(p+1);
         if(length!==n.propEnd-p-5)throw Error('Invalid FBX binary embedded Content length.');
         const data=bytes.subarray(p+5,n.propEnd);
-        // Recognize only PNG/JPEG signatures with end markers. No decode or extraction.
-        if(data.length>=45&&data.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex'))&&data.toString('ascii',12,16)==='IHDR'&&data.subarray(-12).equals(Buffer.from('0000000049454e44ae426082','hex')))return 'png';
-        if(data.length>=8&&data[0]===255&&data[1]===216&&data[2]===255&&data[data.length-2]===255&&data[data.length-1]===217)return 'jpeg';
-        return null;
+        return fbxImageSignature(data);
     }
     visit(27,bytes.length,top=>{
         if(top.name==='Connections'){
@@ -344,35 +432,7 @@ function scanFbxBinaryResources(bytes,sourcePath){
             if(mediaRecords.length>MAX_ASSETS)throw Error('FBX media record budget exceeded.');
         });
     },true);
-    // Establish normalized safe paths first, including for embedded media.
-    // Never waive a path based solely on basename, Content presence, or an ID
-    // that is duplicated anywhere in Objects.
-    const byId=new Map(),byPath=new Map(),incoming=new Map(),covered=new Set();
-    for(const media of mediaRecords){
-        const one=new Map();addFbxMediaResource(media,sourcePath,one);
-        media.resource=one.values().next().value;
-        if(media.resource){
-            const list=byPath.get(media.resource.path)||[];list.push(media);byPath.set(media.resource.path,list);
-        }
-        if(media.id!==null&&objectIds.get(media.id)===1)byId.set(media.id,media);
-    }
-    for(const edge of connections){
-        const list=incoming.get(edge.to)||[];list.push(edge);incoming.set(edge.to,list);
-    }
-    for(const texture of mediaRecords){
-        if(texture.type!=='Texture'||!texture.resource||byId.get(texture.id)!==texture)continue;
-        const edges=incoming.get(texture.id)||[];
-        if(edges.length!==1)continue;
-        const video=byId.get(edges[0].from);
-        if(!video||video.type!=='Video'||video.contentCount!==1||!video.content||video.resource?.path!==texture.resource.path)continue;
-        const ext=path.posix.extname(video.resource.path).toLowerCase();
-        if(video.content==='png'?ext!=='.png':!['.jpg','.jpeg'].includes(ext))continue;
-        covered.add(texture);covered.add(video);
-    }
-    // All records naming a path must be covered, not just one of them.
-    for(const [key,records] of byPath)if(!records.every(m=>covered.has(m)))resources.set(key,records[0].resource);
-    const resolved=[...byPath].filter(([,records])=>records.every(m=>covered.has(m))).length;
-    return {supported:true,resources:[...resources.values()],embedded,...(resolved?{resolvedEmbedded:resolved}:{})};
+    return resolveFbxMediaRecords(mediaRecords,connections,objectIds,sourcePath,embedded);
 }
 function scanFbxResources(bytes,sourcePath){
     if(Buffer.isBuffer(bytes)&&bytes.length>=23&&bytes.subarray(0,23).equals(FBX_BINARY_MAGIC))return scanFbxBinaryResources(bytes,sourcePath);
@@ -529,7 +589,7 @@ async function collectAssetPackage(input,{project,request,guard=()=>{}}){
     guard();
     verifyGltfResourceCoverage(modelResources.values(),new Map([...files].map(([rel,file])=>['assets/'+rel,file])));
     const authoring=serializeSplineAuthoringGroupJSON(model),mapping=JSON.stringify(createPortableAssetMapping(model),null,2)+'\n';
-    const manifest={format:FORMAT,version:6,groupVersion:model.version,coverage:'explicit-uuid-local-model-and-linked-embedded-media',
+    const manifest={format:FORMAT,version:7,groupVersion:model.version,coverage:'explicit-uuid-local-model-and-linked-ascii-binary-media',
         complete:false,required:direct.length,entries,unresolved,warnings:[...warnings],
         authoringSha256:sha(Buffer.from(authoring)),mappingSha256:sha(Buffer.from(mapping)),
         files:[...files].map(([rel,x])=>({path:'assets/'+rel,sourceUuid:x.uuid,bytes:x.bytes.length,sha256:sha(x.bytes),metaBytes:x.meta.length,metaSha256:sha(x.meta)}))};
@@ -596,7 +656,7 @@ const isHash=h=>typeof h==='string'&&/^[0-9a-f]{64}$/.test(h);
 const boundedText=(s,n)=>typeof s==='string'&&s.length>0&&s.length<=n;
 function validateAssetPackageManifest(value,model){
     exactRecord(value,['format','version','groupVersion','coverage','complete','required','entries','unresolved','warnings','authoringSha256','mappingSha256','files'],'package manifest');
-    if(value.format!==FORMAT||!((value.version===1&&value.coverage==='explicit-serialized-uuid-references-only')||(value.version===2&&value.coverage==='explicit-uuid-and-local-gltf-resources')||(value.version===3&&value.coverage==='explicit-uuid-and-local-gltf-glb-resources')||(value.version===4&&value.coverage==='explicit-uuid-and-local-model-resources')||(value.version===5&&value.coverage==='explicit-uuid-and-local-model-media-resources')||(value.version===6&&value.coverage==='explicit-uuid-local-model-and-linked-embedded-media'))||value.groupVersion!==model.version||value.complete!==false||
+    if(value.format!==FORMAT||!((value.version===1&&value.coverage==='explicit-serialized-uuid-references-only')||(value.version===2&&value.coverage==='explicit-uuid-and-local-gltf-resources')||(value.version===3&&value.coverage==='explicit-uuid-and-local-gltf-glb-resources')||(value.version===4&&value.coverage==='explicit-uuid-and-local-model-resources')||(value.version===5&&value.coverage==='explicit-uuid-and-local-model-media-resources')||(value.version===6&&value.coverage==='explicit-uuid-local-model-and-linked-embedded-media')||(value.version===7&&value.coverage==='explicit-uuid-local-model-and-linked-ascii-binary-media'))||value.groupVersion!==model.version||value.complete!==false||
        !isHash(value.authoringSha256)||!isHash(value.mappingSha256)||!Array.isArray(value.files)||!value.files.length||value.files.length>MAX_ASSETS||
        !Array.isArray(value.entries)||!Array.isArray(value.unresolved)||value.entries.length+value.unresolved.length>MAX_ASSETS||
        !Array.isArray(value.warnings)||value.warnings.length>512||!value.warnings.every(w=>boundedText(w,1024)))
