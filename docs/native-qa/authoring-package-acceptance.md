@@ -36,3 +36,7 @@ Use an actual GLB 2.0 containing embedded BIN, an external texture and (if suppo
 ### FBX ASCII media (AP02/AP09)
 
 Use a real FBX ASCII 7.x export with Texture and Video relative filenames and stale absolute exporter paths. Verify exact indexed texture source/meta bytes and material appearance after install. Missing relative media must block export, never fall back to an absolute path. Embedded media and binary FBX remain partial; capture importer behavior separately. NOT RUN.
+
+### FBX binary media (AP02/AP09)
+
+Use real FBX binary exports before and after version 7500 with local textures, stale absolute paths and optional embedded media. Compare manifest source/metadata hashes and rendered material results after install; ensure missing external media rejects export. Embedded Content is warning-only and does not waive external filename checks. Native tests NOT RUN.
