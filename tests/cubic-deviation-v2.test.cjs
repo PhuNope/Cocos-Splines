@@ -5,6 +5,9 @@ try{
  cp.execFileSync('tsc',['-p',path.join(root,'tsconfig.runtime.json'),'--noEmit','false','--outDir',tmp]);
  const {boundPairedCubicDeviation:bound,boundPiecewiseCubicDeviation:piecewise,buildArcCubicCorrespondence:arcPairs,createPiecewiseDeviationSession,createArcCorrespondenceSession}=require(path.join(tmp,'Core/SplineCubicDeviation.js'));
  const M=require(path.join(tmp,'Core/SplineMath.js'));
+ const refOut=path.join(tmp,'reference');
+ cp.execFileSync('tsc',['--strict','--target','ES2020','--module','commonjs','--outDir',refOut,path.join(root,'tests/fixtures/cubic-subdivision-reference.ts')]);
+ const {referenceBound}=require(path.join(refOut,'cubic-subdivision-reference.js'));
  const v=(x=0,y=0,z=0)=>({x,y,z}),zero=[v(),v(),v(),v()];
  const c=[v(),v(0,1),v(0,-1),v()];
  assert.equal(bound(c,c,1e-12).upperSquared,0);
@@ -36,6 +39,20 @@ try{
    if(r.status==='within')assert(measured<=tolerance*tolerance+1e-12);
    if(r.upperSquared!==null)assert(measured<=r.upperSquared+1e-12);
    assert(r.lowerSquared<=measured+.001);
+ }
+ // Exact previous DFS parity, not just dense sampled geometric agreement.
+ const matrices=[undefined,[0,-3,0,2,0,0,0,0,.5],[1,-.2,0,0,2,0,0,0,-1],Array(9).fill(0)];
+ for(let i=0;i<240;i++){
+   const a=Array.from({length:4},()=>v(rand(),rand(),rand())),b=Array.from({length:4},()=>v(rand(),rand(),rand()));
+   const tolerance=.1+(i%19)*.25,maxDepth=i%9,maxNodes=[1,2,3,7,63,8191][i%6],worldLinear=matrices[i%4];
+   assert.deepEqual(bound(a,b,tolerance,{maxDepth,maxNodes,worldLinear}),referenceBound(a,b,tolerance,maxDepth,maxNodes,worldLinear));
+ }
+ for(const tolerance of [.2,.3,Number.MIN_VALUE,1e308])for(const maxDepth of [0,1,4,16,24])for(const maxNodes of [1,2,3,7,65535]){
+   assert.deepEqual(bound(zero,c,tolerance,{maxDepth,maxNodes}),referenceBound(zero,c,tolerance,maxDepth,maxNodes));
+ }
+ for(const magnitude of [1e-150,1e150,1e308]){
+   const large=c.map(p=>v(p.x*magnitude,p.y*magnitude,p.z*magnitude));
+   assert.deepEqual(bound(zero,large,magnitude*.3),referenceBound(zero,large,magnitude*.3));
  }
  assert.equal(JSON.stringify(c),snapshot);
  assert.equal(bound(zero,zero,Number.MIN_VALUE).status,'unresolved');

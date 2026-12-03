@@ -55,17 +55,6 @@ function difference(a:number,b:number):Interval {
     if(a===b)return [0,0];
     const d=a-b;return [down(d),up(d)];
 }
-function middle(a:Interval,b:Interval):Interval {
-    if(a[0]===0&&a[1]===0&&b[0]===0&&b[1]===0)return [0,0];
-    // Halve before addition to avoid intermediate overflow.
-    return [down(down(a[0]*.5)+down(b[0]*.5)),up(up(a[1]*.5)+up(b[1]*.5))];
-}
-const midPoint=(a:IPoint,b:IPoint):IPoint=>[middle(a[0],b[0]),middle(a[1],b[1]),middle(a[2],b[2])];
-function split(c:ICubic):[ICubic,ICubic] {
-    const a=midPoint(c[0],c[1]),b=midPoint(c[1],c[2]),d=midPoint(c[2],c[3]);
-    const e=midPoint(a,b),f=midPoint(b,d),g=midPoint(e,f);
-    return [[c[0],a,e,g],[g,f,d,c[3]]];
-}
 function squared(p:IPoint,upper:boolean):number {
     let sum=0;
     for(const [lo,hi] of p){
@@ -76,7 +65,7 @@ function squared(p:IPoint,upper:boolean):number {
     }
     return sum;
 }
-const hull=(c:ICubic):number=>Math.max(...c.map(p=>squared(p,true)));
+const hull=(c:ICubic):number=>Math.max(squared(c[0],true),squared(c[1],true),squared(c[2],true),squared(c[3],true));
 const finiteCubic=(c:CubicControls):boolean=>Array.isArray(c)&&c.length===4&&Array.from(c).every(p=>!!p&&axes.every(k=>Number.isFinite(p[k])));
 export function boundPairedCubicDeviation(a:CubicControls,b:CubicControls,tolerance:number,options:CubicMetricOptions={}):CubicDeviationBound {
     const {maxDepth,maxNodes}=validatedBudget(tolerance,options);
@@ -111,7 +100,70 @@ function transformDifference(c:ICubic,m:AffineLinearMetric):ICubic {
     return c.map(p=>[0,3,6].map(i=>plus(plus(signedScale(p[0],m[i]),
         signedScale(p[1],m[i+1])),signedScale(p[2],m[i+2]))) as unknown as IPoint) as unknown as ICubic;
 }
-function boundDifference(initial:ICubic,tolerance:number,maxDepth:number,maxNodes:number):CubicDeviationBound {
+// One depth-first workspace holds at most maxDepth+1 pending cubics.
+ // Each cubic is 24 binary64 numbers (4 points × 3 intervals × 2 ends).
+ // A root that needs no subdivision never allocates the typed arrays.
+type SubdivisionStorage={controls:Float64Array;depth:Uint8Array;from:Float64Array;to:Float64Array};
+type SubdivisionWorkspace={storage?:SubdivisionStorage};
+const stride=24;
+function subdivisionStorage(workspace:SubdivisionWorkspace,maxDepth:number):SubdivisionStorage {
+    const slots=maxDepth+1;
+    if(!workspace.storage||workspace.storage.depth.length<slots)
+        workspace.storage={controls:new Float64Array(slots*stride),depth:new Uint8Array(slots),
+            from:new Float64Array(slots),to:new Float64Array(slots)};
+    return workspace.storage;
+}
+function middleLo(a:number,b:number,c:number,d:number):number {
+    return a===0&&b===0&&c===0&&d===0?0:down(down(a*.5)+down(c*.5));
+}
+function middleHi(a:number,b:number,c:number,d:number):number {
+    return a===0&&b===0&&c===0&&d===0?0:up(up(b*.5)+up(d*.5));
+}
+function writeRoot(storage:SubdivisionStorage,c:ICubic):void {
+    for(let i=0;i<4;i++)for(let j=0;j<3;j++){
+        const offset=i*6+j*2;
+        storage.controls[offset]=c[i][j][0];storage.controls[offset+1]=c[i][j][1];
+    }
+    storage.depth[0]=0;storage.from[0]=0;storage.to[0]=1;
+}
+// Overwrite parent slot with right child, push left child into next slot.
+// All original values for one axis are loaded before either child is written.
+function splitSlot(storage:SubdivisionStorage,slot:number):void {
+    const data=storage.controls,r=slot*stride,l=r+stride;
+    for(let j=0;j<6;j+=2){
+        const p=data[r+j],P=data[r+j+1],q=data[r+6+j],Q=data[r+7+j],
+            s=data[r+12+j],S=data[r+13+j],t=data[r+18+j],T=data[r+19+j];
+        const a=middleLo(p,P,q,Q),A=middleHi(p,P,q,Q),
+            b=middleLo(q,Q,s,S),B=middleHi(q,Q,s,S),
+            c=middleLo(s,S,t,T),C=middleHi(s,S,t,T);
+        const d=middleLo(a,A,b,B),D=middleHi(a,A,b,B),
+            e=middleLo(b,B,c,C),E=middleHi(b,B,c,C);
+        const f=middleLo(d,D,e,E),F=middleHi(d,D,e,E);
+        data[l+j]=p;data[l+j+1]=P;data[l+6+j]=a;data[l+7+j]=A;
+        data[l+12+j]=d;data[l+13+j]=D;data[l+18+j]=f;data[l+19+j]=F;
+        data[r+j]=f;data[r+j+1]=F;data[r+6+j]=e;data[r+7+j]=E;
+        data[r+12+j]=c;data[r+13+j]=C;data[r+18+j]=t;data[r+19+j]=T;
+    }
+    const from=storage.from[slot],to=storage.to[slot],mid=(from+to)*.5,depth=storage.depth[slot]+1;
+    storage.depth[slot]=depth;storage.from[slot]=mid;storage.to[slot]=to;
+    storage.depth[slot+1]=depth;storage.from[slot+1]=from;storage.to[slot+1]=mid;
+}
+function flatSquared(data:Float64Array,offset:number,upper:boolean):number {
+    let sum=0;
+    for(let j=offset;j<offset+6;j+=2){
+        const lo=data[j],hi=data[j+1];
+        const m=upper?Math.max(Math.abs(lo),Math.abs(hi)):lo>0?lo:hi<0?-hi:0;
+        if(m===0)continue;
+        const term=upper?up(m*m):Math.max(0,down(m*m));
+        sum=upper?up(sum+term):Math.max(0,down(sum+term));
+    }
+    return sum;
+}
+function flatHull(data:Float64Array,offset:number):number {
+    return Math.max(flatSquared(data,offset,true),flatSquared(data,offset+6,true),
+        flatSquared(data,offset+12,true),flatSquared(data,offset+18,true));
+}
+function boundDifference(initial:ICubic,tolerance:number,maxDepth:number,maxNodes:number,workspace?:SubdivisionWorkspace):CubicDeviationBound {
     const rootUpper=hull(initial),threshold=tolerance*tolerance;
     let visited=0,lower=0,acceptedUpper=0;
     const result=(status:CubicDeviationBound['status'],reason:CubicDeviationBound['reason'],upper=rootUpper):CubicDeviationBound=>
@@ -119,22 +171,29 @@ function boundDifference(initial:ICubic,tolerance:number,maxDepth:number,maxNode
     if(!Number.isFinite(rootUpper)||!Number.isFinite(threshold)||threshold===0)
         return result('unresolved','numeric-range');
     const thresholdLo=Math.max(0,down(threshold)),thresholdHi=up(threshold);
-    const stack=[{c:initial,depth:0,from:0,to:1}];let incomplete=false;
-    while(stack.length){
+    // Same root visit, witness tie-break and arithmetic as the nested DFS.
+    visited=1;
+    const startLower=squared(initial[0],false),endLower=squared(initial[3],false);
+    lower=Math.max(lower,startLower,endLower);
+    if(lower>thresholdHi)return {...result('exceeds','witness'),witnessParameter:startLower>=endLower?0:1};
+    if(rootUpper<=thresholdLo)return result('within','proved',rootUpper);
+    if(maxDepth===0||maxNodes===1)return result('unresolved','budget');
+    const storage=subdivisionStorage(workspace??{},maxDepth),data=storage.controls;
+    writeRoot(storage,initial);splitSlot(storage,0);
+    let top=2,incomplete=false;
+    while(top>0){
         if(visited>=maxNodes)return result('unresolved','budget');
-        const {c,depth,from,to}=stack.pop()!;
+        const slot=--top,offset=slot*stride,depth=storage.depth[slot];
         visited++;
-        const startLower=squared(c[0],false),endLower=squared(c[3],false);
-        lower=Math.max(lower,startLower,endLower);
+        const start=flatSquared(data,offset,false),end=flatSquared(data,offset+18,false);
+        lower=Math.max(lower,start,end);
         if(lower>thresholdHi)return {...result('exceeds','witness'),
-            witnessParameter:startLower>=endLower?from:to};
-        const upper=hull(c);
+            witnessParameter:start>=end?storage.from[slot]:storage.to[slot]};
+        const upper=flatHull(data,offset);
         if(!Number.isFinite(upper))return result('unresolved','numeric-range');
         if(upper<=thresholdLo){acceptedUpper=Math.max(acceptedUpper,upper);continue;}
         if(depth===maxDepth){incomplete=true;continue;}
-        const [left,right]=split(c);
-        const mid=(from+to)*.5;
-        stack.push({c:right,depth:depth+1,from:mid,to},{c:left,depth:depth+1,from,to:mid});
+        splitSlot(storage,slot);top+=2;
     }
     return incomplete?result('unresolved','budget'):result('within','proved',acceptedUpper);
 }
@@ -262,6 +321,7 @@ function boundPiecewiseImpl(source:readonly CubicControls[],target:readonly Cubi
             pieces:pieces.length,examinedPieces,witnessPiece});
     let unresolved:CubicDeviationBound['reason']|null=null;
     const targetKeys=cache&&cache.capacity>0?target.map(controlsKey):undefined;
+    const workspace:SubdivisionWorkspace={};
     for(let i=0;i<pieces.length;i++){
         if(visited>=maxNodes)return result('unresolved','budget');
         const {source:a,target:b}=pieces[i];
@@ -284,7 +344,7 @@ function boundPiecewiseImpl(source:readonly CubicControls[],target:readonly Cubi
             }
             const y=restrict(target[b.segment],b.from,b.to);
             const delta=x.map((p,k)=>p.map((v,j)=>intervalDifference(v,y[k][j])) as unknown as IPoint) as unknown as ICubic;
-            bound=boundDifference(matrix?transformDifference(delta,matrix):delta,tolerance,maxDepth,maxNodes-visited);
+            bound=boundDifference(matrix?transformDifference(delta,matrix):delta,tolerance,maxDepth,maxNodes-visited,workspace);
             if(cache)cache.stats.computedNodes+=bound.visited;
             // Incomplete/budget-specific results cannot be replayed.
             if(targetKeys&&bound.status!=='unresolved')cachePut(cache!.proof,proofKey,bound,cache!.capacity);

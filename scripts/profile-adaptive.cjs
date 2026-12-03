@@ -35,7 +35,23 @@ try{
  cp.execFileSync('tsc',['--strict','--target','ES2020','--module','commonjs',
   '--rootDir',core,'--outDir',tmp,path.join(core,'SplineResampleMath.ts')],{stdio:'pipe'});
  const {adaptiveResampleSpline}=require(path.join(tmp,'SplineResampleMath.js'));
- const {verifyTopologyReadback}=require(path.join(tmp,'SplineCubicDeviation.js'));
+ const {verifyTopologyReadback,boundPairedCubicDeviation}=require(path.join(tmp,'SplineCubicDeviation.js'));
+ const subdivisionCases=[{name:'within',tolerance:.3},{name:'witness',tolerance:.2},{name:'budget',tolerance:.3,maxNodes:2}];
+ const subdivision={};
+ const zero=[v(),v(),v(),v()],curve=[v(),v(0,1),v(0,-1),v()];
+ for(const c of subdivisionCases){
+  const options={maxDepth:24,...(c.maxNodes?{maxNodes:c.maxNodes}:{})};
+  const reference=boundPairedCubicDeviation(zero,curve,c.tolerance,options);
+  assert.equal(reference.status,c.name==='within'?'within':c.name==='witness'?'exceeds':'unresolved');
+  const latency=[];
+  for(let i=-1;i<3;i++){
+   const start=performance.now();
+   for(let j=0;j<256;j++)assert.deepEqual(boundPairedCubicDeviation(zero,curve,c.tolerance,options),reference);
+   if(i>=0)latency.push((performance.now()-start)/256);
+  }
+  subdivision[c.name]={proof:reference,latency:stats(latency)};
+  console.log('SUBDIVISION PROFILE '+c.name+' '+JSON.stringify(subdivision[c.name]));
+ }
  const report={};
  for(const s of scenarios){
   const original=JSON.stringify(s.source),options={tolerance:s.tolerance,samplesPerCurve:steps,
@@ -115,6 +131,6 @@ try{
   environment:'node-headless-not-native-cocos',node:process.version,platform:process.platform,
   arch:process.arch,commit:process.env.GITHUB_SHA||process.env.BUILD_SHA||null,
   notes:'Wall-clock timings are observational. Seed and complete are independent runs; their difference is not an isolated pruning timing. Work counts gate CI.',
-  scenarios:report},null,2)+'\n');
+  subdivision,scenarios:report},null,2)+'\n');
  console.log('ADAPTIVE PROFILE PASS: '+scenarios.length+' scenarios; '+output);
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

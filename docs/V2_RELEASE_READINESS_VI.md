@@ -87,3 +87,5 @@ Phase 2.25d1 adds headless Adaptive profiling (`npm run profile:adaptive`, inclu
 Phase 2.25d2a adds bounded per-operation proof reuse without changing logical work budgets or final proof coverage. Benchmark compares cached/uncached output exactly excluding telemetry and reports actual computed nodes plus observational timings. Native acceptance and measured speedup not yet established.
 
 Phase 2.25d2b caches correspondence span blocks without altering continuous proof coverage or work budgets. Stationary source/target cells fall back to the original sweep. Benchmark disables both caches for comparison and checks exact output parity; report includes built/reused piece counters. Native acceptance and measured speedup not established.
+
+Phase 2.25d3a replaces per-subdivision nested allocations with lazy depth-bounded reusable typed-array workspace. Exact prior DFS parity tested against frozen test-only reference; microprofile reports observational timings. Existing proof/cache budgets and Scene readback remain unchanged. No measured native speedup claim.
