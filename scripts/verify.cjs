@@ -132,6 +132,8 @@ checkRel('examples/installable/Performance/NativeGeometryRebuildProbe.ts');
 checkRel('examples/installable/Performance/NativeLodChunkProbe.ts');
 checkRel('examples/installable/Performance/NativeLodChunkProbeMath.ts');
 checkRel('examples/installable/Performance/NativeGeometryProbeMath.ts');
+checkRel('examples/installable/Performance/NativePopulationProbe.ts');
+checkRel('examples/installable/Performance/NativePopulationProbeMath.ts');
 checkRel('docs/native-qa/performance-review-template.json');
 checkRel('docs/native-qa/compare-lod-health.cjs');
 checkRel('docs/native-qa/lod-qa-acceptance.cjs');
