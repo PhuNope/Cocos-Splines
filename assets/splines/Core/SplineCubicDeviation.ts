@@ -332,19 +332,24 @@ export function buildArcCubicCorrespondence(lut:ArcLUT,targetDistances:readonly 
 
 /** Default authored corner threshold in the selected metric. Zero disables. */
 export const DEFAULT_ADAPTIVE_CORNER_ANGLE=45;
-export interface AdaptiveCornerAnchor {sourceIndex:number;distance:number;position:V3;angleDegrees:number}
+export interface AdaptiveCornerAnchor {sourceIndex:number;distance:number;position:V3;angleDegrees:number;incoming:V3;outgoing:V3}
+export const ADAPTIVE_CORNER_DIRECTION_TOLERANCE=0.1;
 /** Limiting travel direction at an endpoint, even when the first derivative
  * is zero (e.g. Linear mode has zero tangents). Use the first distinct
  * control in the selected metric. Completely collapsed cubics have no direction.
  */
-function endpointDirection(c:CubicControls,start:boolean,matrix?:AffineLinearMetric):V3|null {
+function endpointDirection(c:CubicControls,start:boolean,matrix?:AffineLinearMetric):{local:V3;metric:V3}|null {
     const base=start?c[0]:c[3];
     for(let i=1;i<=3;i++){
         const d=start?M.sub(c[i],base):M.sub(base,c[3-i]);
         const p=matrix?applyAffineLinear(matrix,d):d;
         const n=Math.hypot(p.x,p.y,p.z);
         if(!Number.isFinite(n))throw Error('Invalid adaptive corner direction.');
-        if(n>0)return {x:p.x/n,y:p.y/n,z:p.z/n};
+        if(n>0){
+            const localLength=Math.hypot(d.x,d.y,d.z);
+            if(!Number.isFinite(localLength)||localLength<=0)throw Error('Invalid local corner direction.');
+            return {local:{x:d.x/localLength,y:d.y/localLength,z:d.z/localLength},metric:{x:p.x/n,y:p.y/n,z:p.z/n}};
+        }
     }
     return null;
 }
@@ -360,16 +365,31 @@ export function detectAdaptiveCornerAnchors(lut:ArcLUT,angleDegrees:number,matri
         const outgoing=endpointDirection(controls[i],true,matrix);
         // No angle is defined between a collapsed and a noncollapsed span.
         if(!incoming||!outgoing)continue;
-        const dot=Math.max(-1,Math.min(1,M.dot(incoming,outgoing)));
+        const dot=Math.max(-1,Math.min(1,M.dot(incoming.metric,outgoing.metric)));
         if(dot>threshold+1e-14)continue;
         const distance=lut.lengths[i*lut.steps],p=lut.knots[i].position;
         if(i!==0&&(!(distance>0)||!(distance<lut.total)))
             throw Error('Adaptive corner has collapsed arc distance.');
         if(anchors.some(a=>a.distance===distance))
             throw Error('Adaptive corners share a collapsed arc distance.');
-        anchors.push({sourceIndex:i,distance,position:{x:p.x,y:p.y,z:p.z},angleDegrees:Math.acos(dot)*180/Math.PI});
+        anchors.push({sourceIndex:i,distance,position:{x:p.x,y:p.y,z:p.z},angleDegrees:Math.acos(dot)*180/Math.PI,incoming:incoming.local,outgoing:outgoing.local});
     }
     return anchors;
+}
+/** Verify both limiting directions independently; the selected metric is
+ * shared with corner detection. This angular check is numerical, not the
+ * interval-certified positional deviation proof.
+ */
+export function verifyAdaptiveCornerDirections(anchor:AdaptiveCornerAnchor,previous:CubicControls,next:CubicControls,
+    matrix?:AffineLinearMetric):void {
+    const incoming=endpointDirection(previous,false,matrix),outgoing=endpointDirection(next,true,matrix);
+    const aligned=(actual:V3|undefined,expected:V3):boolean=>{
+        const e=matrix?applyAffineLinear(matrix,expected):expected,n=Math.hypot(e.x,e.y,e.z);
+        return !!actual&&Number.isFinite(n)&&n>0&&
+            M.dot(actual,{x:e.x/n,y:e.y/n,z:e.z/n})>=Math.cos(ADAPTIVE_CORNER_DIRECTION_TOLERANCE*Math.PI/180);
+    };
+    if(!aligned(incoming?.metric,anchor.incoming)||!aligned(outgoing?.metric,anchor.outgoing))
+        throw Error('Adaptive protected corner tangent direction changed.');
 }
 /** Rebuild correspondence from the original evaluator data, then prove the
  * actual readback curve. No intermediate fit or plan proof is reused.
@@ -402,6 +422,7 @@ export function verifyTopologyReadback(source:readonly M.KnotData[],target:reado
             const i=adaptiveBoundaries.indexOf(anchor.distance);
             if(i<0||i>=actual.length||!samePoint(actual[i].position,anchor.position))
                 throw Error('Adaptive protected corner position changed during readback.');
+            verifyAdaptiveCornerDirections(anchor,b[(i+count-1)%count],b[i],matrix);
         }
         pieces=buildArcCubicCorrespondence(lut,adaptiveBoundaries).pieces;
     }else if(sourceIndices===undefined){

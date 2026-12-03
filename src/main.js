@@ -34,7 +34,7 @@ const {validateRouteCost,validateRoutePolicy}=require('./SplineJunctionRouteCost
 const {validateRouteAdmission}=require('./SplineRouteAdmission');
 const {validateSeamMode}=require('./SplineJunctionSeamMath');
 const {finiteQuat:validCopyQuat,planCopiedKnot}=require('./SplineTopologyCopyMath');
-const {appearanceWrites,validateContainerAppearance,validateContinuousCopyProof,validateAdaptiveCopyBoundaries,validateAdaptiveCopyWork}=require('./SplineTopologyCopyPolicy');
+const {appearanceWrites,validateContainerAppearance,validateContinuousCopyProof,validateAdaptiveCopyBoundaries,validateAdaptiveCopyWork,validateAdaptiveCornerAngle}=require('./SplineTopologyCopyPolicy');
 let sharedGraphSaveBusy=false;
 let profileAssetSaveBusy=false;
 let profileAssetExportBusy=false;
@@ -2575,13 +2575,14 @@ const methods={
      * instance children, remains unchanged. No destructive delete/reorder
      * is attempted. The entire generated sibling uses one final snapshot.
      */
-    async resampleSelectedSpline(mode,target,tolerance,space='local',errorMode='sampled'){
+    async resampleSelectedSpline(mode,target,tolerance,space='local',errorMode='sampled',cornerAngleDegrees=45){
         if(knotEditBusy)return alertError('resample-spline',Error('Another Knot edit is in progress.'));
         knotEditBusy=true;
         let created=null,sourceUuid=null,revision=null;
         try{
             if(!['count','spacing','simplify','adaptive'].includes(mode))throw Error('Choose Count, Spacing, Simplify or Adaptive.');
             const adaptive=mode==='adaptive';
+            if(adaptive)cornerAngleDegrees=validateAdaptiveCornerAngle(cornerAngleDegrees);
             if(adaptive&&(errorMode!=='continuous'||!Number.isInteger(target)||target<2||target>128))
                 throw Error('Adaptive requires Continuous error check and Max Knots 2–128.');
             if(space!=='local'&&space!=='world')throw Error('Resample metric must be Local or World.');
@@ -2592,7 +2593,7 @@ const methods={
             const info=await selectedSpline();
             if(!info?.found)throw Error(info?.message||'Select a SplineContainer.');
             const plan=await invokeScene('queryResamplePlan',info.rootUuid,
-                {mode,target,tolerance,space,...(errorMode==='continuous'?{errorMode}:{})});
+                {mode,target,tolerance,space,...(errorMode==='continuous'?{errorMode}:{}),...(adaptive?{cornerAngleDegrees}:{})});
             if(!plan?.ok)throw Error(plan?.error||'Resample planner failed.');
             sourceUuid=info.rootUuid;revision=plan.revision;
             const continuous=errorMode==='continuous';
@@ -2622,7 +2623,8 @@ const methods={
             let adaptiveEvidence;
             if(adaptive){
                 if(plan.count>target)throw Error('Adaptive result exceeds Max Knots.');
-                adaptiveEvidence={adaptiveBoundaries:validateAdaptiveCopyBoundaries(plan.adaptiveBoundaries,plan.count,plan.closed,plan.sourceLength),
+                if(plan.cornerAngleDegrees!==cornerAngleDegrees)throw Error('Adaptive Corner Angle evidence mismatch.');
+                adaptiveEvidence={cornerAngleDegrees,adaptiveBoundaries:validateAdaptiveCopyBoundaries(plan.adaptiveBoundaries,plan.count,plan.closed,plan.sourceLength),
                     adaptiveWork:validateAdaptiveCopyWork(plan.adaptiveWork)};
             }
             const assertOriginal=async()=>{
@@ -2687,7 +2689,7 @@ const methods={
             let readbackBound;
             if(continuous){
                 const checked=await invokeScene('queryTopologyCopyReadback',sourceUuid,created,revision,
-                    {mode,space,tolerance,knotUuids:createdKnots,...(mode==='simplify'?{sourceIndices:plan.sourceIndices}:{}),...(adaptive?{adaptiveBoundaries:adaptiveEvidence.adaptiveBoundaries}:{})});
+                    {mode,space,tolerance,knotUuids:createdKnots,...(mode==='simplify'?{sourceIndices:plan.sourceIndices}:{}),...(adaptive?{adaptiveBoundaries:adaptiveEvidence.adaptiveBoundaries,cornerAngleDegrees}:{})});
                 if(!checked?.ok)throw Error(checked?.error||'Continuous topology Scene readback failed.');
                 if(checked.sourceUuid!==sourceUuid||checked.targetUuid!==created||checked.revision!==revision||
                     checked.proofStage!=='scene-readback'||typeof checked.targetRevision!=='string'||!checked.targetRevision)

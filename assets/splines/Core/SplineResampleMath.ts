@@ -13,7 +13,7 @@
  * arbitrary metric callbacks. The source stays untouched.
  */
 import * as M from './SplineMath';
-import {applyAffineLinear,snapshotAffineLinear,buildArcCubicCorrespondence,boundPiecewiseCubicDeviation,detectAdaptiveCornerAnchors,DEFAULT_ADAPTIVE_CORNER_ANGLE} from './SplineCubicDeviation';
+import {applyAffineLinear,snapshotAffineLinear,buildArcCubicCorrespondence,boundPiecewiseCubicDeviation,detectAdaptiveCornerAnchors,DEFAULT_ADAPTIVE_CORNER_ANGLE,verifyAdaptiveCornerDirections} from './SplineCubicDeviation';
 import type {AffineLinearMetric,CubicDeviationOptions,PiecewiseDeviationBound,CubicControls} from './SplineCubicDeviation';
 export interface ResampleOptions {
     mode:'count'|'spacing';
@@ -51,7 +51,7 @@ const triple=(v:M.V3,w:M.V3,s:number):M.V3=>
     point(v.x+s*w.x,v.y+s*w.y,v.z+s*w.z);
 const cubic=(a:M.V3,b:M.V3,c:M.V3,d:M.V3,t:number):M.V3=>
     M.bezier(a,b,c,d,t);
-function solveSpan(lut:M.ArcLUT,start:number,end:number,samples:number,pinEndpoints=false,anchorStart?:M.V3,anchorEnd?:M.V3):
+function solveSpan(lut:M.ArcLUT,start:number,end:number,samples:number,pinEndpoints=false,anchorStart?:M.V3,anchorEnd?:M.V3,startDirection?:M.V3,endDirection?:M.V3):
     {p0:M.V3;p1:M.V3;p2:M.V3;p3:M.V3}{
     const p0=anchorStart??(pinEndpoints&&start===0?lut.knots[0].position:M.sampleDistance(lut,start).position);
     const p3=anchorEnd??(pinEndpoints&&end===lut.total?lut.knots[lut.closed?0:lut.knots.length-1].position:M.sampleDistance(lut,end).position);
@@ -70,10 +70,41 @@ function solveSpan(lut:M.ArcLUT,start:number,end:number,samples:number,pinEndpoi
     }
     const det=aa*bb-ab*ab;
     if(!(det>1e-12))throw Error('Spline resample cubic fit is singular.');
-    const p1=point((va.x*bb-vb.x*ab)/det,(va.y*bb-vb.y*ab)/det,
+    let p1=point((va.x*bb-vb.x*ab)/det,(va.y*bb-vb.y*ab)/det,
         (va.z*bb-vb.z*ab)/det);
-    const p2=point((vb.x*aa-va.x*ab)/det,(vb.y*aa-va.y*ab)/det,
+    let p2=point((vb.x*aa-va.x*ab)/det,(vb.y*aa-va.y*ab)/det,
         (vb.z*aa-va.z*ab)/det);
+    if(startDirection||endDirection){
+        // Fit endpoint-relative offsets. A constrained handle is a positive
+        // scalar times its limiting travel ray (incoming ray is negated).
+        const a=M.sub(va,M.add(M.mul(p0,aa),M.mul(p3,ab)));
+        const b=M.sub(vb,M.add(M.mul(p0,ab),M.mul(p3,bb)));
+        const d=startDirection,e=endDirection?M.mul(endDirection,-1):undefined;
+        const scale=Math.max(Math.hypot(...AXES.map(k=>p3[k]-p0[k])),
+            Math.hypot(...AXES.map(k=>p1[k]-p0[k])),Math.hypot(...AXES.map(k=>p2[k]-p3[k])));
+        // Positive floor avoids reversed/zero handles at protected corners.
+        // If rounding loses the ray, the independent direction check rejects it.
+        const floor=scale*1e-5;
+        if(!Number.isFinite(floor)||floor<=0)throw Error('Invalid constrained corner fit scale.');
+        let x:M.V3,y:M.V3;
+        if(d&&e){
+            const g=ab*M.dot(d,e),h=M.dot(d,a),j=M.dot(e,b),den=aa*bb-g*g;
+            if(!(den>1e-12))throw Error('Singular constrained corner fit.');
+            const u=(h*bb-j*g)/den,v=(j*aa-h*g)/den;
+            const candidates=[[floor,Math.max(floor,(j-g*floor)/bb)],[Math.max(floor,(h-g*floor)/aa),floor]];
+            if(u>=floor&&v>=floor)candidates.push([u,v]);
+            const cost=([s,t]:number[])=>aa*s*s+2*g*s*t+bb*t*t-2*h*s-2*j*t;
+            candidates.sort((a,b)=>cost(a)-cost(b));
+            x=M.mul(d,candidates[0][0]);y=M.mul(e,candidates[0][1]);
+        }else if(d){
+            const u=Math.max(floor,M.dot(d,M.sub(a,M.mul(b,ab/bb)))/(aa-ab*ab/bb));
+            x=M.mul(d,u);y=M.mul(M.sub(b,M.mul(x,ab)),1/bb);
+        }else{
+            const v=Math.max(floor,M.dot(e!,M.sub(b,M.mul(a,ab/aa)))/(bb-ab*ab/aa));
+            y=M.mul(e!,v);x=M.mul(M.sub(a,M.mul(y,ab)),1/aa);
+        }
+        p1=M.add(p0,x);p2=M.add(p3,y);
+    }
     if(![p0,p1,p2,p3].every(finite))
         throw Error('Spline resample produced non-finite control points.');
     return {p0,p1,p2,p3};
@@ -234,7 +265,7 @@ export function adaptiveResampleSpline(source:readonly M.KnotData[],closed:boole
     if(!Number.isFinite(length)||length<=1e-6)throw Error('Cannot adaptively resample zero-length or invalid spline.');
     const sourceControls=Array.from({length:segments},(_,i)=>M.segment(lut.knots,i,closed));
     const corners=detectAdaptiveCornerAnchors(lut,options.cornerAngleDegrees??DEFAULT_ADAPTIVE_CORNER_ANGLE,matrix);
-    const anchors=new Map(corners.map(c=>[c.distance,c.position]));
+    const anchors=new Map(corners.map(c=>[c.distance,c]));
     if(closed&&anchors.has(0))anchors.set(length,anchors.get(0)!);
     // Keep the old seed when there are no corners. With protected corners,
     // start at their exact boundaries and fill only the minimum closed topology.
@@ -271,7 +302,8 @@ export function adaptiveResampleSpline(source:readonly M.KnotData[],closed:boole
             if(!span){
                 if(fits>=maxFits)throw Error('Adaptive Resample fitting budget exhausted; tolerance not proved.');
                 fits++;
-                span=solveSpan(lut,start,end,24,true,anchors.get(start),anchors.get(end));
+                const a=anchors.get(start),b=anchors.get(end);
+                span=solveSpan(lut,start,end,24,true,a?.position,b?.position,a?.outgoing,b?.incoming);
                 cache.set(key,span);
             }
             spans.push(span);
@@ -284,6 +316,11 @@ export function adaptiveResampleSpline(source:readonly M.KnotData[],closed:boole
                 tangentOut:closed||i<spanCount?M.sub(next.p1,next.p0):point()};
         });
         const targetControls:CubicControls[]=Array.from({length:spanCount},(_,i)=>M.segment(knots,i,closed));
+        for(const anchor of corners){
+            const i=candidate.indexOf(anchor.distance);
+            if(i<0||i>=knots.length)throw Error('Missing adaptive protected corner.');
+            verifyAdaptiveCornerDirections(anchor,targetControls[(i+spanCount-1)%spanCount],targetControls[i],matrix);
+        }
         const proof=boundPiecewiseCubicDeviation(sourceControls,targetControls,correspondence.pieces,options.tolerance,
             {closed,worldLinear:matrix,maxDepth,maxNodes:Math.min(65535,remaining)});
         proofNodes+=proof.visited;proofWork+=Math.max(proof.visited,correspondence.pieces.length);

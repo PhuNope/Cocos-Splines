@@ -140,11 +140,11 @@ export class SplineContainer extends Component {
     /** Read current evaluator controls, including actual handle rotation and
      * plane projection; called by the Editor before its undo snapshot. */
     public verifyTopologyCopyReadback(target:SplineContainer,tolerance:number,worldLinear?:AffineLinearMetric,
-        sourceIndices?:readonly number[],adaptiveBoundaries?:readonly number[]):PiecewiseDeviationBound {
+        sourceIndices?:readonly number[],adaptiveBoundaries?:readonly number[],cornerAngleDegrees=DEFAULT_ADAPTIVE_CORNER_ANGLE):PiecewiseDeviationBound {
         if(!target||target===this||target.closed!==this.closed||target.dimension!==this.dimension||target.reversed)
             throw Error('Incompatible topology copy readback.');
         return verifyTopologyReadback(this.collect(),target.collect(),this.closed,this.samplesPerCurve,tolerance,worldLinear,sourceIndices,adaptiveBoundaries,
-            adaptiveBoundaries===undefined?0:DEFAULT_ADAPTIVE_CORNER_ANGLE);
+            adaptiveBoundaries===undefined?0:cornerAngleDegrees);
     }
     public get length():number{return this.ensure().total;}
     public get count():number{return this.knots.length;}

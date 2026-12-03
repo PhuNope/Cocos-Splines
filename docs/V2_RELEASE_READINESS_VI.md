@@ -79,3 +79,5 @@ Phase 2.25c1 adds optional bounded post-proof Knot pruning to Adaptive. It retai
 Phase 2.25c2 uses a certified violating point to guide Adaptive split position. The proof itself is unchanged; split heuristics retain authored-knot preference and bounded progress, and all output must still pass full proof and Scene readback. Native/performance acceptance NOT RUN.
 
 Phase 2.25c3a protects authored corner positions in Adaptive with default 45° in selected metric. Core supports angle override; Inspector uses default. Exact corner position is checked at readback; tangent direction itself is not certified, and collapsed adjacent spans have no defined turn. Native acceptance NOT RUN.
+
+Phase 2.25c3b constrains protected corner endpoint handles and checks both actual limiting directions within 0.1° in the selected metric. Inspector Corner Angle defaults to 45°, 0 disables. Angular validation is numerical, not interval-certified; native acceptance NOT RUN.

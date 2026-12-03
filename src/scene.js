@@ -733,7 +733,7 @@ function queryArcDistribution(rootUuid,ids,space='local'){
 }
 /** Structural resampling fingerprint includes Node transforms, parent,
  * Knot order and geometry; a stale plan must not create more Scene Nodes. */
-const {captureContainerAppearance,omittedDataSummary,validateContinuousCopyProof,captureCopyWorldLinear,validateAdaptiveCopyBoundaries,validateAdaptiveCopyWork}=require('./SplineTopologyCopyPolicy');
+const {captureContainerAppearance,omittedDataSummary,validateContinuousCopyProof,captureCopyWorldLinear,validateAdaptiveCopyBoundaries,validateAdaptiveCopyWork,validateAdaptiveCornerAngle}=require('./SplineTopologyCopyPolicy');
 function resampleFingerprint(root,spline) {
     if(!root||root.isValid===false||!spline||spline.enabled===false)
         throw Error('Resample source is no longer active.');
@@ -794,14 +794,15 @@ function queryResamplePlan(rootUuid,options){
                 metric=require('./SplineKnotEditMath').transformFrame(matrix).toWorld;
             }
         }
+        const cornerAngleDegrees=adaptive?validateAdaptiveCornerAngle(options.cornerAngleDegrees):undefined;
         const sourceCount=spline.knots.length;
         const result=adaptive?spline.createAdaptiveResamplePlan({tolerance:options.tolerance,space,
-            maxKnots:options.target,...(planOptions.worldLinear?{worldLinear:planOptions.worldLinear}:{})}):
+            maxKnots:options.target,cornerAngleDegrees,...(planOptions.worldLinear?{worldLinear:planOptions.worldLinear}:{})}):
             simplifying?spline.createSimplifyPlan(planOptions,metric):spline.createResamplePlan(planOptions,metric);
         let adaptiveEvidence;
         if(adaptive){
             if(result.count>options.target)throw Error('Adaptive result exceeds Max Knots.');
-            adaptiveEvidence={adaptiveBoundaries:validateAdaptiveCopyBoundaries(result.adaptiveBoundaries,result.count,spline.closed,result.sourceLength),
+            adaptiveEvidence={cornerAngleDegrees,adaptiveBoundaries:validateAdaptiveCopyBoundaries(result.adaptiveBoundaries,result.count,spline.closed,result.sourceLength),
                 adaptiveWork:validateAdaptiveCopyWork(result.adaptiveWork)};
         }
         const continuousBound=errorMode==='continuous'?validateContinuousCopyProof(result?.continuousBound,options.tolerance):undefined;
@@ -898,7 +899,8 @@ function queryTopologyCopyReadback(sourceUuid,targetUuid,revision,options){
         const boundaries=options.mode==='adaptive'?validateAdaptiveCopyBoundaries(options.adaptiveBoundaries,copy.knots.length,copy.closed):undefined;
         if(options.mode!=='adaptive'&&options.adaptiveBoundaries!==undefined||options.mode!=='simplify'&&options.sourceIndices!==undefined)
             throw Error('Unexpected topology readback mapping.');
-        const continuousBound=validateContinuousCopyProof(spline.verifyTopologyCopyReadback(copy,options.tolerance,matrix,indices,boundaries),options.tolerance);
+        const continuousBound=validateContinuousCopyProof(spline.verifyTopologyCopyReadback(copy,options.tolerance,matrix,indices,boundaries,
+            options.mode==='adaptive'?validateAdaptiveCornerAngle(options.cornerAngleDegrees):undefined),options.tolerance);
         if(resampleFingerprint(source,spline)!==revision||resampleFingerprint(target,copy)!==targetRevision)
             throw Error('Topology copy changed during readback.');
         return {ok:true,sourceUuid,targetUuid,revision,targetRevision,proofStage:'scene-readback',continuousBound};

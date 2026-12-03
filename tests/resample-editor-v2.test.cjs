@@ -10,7 +10,7 @@ const proof={status:'within',reason:'proved',upperSquared:.0001,lowerSquared:0,v
 let proofOverride,readbackOverride,adaptiveOverride;
 const adaptiveWork={attempts:2,fits:4,proofWork:20,proofNodes:16,knotBoundarySplits:1,refinementAttempts:1,removedKnots:0,refinementLimited:false,witnessPositionSplits:0,protectedCorners:1};
 const makePlan=(o)=>({
- ...(o.mode==='adaptive'?{adaptiveBoundaries:adaptiveOverride===undefined?[0,1,4]:adaptiveOverride,adaptiveWork}:{}),
+ ...(o.mode==='adaptive'?{adaptiveBoundaries:adaptiveOverride===undefined?[0,1,4]:adaptiveOverride,adaptiveWork,cornerAngleDegrees:o.cornerAngleDegrees??45}:{}),
  ...(o.errorMode==='continuous'?{errorMode:'continuous',space:o.space,sourceCount:5,proofStage:'planned-controls',continuousBound:proofOverride===undefined?proof:proofOverride}:{}),
  ok:true,revision:'source-rev-1',rootUuid:'original',parentUuid:'scene',
  sourceName:'Source Spline',dimension:1,closed:false,samplesPerCurve:32,
@@ -48,7 +48,7 @@ const request=async(channel,method,arg)=>{
    const [sourceUuid,targetUuid,revision,opts]=arg.args;
    assert.equal(sourceUuid,'original');assert.equal(opts.knotUuids.length,3);
    assert(opts.knotUuids.every(id=>nodes.get(id)?.parent===targetUuid));
-   if(opts.mode==='adaptive')assert.deepEqual(opts.adaptiveBoundaries,[0,1,4]);
+   if(opts.mode==='adaptive'){assert.deepEqual(opts.adaptiveBoundaries,[0,1,4]);assert.equal(opts.cornerAngleDegrees,optionsSeen.cornerAngleDegrees);}
    return readbackOverride===undefined?{ok:true,sourceUuid,targetUuid,revision,targetRevision:'actual-rev',proofStage:'scene-readback',continuousBound:proof}:readbackOverride;
   }
   if(arg.method==='queryResampleValid'){
@@ -255,8 +255,14 @@ const reset=()=>{
  assert.match(result.message,/0 redundant Knots in 1 refinement trials/);
  assert.match(result.message,/witness splits 0/);
  assert.match(result.message,/protected corners 1/);
+ assert.equal(result.cornerAngleDegrees,45);
  assert.equal(created.length,adaptiveBefore+4);assert.equal(snapshotCount,adaptiveSnaps+1);
  assert.match(created[adaptiveBefore].name,/Adaptive/);
+ reset();result=await methods.resampleSelectedSpline('adaptive',8,.25,'local','continuous',75);
+ assert(result.ok,result.error);assert.equal(result.cornerAngleDegrees,75);
+ reset();const beforeBadAngle=created.length;
+ result=await methods.resampleSelectedSpline('adaptive',8,.25,'local','continuous',181);
+ assert(!result.ok);assert.equal(created.length,beforeBadAngle);
  for(const invalid of [null,[0,0,4],[0,1,5],[0,4]]){
    reset();adaptiveOverride=invalid;adaptiveBefore=created.length;adaptiveSnaps=snapshotCount;
    result=await methods.resampleSelectedSpline('adaptive',8,.25,'world','continuous');
@@ -277,6 +283,7 @@ const reset=()=>{
  assert(inspector.template.includes('spl-resample-error-mode'));
  assert(inspector.template.includes('Continuous (Scene readback)'));
  assert(inspector.template.includes('Adaptive (fit to tolerance)'));
+ assert(inspector.template.includes('Adaptive corner angle'));
  const {validateAdaptiveCopyWork}=require('../src/SplineTopologyCopyPolicy');
  for(const bad of [{...adaptiveWork,removedKnots:2},{...adaptiveWork,refinementAttempts:33},{...adaptiveWork,refinementLimited:'false'},{...adaptiveWork,witnessPositionSplits:1},{...adaptiveWork,protectedCorners:129}])assert.throws(()=>validateAdaptiveCopyWork(bad),/work evidence/);
  assert(require('../package.json').contributions.messages['resample-selected-spline']);
@@ -304,7 +311,7 @@ const reset=()=>{
   ...appearance,gizmoColor:{...appearance.gizmoColor},
   get knots(){return rootNode.children.map(k=>k.components[0]);},
   getRevision:()=>revision,
-  verifyTopologyCopyReadback:(target,tolerance,matrix,indices,boundaries)=>{assert.equal(target,copyComp);if(boundaries)assert.deepEqual(boundaries,[0,1,4]);return proof;},
+  verifyTopologyCopyReadback:(target,tolerance,matrix,indices,boundaries,angle)=>{assert.equal(target,copyComp);if(boundaries){assert.deepEqual(boundaries,[0,1,4]);assert.equal(angle,45);}return proof;},
   createAdaptiveResamplePlan:opts=>{sceneOptions=opts;return makePlan({...opts,mode:'adaptive',errorMode:'continuous'});},
   createResamplePlan:(opts,metric)=>{sceneOptions=opts;sceneMetric=metric;return makePlan(opts);},
   createSimplifyPlan:(opts,metric)=>{sceneOptions=opts;sceneMetric=metric;return {...makePlan({...opts,mode:'simplify'}),

@@ -111,4 +111,8 @@ function validateAdaptiveCopyWork(work){
         throw Error('Invalid adaptive topology work evidence.');
     return {...Object.fromEntries(Object.keys(limits).map(k=>[k,work[k]])),refinementLimited:work.refinementLimited};
 }
-module.exports={validateAdaptiveCopyBoundaries,validateAdaptiveCopyWork,captureContainerAppearance,validateContainerAppearance,appearanceWrites,omittedDataSummary,validateContinuousCopyProof,captureCopyWorldLinear};
+function validateAdaptiveCornerAngle(value=45){
+    if(!finite(value)||value<0||value>180)throw Error('Adaptive Corner Angle must be 0–180 degrees (0 disables).');
+    return value;
+}
+module.exports={validateAdaptiveCornerAngle,validateAdaptiveCopyBoundaries,validateAdaptiveCopyWork,captureContainerAppearance,validateContainerAppearance,appearanceWrites,omittedDataSummary,validateContinuousCopyProof,captureCopyWorldLinear};
