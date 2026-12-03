@@ -108,14 +108,24 @@ export interface PrefabVariantSummary {slot:number;accepted:number}
  */
 export function summarizePrefabVariants(items:ReadonlyArray<PlacementDiagnostic>,
     assignments:ReadonlyArray<{index:number;prefabSlot:number}>):PrefabVariantSummary[]{
+    return collectPrefabVariants(items,assignments);
+}
+/** Shared validation/histogram. Reports collect the row-slot lookup during
+ * the same assignment pass; summary-only callers do not allocate that map. */
+function collectPrefabVariants(items:ReadonlyArray<PlacementDiagnostic>,
+    assignments:ReadonlyArray<{index:number;prefabSlot:number}>,
+    slots?:Map<number,number>):PrefabVariantSummary[]{
     if(!Array.isArray(items)||items.length>2048||!Array.isArray(assignments)||assignments.length>2048)
         throw Error('Invalid Prefab variant summary bounds.');
-    const accepted=new Set(items.filter(d=>d.reason==='accepted').map(d=>d.index));
+    const accepted=new Set<number>();
+    // Match Array.filter's sparse-array behavior for standalone callers.
+    for(let i=0;i<items.length;i++)if(i in items&&items[i].reason==='accepted')accepted.add(items[i].index);
     const bySlot=new Map<number,number>();
     for(const item of assignments){
         if(!item||!accepted.delete(item.index)||!Number.isSafeInteger(item.prefabSlot)||item.prefabSlot<0)
             throw Error('Invalid accepted Prefab variant assignment.');
         bySlot.set(item.prefabSlot,(bySlot.get(item.prefabSlot)??0)+1);
+        slots?.set(item.index,item.prefabSlot);
     }
     if(accepted.size)throw Error('Incomplete accepted Prefab variant assignments.');
     return Array.from(bySlot,([slot,accepted])=>({slot,accepted})).sort((a,b)=>a.slot-b.slot);
@@ -158,9 +168,9 @@ export interface PlacementReport {summary:PlacementSummary;rows:PlacementReportR
 export function createPlacementReport(items:ReadonlyArray<PlacementDiagnostic>,
     assignments:ReadonlyArray<{index:number;prefabSlot:number}>,graphStages?:PopulationGraphStageSummary[]):PlacementReport {
     const summary=summarizePlacementDiagnostics(items);
-    summary.prefabVariants=summarizePrefabVariants(items,assignments);
+    const slots=new Map<number,number>();
+    summary.prefabVariants=collectPrefabVariants(items,assignments,slots);
     if(graphStages!==undefined)summary.graphStages=graphStages.map(s=>({...s,examples:s.examples.slice()}));
-    const slots=new Map(assignments.map(a=>[a.index,a.prefabSlot]));
     return {summary,rows:items.map(d=>({index:d.index,progress:d.progress,
         position:{x:d.position.x,y:d.position.y,z:d.position.z},radius:d.radius,reason:d.reason,
         prefabSlot:slots.get(d.index)??null}))};

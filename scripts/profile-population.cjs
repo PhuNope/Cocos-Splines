@@ -14,9 +14,10 @@ try{
  cp.execFileSync('tsc',['-p',path.join(root,'tsconfig.runtime.json'),'--noEmit','false','--outDir',tmp],{stdio:'pipe'});
  const {compilePopulationGraph,PopulationGraphRunner}=require(path.join(tmp,'Core/SplinePopulationGraph.js'));
  const {populationGate}=require(path.join(tmp,'Core/SplinePopulationMath.js'));
- const {createPlacementReport}=require(path.join(tmp,'Core/SplinePlacementDiagnostics.js'));
+ const {createPlacementReport,summarizePlacementDiagnostics}=require(path.join(tmp,'Core/SplinePlacementDiagnostics.js'));
+ const {referencePlacementReport}=require('../tests/fixtures/placement-report-reference.cjs');
  const {formatPlacementCsv}=require(path.join(root,'dist/contributions/inspector/common.js'));
- const results=[],occupancyComparison=[],spacingComparison=[],colliderComparison=[],traceComparison=[];
+ const results=[],occupancyComparison=[],spacingComparison=[],colliderComparison=[],traceComparison=[],reportComparison=[];
  const {referenceTrace}=require('../tests/fixtures/population-trace-reference.cjs');
  const {filterPopulationShapeCandidates,filterPopulationShapeCandidatesForRadii}=require(path.join(tmp,'Core/SplinePopulationPreciseMath.js'));
  const {sphereMeshContact}=require(path.join(tmp,'Core/SplineProximityMesh.js'));
@@ -118,6 +119,24 @@ try{
    csvSha256:crypto.createHash('sha256').update(csv).digest('hex'),metrics:profiles,latency:Object.fromEntries(modes.map(m=>[m,stats(timings[m])]))};
   results.push(row);
 
+  // Both implementations validate and construct the same detached report.
+  // CSV formatting is deliberately excluded from this isolated comparison.
+  const reportModes={
+   reference:()=>referencePlacementReport(reference.diagnostics,reference.instances,reference.stages,summarizePlacementDiagnostics),
+   optimized:()=>createPlacementReport(reference.diagnostics,reference.instances,reference.stages)
+  };
+  const reportTimes={reference:[],optimized:[]},reportNames=Object.keys(reportModes);
+  for(let pass=0;pass<warmup+samples;pass++)for(let j=0;j<reportNames.length;j++){
+   const key=reportNames[(j+pass)%reportNames.length],start=performance.now();
+   const actual=reportModes[key](),elapsed=performance.now()-start;
+   assert.deepEqual(actual,report);assert.equal(formatPlacementCsv(actual.summary,actual.rows),csv);
+   if(pass>=warmup)reportTimes[key].push(elapsed);
+  }
+  const oldReport=stats(reportTimes.reference),newReport=stats(reportTimes.optimized);
+  reportComparison.push({kind,candidates:n,reference:oldReport,optimized:newReport,observedSpeedup:oldReport.medianMs/Math.max(newReport.medianMs,Number.EPSILON)});
+  console.log('REPORT PROFILE',kind,n,'referenceMedianMs='+oldReport.medianMs.toFixed(3),'optimizedMedianMs='+newReport.medianMs.toFixed(3));
+
+
   // Same-process warm graph evaluations: both runners share all production
   // logic except the private trace implementation, with independent caches.
   const oldRunner=new PopulationGraphRunner(),newRunner=new PopulationGraphRunner();
@@ -203,7 +222,7 @@ try{
   console.log('POPULATION PROFILE',kind,n,'accepted='+row.accepted,'coldTraceMedianMs='+row.latency.coldTrace.medianMs.toFixed(3),'warmTraceMedianMs='+row.latency.warmTrace.medianMs.toFixed(3));
  }
  const output={schema:'cocos-splines/population-profile/v1',environment:'node-headless-not-native-cocos',nativeAcceptance:'NOT_CERTIFIED',node:process.version,platform:process.platform,arch:process.arch,commit:process.env.GITHUB_SHA||process.env.BUILD_SHA||null,generatedAt:new Date().toISOString(),
-  samples,warmup,notes:'Core graph evaluation only, synthetic host snapshots, no native scene collection/physics. Timings are observational. Deterministic oracle, cache and CSV parity are the only gates.',scenarios:results,traceComparison,traceComparisonNotes:'Warm graph evaluation including validation/copies; only private trace implementation differs. No heap measurements.',colliderComparison,colliderComparisonNotes:'Frozen valid-input reference excludes validation; optimized includes it. No mesh latency measured.',spacingComparison,spacingComparisonNotes:'Frozen valid-input spacing grid excludes validation and density/exclusion passes; optimized includes them. Same-process observational comparison only.',occupancyComparison,occupancyComparisonNotes:'Frozen prior valid-input grid reference excludes validation; optimized includes validation. Observational same-process comparison only.'};
+  samples,warmup,notes:'Core graph evaluation only, synthetic host snapshots, no native scene collection/physics. Timings are observational. Deterministic oracle, cache and CSV parity are the only gates.',scenarios:results,reportComparison,reportComparisonNotes:'Same-process validated report construction, CSV excluded from timing and checked outside interval. No heap measurements.',traceComparison,traceComparisonNotes:'Warm graph evaluation including validation/copies; only private trace implementation differs. No heap measurements.',colliderComparison,colliderComparisonNotes:'Frozen valid-input reference excludes validation; optimized includes it. No mesh latency measured.',spacingComparison,spacingComparisonNotes:'Frozen valid-input spacing grid excludes validation and density/exclusion passes; optimized includes them. Same-process observational comparison only.',occupancyComparison,occupancyComparisonNotes:'Frozen prior valid-input grid reference excludes validation; optimized includes validation. Observational same-process comparison only.'};
  const dir=path.join(root,'builds');fs.mkdirSync(dir,{recursive:true});
  fs.writeFileSync(path.join(dir,'population-profile-v2.json'),JSON.stringify(output,null,2)+'\n');
  const lines=['# Population Graph headless baseline','','Observational median milliseconds; NOT_CERTIFIED. No native physics or Scene collection.','','| Scenario | Candidates | Accepted | Cold | Cold trace | Warm | Warm trace | Prefab edit + trace | Report CSV |','|---|---:|---:|---:|---:|---:|---:|---:|---:|'];
@@ -216,6 +235,8 @@ try{
  for(const r of colliderComparison)lines.push('| '+[r.candidates,r.variant,r.radiusMode,r.reference.medianMs.toFixed(3),r.optimized.medianMs.toFixed(3),r.observedSpeedup.toFixed(2)+'x'].join(' | ')+' |');
  lines.push('','## Diagnostics trace comparison','','Same-process warm graph evaluation; only trace implementation differs. Observational.','','| Scenario | Candidates | Reference median ms | Optimized median ms | Observed speedup |','|---|---:|---:|---:|---:|');
  for(const r of traceComparison)lines.push('| '+[r.kind,r.candidates,r.reference.medianMs.toFixed(3),r.optimized.medianMs.toFixed(3),r.observedSpeedup.toFixed(2)+'x'].join(' | ')+' |');
+ lines.push('','## Placement Report comparison','','Same-process report construction with validation; CSV excluded from timing. Observational.','','| Scenario | Candidates | Reference median ms | Optimized median ms | Observed speedup |','|---|---:|---:|---:|---:|');
+ for(const r of reportComparison)lines.push('| '+[r.kind,r.candidates,r.reference.medianMs.toFixed(3),r.optimized.medianMs.toFixed(3),r.observedSpeedup.toFixed(2)+'x'].join(' | ')+' |');
  fs.writeFileSync(path.join(dir,'population-profile-v2.md'),lines.join('\n')+'\n');
  console.log('POPULATION PROFILE PASS: '+results.length+' scenarios; deterministic oracle and cache parity; NOT_CERTIFIED.');
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

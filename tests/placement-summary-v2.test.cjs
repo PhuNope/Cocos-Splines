@@ -50,6 +50,40 @@ async function main(){
   assert.throws(()=>summarizePlacementDiagnostics([pt(1,'accepted'),pt(1,'accepted')]));
   assert.throws(()=>summarizePlacementDiagnostics([{...pt(0,'accepted'),radius:NaN}]));
   assert.throws(()=>summarizePlacementDiagnostics(many.concat(many[0])));
+
+  // Compare report and standalone histogram with frozen reference, including
+  // unordered assignments and sparse authored slot IDs beyond the graph cap.
+  const {referencePrefabVariants,referencePlacementReport}=require('./fixtures/placement-report-reference.cjs');
+  let rng=0x2ae5f;
+  const rand=()=>{rng=(Math.imul(rng,1664525)+1013904223)>>>0;return rng/4294967296;};
+  const compareReport=(items,assignments,stages)=>{
+    const input=JSON.stringify([items,assignments,stages]);
+    const expected=referencePlacementReport(items,assignments,stages,summarizePlacementDiagnostics);
+    const actual=createPlacementReport(items,assignments,stages);
+    assert.deepEqual(actual,expected);
+    assert.deepEqual(summarizePrefabVariants(items,assignments),referencePrefabVariants(items,assignments));
+    if(actual.rows.length)actual.rows[0].position.x=999;
+    if(actual.summary.graphStages?.length)actual.summary.graphStages[0].examples.push(999);
+    if(actual.summary.prefabVariants.length)actual.summary.prefabVariants[0].accepted=999;
+    assert.equal(JSON.stringify([items,assignments,stages]),input);
+    assert.deepEqual(createPlacementReport(items,assignments,stages),expected);
+  };
+  for(let pass=0;pass<120;pass++){
+    const n=pass%5===0?2048:Math.floor(rand()*100);
+    const items=Array.from({length:n},(_,i)=>({index:n===2048?i:i*2,progress:n<=1?0:i/(n-1),position:{x:rand()*100,y:-rand(),z:0},radius:rand(),reason:pass%3===0?'accepted':PLACEMENT_REASONS[Math.floor(rand()*PLACEMENT_REASONS.length)]}));
+    const slots=[0,3,127,2048,Number.MAX_SAFE_INTEGER];
+    const assignments=items.filter(d=>d.reason==='accepted').map(d=>({index:d.index,prefabSlot:slots[Math.floor(rand()*slots.length)]})).reverse();
+    const stages=pass%2===0?[{id:'dist',type:'count',input:0,output:n,rejected:0,examples:[]}]:undefined;
+    compareReport(items,assignments,stages);
+  }
+  compareReport([],[],[]);
+  compareReport(many,[]);
+  for(const bad of [[],[{index:1,prefabSlot:0}],[{index:0,prefabSlot:NaN}],[{index:0,prefabSlot:0},{index:0,prefabSlot:0}],[{index:0,prefabSlot:Number.MAX_SAFE_INTEGER+1}],[,]]){
+    assert.throws(()=>createPlacementReport(rows,bad));
+    assert.throws(()=>referencePlacementReport(rows,bad,undefined,summarizePlacementDiagnostics));
+  }
+  assert.throws(()=>createPlacementReport([{...rows[0],radius:NaN}],[{index:0,prefabSlot:0}]),/summary/);
+
   const registry=new Map();
   const sceneRoot={uuid:'scene',components:[],children:[],isValid:true};
   const component={kind:'Splines.SplineObjectController',enabled:true,
