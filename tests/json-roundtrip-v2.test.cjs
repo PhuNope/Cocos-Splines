@@ -884,6 +884,44 @@ assert.throws(()=>restorePortableOccupancyPeers(freshOwnerNode24,[freshOwnerNode
 assert.throws(()=>restorePortableOccupancyPeers(freshOwnerNode24,[peerNodeA24,peerNodeA24],classOfRecord));assert.equal(freshPeerOwner24.occupancyPeerNodes.length,0);
 assert(restorePortableOccupancyPeers(freshOwnerNode24,[peerNodeB24,peerNodeA24],classOfRecord));assert.deepEqual(freshPeerOwner24.occupancyPeerNodes,[peerNodeB24,peerNodeA24]);
 assert.throws(()=>restorePortableOccupancyPeers(freshOwnerNode24,[peerNodeA24],classOfRecord),/empty peer slots/);
+// V25: standalone TerrainCollider and co-located Terrain/Collider pair share typed asset.
+const priorSurface25=populationComp.surfaceColliders,priorObstacles25=populationComp.obstacleColliders;
+const terrainCollider25={kind:'cc.TerrainCollider',node:terrainNode22,enabled:true,center:{x:0,y:0,z:0},isTrigger:false,terrain:terrainAsset22,sharedMaterial:null};
+terrainNode22.components.push(terrainCollider25);
+const standaloneNode25={...asTransform(nodeTransform),name:'Standalone TerrainCollider V25',parent:parentBranch17,children:[],components:[]};
+const standalone25={...terrainCollider25,node:standaloneNode25};standaloneNode25.components=[standalone25];parentBranch17.children.push(standaloneNode25);
+populationComp.surfaceColliders=[sphere19,terrainCollider25,standalone25];populationComp.obstacleColliders=[standalone25,terrainCollider25];
+assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,24));
+const groupV25=captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,25),groupV25Text=serializeSplineAuthoringGroupJSON(groupV25);
+const flat25=[];const flatten25=n=>{flat25.push(n);n.children.forEach(flatten25);};groupV25.roots.forEach(flatten25);
+const pair25=flat25.findIndex(n=>n.name==='Terrain V22'),single25=flat25.findIndex(n=>n.name==='Standalone TerrainCollider V25');
+assert(pair25>=0&&single25>=0);assert.deepEqual(flat25[pair25].components.map(c=>c.type),['cc.Terrain','cc.TerrainCollider']);
+assert.equal(flat25[pair25].components[1].terrainUuid,terrainAsset22.uuid);assert.equal(flat25[single25].components[0].terrainUuid,terrainAsset22.uuid);
+const pop25=groupV25.roots[0].children[0].children[0].components[0];
+assert.deepEqual(pop25.surfaceIndices.slice(1),[pair25,single25]);assert.deepEqual(pop25.obstacleIndices,[single25,pair25]);assert(assertAuthoringGroupParity(groupV25,JSON.parse(groupV25Text)));
+const mapping25=createPortableAssetMapping(groupV25);assert.equal(mapping25.entries.filter(e=>e.type==='cc.TerrainAsset').length,1);
+const replacement25='c5555555-5555-4555-8555-555555555555';
+mapping25.entries.find(e=>e.type==='cc.TerrainAsset').targetUuid=replacement25;
+const mapped25=remapPortableAuthoringAssets(groupV25,JSON.stringify(mapping25));assert.equal(mapped25.changed,1);
+const mappedFlat25=[];const walk25=n=>{mappedFlat25.push(n);n.children.forEach(walk25);};mapped25.model.roots.forEach(walk25);
+assert(mappedFlat25[pair25].components.every(c=>c.terrainUuid===replacement25));assert.equal(mappedFlat25[single25].components[0].terrainUuid,replacement25);
+const bad25=JSON.parse(groupV25Text),badFlat25=[];const walkBad25=n=>{badFlat25.push(n);n.children.forEach(walkBad25);};bad25.roots.forEach(walkBad25);
+badFlat25[pair25].components[1].terrainUuid=replacement25;assert.throws(()=>parseSplineAuthoringGroupJSON(JSON.stringify(bad25)),/one Terrain asset/);
+terrainCollider25.terrain={...terrainAsset22,uuid:replacement25};assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,25));terrainCollider25.terrain=terrainAsset22;
+standalone25.terrain=null;assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,25),/valid Terrain asset/);standalone25.terrain=terrainAsset22;
+const {restorePortableTerrainColliderAsset}=require('../src/SplineJsonInterop');
+const freshCollider25={...standalone25,terrain:null},freshSingle25={components:[freshCollider25]};
+assert.throws(()=>restorePortableTerrainColliderAsset(freshSingle25,terrainAsset22.uuid,{...terrainAsset22,uuid:replacement25},classOfRecord));assert.equal(freshCollider25.terrain,null);
+assert(restorePortableTerrainColliderAsset(freshSingle25,terrainAsset22.uuid,terrainAsset22,classOfRecord));
+const freshTerrain25={...terrain22,_asset:null},freshPairCollider25={...terrainCollider25,terrain:null},freshPair25={components:[freshTerrain25,freshPairCollider25]};
+assert.throws(()=>restorePortableTerrainColliderAsset(freshPair25,terrainAsset22.uuid,terrainAsset22,classOfRecord),/share restored/);
+assert(restorePortableTerrainAsset(freshPair25,terrainAsset22.uuid,terrainAsset22,classOfRecord));assert(restorePortableTerrainColliderAsset(freshPair25,terrainAsset22.uuid,terrainAsset22,classOfRecord));
+const freshPopulation25={...populationComp,surfaceColliders:[],graphTerrainNodes:[]};
+assert(restorePortableColliderSlots({components:[freshPopulation25]},[freshPair25,freshSingle25],classOfRecord,'surfaceColliders'));
+assert.deepEqual(freshPopulation25.surfaceColliders,[freshPairCollider25,freshCollider25]);
+assert(restorePortableTerrainSlots({components:[freshPopulation25]},[freshPair25],classOfRecord));
+terrainNode22.components.pop();parentBranch17.children.pop();populationComp.surfaceColliders=priorSurface25;populationComp.obstacleColliders=priorObstacles25;
+assert.equal(serializeSplineAuthoringGroupJSON(captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,24)),groupV24Text);
 root.children.splice(-2);populationComp.occupancyPeerNodes=[];populationComp.occupancyPriority=0;populationComp.populationGraphJson=beforePeers24;
 assert.equal(serializeSplineAuthoringGroupJSON(captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,23)),groupV23Text);
 populationComp.graphMaterialNodes=[];populationComp.populationGraphJson=beforeMaterial23;parentBranch17.children.pop();
@@ -925,7 +963,7 @@ global.Editor={
      if(payload.method==='querySpline')return {found:true,rootUuid:'source',parentUuid:'parent',knots:[]};
      if(payload.method==='queryJsonGeometry')return {ok:true,...scene};
      if(payload.method==='querySplineAuthoringGroup'){
-       const model=JSON.parse(payload.args[1]===24?groupV24Text:payload.args[1]===23?groupV23Text:payload.args[1]===22?groupV22Text:payload.args[1]===21?groupV21Text:payload.args[1]===20?groupV20Text:payload.args[1]===19?groupV19Text:payload.args[1]===18?groupV18Text:payload.args[1]===17?groupV17Text:payload.args[1]===16?groupV16Text:payload.args[1]===15?(mappedReadback?JSON.stringify(mappedGroup):groupV15Text):payload.args[1]===14?groupV14Text:payload.args[1]===13?groupV13Text:payload.args[1]===12?groupV12Text:payload.args[1]===11?groupV11Text:payload.args[1]===10?groupV10Text:payload.args[1]===9?groupV9Text:payload.args[1]===8?groupV8Text:payload.args[1]===7?groupV7Text:payload.args[1]===6?groupV6Text:payload.args[1]===5?groupV5Text:payload.args[1]===4?groupV4Text:payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
+       const model=JSON.parse(payload.args[1]===25?groupV25Text:payload.args[1]===24?groupV24Text:payload.args[1]===23?groupV23Text:payload.args[1]===22?groupV22Text:payload.args[1]===21?groupV21Text:payload.args[1]===20?groupV20Text:payload.args[1]===19?groupV19Text:payload.args[1]===18?groupV18Text:payload.args[1]===17?groupV17Text:payload.args[1]===16?groupV16Text:payload.args[1]===15?(mappedReadback?JSON.stringify(mappedGroup):groupV15Text):payload.args[1]===14?groupV14Text:payload.args[1]===13?groupV13Text:payload.args[1]===12?groupV12Text:payload.args[1]===11?groupV11Text:payload.args[1]===10?groupV10Text:payload.args[1]===9?groupV9Text:payload.args[1]===8?groupV8Text:payload.args[1]===7?groupV7Text:payload.args[1]===6?groupV6Text:payload.args[1]===5?groupV5Text:payload.args[1]===4?groupV4Text:payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
        if(failPortableReadback&&model.version===2)model.roots[0].children[0].components[0].settings.threshold=999;
        if(failGroupReadback)model.roots[0].children[1].authoring.knots[0].mode=4;
        return {ok:true,model};
@@ -947,6 +985,7 @@ global.Editor={
      }
      if(payload.method==='restoreAuthoringSharedGraphAsset')return failSharedRestore?{ok:false,error:'Shared Graph content mismatch'}:{ok:true};
      if(payload.method==='restoreAuthoringMaterialSourceAssets')return failGraphInputRestore?{ok:false,error:'Material source restore failed'}:{ok:true};
+     if(payload.method==='restoreAuthoringTerrainColliderAsset')return failGraphInputRestore?{ok:false,error:'TerrainCollider asset restore failed'}:{ok:true};
      if(payload.method==='restoreAuthoringTerrainAsset')return failGraphInputRestore?{ok:false,error:'Terrain asset restore failed'}:{ok:true};
      if(payload.method==='restoreAuthoringColliderMeshAsset')return failGraphInputRestore?{ok:false,error:'Collider Mesh restore failed'}:{ok:true};
      if(payload.method==='restoreAuthoringGraphInputAssets')return failGraphInputRestore?{ok:false,error:'Graph input restore failed'}:{ok:true};
@@ -961,7 +1000,7 @@ global.Editor={
    }
    if(method==='create-node')return 'new-'+(++next);
    if(method==='create-component'){
-     if([monitor.type,modifier.type,noise.type,speed.type,triggerType,trackType,junctionType,trafficType,roadType,extrudeType,graphType,populationType,'cc.BoxCollider','cc.SphereCollider','cc.CapsuleCollider','cc.MeshCollider','cc.Terrain','cc.MeshRenderer'].includes(payload.component)){
+     if([monitor.type,modifier.type,noise.type,speed.type,triggerType,trackType,junctionType,trafficType,roadType,extrudeType,graphType,populationType,'cc.BoxCollider','cc.SphereCollider','cc.CapsuleCollider','cc.MeshCollider','cc.Terrain','cc.MeshRenderer','cc.TerrainCollider'].includes(payload.component)){
        const list=portableByNode.get(payload.uuid)||[];list.push(payload.component);portableByNode.set(payload.uuid,list);
      }
      return true;
@@ -1350,6 +1389,20 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
   assert.equal(bindings24.length,2);assert.deepEqual(bindings24[0].payload.args[3],[id24('Peer B V24'),id24('Peer A V24')]);assert.deepEqual(bindings24[1].payload.args[3],[id24('Peer A V24')]);
   selected=['source'];failReferenceRestore=true;
   result=await methods.importSplineAuthoringGroupJSON(groupV24Text);assert.equal(result.ok,false);assert.equal(removed,removed24+1);assert.equal(snapshots,shots24+1);failReferenceRestore=false;
+  selected=['source'];const start25=commands.length,first25=next,shots25=snapshots,removed25=removed;
+  result=await methods.exportSplineAuthoringGroupJSON(25);assert(result.ok,result.error);assert.equal(result.json,groupV25Text);
+  result=await methods.importSplineAuthoringGroupJSON(groupV25Text);assert(result.ok,result.error);assert.equal(snapshots,shots25+1);
+  const calls25=commands.slice(start25),created25=calls25.filter(c=>c.method==='create-node');
+  const id25=name=>{const i=created25.findIndex(c=>c.payload.name===name);assert(i>=0);return 'new-'+(first25+i+1);};
+  const visual25=calls25.findIndex(c=>c.method==='execute-scene-script'&&c.payload.method==='restoreAuthoringTerrainAsset');
+  const colliderCalls25=calls25.filter(c=>c.method==='execute-scene-script'&&c.payload.method==='restoreAuthoringTerrainColliderAsset');
+  const surface25=calls25.findIndex(c=>c.method==='execute-scene-script'&&c.payload.method==='restoreAuthoringSplineReference'&&c.payload.args[4]==='surfaceColliders');
+  assert.equal(colliderCalls25.length,2);assert(visual25>=0&&colliderCalls25.every(c=>calls25.indexOf(c)>visual25&&calls25.indexOf(c)<surface25));
+  assert.deepEqual(colliderCalls25.map(c=>c.payload.args.slice(1)),[[id25('Terrain V22'),terrainAsset22.uuid],[id25('Standalone TerrainCollider V25'),terrainAsset22.uuid]]);
+  selected=['source'];failGraphInputAsset=true;const missing25=next;
+  result=await methods.importSplineAuthoringGroupJSON(groupV25Text);assert.equal(result.ok,false);assert.equal(next,missing25);failGraphInputAsset=false;
+  selected=['source'];failGraphInputRestore=true;
+  result=await methods.importSplineAuthoringGroupJSON(groupV25Text);assert.equal(result.ok,false);assert.equal(removed,removed25+1);assert.equal(snapshots,shots25+1);failGraphInputRestore=false;
   const cfg=require('../package.json').contributions.messages;
   assert.deepEqual(cfg['inspect-spline-authoring-group-assets'].methods,['inspectSplineAuthoringGroupAssets']);
   assert.deepEqual(cfg['import-spline-authoring-group-json'].methods,['importSplineAuthoringGroupJSON']);
@@ -1368,6 +1421,7 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
   assert(panel.template.includes('value="22"'),'Inspector missing V22 option');
   assert(panel.template.includes('value="23"'),'Inspector missing V23 option');
   assert(panel.template.includes('value="24"'),'Inspector missing V24 option');
+  assert(panel.template.includes('value="25"'),'Inspector missing V25 option');
   for(const selector of ['spl-native-json','spl-native-json-import','spl-native-json-export','spl-author-json','spl-author-json-import','spl-author-json-export','spl-author-group-json','spl-author-group-import','spl-author-group-export','spl-author-group-components','spl-author-group-mapping','spl-author-group-check-assets'])
     assert(panel.template.includes(selector),'Inspector missing JSON control '+selector);
   assert(commands.filter(c=>c.method==='remove-node').every(c=>c.payload.uuid!=='source'),

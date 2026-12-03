@@ -2261,7 +2261,7 @@ const methods={
     },
     async exportSplineAuthoringGroupJSON(includeComponents=false){
         try{
-            if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–24.');
+            if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–25.');
             const ids=selected().slice();
             const r=await invokeScene('querySplineAuthoringGroup',ids,includeComponents);
             if(!r?.ok)throw Error(r?.error||'Cannot capture authoring group.');
@@ -2337,7 +2337,7 @@ const methods={
         if(knotEditBusy)return alertError('import-spline-authoring-group-json',Error('Another spline edit is in progress.'));
         knotEditBusy=true;
         let created=null,committed=false;
-        const splineRoots=[],pendingReferences=[],pendingJunctions=[],pendingTraffic=[],modifierRoots=[],pendingModifiers=[],noiseRoots=[],nodeRoots=[],pendingPopulationDependencies=[],pendingPopulationColliderSlots=[],pendingColliderMeshes=[],pendingTerrainAssets=[],pendingTerrainSlots=[],pendingMaterialSources=[],pendingMaterialSourceSlots=[],pendingOccupancyPeers=[],roadRoots=[],pendingRoadSources=[],pendingGraphs=[],pendingPrefabs=[],pendingMaterials=[],pendingGraphInputs=[],pendingSharedGraphs=[];
+        const splineRoots=[],pendingReferences=[],pendingJunctions=[],pendingTraffic=[],modifierRoots=[],pendingModifiers=[],noiseRoots=[],nodeRoots=[],pendingPopulationDependencies=[],pendingPopulationColliderSlots=[],pendingColliderMeshes=[],pendingTerrainAssets=[],pendingTerrainColliderAssets=[],pendingTerrainSlots=[],pendingMaterialSources=[],pendingMaterialSourceSlots=[],pendingOccupancyPeers=[],roadRoots=[],pendingRoadSources=[],pendingGraphs=[],pendingPrefabs=[],pendingMaterials=[],pendingGraphInputs=[],pendingSharedGraphs=[];
         try{
             const remapped=require('./SplineJsonInterop').remapPortableAuthoringAssets(parseSplineAuthoringGroupJSON(input),mappingText);
             const data=remapped.model,stats=groupAuthoringStats(data);
@@ -2345,7 +2345,7 @@ const methods={
             const types=new Set();
             const collect=n=>{for(const c of n.components||[])types.add(c.type);n.children.forEach(collect);};
             data.roots.forEach(collect);
-            for(const type of types)if(!['cc.BoxCollider','cc.SphereCollider','cc.CapsuleCollider','cc.MeshCollider','cc.Terrain','cc.MeshRenderer'].includes(type)&&!await Editor.Message.request('scene','query-component-has-script',type))throw Error(type+' script is not compiled.');
+            for(const type of types)if(!['cc.BoxCollider','cc.SphereCollider','cc.CapsuleCollider','cc.MeshCollider','cc.Terrain','cc.MeshRenderer','cc.TerrainCollider'].includes(type)&&!await Editor.Message.request('scene','query-component-has-script',type))throw Error(type+' script is not compiled.');
             const ids=selected().slice();
             if(ids.length!==1)throw Error('Select one spline or parent Node as destination.');
             const current=ids[0],active=await invokeScene('querySpline',current);
@@ -2366,7 +2366,8 @@ const methods={
                 await writePortableComponents(id,n.components||[],guard,created);
                 if(data.version>=4)for(const c of n.components){
                     if(c.splineIndex!==null)pendingReferences.push({id,type:c.type,index:c.splineIndex});
-                    if(c.terrainUuid)pendingTerrainAssets.push({id,uuid:c.terrainUuid});
+                    if(c.type==='cc.TerrainCollider')pendingTerrainColliderAssets.push({id,uuid:c.terrainUuid});
+                    else if(c.terrainUuid)pendingTerrainAssets.push({id,uuid:c.terrainUuid});
                     if(c.type==='cc.MeshRenderer')pendingMaterialSources.push({id,meshUuid:c.meshUuid,materialUuids:c.materialUuids});
                     else if(c.meshUuid)pendingColliderMeshes.push({id,uuid:c.meshUuid});
                     if(c.sharedGraph)pendingSharedGraphs.push({id,type:c.type,record:c.sharedGraph});
@@ -2442,6 +2443,10 @@ const methods={
             for(const binding of pendingTerrainAssets){
                 guard();const result=await invokeScene('restoreAuthoringTerrainAsset',created,binding.id,binding.uuid);
                 if(!result?.ok)throw Error(result?.error||'Cannot restore Terrain asset.');
+            }
+            for(const binding of pendingTerrainColliderAssets){
+                guard();const result=await invokeScene('restoreAuthoringTerrainColliderAsset',created,binding.id,binding.uuid);
+                if(!result?.ok)throw Error(result?.error||'Cannot restore TerrainCollider asset.');
             }
             for(const binding of pendingTerrainSlots){
                 guard();const result=await invokeScene('restoreAuthoringSplineReference',created,binding.id,'Splines.SplineObjectController',binding.indices.map(index=>nodeRoots[index]),'graphTerrainNodes');
