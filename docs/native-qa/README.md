@@ -639,3 +639,6 @@ See [ADAPTIVE_QA_REVIEW.md](ADAPTIVE_QA_REVIEW.md) for the AR01–AR10 offline m
 
 ### Population Diagnostics native QA
 See [POPULATION_QA_REVIEW.md](POPULATION_QA_REVIEW.md) for PD01–PD10 offline CSV evidence review. Native acceptance NOT RUN.
+
+### Population Graph performance baseline
+See [POPULATION_PERFORMANCE.md](POPULATION_PERFORMANCE.md) for the headless benchmark and report interpretation. NOT_CERTIFIED.

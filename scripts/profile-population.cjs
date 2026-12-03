@@ -1,0 +1,122 @@
+'use strict';
+// Headless core-only baseline. Timings are observations, never CI latency gates.
+const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),cp=require('node:child_process'),{performance}=require('node:perf_hooks'),crypto=require('node:crypto');
+const root=path.resolve(__dirname,'..'),tmp=fs.mkdtempSync(path.join(os.tmpdir(),'population-profile-'));
+const sizes=[128,256,512,1024,2048],kinds=['distribution','density','collider','peer','spacing','combined'];
+const samples=12,warmup=3,seed=19;
+const v=(x=0,y=0,z=0)=>({x,y,z});
+const frame=x=>({position:v(x),forward:v(1),up:v(0,1),distance:x});
+function stats(values){
+ const sorted=values.slice().sort((a,b)=>a-b),quantile=q=>sorted[Math.ceil(q*sorted.length)-1];
+ return {samples:values.length,minMs:sorted[0],medianMs:(sorted[5]+sorted[6])/2,p95Ms:quantile(.95),maxMs:sorted.at(-1)};
+}
+try{
+ cp.execFileSync('tsc',['-p',path.join(root,'tsconfig.runtime.json'),'--noEmit','false','--outDir',tmp],{stdio:'pipe'});
+ const {compilePopulationGraph,PopulationGraphRunner}=require(path.join(tmp,'Core/SplinePopulationGraph.js'));
+ const {populationGate}=require(path.join(tmp,'Core/SplinePopulationMath.js'));
+ const {createPlacementReport}=require(path.join(tmp,'Core/SplinePlacementDiagnostics.js'));
+ const {formatPlacementCsv}=require(path.join(root,'dist/contributions/inspector/common.js'));
+ const results=[];
+ function fixture(n,kind){
+  const active=k=>kind===k||kind==='combined';
+  const nodes=[{id:'source',type:'spline'},{id:'dist',type:'count',input:'source',count:n,includeEnd:true}];
+  const add=node=>nodes.push({...node,input:nodes.at(-1).id});
+  if(active('collider'))add({id:'collider',type:'obstacle',clearance:0,footprintRadius:0});
+  if(active('peer'))add({id:'peer',type:'sharedOccupancy',clearance:.25,footprintRadius:.5});
+  if(active('density'))add({id:'density',type:'density',density:.75,seed});
+  if(active('spacing'))add({id:'spacing',type:'density',density:1,minWorldSpacing:3});
+  add({id:'prefab',type:'prefab',weights:[0,1],seed:55});add({id:'output',type:'output'});
+  // Keep host list sizes fixed across candidate sizes. Hit some indexes, pad with far-away entries.
+  const blocked=new Set(Array.from({length:Math.min(32,Math.ceil(n/16))},(_,j)=>j*16));
+  const occupied=new Set(Array.from({length:Math.ceil(n/8)},(_,j)=>j*8+3).filter(i=>i<n));
+  const box=(x,y=0)=>({kind:'aabb',bounds:{center:v(x,y),halfExtents:v(.25,.25,.25)}});
+  const shapes=[...blocked].map(i=>box(2*i));
+  while(shapes.length<64)shapes.push(box(100+shapes.length*2,1000));
+  const occupants=[...occupied].map(i=>({position:v(2*i),radius:1}));
+  while(occupants.length<512)occupants.push({position:v(100+occupants.length*2,1000),radius:1});
+  const ctx={sources:[{frames:[frame(0),frame(2*(n-1))],revision:'line-'+n,closed:false}],prefabSlotCount:2,
+   ...(active('collider')?{obstacles:{revision:'boxes',shapes}}:{}),
+   ...(active('peer')?{occupancy:{revision:'occupants',occupants}}:{})};
+  // Independent index-based oracle for the analytic two-unit line.
+  // Reuse the public seeded RNG only; no filter/grid or graph implementation is reused.
+  const expected=[],accepted=[];let lastAccepted=-Infinity;
+  for(let i=0;i<n;i++){
+   let reason='accepted';
+   if(active('collider')&&blocked.has(i))reason='collider';
+   else if(active('peer')&&occupied.has(i))reason='peer';
+   else if(active('density')&&populationGate(seed,i)>=.75)reason='density';
+   else if(active('spacing')&&i-lastAccepted<1.5)reason='spacing';
+   if(reason==='accepted'){accepted.push(i);lastAccepted=i;}
+   expected.push(reason);
+  }
+  const plan=compilePopulationGraph({version:1,nodes,output:'output'});
+  const edited=compilePopulationGraph({version:1,nodes:nodes.map(x=>x.id==='prefab'?{...x,weights:[1,0]}:x),output:'output'});
+  return {ctx,plan,edited,expected,accepted,obstacles:active('collider')?shapes.length:0,peers:active('peer')?occupants.length:0};
+ }
+ function verify(r,f,n,trace,slot){
+  assert.deepEqual(r.instances.map(p=>p.index),f.accepted);
+  assert(r.instances.every(p=>p.prefabSlot===slot&&Math.abs(p.position.x-p.index*2)<1e-8));
+  if(!trace){assert.equal(r.diagnostics,undefined);return;}
+  assert.equal(r.diagnostics.length,n);assert.deepEqual(r.diagnostics.map(p=>p.index),Array.from({length:n},(_,i)=>i));
+  assert.deepEqual(r.diagnostics.map(p=>p.reason),f.expected);
+  let last=0,rejected=0;
+  for(const stage of r.stages){
+   assert.equal(stage.input,last);
+   if(stage.id==='dist'){assert.equal(stage.output,n);assert.equal(stage.rejected,0);}
+   else assert.equal(stage.output+stage.rejected,stage.input);
+   last=stage.output;rejected+=stage.rejected;
+  }
+  assert.equal(last,f.accepted.length);assert.equal(rejected,n-f.accepted.length);
+ }
+ for(const n of sizes)for(const kind of kinds){
+  const f=fixture(n,kind),nodes=f.plan.nodes.length;
+  const runner=new PopulationGraphRunner(),reference=runner.evaluate(f.plan,f.ctx,true);
+  verify(reference,f,n,true,1);
+  assert.deepEqual(reference.metrics,{computed:nodes,reused:0,nodes});
+  const report=createPlacementReport(reference.diagnostics,reference.instances,reference.stages);
+  const csv=formatPlacementCsv(report.summary,report.rows);
+  const profiles={},timings={};
+  const modes=['cold','coldTrace','warm','warmTrace','prefabEdit','reportCsv'];
+  // All setup and all correctness checks run outside the measured interval.
+  const execute=mode=>{
+   let r,used=runner,trace=mode==='coldTrace'||mode==='warmTrace'||mode==='prefabEdit',plan=f.plan;
+   if(mode==='cold'||mode==='coldTrace')used=new PopulationGraphRunner();
+   else if(mode==='prefabEdit'){used=new PopulationGraphRunner();used.evaluate(f.plan,f.ctx);plan=f.edited;}
+   const start=performance.now();
+   if(mode==='reportCsv'){
+    const snapshot=createPlacementReport(reference.diagnostics,reference.instances,reference.stages);
+    r=formatPlacementCsv(snapshot.summary,snapshot.rows);
+   }else r=used.evaluate(plan,f.ctx,trace);
+   const elapsed=performance.now()-start;
+   if(mode==='reportCsv')assert.equal(r,csv);
+   else{
+    const computed=mode==='cold'||mode==='coldTrace'?nodes:mode==='prefabEdit'?2:0;
+    assert.deepEqual(r.metrics,{computed,reused:nodes-computed,nodes});
+    verify(r,f,n,trace,mode==='prefabEdit'?0:1);
+    if(trace&&mode!=='prefabEdit'){assert.deepEqual(r.diagnostics,reference.diagnostics);assert.deepEqual(r.stages,reference.stages);}
+    if(mode==='prefabEdit'){assert.deepEqual(r.diagnostics,reference.diagnostics);assert.deepEqual(r.stages,reference.stages);}
+    profiles[mode]=r.metrics;
+   }
+   return elapsed;
+  };
+  for(const mode of modes)timings[mode]=[];
+  // Rotate mode order to reduce systematic warmup/order bias.
+  for(let pass=0;pass<warmup+samples;pass++)for(let j=0;j<modes.length;j++){
+   const mode=modes[(j+pass)%modes.length],ms=execute(mode);
+   if(pass>=warmup)timings[mode].push(ms);
+  }
+  const row={kind,candidates:n,obstacles:f.obstacles,peers:f.peers,accepted:report.summary.accepted,rejected:report.summary.rejected,
+   byReason:report.summary.byReason,stages:reference.stages.map(s=>[s.id,s.input,s.output,s.rejected]),
+   csvSha256:crypto.createHash('sha256').update(csv).digest('hex'),metrics:profiles,latency:Object.fromEntries(modes.map(m=>[m,stats(timings[m])]))};
+  results.push(row);
+  console.log('POPULATION PROFILE',kind,n,'accepted='+row.accepted,'coldTraceMedianMs='+row.latency.coldTrace.medianMs.toFixed(3),'warmTraceMedianMs='+row.latency.warmTrace.medianMs.toFixed(3));
+ }
+ const output={schema:'cocos-splines/population-profile/v1',environment:'node-headless-not-native-cocos',nativeAcceptance:'NOT_CERTIFIED',node:process.version,platform:process.platform,arch:process.arch,commit:process.env.GITHUB_SHA||process.env.BUILD_SHA||null,generatedAt:new Date().toISOString(),
+  samples,warmup,notes:'Core graph evaluation only, synthetic host snapshots, no native scene collection/physics. Timings are observational. Deterministic oracle, cache and CSV parity are the only gates.',scenarios:results};
+ const dir=path.join(root,'builds');fs.mkdirSync(dir,{recursive:true});
+ fs.writeFileSync(path.join(dir,'population-profile-v2.json'),JSON.stringify(output,null,2)+'\n');
+ const lines=['# Population Graph headless baseline','','Observational median milliseconds; NOT_CERTIFIED. No native physics or Scene collection.','','| Scenario | Candidates | Accepted | Cold | Cold trace | Warm | Warm trace | Prefab edit + trace | Report CSV |','|---|---:|---:|---:|---:|---:|---:|---:|---:|'];
+ for(const r of results)lines.push('| '+[r.kind,r.candidates,r.accepted,...['cold','coldTrace','warm','warmTrace','prefabEdit','reportCsv'].map(m=>r.latency[m].medianMs.toFixed(3))].join(' | ')+' |');
+ fs.writeFileSync(path.join(dir,'population-profile-v2.md'),lines.join('\n')+'\n');
+ console.log('POPULATION PROFILE PASS: '+results.length+' scenarios; deterministic oracle and cache parity; NOT_CERTIFIED.');
+}finally{fs.rmSync(tmp,{recursive:true,force:true});}

@@ -672,6 +672,7 @@
     "package:preview": "node scripts/package-preview.cjs",
     "profile:adaptive": "node scripts/profile-adaptive.cjs",
     "profile:proximity": "node scripts/profile-proximity.cjs",
+  "profile:population": "node scripts/profile-population.cjs",
     "check:examples": "tsc -p tests/tsconfig.docs-examples.json --noEmit",
     "audit:distribution": "node scripts/release.cjs --dry-run"
   },
