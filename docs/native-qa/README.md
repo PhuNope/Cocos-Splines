@@ -633,3 +633,6 @@ Set `requirePrefabAssociation: true` in either override manifest to require repo
 ## Authoring Group / Asset Package acceptance
 
 See [Authoring Package acceptance matrix](authoring-package-acceptance.md). The headless V1–V25 fixture matrix does not certify native asset importers, Physics, Undo/Redo or Prefab persistence.
+
+### Adaptive Resample native QA
+See [ADAPTIVE_QA_REVIEW.md](ADAPTIVE_QA_REVIEW.md) for the AR01–AR10 offline manifest and evidence review; native acceptance NOT RUN.

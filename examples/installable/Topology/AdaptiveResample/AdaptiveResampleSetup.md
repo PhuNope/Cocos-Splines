@@ -48,3 +48,6 @@ World Core calls require an explicit shared row-major affine linear matrix (9 nu
 - Status: NOT RUN / PASS / FAIL / BLOCKED:
 
 Headless fixture tests cover import schema, resolved controls, planar axes, proof and readback; they cannot substitute for native Editor acceptance.
+
+## Offline acceptance evidence review (Phase 2.25e2)
+Use `docs/native-qa/adaptive-qa-acceptance.cjs` from the installed extension folder (not the project example folder). See `docs/native-qa/ADAPTIVE_QA_REVIEW.md` for manifest creation, geometry roles, observed checks, and report commands. It never certifies native acceptance. Geometry comparisons use absolute 1e-7 and quaternion sign equivalence; proof status and UI/Undo observations still require native evidence and human review.
