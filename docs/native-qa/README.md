@@ -645,3 +645,6 @@ See [POPULATION_PERFORMANCE.md](POPULATION_PERFORMANCE.md) for the headless benc
 
 ### Native Population review
 See [POPULATION_PERFORMANCE.md](POPULATION_PERFORMANCE.md) for `review-native-population.cjs init` and `review` workflow (NP01–NP20). Observational comparisons only; native acceptance remains NOT_CERTIFIED.
+
+### Native Population budget gate
+See [POPULATION_PERFORMANCE.md](POPULATION_PERFORMANCE.md). `gate-native-population.cjs init budgets.json` creates explicit null placeholders; `check manifest.json budgets.json result.json` revalidates raw reports and applies P95/P99 per-case budgets. No native approval.
