@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),cp=require('node:child_process');
 const tool=path.join(__dirname,'../docs/native-qa/population-qa-acceptance.cjs');
-const {parseCsv,summarize,compareRows,caseIssues,createManifest,review}=require(tool);
+const {parseCsv,parseEvidence,summarize,compareRows,caseIssues,createManifest,review}=require(tool);
 const fixture=fs.readFileSync(path.join(__dirname,'../examples/installable/Population/Diagnostics/ExpectedGraphReport.csv'),'utf8');
 const header=fixture.split(/\r?\n/)[0],graph=parseCsv(fixture);
 const env={buildSha:'a'.repeat(40),creator:'3.8.8',gizmos:'3.0.3',pluginVersion:'0.9.12',os:'fixture',scene:'fixture.scene'};
@@ -55,6 +55,54 @@ try{
  assert.equal(run('review','manifest.json','incomplete.json').status,1);
  write('manifest.json',JSON.stringify(m));assert.equal(run('review','manifest.json','review.json').status,0);
  assert.equal(JSON.parse(fs.readFileSync(path.join(dir,'review.json'),'utf8')).nativeAcceptance,'NOT_CERTIFIED');
+
+ // Direct JSON ingestion, using the actual Inspector formatter.
+ const {formatPlacementEvidence}=require('../dist/contributions/inspector/common.js');
+ const evidence=(csv,stageList=null,meta={})=>{
+  const rows=parseCsv(csv),summary=summarize(rows);
+  const rejectedReasons=['surface','collider','peer','exclusion','density','spacing'];
+  summary.examples=Object.fromEntries(rejectedReasons.map(reason=>[reason,rows.filter(r=>r.reason===reason).slice(0,3).map(r=>r.index)]));
+  if(stageList){
+   const types=['count','obstacle','sharedOccupancy','spatialDensity','density','prefab','output'];
+   const examples=[[],[0],[5],[2],[4],[],[]];
+   summary.graphStages=stageList.map(([id,input,output,rejected],i)=>({id,type:types[i],input,output,rejected,examples:examples[i]}));
+  }
+  return formatPlacementEvidence(summary,rows.map(r=>({index:r.index,progress:r.progress,position:{x:r.x,y:r.y,z:r.z},radius:r.radius,prefabSlot:r.slot,reason:r.reason})),
+   {nodeUuid:'controller',pluginVersion:env.pluginVersion,buildSha:env.buildSha,capturedAt:'2026-12-03T00:00:00.000Z',...meta});
+ };
+ const jsonGraph=evidence(fixture,stages);
+ assert.deepEqual(parseEvidence(jsonGraph,env).rows,graph);
+ const tamper=fn=>{const v=JSON.parse(jsonGraph);fn(v);return JSON.stringify(v);};
+ for(const [fn,pattern] of [
+  [v=>v.capture.buildSha=null,/SHA/],[v=>v.capture.buildSha='b'.repeat(40),/SHA/],
+  [v=>v.capture.pluginVersion='other',/version/],[v=>v.capture.capturedAt='2026-02-30T00:00:00.000Z',/metadata/],
+  [v=>v.summary.byReason.spacing=2,/summary/],[v=>v.summary.prefabVariants[0].slot=2,/summary/],
+  [v=>v.stages[2][1]=99,/flow/],[v=>v.mode='ordinary',/ordinary/i],
+  [v=>v.csv=v.csv.replace('accepted,accepted','rejected,accepted'),/status/]
+ ])assert.throws(()=>parseEvidence(tamper(fn),env),pattern);
+ const j=JSON.parse(JSON.stringify(m));
+ const setJson=(index,role,data)=>{
+  const row=j.cases[index],name=row.id+'-'+role+'.json',old=row.csv[role];
+  write(name,data);row.evidence=row.evidence.filter(p=>p!==old).concat(name);
+  delete row.csv[role];row.json??={};row.json[role]=name;
+ };
+ setJson(5,'report',jsonGraph);delete j.cases[5].checks.stages;
+ setJson(6,'first',jsonGraph);delete j.cases[6].checks.firstStages;
+ setJson(6,'repeat',jsonGraph);delete j.cases[6].checks.repeatStages;
+ setJson(7,'graph',jsonGraph);
+ setJson(9,'before',jsonGraph);setJson(9,'reopened',jsonGraph);
+ setJson(0,'report',evidence(ordinary(6)));
+ let jr=review(j,dir);assert.equal(jr.issues,0);assert.equal(jr.nativeAcceptance,'NOT_CERTIFIED');
+ assert.equal(jr.cases[5].captures.report.buildSha,env.buildSha);
+ assert.deepEqual(jr.cases[5].captures.report.stages,stages);
+ assert.equal(jr.cases[7].summaries.large.total,200);
+ j.cases[5].checks.stages=[];assert(review(j,dir).cases[5].issues.some(i=>i.includes('conflicts')));delete j.cases[5].checks.stages;
+ const jp=j.cases[6].json.repeat;write(jp,evidence(fixture,stages,{nodeUuid:'other'}));assert(review(j,dir).cases[6].issues.some(i=>i.includes('UUID')));
+ write(jp,evidence(fixture,stages,{capturedAt:'2026-12-02T00:00:00.000Z'}));assert(review(j,dir).cases[6].issues.some(i=>i.includes('time order')));write(jp,jsonGraph);
+ j.cases[5].evidence=j.cases[5].evidence.filter(p=>p!=='PD06.txt');assert(review(j,dir).cases[5].issues.some(i=>i.includes('independent')));j.cases[5].evidence.push('PD06.txt');
+ j.cases[5].csv.report='PD06-report.csv';j.cases[5].evidence.push('PD06-report.csv');assert.throws(()=>review(j,dir),/duplicate JSON/);delete j.cases[5].csv.report;j.cases[5].evidence.pop();
+ write('json-manifest.json',JSON.stringify(j));assert.equal(run('review','json-manifest.json','json-review.json').status,0);
+
  m.cases[1].status='BLOCKED';assert.equal(review(m,dir).status,'incomplete-or-inconsistent');
  m.cases[9].id='PD01';assert.throws(()=>review(m,dir),/duplicate/);
  assert.throws(()=>createManifest({...env,buildSha:'abc'}),/metadata/);

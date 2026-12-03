@@ -31,6 +31,65 @@ function summarize(rows){
  for(const r of rows){byReason[r.reason]++;if(r.slot!==null)slots.set(r.slot,(slots.get(r.slot)||0)+1);}
  return {total:rows.length,accepted:byReason.accepted,rejected:rows.length-byReason.accepted,byReason,prefabVariants:Array.from(slots,([slot,accepted])=>({slot,accepted})).sort((a,b)=>a.slot-b.slot)};
 }
+// Validate a complete detached Inspector snapshot before trusting any summary.
+function parseEvidence(text,env){
+ check(typeof text==='string'&&Buffer.byteLength(text)<=1024*1024,'JSON evidence size limit');
+ const v=JSON.parse(text.replace(/^\uFEFF/,''));
+ check(obj(v)&&v.schema==='cocos-splines/placement-evidence/v1','Invalid placement evidence schema');
+ const a=v.capture;
+ check(obj(a)&&str(a.nodeUuid,128)&&str(a.pluginVersion,64)&&
+  !/[\u0000-\u001f\u007f]/.test(a.nodeUuid+a.pluginVersion)&&
+  (a.buildSha===null||typeof a.buildSha==='string'&&/^[a-f0-9]{40}$/.test(a.buildSha))&&
+  typeof a.capturedAt==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(a.capturedAt)&&
+  Number.isFinite(Date.parse(a.capturedAt))&&new Date(a.capturedAt).toISOString()===a.capturedAt,'Invalid capture metadata');
+ if(env){
+  environment(env);
+  check(a.buildSha!==null&&a.buildSha===env.buildSha.toLowerCase(),'Capture build SHA missing or mismatched');
+  check(a.pluginVersion===env.pluginVersion,'Capture plugin version mismatch');
+ }
+ const rows=parseCsv(v.csv),summary=summarize(rows),s=v.summary;
+ check(obj(s)&&['total','accepted','rejected'].every(k=>s[k]===summary[k])&&
+  obj(s.byReason)&&Object.keys(s.byReason).length===REASONS.length&&REASONS.every(k=>s.byReason[k]===summary.byReason[k])&&
+  Array.isArray(s.prefabVariants)&&s.prefabVariants.length===summary.prefabVariants.length&&
+  s.prefabVariants.every((p,i)=>obj(p)&&p.slot===summary.prefabVariants[i].slot&&p.accepted===summary.prefabVariants[i].accepted),
+  'Capture summary differs from embedded CSV');
+ check(v.mode==='ordinary'||v.mode==='graph','Invalid capture mode');
+ if(v.mode==='ordinary')check(v.stages===null,'Ordinary capture cannot contain graph stages');
+ else{
+  check(Array.isArray(v.stages)&&v.stages.length>=3&&v.stages.length<=31,'Invalid graph stage count');
+  let previous=0,rejected=0;const ids=new Set();
+  for(let i=0;i<v.stages.length;i++){
+   const r=v.stages[i];check(Array.isArray(r)&&r.length===4,'Invalid graph stage tuple');
+   const [id,input,output,drop]=r;
+   check(typeof id==='string'&&/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(id)&&!ids.has(id)&&
+    [input,output,drop].every(n=>Number.isInteger(n)&&n>=0&&n<=2048)&&input===previous&&
+    (i===0?output===summary.total&&drop===0:output+drop===input)&&
+    (i<v.stages.length-2||drop===0),'Invalid graph stage flow');
+   ids.add(id);previous=output;rejected+=drop;
+  }
+  check(previous===summary.accepted&&rejected===summary.rejected,'Graph stage totals differ from CSV');
+ }
+ return {rows,summary,mode:v.mode,stages:v.stages,capture:{nodeUuid:a.nodeUuid,pluginVersion:a.pluginVersion,buildSha:a.buildSha,capturedAt:a.capturedAt}};
+}
+function captureChecks(id,captures,checks){
+ const issues=[],merged={...checks};
+ const graphRoles={PD06:['report'],PD07:['first','repeat'],PD08:['graph'],PD10:['before','reopened']}[id]||[];
+ const stageKeys={PD06:{report:'stages'},PD07:{first:'firstStages',repeat:'repeatStages'}}[id]||{};
+ for(const [role,v] of Object.entries(captures)){
+  const expected=graphRoles.includes(role)?'graph':'ordinary';
+  if(v.mode!==expected)issues.push(role+': expected '+expected+' capture');
+  if(expected==='graph'&&JSON.stringify(v.stages)!==JSON.stringify(stages))issues.push(role+': fixture stages mismatch');
+  const k=stageKeys[role];
+  if(k){
+   if(Object.hasOwn(merged,k)&&JSON.stringify(merged[k])!==JSON.stringify(v.stages))issues.push(role+': reported '+k+' conflicts with capture');
+   merged[k]=v.stages;
+  }
+ }
+ const sequence={PD07:['first','repeat'],PD09:['before','after','refreshed'],PD10:['before','reopened']}[id]||[];
+ const available=sequence.filter(r=>captures[r]).map(r=>captures[r].capture);
+ if(available.some((a,i)=>i>0&&(a.nodeUuid!==available[0].nodeUuid||a.capturedAt<available[i-1].capturedAt)))issues.push('Capture sequence changed Node UUID or time order');
+ return {issues,checks:merged};
+}
 function compareRows(a,b,ignoreRadius=false){
  if(a.length!==b.length)return ['Expected '+b.length+' rows, got '+a.length];
  const issues=[];
@@ -73,7 +132,7 @@ function caseIssues(id,m,c){
 function environment(e){
  check(obj(e)&&typeof e.buildSha==='string'&&/^[a-f0-9]{40}$/i.test(e.buildSha)&&['creator','gizmos','pluginVersion','os','scene'].every(k=>str(e[k])),'Invalid environment metadata');
 }
-function createManifest(e){environment(e);return {schema:SCHEMA,environment:{...e},cases:IDS.map(id=>({id,status:'NOT RUN',observations:'',evidence:[],csv:{},checks:{}}))};}
+function createManifest(e){environment(e);return {schema:SCHEMA,environment:{...e},cases:IDS.map(id=>({id,status:'NOT RUN',observations:'',evidence:[],csv:{},json:{},checks:{}}))};}
 function read(file,max){
  const s=fs.lstatSync(file);check(s.isFile()&&s.size>0&&s.size<=max,'Expected bounded regular file: '+file);
  const bytes=fs.readFileSync(file);check(bytes.length>0&&bytes.length<=max,'Evidence size changed');return bytes;
@@ -88,25 +147,33 @@ function review(m,folder){
  const base=fs.realpathSync(folder),seen=new Set(),files=new Map(),cases=[],totals=Object.fromEntries(STATUS.map(s=>[s,0]));let bytesTotal=0;
  for(const r of m.cases){
   check(obj(r)&&IDS.includes(r.id)&&!seen.has(r.id)&&STATUS.includes(r.status),'Invalid or duplicate case');seen.add(r.id);totals[r.status]++;
-  check(typeof r.observations==='string'&&r.observations.length<=8192&&Array.isArray(r.evidence)&&r.evidence.length<=16&&new Set(r.evidence).size===r.evidence.length&&obj(r.csv)&&obj(r.checks),'Invalid case evidence');
+  check(typeof r.observations==='string'&&r.observations.length<=8192&&Array.isArray(r.evidence)&&r.evidence.length<=16&&new Set(r.evidence).size===r.evidence.length&&obj(r.csv??{})&&obj(r.json??{})&&obj(r.checks),'Invalid case evidence');
+  const csv=r.csv??{},json=r.json??{};
   if(['PASS','FAIL'].includes(r.status))check(str(r.observations,8192)&&r.evidence.length,'PASS/FAIL needs evidence and observations');
   if(r.status==='BLOCKED')check(str(r.observations,8192),'BLOCKED needs reason');
-  if(r.status==='NOT RUN')check(!r.evidence.length&&!Object.keys(r.csv).length&&!Object.keys(r.checks).length,'NOT RUN cannot contain captures/checks');
+  if(r.status==='NOT RUN')check(!r.evidence.length&&!Object.keys(csv).length&&!Object.keys(json).length&&!Object.keys(r.checks).length,'NOT RUN cannot contain captures/checks');
   const evidence=r.evidence.map(p=>{
    if(!files.has(p)){const b=read(safePath(base,p),16*1024*1024);bytesTotal+=b.length;check(bytesTotal<=128*1024*1024,'Total evidence limit');files.set(p,{b,sha256:crypto.createHash('sha256').update(b).digest('hex')});}
    const f=files.get(p);return {path:p,bytes:f.b.length,sha256:f.sha256};
   });
-  const models={},summaries={};
-  for(const [role,p] of Object.entries(r.csv)){
+  const models={},summaries={},captures={};
+  for(const [role,p] of Object.entries(csv)){
    check(ROLES[r.id].includes(role)&&typeof p==='string'&&p.endsWith('.csv')&&r.evidence.includes(p),'Invalid CSV role/path');
    const b=files.get(p).b;check(b.length<=512*1024,'CSV size limit');models[role]=parseCsv(b.toString('utf8'));summaries[role]=summarize(models[role]);
   }
-  const issues=r.status==='PASS'?caseIssues(r.id,models,r.checks):[];
-  if(r.status==='PASS'){
-   if(new Set(Object.values(r.csv)).size!==Object.keys(r.csv).length)issues.push('Distinct captures require distinct paths');
-   if(!r.evidence.some(p=>!p.toLowerCase().endsWith('.csv')))issues.push('Missing independent observation log/screenshot');
+  for(const [role,p] of Object.entries(json)){
+   check(ROLES[r.id].includes(role)&&!Object.hasOwn(csv,role)&&typeof p==='string'&&p.endsWith('.json')&&r.evidence.includes(p),'Invalid or duplicate JSON capture role/path');
+   const b=files.get(p).b;check(b.length<=1024*1024,'JSON evidence size limit');
+   const v=parseEvidence(b.toString('utf8'),m.environment);models[role]=v.rows;summaries[role]=v.summary;captures[role]=v;
   }
-  cases.push({id:r.id,reportedStatus:r.status,observations:r.observations,evidence,summaries,issues,status:issues.length?'review-required':r.status==='PASS'?'reported-pass-consistent':'not-verified'});
+  const derived=captureChecks(r.id,captures,r.checks);
+  const issues=r.status==='PASS'?[...derived.issues,...caseIssues(r.id,models,derived.checks)]:[];
+  if(r.status==='PASS'){
+   const capturePaths=[...Object.values(csv),...Object.values(json)];
+   if(new Set(capturePaths).size!==capturePaths.length)issues.push('Distinct captures require distinct paths');
+   if(!r.evidence.some(p=>!capturePaths.includes(p)&&!p.toLowerCase().endsWith('.csv')&&(Object.keys(json).length===0||!p.toLowerCase().endsWith('.json'))))issues.push('Missing independent observation log/screenshot');
+  }
+  cases.push({id:r.id,reportedStatus:r.status,observations:r.observations,evidence,summaries,captures:Object.fromEntries(Object.entries(captures).map(([role,v])=>[role,{...v.capture,mode:v.mode,stages:v.stages}])),issues,status:issues.length?'review-required':r.status==='PASS'?'reported-pass-consistent':'not-verified'});
  }
  const issues=cases.reduce((n,r)=>n+r.issues.length,0);
  return {schema:'cocos-splines/population-native-qa-review/v1',environment:m.environment,totals,issues,status:totals.PASS===10&&!issues?'reported-pass-review-required':'incomplete-or-inconsistent',nativeAcceptance:'NOT_CERTIFIED',cases};
@@ -121,4 +188,4 @@ if(require.main===module){
   if(cmd==='review'&&result.status!=='reported-pass-review-required')process.exitCode=1;
  }catch(e){console.error(e.message);process.exitCode=1;}
 }
-module.exports={parseCsv,summarize,compareRows,caseIssues,createManifest,review};
+module.exports={parseCsv,parseEvidence,summarize,compareRows,caseIssues,createManifest,review};
