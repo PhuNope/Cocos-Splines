@@ -157,6 +157,25 @@ for(const options of [{payload:''},{payload:'!!!!'},{payload:embeddedPng.toStrin
  const scan=scanFbxResources(linkedAsciiFbx(options),fbxPath);
  assert(scan.resources.some(r=>r.path==='assets/textures/a b.png'));assert.equal(scan.resolvedEmbedded,undefined);
 }
+const {compareAssetMetadata}=require('../src/SplineAuthoringAssetPackage');
+const metaBytes=value=>Buffer.from(JSON.stringify(value));
+const metaBase={uuid,ver:'1.0',importer:'texture',userData:{filter:'linear',secret:'do-not-echo'},subMetas:{abc:{uuid:dep}},dependencies:[dep]};
+const sameMeta=metaBytes(metaBase);
+assert.equal(compareAssetMetadata(sameMeta,sameMeta).classification,'unchanged');
+const formatted=compareAssetMetadata(sameMeta,Buffer.from(JSON.stringify(metaBase,null,2)));
+assert.equal(formatted.classification,'parsed-json-equivalent');assert.equal(formatted.automaticAcceptance,false);
+assert.equal(compareAssetMetadata(sameMeta,metaBytes({...metaBase,uuid:missing})).classification,'root-uuid-changed');
+const changedMeta=compareAssetMetadata(sameMeta,metaBytes({...metaBase,ver:'2.0',subMetas:{abc:{uuid:missing}},dependencies:[missing],userData:{filter:'nearest',secret:'changed-secret'}}));
+assert.deepEqual(changedMeta.categories,['importer','reference','settings-or-other','subasset']);
+assert(!JSON.stringify(changedMeta).includes('changed-secret')&&!JSON.stringify(changedMeta).includes('do-not-echo'));
+assert.equal(compareAssetMetadata(null,sameMeta).classification,'generated-metadata');
+assert.equal(compareAssetMetadata(sameMeta,null).classification,'missing-metadata');
+assert.equal(compareAssetMetadata(sameMeta,Buffer.from('invalid')).classification,'invalid-metadata');
+const many=compareAssetMetadata(sameMeta,metaBytes({...metaBase,userData:Object.fromEntries(Array.from({length:100},(_,i)=>['k'+i,i]))}));
+assert(many.truncated);assert.equal(many.changes.length,24);
+let deep={leaf:1};for(let i=0;i<70;i++)deep={child:deep};
+let deep2={leaf:2};for(let i=0;i<70;i++)deep2={child:deep2};
+assert.equal(compareAssetMetadata(metaBytes({...metaBase,userData:deep}),metaBytes({...metaBase,userData:deep2})).classification,'comparison-incomplete');
 const scan=scanSerializedReferences(JSON.stringify([{__uuid__:uuid},{nested:{__uuid__:dep}},{__uuid__:uuid},{__uuid__:'bad'},{text:missing}]));
 assert.deepEqual(scan.refs.sort(),[uuid,dep].sort());assert.deepEqual(scan.unknown,['bad']);
 
@@ -216,6 +235,15 @@ assert.deepEqual(scan.refs.sort(),[uuid,dep].sort());assert.deepEqual(scan.unkno
    };
    review=await workflow.planAssetPackageImport(verified,{project:dest,request:indexed});
    assert.deepEqual(review.counts,{new:1,reuse:1,conflict:0});
+   const destMeta=path.join(destRoot,'A.prefab.meta'),originalMeta=fs.readFileSync(destMeta);
+   fs.writeFileSync(destMeta,JSON.stringify(JSON.parse(originalMeta),null,2));
+   review=await workflow.planAssetPackageImport(verified,{project:dest,request:indexed});
+   assert.equal(review.canPrepareInstall,false);
+   assert.equal(review.items.find(x=>x.path==='assets/A.prefab').metadataDiagnostic.classification,'parsed-json-equivalent');
+   fs.writeFileSync(destMeta,JSON.stringify({uuid:missing}));
+   review=await workflow.planAssetPackageImport(verified,{project:dest,request:indexed});
+   assert.equal(review.items.find(x=>x.path==='assets/A.prefab').metadataDiagnostic.classification,'root-uuid-changed');
+   fs.writeFileSync(destMeta,originalMeta);
    fs.appendFileSync(path.join(destRoot,'A.prefab'),' ');
    review=await workflow.planAssetPackageImport(verified,{project:dest,request:indexed});assert.equal(review.counts.conflict,1);
    fs.writeFileSync(path.join(destRoot,'b.MTL'),'case alias');
@@ -385,7 +413,12 @@ assert.deepEqual(scan.refs.sort(),[uuid,dep].sort());assert.deepEqual(scan.unkno
    fs.writeFileSync(path.join(rawRoot,'models/mesh.bin'),Buffer.alloc(8,1));
    assert.equal((await workflow.planAssetPackageImport(rawVerified,rawOpts)).canPrepareInstall,false);
    fs.rmSync(rawRoot,{recursive:true});fs.mkdirSync(rawRoot);rawIndexed=false;rawGenerateMeta=true;
-   await assert.rejects(()=>workflow.installVerifiedAssetPackage(rawManifest,rawApproval,rawOpts),/rollback incomplete/);
+   await assert.rejects(()=>workflow.installVerifiedAssetPackage(rawManifest,rawApproval,rawOpts),error=>{
+      assert.match(error.message,/rollback incomplete/);
+      assert.equal(error.packageDiagnostic.stage,'post-refresh-before-rollback');
+      assert.equal(error.packageDiagnostic.plan.items.find(x=>x.path==='assets/models/mesh.bin').metadataDiagnostic.classification,'generated-metadata');
+      assert(error.packageDiagnostic.rollbackIncomplete);return true;
+   });
    assert(fs.existsSync(path.join(rawRoot,'models/mesh.bin'))&&fs.existsSync(path.join(rawRoot,'models/mesh.bin.meta')));
    rawGenerateMeta=false;missingSidecar=false;fs.writeFileSync(rawBin+'.meta',JSON.stringify({uuid:binId}));
    // Same indexed sources, now with a GLB JSON chunk and embedded BIN.

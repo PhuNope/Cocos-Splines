@@ -2311,16 +2311,16 @@ const methods={
             guard();
             const file=choice.filePaths[0],workflow=require('./SplineAuthoringAssetPackage'),options={project,request:(...args)=>Editor.Message.request(...args),guard};
             const approved=await workflow.planAssetPackageImport(workflow.readVerifiedAssetPackage(file),options);
-            if(!approved.canPrepareInstall)throw Error('Package has conflicts or missing dependencies. Use Verify Package / Plan Import first.');
+            if(!approved.canPrepareInstall)return {...alertError('install-spline-authoring-asset-package',Error('Package has conflicts or missing dependencies. Use Verify Package / Plan Import first.')),packageDiagnostic:{stage:'preflight',plan:approved}};
             const answer=await Editor.Dialog.info('Install verified source assets into this project?',{
-                title:'Install Asset Package',detail:approved.counts.new+' new source/meta pairs; '+approved.counts.reuse+' reused.\nDestination: '+path.join(project,'assets')+
+                title:'Install Asset Package',detail:approved.counts.new+' new source assets / sidecars; '+approved.counts.reuse+' reused.\nDestination: '+path.join(project,'assets')+
                     '\nDependency coverage is partial. Install only trusted packages. Existing assets will not be overwritten. No Scene is imported. Review the manifest and back up the project first.',
                 buttons:['Install verified assets','Cancel'],default:1,cancel:1});
             if(answer?.response!==0)return {ok:false,canceled:true};
             guard();
             const result=await workflow.installVerifiedAssetPackage(file,approved,options);
             return {ok:true,...result,message:'Asset installation verified. Import the authoring group separately.'};
-        }catch(error){return alertError('install-spline-authoring-asset-package',error);}
+        }catch(error){return {...alertError('install-spline-authoring-asset-package',error),...(error?.packageDiagnostic?{packageDiagnostic:error.packageDiagnostic}:{})};}
         finally{authoringAssetInstallBusy=false;}
     },
     async inspectSplineAuthoringGroupAssets(input,mappingText=''){

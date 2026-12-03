@@ -56,3 +56,7 @@ Use a real glTF/GLB external `.bin` with no `.meta` and no AssetDB UUID. Confirm
 ### Unindexed texture/media sidecars (AP02/AP09)
 
 Use actual glTF/GLB images and FBX ASCII/Binary media with neither UUID nor metadata. Verify raw paths/hashes and native rendered results. If Creator registers media or generates metadata, current policy reports conflict and preserves affected files. Record importer version and generated metadata; test missing media, stale metadata, reuse and embedded image exclusion. NOT RUN.
+
+### Metadata diagnostics evidence (AP07/AP08)
+
+Save Verify Package / Plan Import JSON before installing. If refresh changes metadata, copy the labelled post-refresh-before-rollback diagnostic from Inspector before running a new plan. Record exact package/native hashes, Creator/importer version, field paths/categories, retained files, UUID/type/URL readback, rendered result and manually reviewed metadata diff. Categories are not an allowlist. Formatting-only differences, generated metadata and changed root/subasset identities remain conflicts. NOT RUN.

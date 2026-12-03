@@ -496,6 +496,53 @@ function verifyMeta(meta,uuid){
     if(value?.uuid!==expected)throw Error('Source asset .meta UUID mismatch.');
     return value;
 }
+// Read-only diagnostics, not a metadata normalization allowlist.
+function compareAssetMetadata(before,after){
+    const result={beforeSha256:before===null?null:sha(before),afterSha256:after===null?null:sha(after),
+        classification:'unchanged',categories:[],changes:[],truncated:false,automaticAcceptance:false};
+    if(result.beforeSha256===result.afterSha256)return result;
+    const parse=bytes=>{
+        if(!Buffer.isBuffer(bytes)||bytes.length>MAX_SCAN)return null;
+        try{
+            const value=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+            return value&&typeof value==='object'&&!Array.isArray(value)&&isRootUuid(value.uuid)?value:null;
+        }catch{return null;}
+    };
+    const a=before===null?null:parse(before),b=after===null?null:parse(after);
+    if(before!==null&&!a||after!==null&&!b){result.classification='invalid-metadata';result.categories=['invalid'];return result;}
+    if(before===null||after===null){result.classification=before===null?'generated-metadata':'missing-metadata';result.categories=['identity'];return result;}
+    const categories=new Set(),stack=[{a,b,p:[]}];let visited=0;
+    const category=p=>{
+        if(p[0]==='uuid')return 'root-identity';
+        if(p[0]==='subMetas')return 'subasset';
+        if(p.some(k=>/^(?:uuid|__uuid__|assetUuid|dependencies|deps)$/i.test(k)))return 'reference';
+        if(['ver','importer','importerVersion','imported'].includes(p[0]))return 'importer';
+        return 'settings-or-other';
+    };
+    const note=(p,kind)=>{
+        const type=category(p);categories.add(type);
+        if(result.changes.length<24)result.changes.push({path:('/'+p.map(k=>String(k).replace(/~/g,'~0').replace(/\//g,'~1')).join('/')).slice(0,256),kind,category:type});
+        else result.truncated=true;
+    };
+    while(stack.length){
+        const x=stack.pop();
+        if(++visited>20000||x.p.length>64){result.truncated=true;categories.add('unexamined');break;}
+        if(x.a===x.b)continue;
+        const objects=x.a!==null&&x.b!==null&&typeof x.a==='object'&&typeof x.b==='object'&&Array.isArray(x.a)===Array.isArray(x.b);
+        if(!objects){note(x.p,'changed');continue;}
+        const keys=new Set([...Object.keys(x.a),...Object.keys(x.b)]);
+        if(keys.size+stack.length+visited>20000){result.truncated=true;categories.add('unexamined');break;}
+        for(const key of [...keys].sort().reverse()){
+            const p=[...x.p,key];
+            if(!Object.hasOwn(x.a,key))note(p,'added');
+            else if(!Object.hasOwn(x.b,key))note(p,'removed');
+            else stack.push({a:x.a[key],b:x.b[key],p});
+        }
+    }
+    result.categories=[...categories].sort();
+    result.classification=a.uuid!==b.uuid?'root-uuid-changed':categories.size===0?'parsed-json-equivalent':categories.has('unexamined')?'comparison-incomplete':'metadata-fields-changed';
+    return result;
+}
 async function collectAssetPackage(input,{project,request,guard=()=>{}}){
     if(typeof project!=='string'||!path.isAbsolute(project)||typeof request!=='function')throw Error('Project asset resolver unavailable.');
     const root=path.join(project,'assets'),model=parseSplineAuthoringGroupJSON(input);
@@ -834,17 +881,21 @@ async function planAssetPackageImport(verified,{project,request,guard=()=>{}}){
     }
     for(const file of verified.files.values()){
         const reasons=[],url='db://'+file.path;
+        let metadataDiagnostic=null;
         const source=inspectDestinationPath(root,file.path),meta=inspectDestinationPath(root,file.path+'.meta');
         if(source.conflict||meta.conflict)reasons.push(source.conflict||meta.conflict);
         if(file.sourceUuid===null){
             const indexed=await fetch('query-uuid',url);
             if(indexed!=null&&indexed!=='')reasons.push('unindexed sidecar path already has an AssetDB UUID');
-            if(meta.exists)reasons.push('unindexed sidecar metadata exists');
+            if(meta.exists){
+                reasons.push('unindexed sidecar metadata exists');
+                try{metadataDiagnostic=compareAssetMetadata(null,readStable(root,meta.file,MAX_SCAN));}catch{reasons.push('sidecar metadata cannot be verified');}
+            }
             if(source.exists&&!reasons.length){
                 try{if(sha(readStable(root,source.file,MAX_FILE))!==file.sha256)reasons.push('existing sidecar content differs');}
                 catch{reasons.push('existing sidecar cannot be verified');}
             }
-            items.push({path:file.path,sourceUuid:null,status:reasons.length?'conflict':source.exists?'reuse':'new',reasons:[...new Set(reasons)]});
+            items.push({path:file.path,sourceUuid:null,status:reasons.length?'conflict':source.exists?'reuse':'new',reasons:[...new Set(reasons)],...(metadataDiagnostic?{metadataDiagnostic}:{})});
             continue;
         }
         if(source.exists!==meta.exists)reasons.push('source/meta pair is incomplete');
@@ -854,11 +905,19 @@ async function planAssetPackageImport(verified,{project,request,guard=()=>{}}){
             if(rootInfo.uuid!==file.sourceUuid||await fetch('query-url',file.sourceUuid)!==url)reasons.push('source UUID already used at another path');
         }
         const exists=source.exists&&meta.exists;
-        if(exists&&!reasons.length){
+        if(meta.exists&&!meta.conflict){
+            try{
+                const currentMeta=readStable(root,meta.file,MAX_SCAN);
+                if(sha(currentMeta)!==file.metaSha256){
+                    metadataDiagnostic=compareAssetMetadata(file.metaData,currentMeta);
+                    reasons.push('existing metadata content differs; importer normalization is not automatically accepted');
+                }
+            }catch{reasons.push('existing metadata cannot be verified');}
+        }else if(source.exists&&!meta.exists&&!meta.conflict)metadataDiagnostic=compareAssetMetadata(file.metaData,null);
+        if(exists&&!source.conflict&&!meta.conflict){
             try{
                 if(sha(readStable(root,source.file,MAX_FILE))!==file.sha256)reasons.push('existing source content differs');
-                if(sha(readStable(root,meta.file,MAX_SCAN))!==file.metaSha256)reasons.push('existing metadata content differs; importer normalization is not automatically accepted');
-            }catch{reasons.push('existing source/meta cannot be verified');}
+            }catch{reasons.push('existing source cannot be verified');}
             if(existingUuid!==file.sourceUuid||rootInfo?.uuid!==file.sourceUuid)reasons.push('existing asset not indexed with expected UUID');
         }else if(!exists&&(rootInfo!=null||existingUuid!=null&&existingUuid!==''))reasons.push('AssetDB record exists without matching source/meta pair');
         for(const entry of byPath.get(file.path)||[]){
@@ -866,7 +925,7 @@ async function planAssetPackageImport(verified,{project,request,guard=()=>{}}){
             if(exists&&(info?.uuid!==entry.uuid||info.type!==entry.type))reasons.push('existing asset/subasset has wrong UUID or type: '+entry.uuid);
             if(!exists&&info!=null)reasons.push('asset/subasset UUID already indexed: '+entry.uuid);
         }
-        items.push({path:file.path,sourceUuid:file.sourceUuid,status:reasons.length?'conflict':exists?'reuse':'new',reasons:[...new Set(reasons)]});
+        items.push({path:file.path,sourceUuid:file.sourceUuid,status:reasons.length?'conflict':exists?'reuse':'new',reasons:[...new Set(reasons)],...(metadataDiagnostic?{metadataDiagnostic}:{})});
     }
     const dependencies=[];
     for(const item of verified.manifest.unresolved){
@@ -963,7 +1022,7 @@ async function installVerifiedAssetPackage(manifestFile,approvedPlan,{project,re
         // Do not accept importers that changed UUIDs or rewrote source/meta bytes.
         const after=await planAssetPackageImport(verified,{project,request,guard});
         if(!after.canPrepareInstall||after.counts.new!==0||after.counts.reuse!==verified.files.size)
-            throw Error('AssetDB post-install UUID/type/content readback failed.');
+            throw Object.assign(Error('AssetDB post-install UUID/type/content readback failed.'),{packagePlan:after});
         return {installed:newItems.length,reused:fresh.counts.reuse,plan:after,complete:false,authoring:serializeSplineAuthoringGroupJSON(verified.model),mapping:JSON.stringify(createPortableAssetMapping(verified.model),null,2)};
     }catch(error){
         const cleanup=[];
@@ -1010,10 +1069,11 @@ async function installVerifiedAssetPackage(manifestFile,approvedPlan,{project,re
         if(createdFiles.length||createdDirs.length){
             try{await refresh();}catch{cleanup.push('AssetDB refresh required');}
         }
-        if(cleanup.length)throw Error(String(error?.message||error)+'; rollback incomplete; review: '+cleanup.slice(0,16).join(', ')+(cleanup.length>16?' …':''));
-        throw Error(String(error?.message||error)+(createdFiles.length?' (new files rolled back)':''));
+        const failure=Error(String(error?.message||error)+(cleanup.length?'; rollback incomplete; review: '+cleanup.slice(0,16).join(', ')+(cleanup.length>16?' …':''):createdFiles.length?' (new files rolled back)':''));
+        if(error?.packagePlan)failure.packageDiagnostic={stage:'post-refresh-before-rollback',plan:error.packagePlan,rollbackIncomplete:cleanup.length>0,retainedPaths:cleanup.slice(0,16)};
+        throw failure;
     }
 }
-module.exports={FORMAT,normalizeReference,scanFbxResources,scanFbxBinaryResources,scanFbxAsciiResources,scanGlbExternalResources,scanGltfExternalResources,scanTerrainReferences,scanSerializedReferences,collectAssetPackage,writeAssetPackage,packageAssetPath,validateAssetPackageManifest,readVerifiedAssetPackage,planAssetPackageImport,assertInstallPlanUnchanged,installVerifiedAssetPackage};
+module.exports={FORMAT,compareAssetMetadata,normalizeReference,scanFbxResources,scanFbxBinaryResources,scanFbxAsciiResources,scanGlbExternalResources,scanGltfExternalResources,scanTerrainReferences,scanSerializedReferences,collectAssetPackage,writeAssetPackage,packageAssetPath,validateAssetPackageManifest,readVerifiedAssetPackage,planAssetPackageImport,assertInstallPlanUnchanged,installVerifiedAssetPackage};
 
 

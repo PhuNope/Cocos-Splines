@@ -419,7 +419,9 @@ module.exports={
             this._authorGroupAssetBusy=true;
             try{
                 const source=this.$.authorGroupJson.value,mapping=this.$.authorGroupMapping.value;
+                this.$.authorGroupPackagePlan.value='';
                 const r=await callEditor(this,'install-spline-authoring-asset-package');
+                if(r?.packageDiagnostic)this.$.authorGroupPackagePlan.value=JSON.stringify(r.packageDiagnostic,null,2);
                 if(r?.ok){
                     this.$.authorGroupPackagePlan.value=JSON.stringify(r.plan,null,2);
                     // Never replace a draft edited during the native dialog.
@@ -438,8 +440,8 @@ module.exports={
                 const r=await callEditor(this,'inspect-spline-authoring-asset-package');
                 if(r?.ok){
                     this.$.authorGroupPackagePlan.value=JSON.stringify(r.plan,null,2);
-                    const c=r.plan.counts,missing=r.plan.dependencies.filter(d=>d.status==='missing').length;
-                    show(this,'Verified package: '+c.new+' new, '+c.reuse+' reusable, '+c.conflict+' conflicts, '+missing+' missing dependencies. Partial coverage. No files installed.',c.conflict>0||missing>0);
+                    const c=r.plan.counts,missing=r.plan.dependencies.filter(d=>d.status==='missing').length,metadata=r.plan.items.filter(item=>item.metadataDiagnostic).length;
+                    show(this,'Verified package: '+c.new+' new, '+c.reuse+' reusable, '+c.conflict+' conflicts, '+missing+' missing dependencies; '+metadata+' metadata diagnostics. Partial coverage. No files installed.',c.conflict>0||missing>0);
                 }
             }finally{this._authorGroupAssetBusy=false;}
         });

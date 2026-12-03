@@ -115,11 +115,17 @@ module.exports=async function verifyAuthoringPackageMatrix(fixtures){
                 const blocked=await pkg.planAssetPackageImport(checked,opts);
                 assert.equal(blocked.canPrepareInstall,false);
                 assert(blocked.items.find(x=>x.path===t.path).reasons.some(r=>r.includes('metadata')));
+                assert.deepEqual(blocked.items.find(x=>x.path===t.path).metadataDiagnostic.categories,['importer']);
                 // Start clean and simulate a metadata change during refresh.
                 for(const file of checked.files.values()){fs.unlinkSync(path.join(dest,file.path));fs.unlinkSync(path.join(dest,file.path+'.meta'));}
                 refreshed=false;normalizeMeta=true;
                 const fresh=await pkg.planAssetPackageImport(checked,opts);
-                await assert.rejects(()=>pkg.installVerifiedAssetPackage(manifest,fresh,opts),/rollback incomplete/);
+                await assert.rejects(()=>pkg.installVerifiedAssetPackage(manifest,fresh,opts),error=>{
+                    assert.match(error.message,/rollback incomplete/);
+                    assert.equal(error.packageDiagnostic.stage,'post-refresh-before-rollback');
+                    assert.equal(error.packageDiagnostic.plan.items.find(x=>x.path===t.path).metadataDiagnostic.classification,'metadata-fields-changed');
+                    assert(error.packageDiagnostic.retainedPaths.includes(t.path));return true;
+                });
                 assert(fs.existsSync(path.join(dest,t.path)));assert(JSON.parse(fs.readFileSync(metaPath,'utf8')).importerVersion);
                 assert.deepEqual(fs.readdirSync(destAssets).sort(),[path.basename(t.path),path.basename(t.path)+'.meta'].sort());
             }
