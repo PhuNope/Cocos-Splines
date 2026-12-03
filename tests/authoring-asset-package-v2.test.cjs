@@ -71,6 +71,32 @@ for(const [offset,value] of [[0,0],[4,1],[8,validGlb.length+4],[12,3],[12,0xffff
  const bad=Buffer.from(validGlb);bad.writeUInt32LE(value,offset);assert.throws(()=>scanGlbExternalResources(bad,glbPath),/GLB/);
 }
 assert.throws(()=>scanGlbExternalResources(validGlb.subarray(0,-1),glbPath),/GLB/);
+const {scanFbxAsciiResources}=require('../src/SplineAuthoringAssetPackage');
+const fbx=body=>Buffer.from('; FBX 7.4.0 project file\n'+body);
+const fbxPath='assets/models/model.fbx';
+const fbxBody=[
+ 'Objects: {',
+ '  ; Texture: 99, "fake" { RelativeFilename: "bad.png" }',
+ '  Texture: 1, "Texture::A", "" {',
+ '    FileName: "C:\\source\\a b.png"',
+ '    RelativeFilename: "..\\textures\\a b.png"',
+ '    Properties70: { P: "RelativeFilename", "KString", "", "", "ignored.png" }',
+ '  }',
+ '  Video: 2, "Video::A", "Clip" { RelativeFileName: "../textures/a b.png" }',
+ '  Geometry: 3, "Geometry::A", "Mesh" { FileName: "ignored.png" Vertices: *3 { a: 0,1,2 } }',
+ '}',
+ 'Other: { Texture: 4, "ignore" { RelativeFilename: "ignored.png" } }'
+].join('\n');
+assert.deepEqual(scanFbxAsciiResources(fbx(fbxBody),fbxPath),{supported:true,resources:[{path:'assets/textures/a b.png',kind:'fbx-media',minBytes:1}],embedded:false});
+assert.deepEqual(scanFbxAsciiResources(Buffer.from('opaque'),fbxPath),{supported:false,resources:[],embedded:false});
+assert.equal(scanFbxAsciiResources(fbx('Objects: { Video: 1 { Content: , "AA==" } }'),fbxPath).embedded,true);
+for(const value of ['C:\\a.png','\\\\server\\a.png','/a.png','../../escape.png','a.png?x','a.png#x','CON.png','a.exe','http://example.org/a.png']){
+ assert.throws(()=>scanFbxAsciiResources(fbx('Objects: { Texture: 1 { FileName: "'+value+'" } }'),fbxPath));
+}
+assert.throws(()=>scanFbxAsciiResources(fbx('Objects: { Video: 1 { RelativeFilename: "a.png" RelativeFilename: "b.png" } }'),fbxPath),/Conflicting/);
+assert.throws(()=>scanFbxAsciiResources(fbx('Objects: { Texture: 1 { FileName: "a.png" }'),fbxPath),/unclosed/);
+assert.throws(()=>scanFbxAsciiResources(fbx('Objects: { Texture: 1 { FileName: 123 } }'),fbxPath),/Invalid FBX media filename/);
+assert.throws(()=>scanFbxAsciiResources(fbx('Objects: { Texture: 1 { FileName: "unterminated } }'),fbxPath),/Malformed/);
 const scan=scanSerializedReferences(JSON.stringify([{__uuid__:uuid},{nested:{__uuid__:dep}},{__uuid__:uuid},{__uuid__:'bad'},{text:missing}]));
 assert.deepEqual(scan.refs.sort(),[uuid,dep].sort());assert.deepEqual(scan.unknown,['bad']);
 
@@ -230,7 +256,7 @@ assert.deepEqual(scan.refs.sort(),[uuid,dep].sort());assert.deepEqual(scan.unkno
    wrongUrl=true;await assert.rejects(()=>workflow.collectAssetPackage('{}',opts),/missing or not indexed/);wrongUrl=false;
    fs.writeFileSync(path.join(root,'models/mesh.bin'),Buffer.alloc(4));await assert.rejects(()=>workflow.collectAssetPackage('{}',opts),/shorter than declared/);fs.writeFileSync(path.join(root,'models/mesh.bin'),Buffer.alloc(8));
    const gltfPlan=await workflow.collectAssetPackage('{}',opts);
-   assert.equal(gltfPlan.manifest.version,3);assert.equal(gltfPlan.manifest.complete,false);assert.equal(gltfPlan.files.size,4);
+   assert.equal(gltfPlan.manifest.version,4);assert.equal(gltfPlan.manifest.complete,false);assert.equal(gltfPlan.files.size,4);
    assert.deepEqual(gltfPlan.manifest.entries.filter(e=>e.from===modelId).map(e=>e.uuid).sort(),[binId,imageId].sort());
    const gltfFolder=path.join(project,'model.spline-package'),gltfManifest=path.join(gltfFolder,'manifest.json');
    workflow.writeAssetPackage(gltfFolder,gltfPlan,{project});
@@ -263,7 +289,7 @@ assert.deepEqual(scan.refs.sort(),[uuid,dep].sort());assert.deepEqual(scan.unkno
    fs.writeFileSync(path.join(root,rows[1][1]),rows[1][3]);fs.writeFileSync(path.join(root,rows[1][1]+'.meta'),JSON.stringify({uuid:modelId}));
    missingSidecar=true;await assert.rejects(()=>workflow.collectAssetPackage('{}',opts),/missing or not indexed/);missingSidecar=false;
    const glbPlan=await workflow.collectAssetPackage('{}',opts);
-   assert.equal(glbPlan.manifest.version,3);assert.equal(glbPlan.files.size,4);
+   assert.equal(glbPlan.manifest.version,4);assert.equal(glbPlan.files.size,4);
    assert.deepEqual(glbPlan.manifest.entries.filter(e=>e.from===modelId).map(e=>e.uuid).sort(),[binId,imageId].sort());
    const glbFolder=path.join(project,'binary-model.spline-package'),glbManifest=path.join(glbFolder,'manifest.json');
    workflow.writeAssetPackage(glbFolder,glbPlan,{project});
@@ -290,6 +316,36 @@ assert.deepEqual(scan.refs.sort(),[uuid,dep].sort());assert.deepEqual(scan.unkno
    const glbInstalled=await workflow.installVerifiedAssetPackage(glbManifest,glbApproval,glbOpts);assert.equal(glbInstalled.installed,4);
    for(const [,name,,bytes] of rows)assert.deepEqual(fs.readFileSync(path.join(glbRoot,name)),bytes);
    assert.equal((await workflow.installVerifiedAssetPackage(glbManifest,glbInstalled.plan,glbOpts)).reused,4);
+   // FBX ASCII uses indexed media paths and never imports the absolute fallback.
+   const oldGlb=rows[1][1];rows[1][1]='models/model.fbx';rows[1][3]=fbx(fbxBody);
+   fs.unlinkSync(path.join(root,oldGlb));fs.unlinkSync(path.join(root,oldGlb+'.meta'));
+   fs.writeFileSync(path.join(root,rows[1][1]),rows[1][3]);fs.writeFileSync(path.join(root,rows[1][1]+'.meta'),JSON.stringify({uuid:modelId}));
+   const fbxRequest=async(ch,method,id)=>method==='query-uuid'&&id==='db://assets/textures/a b.png'?null:gltfRequest(ch,method,id);
+   await assert.rejects(()=>workflow.collectAssetPackage('{}',{project,request:fbxRequest}),/FBX media dependency is missing or not indexed/);
+   const fbxPlan=await workflow.collectAssetPackage('{}',opts);
+   assert.equal(fbxPlan.manifest.version,4);assert.equal(fbxPlan.files.size,3);
+   assert.deepEqual(fbxPlan.manifest.entries.filter(e=>e.from===modelId).map(e=>e.uuid),[imageId]);
+   const fbxFolder=path.join(project,'fbx-model.spline-package'),fbxManifest=path.join(fbxFolder,'manifest.json');
+   workflow.writeAssetPackage(fbxFolder,fbxPlan,{project});
+   const fbxVerified=workflow.readVerifiedAssetPackage(fbxManifest);assert.equal(fbxVerified.files.size,3);
+   const originalFbxManifest=fs.readFileSync(fbxManifest),missingFbx=JSON.parse(originalFbxManifest);
+   missingFbx.entries=missingFbx.entries.filter(e=>e.uuid!==imageId);missingFbx.files=missingFbx.files.filter(e=>e.sourceUuid!==imageId);
+   fs.writeFileSync(fbxManifest,JSON.stringify(missingFbx));assert.throws(()=>workflow.readVerifiedAssetPackage(fbxManifest),/Missing FBX media dependency/);
+   fs.writeFileSync(fbxManifest,originalFbxManifest);
+   const fbxDest=path.join(project,'fbx-destination'),fbxRoot=path.join(fbxDest,'assets');fs.mkdirSync(fbxRoot,{recursive:true});
+   let fbxIndexed=false;
+   const fbxDestRequest=async(ch,method,id)=>{
+      if(method==='refresh-asset'){fbxIndexed=true;return true;}
+      if(!fbxIndexed)return null;
+      const row=rows.find(r=>method==='query-uuid'?'db://assets/'+r[1]===id:r[0]===id);
+      if(!row||!fs.existsSync(path.join(fbxRoot,row[1])))return null;
+      return gltfRequest(ch,method,id);
+   };
+   const fbxOpts={project:fbxDest,request:fbxDestRequest};
+   const fbxApproval=await workflow.planAssetPackageImport(fbxVerified,fbxOpts);assert.equal(fbxApproval.canPrepareInstall,true);
+   const fbxInstalled=await workflow.installVerifiedAssetPackage(fbxManifest,fbxApproval,fbxOpts);assert.equal(fbxInstalled.installed,3);
+   for(const [id,name,,bytes] of rows.filter(r=>r[0]!==binId))assert.deepEqual(fs.readFileSync(path.join(fbxRoot,name)),bytes);
+   assert.equal((await workflow.installVerifiedAssetPackage(fbxManifest,fbxInstalled.plan,fbxOpts)).reused,3);
  }finally{fs.rmSync(project,{recursive:true,force:true});delete require.cache[modulePath];}
  console.log('AUTHORING ASSET PACKAGE V2 PASS');
 })().catch(e=>{console.error(e);process.exitCode=1;});

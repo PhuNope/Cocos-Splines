@@ -167,10 +167,78 @@ function scanGlbExternalResources(bytes,sourcePath){
     const {model,bin}=readGlbDocument(bytes);
     return scanGltfModelResources(model,sourcePath,bin);
 }
+// FBX ASCII 7.x: inspect only immediate filename properties of Objects/Texture
+// and Objects/Video. Geometry arrays, comments and quoted text are not paths.
+function scanFbxAsciiResources(bytes,sourcePath){
+    if(!Buffer.isBuffer(bytes)||bytes.length>MAX_FILE)throw Error('Invalid FBX source size.');
+    packageAssetPath(sourcePath);
+    if(path.posix.extname(sourcePath).toLowerCase()!=='.fbx')throw Error('Invalid FBX source path.');
+    const prefix=bytes.subarray(0,512).toString('utf8');
+    if(!/^\uFEFF?\s*;\s*FBX\s+7\.\d+(?:\.\d+)?\b/i.test(prefix))return {supported:false,resources:[],embedded:false};
+    if(bytes.length>MAX_SCAN)throw Error('FBX ASCII exceeds scan budget.');
+    let text;try{text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{throw Error('Invalid FBX ASCII encoding.');}
+    const lex=/\s+|;[^\r\n]*|"[^"\r\n]*"|[{}:,]|[^\s;\"{}:,]+/y;
+    let offset=0,count=0,previous=null,pending=null,embedded=false;
+    const stack=[],resources=new Map();
+    const next=()=>{
+        while(offset<text.length){
+            if(++count>2000000)throw Error('FBX ASCII token budget exceeded.');
+            lex.lastIndex=offset;const match=lex.exec(text);
+            if(!match)throw Error('Malformed FBX ASCII token.');
+            offset=lex.lastIndex;
+            const value=match[0];
+            if(/^\s|^;/.test(value))continue;
+            return value;
+        }
+        return null;
+    };
+    const addMedia=media=>{
+        const raw=media.relative||media.filename;
+        if(!raw)return;
+        const local=raw.replace(/\\/g,'/');
+        if(local.length>2048||/^[a-z][a-z0-9+.-]*:|^\//i.test(local)||/[?#%\x00-\x1f\x7f]/.test(local))throw Error('Unsafe or nonlocal FBX media path: '+raw.slice(0,120));
+        if(local.split('/').some(part=>!part))throw Error('Invalid FBX media path segment.');
+        const relative=path.posix.normalize(path.posix.join(path.posix.dirname(sourcePath),local));
+        packageAssetPath(relative);
+        const ext=path.posix.extname(relative).toLowerCase();
+        if(!GLTF_IMAGE_EXT.has(ext)&&!['.wav','.mp3','.ogg'].includes(ext))throw Error('Unsupported FBX media source: '+relative);
+        resources.set(relative,{path:relative,kind:'fbx-media',minBytes:1});
+        if(resources.size>MAX_ASSETS)throw Error('FBX media dependency budget exceeded.');
+    };
+    for(let token;(token=next())!==null;){
+        if(token==='{'){
+            if(stack.length>=64)throw Error('FBX ASCII nesting budget exceeded.');
+            const media=stack.length===1&&stack[0].name==='Objects'&&['Texture','Video'].includes(pending)?{}:null;
+            stack.push({name:pending,media});pending=null;previous=null;continue;
+        }
+        if(token==='}'){
+            if(!stack.length)throw Error('Malformed FBX ASCII closing brace.');
+            const record=stack.pop();if(record.media)addMedia(record.media);
+            pending=null;previous=null;continue;
+        }
+        if(token===':'){
+            if(!previous||!(/^[A-Za-z_][A-Za-z0-9_]*$/).test(previous))throw Error('Malformed FBX ASCII property.');
+            pending=previous;
+            const media=stack[stack.length-1]?.media;
+            const key=previous.toLowerCase();
+            if(media&&['relativefilename','filename'].includes(key)){
+                const value=next();
+                if(value===null||!value.startsWith('"'))throw Error('Invalid FBX media filename.');
+                const field=key==='relativefilename'?'relative':'filename',raw=value.slice(1,-1);
+                if(Object.hasOwn(media,field)&&media[field]!==raw)throw Error('Conflicting FBX media filename properties.');
+                media[field]=raw;
+            }else if(media&&key==='content')embedded=true;
+            previous=null;continue;
+        }
+        previous=token;
+    }
+    if(stack.length)throw Error('Malformed FBX ASCII unclosed block.');
+    return {supported:true,resources:[...resources.values()],embedded};
+}
 function verifyGltfResourceCoverage(resources,files){
     for(const ref of resources){
         const file=files.get(ref.path);
-        if(!file||ref.uuid&&(file.uuid||file.sourceUuid)!==ref.uuid)throw Error('Missing glTF external dependency: '+ref.path+'; re-export package with indexed source assets.');
+        if(!file||ref.uuid&&(file.uuid||file.sourceUuid)!==ref.uuid)throw Error('Missing '+(ref.kind==='fbx-media'?'FBX media':'glTF external')+' dependency: '+ref.path+'; re-export package with indexed source assets.');
         const size=Buffer.isBuffer(file.bytes)?file.bytes.length:file.bytes;
         if(size<ref.minBytes)throw Error('glTF external buffer shorter than declared byteLength: '+ref.path);
     }
@@ -222,7 +290,7 @@ async function collectAssetPackage(input,{project,request,guard=()=>{}}){
     if(!direct.length)throw Error('Authoring group contains no portable asset references.');
     const queue=direct.map(r=>({uuid:r.uuid,from:null})),seen=new Set(),files=new Map(),entries=[],unresolved=[],warnings=new Set();
     let total=0;
-    const gltfResources=new Map();
+    const modelResources=new Map();
     const addWarning=s=>{if(warnings.size<512)warnings.add(s);};
     const fetch=async(method,uuid)=>{guard();const value=await request('asset-db',method,uuid);guard();return value;};
     for(let cursor=0;cursor<queue.length;cursor++){
@@ -262,16 +330,22 @@ async function collectAssetPackage(input,{project,request,guard=()=>{}}){
         if(ext==='.terrain')addWarning('Terrain binary dependency coverage is partial; importer and nonserialized dependencies must be checked in Creator: assets/'+rel);
         if(ext==='.prefab')addWarning('Prefab script/component classes must already exist in destination: assets/'+rel);
         if(ext==='.effect')addWarning('Effect include dependencies are not traversed: assets/'+rel);
-        if(ext==='.gltf'||ext==='.glb'){
-            const resources=ext==='.glb'?scanGlbExternalResources(bytes,'assets/'+rel):scanGltfExternalResources(bytes,'assets/'+rel);
+        if(['.gltf','.glb','.fbx'].includes(ext)){
+            let resources;
+            if(ext==='.fbx'){
+                const scan=scanFbxAsciiResources(bytes,'assets/'+rel);
+                resources=scan.resources;
+                if(!scan.supported)addWarning('FBX binary or unrecognized ASCII format is opaque: assets/'+rel);
+                if(scan.embedded)addWarning('FBX embedded media relationships are not resolved: assets/'+rel);
+            }else resources=ext==='.glb'?scanGlbExternalResources(bytes,'assets/'+rel):scanGltfExternalResources(bytes,'assets/'+rel);
             for(const ref of resources){
                 const dep=await fetch('query-uuid','db://'+ref.path);
-                if(typeof dep!=='string'||!UUID.test(dep)||dep.includes('@')||await fetch('query-url',dep)!=='db://'+ref.path)throw Error('glTF external dependency is missing or not indexed: '+ref.path);
-                const prior=gltfResources.get(ref.path);
-                if(prior&&prior.uuid!==dep)throw Error('glTF external dependency identity changed: '+ref.path);
-                gltfResources.set(ref.path,{...ref,uuid:dep,minBytes:Math.max(ref.minBytes,prior?.minBytes||0)});
+                if(typeof dep!=='string'||!UUID.test(dep)||dep.includes('@')||await fetch('query-url',dep)!=='db://'+ref.path)throw Error((ref.kind==='fbx-media'?'FBX media':'glTF external')+' dependency is missing or not indexed: '+ref.path);
+                const prior=modelResources.get(ref.path);
+                if(prior&&prior.uuid!==dep)throw Error('Model external dependency identity changed: '+ref.path);
+                modelResources.set(ref.path,{...ref,uuid:dep,minBytes:Math.max(ref.minBytes,prior?.minBytes||0)});
                 if(!seen.has(dep)&&!queue.some(q=>q.uuid===dep))queue.push({uuid:dep,from:uuid});
-                if(queue.length>MAX_ASSETS||gltfResources.size>MAX_ASSETS)throw Error('Asset package exceeds 512 dependency UUIDs.');
+                if(queue.length>MAX_ASSETS||modelResources.size>MAX_ASSETS)throw Error('Asset package exceeds 512 dependency UUIDs.');
             }
         }
         if(ext==='.glb'){
@@ -308,9 +382,9 @@ async function collectAssetPackage(input,{project,request,guard=()=>{}}){
         }
     }
     guard();
-    verifyGltfResourceCoverage(gltfResources.values(),new Map([...files].map(([rel,file])=>['assets/'+rel,file])));
+    verifyGltfResourceCoverage(modelResources.values(),new Map([...files].map(([rel,file])=>['assets/'+rel,file])));
     const authoring=serializeSplineAuthoringGroupJSON(model),mapping=JSON.stringify(createPortableAssetMapping(model),null,2)+'\n';
-    const manifest={format:FORMAT,version:3,groupVersion:model.version,coverage:'explicit-uuid-and-local-gltf-glb-resources',
+    const manifest={format:FORMAT,version:4,groupVersion:model.version,coverage:'explicit-uuid-and-local-model-resources',
         complete:false,required:direct.length,entries,unresolved,warnings:[...warnings],
         authoringSha256:sha(Buffer.from(authoring)),mappingSha256:sha(Buffer.from(mapping)),
         files:[...files].map(([rel,x])=>({path:'assets/'+rel,sourceUuid:x.uuid,bytes:x.bytes.length,sha256:sha(x.bytes),metaBytes:x.meta.length,metaSha256:sha(x.meta)}))};
@@ -377,7 +451,7 @@ const isHash=h=>typeof h==='string'&&/^[0-9a-f]{64}$/.test(h);
 const boundedText=(s,n)=>typeof s==='string'&&s.length>0&&s.length<=n;
 function validateAssetPackageManifest(value,model){
     exactRecord(value,['format','version','groupVersion','coverage','complete','required','entries','unresolved','warnings','authoringSha256','mappingSha256','files'],'package manifest');
-    if(value.format!==FORMAT||!((value.version===1&&value.coverage==='explicit-serialized-uuid-references-only')||(value.version===2&&value.coverage==='explicit-uuid-and-local-gltf-resources')||(value.version===3&&value.coverage==='explicit-uuid-and-local-gltf-glb-resources'))||value.groupVersion!==model.version||value.complete!==false||
+    if(value.format!==FORMAT||!((value.version===1&&value.coverage==='explicit-serialized-uuid-references-only')||(value.version===2&&value.coverage==='explicit-uuid-and-local-gltf-resources')||(value.version===3&&value.coverage==='explicit-uuid-and-local-gltf-glb-resources')||(value.version===4&&value.coverage==='explicit-uuid-and-local-model-resources'))||value.groupVersion!==model.version||value.complete!==false||
        !isHash(value.authoringSha256)||!isHash(value.mappingSha256)||!Array.isArray(value.files)||!value.files.length||value.files.length>MAX_ASSETS||
        !Array.isArray(value.entries)||!Array.isArray(value.unresolved)||value.entries.length+value.unresolved.length>MAX_ASSETS||
        !Array.isArray(value.warnings)||value.warnings.length>512||!value.warnings.every(w=>boundedText(w,1024)))
@@ -458,6 +532,7 @@ function readVerifiedAssetPackage(manifestFile){
     for(const item of files.values()){
         const ext=path.extname(item.path).toLowerCase();
         if(ext==='.gltf')verifyGltfResourceCoverage(scanGltfExternalResources(item.bytesData,item.path),files);
+        if(ext==='.fbx')verifyGltfResourceCoverage(scanFbxAsciiResources(item.bytesData,item.path).resources,files);
         if(ext==='.glb'){
             verifyGltfResourceCoverage(scanGlbExternalResources(item.bytesData,item.path),files);
             const scan=scanSerializedReferences(readGlbDocument(item.bytesData).json.toString('utf8'));
@@ -678,6 +753,6 @@ async function installVerifiedAssetPackage(manifestFile,approvedPlan,{project,re
         throw Error(String(error?.message||error)+(createdFiles.length?' (new files rolled back)':''));
     }
 }
-module.exports={FORMAT,normalizeReference,scanGlbExternalResources,scanGltfExternalResources,scanTerrainReferences,scanSerializedReferences,collectAssetPackage,writeAssetPackage,packageAssetPath,validateAssetPackageManifest,readVerifiedAssetPackage,planAssetPackageImport,assertInstallPlanUnchanged,installVerifiedAssetPackage};
+module.exports={FORMAT,normalizeReference,scanFbxAsciiResources,scanGlbExternalResources,scanGltfExternalResources,scanTerrainReferences,scanSerializedReferences,collectAssetPackage,writeAssetPackage,packageAssetPath,validateAssetPackageManifest,readVerifiedAssetPackage,planAssetPackageImport,assertInstallPlanUnchanged,installVerifiedAssetPackage};
 
 

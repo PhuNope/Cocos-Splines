@@ -32,3 +32,7 @@ Use a real glTF 2.0 model with external .bin, shared texture and percent-encoded
 ### GLB binary resources (AP02/AP09)
 
 Use an actual GLB 2.0 containing embedded BIN, an external texture and (if supported by native importer) an external buffer. Verify export/install/reuse with original bytes and UUIDs, compare materials/geometry in Creator, and record importer support. Remove an external source or tamper with a chunk header in a disposable copy; expect rejection. Legacy incomplete manifests must fail verification. Unknown chunks are not certified. NOT RUN.
+
+### FBX ASCII media (AP02/AP09)
+
+Use a real FBX ASCII 7.x export with Texture and Video relative filenames and stale absolute exporter paths. Verify exact indexed texture source/meta bytes and material appearance after install. Missing relative media must block export, never fall back to an absolute path. Embedded media and binary FBX remain partial; capture importer behavior separately. NOT RUN.
