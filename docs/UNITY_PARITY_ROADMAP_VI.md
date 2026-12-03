@@ -706,3 +706,5 @@ Chỉ xóa khi đã xác định call sites, API thay thế, tests và migration
 
 - [x] Phase 2.24c2b1 — Inspector Sampled/Continuous plan-proof selection for Count/Spacing/Simplify, authoritative Scene world matrix capture (column-major to row-major), strict proof payload gate before node creation, existing revision/snapshot transaction, planned bound/old-new counts in status, mock Editor regression. Sampled remains default. Native serialized output is explicitly not yet reverified.
 - [ ] Phase 2.24c2b2 — verify actual reconstructed Scene geometry and shared world transform before snapshot, including retained rotated handles, 2D projection and rounding; rollback on proof/readback failure; native Creator acceptance.
+
+- [x] Phase 2.24c2b2a — pre-snapshot Scene readback proof: rebuild source correspondence, evaluate actual target Knot controls using Container collect (rotation, linked handles, plane projection), exact sibling world matrix and ordered generated Knot IDs, source/target revision checks, rollback on failed or missing proof. Mock Editor and core regression added. Save/reopen, native Undo/Redo and asynchronous Scene mutation acceptance still pending.

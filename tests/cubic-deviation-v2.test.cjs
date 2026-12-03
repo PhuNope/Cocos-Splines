@@ -125,5 +125,18 @@ try{
  const metricProof=piecewise(source,target,two,1e-7,{worldLinear:matrix});
  assert.equal(metricProof.status,'within');
  assert.equal(piecewise(source,shifted,two,.1,{worldLinear:matrix}).status,'exceeds');
+ const {verifyTopologyReadback:readback}=require(path.join(tmp,'Core/SplineCubicDeviation.js'));
+ const {resampleSpline}=require(path.join(tmp,'Core/SplineResampleMath.js'));
+ const {simplifySpline}=require(path.join(tmp,'Core/SplineSimplifyMath.js'));
+ const readSource=[knot(0),knot(3),knot(6)];
+ const readPlan=resampleSpline(readSource,false,{mode:'count',target:5,tolerance:.01,errorMode:'continuous'});
+ assert.equal(readback(readSource,readPlan.knots,false,64,.01).status,'within');
+ const damaged=JSON.parse(JSON.stringify(readPlan.knots));damaged[2].position.y=1;
+ assert.equal(readback(readSource,damaged,false,64,.01).status,'exceeds');
+ const simple=simplifySpline(readSource,false,{tolerance:.01,errorMode:'continuous'});
+ assert.equal(readback(readSource,simple.knots,false,64,.01,undefined,simple.sourceIndices).status,'within');
+ assert.throws(()=>readback(readSource,simple.knots,false,64,.01,undefined,[1,2]),/mapping/);
+ const worldPlan=resampleSpline(readSource,false,{mode:'count',target:5,tolerance:.01,errorMode:'continuous',space:'world',worldLinear:matrix});
+ assert.equal(readback(readSource,worldPlan.knots,false,64,.01,matrix).status,'within');
  console.log('CUBIC DEVIATION PASS: interval hull, adaptive proof, witness, budget, affine controls and dense oracle.');
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

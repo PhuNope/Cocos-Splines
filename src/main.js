@@ -2641,6 +2641,7 @@ const methods={
             await property(created,0,'samplesPerCurve',plan.samplesPerCurve,'Integer',false);
             for(const setting of appearance)
                 await property(created,0,setting.key,setting.value,setting.type,false);
+            const createdKnots=[];
             for(let i=0;i<plan.knots.length;i++){
                 if(i%8===0)await assertOriginal();
                 const k=plan.knots[i];
@@ -2649,6 +2650,7 @@ const methods={
                 // component/Node identifiers enter the new sibling.
                 const copied=originalKnot?planCopiedKnot(k,originalKnot):null;
                 const id=await makeNode(created,originalKnot?.name||'Knot '+String(i).padStart(3,'0'));
+                createdKnots.push(id);
                 if(originalKnot)await setNodeSerialized(id,'rotation','cc.Quat',originalKnot.rotation);
                 await component(id,'Splines.SplineKnot');
                 await position(id,[k.position.x,k.position.y,k.position.z]);
@@ -2673,15 +2675,25 @@ const methods={
                 }
             }
             await assertOriginal();
+            let readbackBound;
+            if(continuous){
+                const checked=await invokeScene('queryTopologyCopyReadback',sourceUuid,created,revision,
+                    {mode,space,tolerance,knotUuids:createdKnots,...(mode==='simplify'?{sourceIndices:plan.sourceIndices}:{})});
+                if(!checked?.ok)throw Error(checked?.error||'Continuous topology Scene readback failed.');
+                if(checked.sourceUuid!==sourceUuid||checked.targetUuid!==created||checked.revision!==revision||
+                    checked.proofStage!=='scene-readback'||typeof checked.targetRevision!=='string'||!checked.targetRevision)
+                    throw Error('Invalid continuous topology Scene readback evidence.');
+                readbackBound=validateContinuousCopyProof(checked.continuousBound,tolerance);
+            }
             await snapshot();
             selectOnly(created);
             return {ok:true,root:created,count:plan.count,
                 estimatedMaxError:plan.estimatedMaxError,
-                ...(continuousBound?{errorMode,sourceCount:plan.sourceCount,continuousBound,proofStage:'planned-controls'}:{}),
+                ...(readbackBound?{errorMode,sourceCount:plan.sourceCount,continuousBound:readbackBound,plannedContinuousBound:continuousBound,proofStage:'scene-readback'}:{}),
                 message:'Created a separate '+(mode==='simplify'?'simplified':'resampled')+' spline with '+plan.count+
-                    ' Knots; '+(continuousBound?('from '+plan.sourceCount+' Knots; '+space+' planned continuous squared deviation upper bound '+
-                        continuousBound.upperSquared.toExponential(6)+' (tolerance squared '+(tolerance*tolerance).toExponential(6)+
-                        '); '+continuousBound.pieces+' pieces. Serialized geometry not reverified'):
+                    ' Knots; '+(readbackBound?('from '+plan.sourceCount+' Knots; '+space+' Scene readback continuous squared deviation upper bound '+
+                        readbackBound.upperSquared.toExponential(6)+' (tolerance squared '+(tolerance*tolerance).toExponential(6)+
+                        '); '+readbackBound.pieces+' pieces. Verified before snapshot; save/reopen not tested'):
                         ('estimated '+space+' deviation '+plan.estimatedMaxError.toFixed(5)))+'. Original preserved.'+
                     (mode==='simplify'?(' Fresh tangent handles. Skipped '+
                         (skipped?.extraRootComponents||0)+' other Container components, '+

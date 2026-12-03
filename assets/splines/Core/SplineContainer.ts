@@ -3,6 +3,8 @@ import { SplineKnot, TangentMode } from './SplineKnot';
 import * as M from './SplineMath';
 import {resampleSpline, ResampleOptions, ResampleResult} from './SplineResampleMath';
 import {simplifySpline, SimplifyOptions} from './SplineSimplifyMath';
+import {verifyTopologyReadback} from './SplineCubicDeviation';
+import type {AffineLinearMetric,PiecewiseDeviationBound} from './SplineCubicDeviation';
 import { registerGizmos } from 'db://cocos-gizmos/RegisterGizmos';
 import { SplineContainerGizmos } from '../Editor/SplineContainerGizmos';
 import { closestParameter } from './SplineProjectionMath';
@@ -129,6 +131,14 @@ export class SplineContainer extends Component {
     public createSimplifyPlan(options:SimplifyOptions,metric?:(point:M.V3)=>M.V3):ResampleResult {
         return simplifySpline(this.collect(),this.closed,
             {...options,samplesPerCurve:this.samplesPerCurve},metric);
+    }
+    /** Read current evaluator controls, including actual handle rotation and
+     * plane projection; called by the Editor before its undo snapshot. */
+    public verifyTopologyCopyReadback(target:SplineContainer,tolerance:number,worldLinear?:AffineLinearMetric,
+        sourceIndices?:readonly number[]):PiecewiseDeviationBound {
+        if(!target||target===this||target.closed!==this.closed||target.dimension!==this.dimension||target.reversed)
+            throw Error('Incompatible topology copy readback.');
+        return verifyTopologyReadback(this.collect(),target.collect(),this.closed,this.samplesPerCurve,tolerance,worldLinear,sourceIndices);
     }
     public get length():number{return this.ensure().total;}
     public get count():number{return this.knots.length;}

@@ -6,6 +6,7 @@
  * not errors in obtaining those controls or the engine transform.
  * No claim about a closest-point distance or an unpaired piecewise spline.
  */
+import * as M from './SplineMath';
 import type {ArcLUT,V3} from './SplineMath';
 export type CubicControls=readonly [V3,V3,V3,V3];
 /** Row-major linear part of a shared affine map. Translation cancels. */
@@ -321,4 +322,56 @@ export function buildArcCubicCorrespondence(lut:ArcLUT,targetDistances:readonly 
     validateCoverage(pieces,'source',lut.segments);
     validateCoverage(pieces,'target',targetCount);
     return {pieces,sourceSegments:lut.segments,targetSegments:targetCount,closed:lut.closed,sourceZeroCells,targetZeroSpans};
+}
+
+/** Rebuild correspondence from the original evaluator data, then prove the
+ * actual readback curve. No intermediate fit or plan proof is reused.
+ * Source and target must already share the same coordinate frame.
+ */
+export function verifyTopologyReadback(source:readonly M.KnotData[],target:readonly M.KnotData[],
+    closed:boolean,samplesPerCurve:number,tolerance:number,worldLinear?:AffineLinearMetric,
+    sourceIndices?:readonly number[]):PiecewiseDeviationBound {
+    if(typeof closed!=='boolean'||!Array.isArray(source)||!Array.isArray(target)||
+        source.length<(closed?3:2)||source.length>512||target.length<(closed?3:2)||target.length>128||
+        !Number.isInteger(samplesPerCurve)||samplesPerCurve<4||samplesPerCurve>256)
+        throw Error('Invalid topology readback geometry.');
+    const valid=(k:M.KnotData)=>!!k&&[k.position,k.tangentIn,k.tangentOut].every(p=>!!p&&axes.every(a=>Number.isFinite(p[a])))&&Number.isFinite(k.mode);
+    if(!Array.from(source).every(valid)||!Array.from(target).every(valid))
+        throw Error('Non-finite topology readback geometry.');
+    const matrix=worldLinear===undefined?undefined:snapshotAffineLinear(worldLinear);
+    const steps=Math.max(32,samplesPerCurve),segments=closed?source.length:source.length-1;
+    if(steps*segments>65536)throw Error('Topology readback arc budget exceeded.');
+    const lut=M.buildArcLUT(source.slice(),closed,steps,matrix?p=>applyAffineLinear(matrix,p):undefined);
+    if(!Number.isFinite(lut.total)||lut.total<=1e-6)throw Error('Invalid topology readback length.');
+    const actual=M.resolvedKnots(target.slice(),closed),count=closed?actual.length:actual.length-1;
+    const a=Array.from({length:segments},(_,i)=>M.segment(lut.knots,i,closed));
+    const b=Array.from({length:count},(_,i)=>M.segment(actual,i,closed));
+    let pieces:CubicCorrespondencePiece[];
+    if(sourceIndices===undefined){
+        const spacing=lut.total/count;
+        pieces=buildArcCubicCorrespondence(lut,Array.from({length:count+1},(_,i)=>i===count?lut.total:spacing*i)).pieces;
+    }else{
+        if(!Array.isArray(sourceIndices)||sourceIndices.length!==target.length||sourceIndices[0]!==0||
+            (!closed&&sourceIndices[sourceIndices.length-1]!==source.length-1)||
+            Array.from(sourceIndices).some((x,i)=>!Number.isInteger(x)||x<0||x>=source.length||(i>0&&x<=sourceIndices[i-1])))
+            throw Error('Invalid topology readback source index mapping.');
+        pieces=[];
+        for(let i=0;i<count;i++){
+            const start=sourceIndices[i],end=i+1===sourceIndices.length?segments:sourceIndices[i+1];
+            if(end===start+1){
+                pieces.push({source:{segment:start,from:0,to:1},target:{segment:i,from:0,to:1}});
+                continue;
+            }
+            const first=start*steps,last=end*steps,d0=lut.lengths[first],d1=lut.lengths[last];
+            if(!(d1>d0))throw Error('Degenerate topology readback merge.');
+            let from=0;
+            for(let j=first;j<last;j++){
+                const to=j+1===last?1:Math.max(from,Math.min(1,(lut.lengths[j+1]-d0)/(d1-d0)));
+                pieces.push({source:{segment:Math.floor(j/steps),from:(j%steps)/steps,to:(j%steps+1)/steps},
+                    target:{segment:i,from,to}});
+                from=to;
+            }
+        }
+    }
+    return boundPiecewiseCubicDeviation(a,b,pieces,tolerance,{closed,worldLinear:matrix,maxNodes:65535});
 }

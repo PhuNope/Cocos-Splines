@@ -7,7 +7,7 @@ const appearance={showGizmos:false,showGizmosAlways:true,
  showTangentGizmos:false,gizmoSteps:24,
  gizmoColor:{r:8,g:120,b:230,a:255}};
 const proof={status:'within',reason:'proved',upperSquared:.0001,lowerSquared:0,visited:8,pieces:4,examinedPieces:4,witnessPiece:null};
-let proofOverride;
+let proofOverride,readbackOverride;
 const makePlan=(o)=>({
  ...(o.errorMode==='continuous'?{errorMode:'continuous',space:o.space,sourceCount:5,proofStage:'planned-controls',continuousBound:proofOverride===undefined?proof:proofOverride}:{}),
  ok:true,revision:'source-rev-1',rootUuid:'original',parentUuid:'scene',
@@ -41,6 +41,12 @@ const request=async(channel,method,arg)=>{
   if(arg.method==='queryResamplePlan'){
    optionsSeen=arg.args[1];
    return planError?{ok:false,error:planError}:makePlan(optionsSeen);
+  }
+  if(arg.method==='queryTopologyCopyReadback'){
+   const [sourceUuid,targetUuid,revision,opts]=arg.args;
+   assert.equal(sourceUuid,'original');assert.equal(opts.knotUuids.length,3);
+   assert(opts.knotUuids.every(id=>nodes.get(id)?.parent===targetUuid));
+   return readbackOverride===undefined?{ok:true,sourceUuid,targetUuid,revision,targetRevision:'actual-rev',proofStage:'scene-readback',continuousBound:proof}:readbackOverride;
   }
   if(arg.method==='queryResampleValid'){
    checks++;
@@ -99,7 +105,7 @@ global.Editor={Selection:ui,Message:{request}};
 const methods=require('../dist/main.js').methods;
 const reset=()=>{
  checks=0;failure=null;invalidAt=Infinity;optionsSeen=null;
- planError=null;proofOverride=undefined;selection=['original'];
+ planError=null;proofOverride=undefined;readbackOverride=undefined;selection=['original'];
 };
 (async()=>{
  let result=await methods.resampleSelectedSpline('count',3,.25,'local');
@@ -218,10 +224,10 @@ const reset=()=>{
  result=await methods.resampleSelectedSpline('count',3,.25,'world','continuous');
  assert(result.ok,result.error);
  assert.equal(optionsSeen.errorMode,'continuous');
- assert.equal(result.proofStage,'planned-controls');
+ assert.equal(result.proofStage,'scene-readback');
  assert.equal(result.sourceCount,5);
  assert.deepEqual(result.continuousBound,proof);
- assert.match(result.message,/Serialized geometry not reverified/);
+ assert.match(result.message,/Verified before snapshot/);
  assert.equal(created.length,beforeContinuous+4);
  assert.equal(snapshotCount,continuousSnapshots+1);
  for(const invalid of [null,{...proof,status:'unresolved'},{...proof,upperSquared:1},{...proof,examinedPieces:3},{...proof,visited:1}]){
@@ -231,12 +237,18 @@ const reset=()=>{
    assert(!result.ok);assert.match(result.error,/proof/);
    assert.equal(created.length,before);assert.equal(snapshotCount,snaps);
  }
+ for(const rejected of [{ok:false,error:'Readback tolerance not proved'},{ok:true,proofStage:'planned-controls'}]){
+   reset();readbackOverride=rejected;
+   const before=removed.length,snaps=snapshotCount;
+   result=await methods.resampleSelectedSpline('count',3,.25,'world','continuous');
+   assert(!result.ok);assert.equal(removed.length,before+1);assert.equal(snapshotCount,snaps);
+ }
  reset();result=await methods.resampleSelectedSpline('count',3,.25,'local','invalid');assert(!result.ok);
  const inspector=require('../dist/contributions/inspector/Container');
  assert(inspector.template.includes('spl-resample-create'));
  assert(inspector.template.includes('spl-resample-tolerance'));
  assert(inspector.template.includes('spl-resample-error-mode'));
- assert(inspector.template.includes('Continuous (plan proof)'));
+ assert(inspector.template.includes('Continuous (Scene readback)'));
  assert(require('../package.json').contributions.messages['resample-selected-spline']);
 
  // Scene script fingerprint guards hierarchy reorder, World transform,
@@ -262,11 +274,18 @@ const reset=()=>{
   ...appearance,gizmoColor:{...appearance.gizmoColor},
   get knots(){return rootNode.children.map(k=>k.components[0]);},
   getRevision:()=>revision,
+  verifyTopologyCopyReadback:(target,tolerance,matrix,indices)=>{assert.equal(target,copyComp);return proof;},
   createResamplePlan:(opts,metric)=>{sceneOptions=opts;sceneMetric=metric;return makePlan(opts);},
   createSimplifyPlan:(opts,metric)=>{sceneOptions=opts;sceneMetric=metric;return {...makePlan({...opts,mode:'simplify'}),
     sourceIndices:[0,1,2]};},
  };
  rootNode.components=[comp];
+ const copyNode={...rootNode,uuid:'copy-src',name:'Copy',worldMatrix:{...rootNode.worldMatrix},children:[],components:[]};
+ const copyKnots=knotNodes.map((n,i)=>({...n,uuid:'copy-k'+i,parent:copyNode,children:[],components:[]}));
+ for(const n of copyKnots)n.components=[{...knotNodes[0].components[0],node:n}];
+ copyNode.children=copyKnots;
+ const copyComp={...comp,node:copyNode,get knots(){return copyNode.children.map(n=>n.components[0]);},getRevision:()=> 'copy-rev'};
+ copyNode.components=[copyComp];scene.children.push(copyNode);
  const originalLoad=Module._load;
  Module._load=function(name,...args){
   if(name==='cc')return {director:{getScene:()=>scene},js:{getClassName:c=>c.kind}};
@@ -295,6 +314,14 @@ const reset=()=>{
   proofOverride=undefined;
   const continuousLocal=sceneMethods.queryResamplePlan('root-src',{mode:'simplify',target:0,tolerance:.1,space:'local',errorMode:'continuous'});
   assert(continuousLocal.ok,continuousLocal.error);assert.equal(sceneOptions.worldLinear,undefined);assert.equal(sceneMetric,undefined);
+  const readOpts={mode:'count',space:'world',tolerance:.1,knotUuids:copyKnots.map(n=>n.uuid)};
+  const verified=sceneMethods.queryTopologyCopyReadback('root-src','copy-src',plan.revision,readOpts);
+  assert(verified.ok,verified.error);assert.equal(verified.proofStage,'scene-readback');
+  copyNode.worldMatrix.m12++;
+  assert(!sceneMethods.queryTopologyCopyReadback('root-src','copy-src',plan.revision,readOpts).ok);
+  copyNode.worldMatrix.m12--;
+  assert(!sceneMethods.queryTopologyCopyReadback('root-src','copy-src',plan.revision,{...readOpts,knotUuids:readOpts.knotUuids.slice().reverse()}).ok);
+  assert(!sceneMethods.queryTopologyCopyReadback('root-src','root-src',plan.revision,readOpts).ok);
   comp.showGizmos=true;
   assert(!sceneMethods.queryResampleValid('root-src',plan.revision).ok,
     'Changing appearance must invalidate pending copy');

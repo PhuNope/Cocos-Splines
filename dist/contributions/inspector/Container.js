@@ -47,10 +47,10 @@ const template=`<div class="spl-inspector spl-container-inspector">
        <label>Target <input type="number" class="spl-resample-target" aria-label="Resample target" min="2" max="128" step="1" value="12"></label>
        <label>Max error <input type="number" class="spl-resample-tolerance" aria-label="Maximum resample deviation" min="0.0001" max="10000" step="0.05" value="0.25"></label>
        <label>Arc metric <select class="spl-resample-space" aria-label="Resample distance metric"><option value="local">Local</option><option value="world">World</option></select></label>
-       <label>Error check <select class="spl-resample-error-mode" aria-label="Resample error check"><option value="sampled">Sampled (default)</option><option value="continuous">Continuous (plan proof)</option></select></label>
+       <label>Error check <select class="spl-resample-error-mode" aria-label="Resample error check"><option value="sampled">Sampled (default)</option><option value="continuous">Continuous (Scene readback)</option></select></label>
        <button type="button" class="spl-btn spl-resample-create">Create resampled copy</button>
      </div>
-     <p class="spl-note">Continuous checks the planned cubic controls in Local or World space. If tolerance is not proved, no copy is created. Serialized Scene geometry is not yet reverified.</p>
+     <p class="spl-note">Continuous checks planned and actual Scene cubic controls in Local or World space before Undo Snapshot. Failed proof rejects the copy. Save/reopen verification is separate.</p>
 
    </details>
    <div class="spl-btns"><button type="button" class="spl-btn spl-add">＋ Add Knot</button><button type="button" class="spl-btn spl-refresh">↻ Refresh mesh</button><button type="button" class="spl-btn spl-reverse">⇄ Reverse direction</button></div>

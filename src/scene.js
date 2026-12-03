@@ -853,6 +853,41 @@ function queryResampleValid(rootUuid,revision){
         return {ok:true};
     }catch(error){return {ok:false,error:String(error?.message||error)};}
 }
+/** Read back only the newly allocated sibling and its exact Knot identities.
+ * Re-prove the original-to-actual geometry, never just compare plan hashes. */
+function queryTopologyCopyReadback(sourceUuid,targetUuid,revision,options){
+    try{
+        if(!options||!['local','world'].includes(options.space)||!['count','spacing','simplify'].includes(options.mode)||
+            !Number.isFinite(options.tolerance)||options.tolerance<.0001||options.tolerance>10000||
+            !Array.isArray(options.knotUuids)||options.knotUuids.length<2||options.knotUuids.length>128||
+            new Set(options.knotUuids).size!==options.knotUuids.length||options.knotUuids.some(x=>typeof x!=='string'||!x))
+            throw Error('Invalid topology readback request.');
+        const source=resolve(sourceUuid),target=resolve(targetUuid);
+        const spline=source?.components.find(c=>classOf(c)==='Splines.SplineContainer');
+        const copy=target?.components.find(c=>classOf(c)==='Splines.SplineContainer');
+        if(!source||!target||source===target||!spline||!copy||copy.enabled===false||target.isValid===false||
+            containerOf(target)!==target||target.parent!==source.parent||copy.closed!==spline.closed||
+            copy.dimension!==spline.dimension||copy.reversed!==false||copy.samplesPerCurve!==spline.samplesPerCurve||
+            typeof spline.verifyTopologyCopyReadback!=='function')
+            throw Error('Incompatible or missing topology copy readback.');
+        if(resampleFingerprint(source,spline)!==revision)throw Error('Source changed before topology readback.');
+        const targetRevision=resampleFingerprint(target,copy);
+        if(copy.knots.length!==options.knotUuids.length||copy.knots.some((k,i)=>k.node.uuid!==options.knotUuids[i]||k.node.parent!==target))
+            throw Error('Topology copy Knot identity or order changed.');
+        for(const k of copy.knots)for(const h of [k.tangentInHandle,k.tangentOutHandle])
+            if(h&&(h.isValid===false||h.parent!==k.node))throw Error('Invalid topology copy tangent handle.');
+        const a=queryKnotEditFrame(sourceUuid),b=queryKnotEditFrame(targetUuid);
+        if(!a.ok||!b.ok||a.matrix.some((x,i)=>x!==b.matrix[i]))
+            throw Error('Topology copy world transform differs from source.');
+        const matrix=options.space==='world'?captureCopyWorldLinear(a.matrix):undefined;
+        const indices=options.mode==='simplify'?options.sourceIndices:undefined;
+        if(options.mode==='simplify'&&!Array.isArray(indices))throw Error('Missing Simplify readback source indices.');
+        const continuousBound=validateContinuousCopyProof(spline.verifyTopologyCopyReadback(copy,options.tolerance,matrix,indices),options.tolerance);
+        if(resampleFingerprint(source,spline)!==revision||resampleFingerprint(target,copy)!==targetRevision)
+            throw Error('Topology copy changed during readback.');
+        return {ok:true,sourceUuid,targetUuid,revision,targetRevision,proofStage:'scene-readback',continuousBound};
+    }catch(error){return {ok:false,error:String(error?.message||error)};}
+}
 function refreshPreview(uuid){
     const root=resolve(uuid);if(!root)return {ok:false,error:'Spline not found'};
     const {js}=require('cc');let count=0;
@@ -1390,5 +1425,5 @@ function queryTrafficConflicts(uuid){
     try{return {ok:true,...comp.diagnoseConflicts()};}
     catch(error){return {ok:false,error:String(error instanceof Error?error.message:error)};}
 }
-exports.methods={...junctionScene,snapshotGeometryGraphForBake,snapshotGeometryGraphAlbedoForBake,snapshotGeometryGraphTexturedAlbedoForBake,snapshotGeometryGraphConstantOrmForBake,snapshotGeometryGraphSampledOrmForBake,snapshotGeometryGraphEmissiveForBake,snapshotGeometryGraphNormalForBake,snapshotGeometryGraphPbrForBake,snapshotGeometryGraphAllPbrForBake,snapshotGeometryGraphPbrLodPackage,queryPbrAssignment,queryPbrRecordedSources,queryGeometryGraphAsset,queryGeometryProfileAsset,rebuildGeometryGraph,profileGeometryGraph,queryExampleGallery,queryPbrLodGroupScene,queryPbrLodAlignment,createPbrLodGroupHierarchy,validatePbrLodPackageHierarchy,verifyPbrLodGroupIntegrity,auditPbrLodGroupHierarchy,capturePbrLodCreationLifecycleScene,capturePbrLodSerializationHierarchy,inspectPbrLodTextureHierarchy,queryScenePbrLodHealth,revalidatePbrLodOriginalHierarchy,planPbrLodBaselineRefresh,commitPbrLodBaselineRefresh,rollbackPbrLodBaselineRefresh,queryTrafficConflicts,queryPlacementSummary,queryPopulationBatchSummary,respawnPopulationBatch,spawnPrefabs,executeTool,querySpline:query,querySvgGeometry,querySvgGroupGeometry,queryJsonGeometry,querySplineAuthoring,querySplineAuthoringGroup,queryAuthoringGroupWrapper,restoreAuthoringComponentArrays,restoreAuthoringSplineReference,restoreAuthoringPrefabAssets,restoreAuthoringMaterialAssets,restoreAuthoringMaterialSourceAssets,restoreAuthoringTerrainAsset,restoreAuthoringTerrainColliderAsset,restoreAuthoringColliderMeshAsset,restoreAuthoringGraphInputAssets,restoreAuthoringSharedGraphAsset,rebuildPortableAuthoringGraph,queryKnotEditFrame,listSurfaceTargets,snapToSurfaceTarget,queryKnotOrientations,queryKnotBatchState,queryArcDistribution,queryResamplePlan,queryResampleValid,refreshPreview,rebuildRoad,rebuildComponent,describeHandles,queryAnimate:animate,previewAnimate,restoreAnimate,describeSplit,moveKnot,placeAfter};
+exports.methods={...junctionScene,snapshotGeometryGraphForBake,snapshotGeometryGraphAlbedoForBake,snapshotGeometryGraphTexturedAlbedoForBake,snapshotGeometryGraphConstantOrmForBake,snapshotGeometryGraphSampledOrmForBake,snapshotGeometryGraphEmissiveForBake,snapshotGeometryGraphNormalForBake,snapshotGeometryGraphPbrForBake,snapshotGeometryGraphAllPbrForBake,snapshotGeometryGraphPbrLodPackage,queryPbrAssignment,queryPbrRecordedSources,queryGeometryGraphAsset,queryGeometryProfileAsset,rebuildGeometryGraph,profileGeometryGraph,queryExampleGallery,queryPbrLodGroupScene,queryPbrLodAlignment,createPbrLodGroupHierarchy,validatePbrLodPackageHierarchy,verifyPbrLodGroupIntegrity,auditPbrLodGroupHierarchy,capturePbrLodCreationLifecycleScene,capturePbrLodSerializationHierarchy,inspectPbrLodTextureHierarchy,queryScenePbrLodHealth,revalidatePbrLodOriginalHierarchy,planPbrLodBaselineRefresh,commitPbrLodBaselineRefresh,rollbackPbrLodBaselineRefresh,queryTrafficConflicts,queryPlacementSummary,queryPopulationBatchSummary,respawnPopulationBatch,spawnPrefabs,executeTool,querySpline:query,querySvgGeometry,querySvgGroupGeometry,queryJsonGeometry,querySplineAuthoring,querySplineAuthoringGroup,queryAuthoringGroupWrapper,restoreAuthoringComponentArrays,restoreAuthoringSplineReference,restoreAuthoringPrefabAssets,restoreAuthoringMaterialAssets,restoreAuthoringMaterialSourceAssets,restoreAuthoringTerrainAsset,restoreAuthoringTerrainColliderAsset,restoreAuthoringColliderMeshAsset,restoreAuthoringGraphInputAssets,restoreAuthoringSharedGraphAsset,rebuildPortableAuthoringGraph,queryKnotEditFrame,listSurfaceTargets,snapToSurfaceTarget,queryKnotOrientations,queryKnotBatchState,queryArcDistribution,queryResamplePlan,queryResampleValid,queryTopologyCopyReadback,refreshPreview,rebuildRoad,rebuildComponent,describeHandles,queryAnimate:animate,previewAnimate,restoreAnimate,describeSplit,moveKnot,placeAfter};
 exports.load=function(){};exports.unload=function(){};
