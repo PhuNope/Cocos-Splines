@@ -24,7 +24,7 @@
       "id": "peers",
       "type": "sharedOccupancy",
       "input": "obstacle",
-      "clearance": 0.5,
+      "clearance": 0.25,
       "footprintRadius": 0.5
     },
     {
