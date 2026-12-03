@@ -176,6 +176,21 @@ try{
       'Editing inactive policy should not trigger a legacy population respawn');
     controller.density=1;
     assert.equal(controller.respawn(),6);
+    const {SplinePopulationProfile}=require(path.join(tmp,'Core','SplinePopulationProfile.js'));
+    let tick=0;const clock=new SplinePopulationProfile(()=>++tick);
+    const begin=clock.begin();clock.end('physics',begin);
+    const timing=clock.finish();assert.equal(timing.clock,'injected');assert.equal(timing.valid,true);
+    assert.deepEqual(timing.phases.physics,{calls:1,elapsedMs:1});
+    timing.phases.physics.calls=99;assert.equal(clock.finish().phases.physics.calls,1);
+    assert.equal(new SplinePopulationProfile(()=>NaN).finish().valid,false);
+    const beforePreview=controller.spawnedRoot.children.slice(),createdBefore=created.length;
+    const ordinaryProfile=controller.profilePopulation('preview');
+    assert.equal(ordinaryProfile.accepted,6);assert.equal(ordinaryProfile.totalCandidates,6);
+    assert.equal(ordinaryProfile.mode,'ordinary');assert.equal(ordinaryProfile.nativeAcceptance,'NOT_CERTIFIED');
+    assert.equal(ordinaryProfile.phases.ordinaryPrepare.calls,1);assert.equal(ordinaryProfile.phases.ordinaryDiagnostics.calls,1);
+    assert.equal(ordinaryProfile.phases.report.calls,1);assert.equal(ordinaryProfile.phases.commit.calls,0);
+    assert.deepEqual(controller.spawnedRoot.children,beforePreview);assert.equal(created.length,createdBefore);
+    assert.throws(()=>controller.profilePopulation('invalid'),/operation/);
     const legacy=created.slice(-6).map(node=>({
       name:node.name,worldPosition:node.worldPosition,template:node.templateId
     }));
@@ -202,6 +217,8 @@ try{
       ['Spline Object 000','Spline Object 004','Spline Object 005']);
     const before=controller.spawnedRoot.children.slice();
     controller.density=-1;assert.throws(()=>controller.respawn());
+    assert.throws(()=>controller.profilePopulation('preview'));
+    assert.equal(controller.populationProfile,null,'Profiling failure clears transient session');
     assert.deepEqual(controller.spawnedRoot.children,before,
       'Malformed policy cannot delete previous population');
     assert(before.every(n=>n.isValid));
@@ -224,7 +241,15 @@ try{
     const preview=controller.previewPopulationGraph();assert.equal(preview.length,6);
     assert.deepEqual(oldRoot.children,oldNodes);assert.equal(controller.previewPlacement().length,6);
     const graphStats=controller.summarizePlacement();assert.equal(graphStats.total,6);assert.equal(graphStats.accepted,6);assert.equal(graphStats.graphStages.length,5);assert.deepEqual(oldRoot.children,oldNodes);
-    assert.equal(controller.respawn(),6);assert.equal(controller.spawnedRoot,oldRoot);
+    const graphProfile=controller.profilePopulation('preview');
+    assert.equal(graphProfile.accepted,6);assert.equal(graphProfile.mode,'graph');
+    assert.equal(graphProfile.phases.graphHost.calls,1);assert.equal(graphProfile.phases.graphEvaluate.calls,1);
+    assert.equal(graphProfile.phases.report.calls,1);assert.equal(graphProfile.phases.commit.calls,0);
+    assert.deepEqual(oldRoot.children,oldNodes);
+    const respawnProfile=controller.profilePopulation('respawn');
+    assert.equal(respawnProfile.accepted,6);assert.equal(respawnProfile.totalCandidates,null);
+    assert.equal(respawnProfile.phases.commit.calls,1);assert.equal(respawnProfile.phases.report.calls,0);
+    assert.equal(controller.spawnedRoot,oldRoot);
     assert(oldNodes.every(n=>!n.isValid));
     assert.deepEqual(oldRoot.children.map(n=>n.worldPosition.x),[0,2,4,6,8,10]);
     assert(oldRoot.children.every(n=>n.worldPosition.y===2&&n.templateId==='B'&&n.scale.x===2&&n.worldRotation.axes.length===3));

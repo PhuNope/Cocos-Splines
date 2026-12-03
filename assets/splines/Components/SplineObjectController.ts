@@ -26,6 +26,7 @@ import type {PopulationGraphPlan,PopulationGraphContext,PopulationGraphInstance,
 import type {PopulationSurfaceRaycast} from '../Core/SplinePopulationSurfaceMath';
 import {samplePopulationGraphSource,stagePopulationGraphInstances,graphPopulationPlacements} from '../Core/SplinePopulationGraphHost';
 import {SplinePrefabPool,type SplinePoolStats} from '../Core/SplinePrefabPool';
+import {SplinePopulationProfile,type PopulationProfileOperation,type PopulationProfileReading} from '../Core/SplinePopulationProfile';
 import {stagePopulationPlacements,stagePopulationBatch,type PopulationPlacement,type PopulationBatchStagePlan} from '../Core/SplinePopulationStaging';
 const {ccclass,property,menu}=_decorator;
 // Offline legacy 'cc' mocks do not all implement this Cocos Editor decorator.
@@ -217,6 +218,27 @@ export class SplineObjectController extends Component {
     @property({min:0,max:2048,step:1,tooltip:'Total idle instances across prefab variants.'}) poolCapacity=64;
     @property({type:Node,visible:false}) spawnedRoot:Node|null=null;
     private pool:SplinePrefabPool|null=null;
+    private populationProfile:SplinePopulationProfile|null=null;
+    /** Explicit QA operation; respawn deliberately mutates generated Nodes. */
+    public profilePopulation(operation:PopulationProfileOperation):PopulationProfileReading&{
+        schema:'cocos-splines/population-operation-profile/v1';nativeAcceptance:'NOT_CERTIFIED';
+        operation:PopulationProfileOperation;mode:'graph'|'ordinary';accepted:number;totalCandidates:number|null;
+        poolBefore:SplinePoolStats;poolAfter:SplinePoolStats;
+    }{
+        if(operation!=='preview'&&operation!=='respawn')throw Error('Invalid population profile operation.');
+        if(this.populationProfile)throw Error('Population profiling is already active.');
+        const poolBefore=this.poolStats,mode=this.usePopulationGraph?'graph':'ordinary';
+        const profile=new SplinePopulationProfile();this.populationProfile=profile;
+        try{
+            let accepted:number,totalCandidates:number|null=null;
+            if(operation==='preview'){
+                const report=this.previewPlacementReport();
+                accepted=report.summary.accepted;totalCandidates=report.summary.total;
+            }else accepted=this.respawn();
+            return {...profile.finish(),schema:'cocos-splines/population-operation-profile/v1',nativeAcceptance:'NOT_CERTIFIED',
+                operation,mode,accepted,totalCandidates,poolBefore,poolAfter:this.poolStats};
+        }finally{this.populationProfile=null;}
+    }
     public get poolStats():SplinePoolStats{return this.pool?.stats??{active:0,idle:0,created:0,reused:0,destroyed:0};}
     public get poolLifecycleError():string{return this.pool?.lastLifecycleError??'';}
     public clearIdlePool():void{this.pool?.clearIdle();}
@@ -334,7 +356,11 @@ export class SplineObjectController extends Component {
         const physics=PhysicsSystem.instance;
         return (origin,length)=>{
             const ray=new geometry.Ray(origin.x,origin.y,origin.z,0,-1,0);
-            if(!physics.raycast(ray,0xffffffff,length,false))return [];
+            const profiler=this.populationProfile,started=profiler?.begin();
+            let hit:boolean;
+            try{hit=physics.raycast(ray,0xffffffff,length,false);}
+            finally{profiler?.end('physics',started);}
+            if(!hit)return [];
             const results=physics.raycastResults;
             if(!Array.isArray(results))throw Error('Physics raycastResults must be an array.');
             return results.map(hit=>{
@@ -543,6 +569,7 @@ export class SplineObjectController extends Component {
     /** Read-only evaluation of current graph inputs. Explicit respawn always
      * uses a fresh runner so moving physics results never reuse stale queries. */
     private prepareGraphPlacement(trace=false,peerSnapshot?:readonly SharedOccupant[]):PopulationGraphResult&{signature:string}{
+        const profile=this.populationProfile,hostStart=profile?.begin();
         const text=this.graphText(),plan=parsePopulationGraph(text);
         if(!Array.isArray(this.prefabs)||this.prefabs.length<1||this.prefabs.length>128||this.prefabs.some(p=>!p))
             throw Error('Population Graph requires 1–128 nonempty Prefab slots; slot order is preserved.');
@@ -592,12 +619,16 @@ export class SplineObjectController extends Component {
             context.prefabFootprints={parentStretch:parentLinearStretch(parent.worldMatrix),
                 radii:this.prefabs.map((p,i)=>selector.weights![i]===0?0:this.inferPrefabRadius(p))};
         }
+        profile?.end('graphHost',hostStart);
+        const evaluateStart=profile?.begin();
         const result=new PopulationGraphRunner().evaluate(plan,context,trace);
+        profile?.end('graphEvaluate',evaluateStart);
         return {...result,signature:this.graphSignature(plan,text,context.occupancy?.occupants)};
     }
     public previewPopulationGraph():PopulationGraphInstance[]{return this.prepareGraphPlacement().instances;}
     private respawnPopulationGraph():number{
         const prepared=this.prepareGraphPlacement();
+        const profile=this.populationProfile,commitStart=profile?.begin();
         const previous=this.spawnedRoot?.isValid?this.spawnedRoot:null;
         const parent=this.parentNode||this.node;
         // Same generated-root ownership contract as ordinary Object Controller.
@@ -610,6 +641,7 @@ export class SplineObjectController extends Component {
         this.storePublishedRadii(staged.nodes,prepared.instances.map(p=>radii.get(p.index)??0));
         this._signature=prepared.signature;this._runtimeSpawned=!EDITOR_NOT_IN_PREVIEW;
         this._graphMetrics=prepared.metrics;this._graphWarning='';
+        profile?.end('commit',commitStart);
         return staged.nodes.length;
     }
     private signature():string{
@@ -696,16 +728,22 @@ export class SplineObjectController extends Component {
     public previewPlacementReport():PlacementReport{
         if(this.usePopulationGraph){
             const graph=this.prepareGraphPlacement(true);
-            return createPlacementReport(graph.diagnostics!,graph.instances,graph.stages);
+            return this.profiledReport(graph.diagnostics!,graph.instances,graph.stages);
         }
         const prepared=this.preparePlacement(true);
         const diagnostics=prepared?.diagnostics??[];
-        if(!prepared)return createPlacementReport([],[]);
+        if(!prepared)return this.profiledReport([],[]);
         const slots=this.prefabs.map((p,i)=>p?i:-1).filter(i=>i>=0);
         const assignments=diagnostics.filter(d=>d.reason==='accepted').map(d=>({
             index:d.index,prefabSlot:slots[this.pickPrefabIndex(prepared.variants.length,prepared.weights,d.index)]
         }));
-        return createPlacementReport(diagnostics,assignments);
+        return this.profiledReport(diagnostics,assignments);
+    }
+    private profiledReport(...args:Parameters<typeof createPlacementReport>):PlacementReport{
+        const profile=this.populationProfile,start=profile?.begin();
+        const report=createPlacementReport(...args);
+        profile?.end('report',start);
+        return report;
     }
     // Transient editor-only focus. Not a Cocos property, never copied/spawned.
     private placementInspection:{index:number;revision:string}|null=null;
@@ -724,6 +762,11 @@ export class SplineObjectController extends Component {
             this.placementGizmoLimit,this.placementGizmoSize,this.showPlacementFootprints]);
     }
     private preparePlacement(trace:boolean,peerSnapshot?:readonly SharedOccupant[]){
+        const profile=this.populationProfile,start=profile?.begin();
+        try{return this.prepareOrdinaryPlacement(trace,peerSnapshot);}
+        finally{profile?.end('ordinaryPrepare',start);}
+    }
+    private prepareOrdinaryPlacement(trace:boolean,peerSnapshot?:readonly SharedOccupant[]){
         // Reject malformed noise configs BEFORE destroying previously spawned objects.
         if(this.noise)this.noise.sample(0);
         const spline=this.spline||this.node.parent?.getComponent(SplineContainer)||null;
@@ -839,12 +882,14 @@ export class SplineObjectController extends Component {
                         [index,Math.max(radius,this.sharedOccupancyRadius)])):candidateRadii;
                 const manual=this.avoidObstacleColliders&&this.usePreciseObstacleShapes&&
                     !this.autoPrefabFootprint?this.placementFootprintRadius:0;
+                const diagnosticStart=this.populationProfile?.begin();
                 diagnostics=attributePlacementDiagnostics({
                     planned:candidates,projected,obstacle:viable,peers:shared,
                     accepted:indices,finalRejections,radii:previewRadii,
                     defaultRadius:Math.max(manual,
                         (this.avoidPeerPopulation||this.publishPrefabFootprints)?this.sharedOccupancyRadius:0),
                 });
+                this.populationProfile?.end('ordinaryDiagnostics',diagnosticStart);
             }
         }
         return {spline,variants,weights,start,closedLoop,span,steps,total,accepted,
@@ -1084,8 +1129,9 @@ export class SplineObjectController extends Component {
     public respawn():number{
         if(this.usePopulationGraph)return this.respawnPopulationGraph();
         const prepared=this.preparePlacement(false);
+        const profile=this.populationProfile,commitStart=profile?.begin();
         const pool=this.preparePool();
-        if(!prepared){this.clear();this.settlePool(pool);this._signature=this.signature();return 0;}
+        if(!prepared){this.clear();this.settlePool(pool);this._signature=this.signature();profile?.end('commit',commitStart);return 0;}
         if(!pool){this.clear();this.settlePool(undefined);}
         const placements=this.ordinaryPlacements(prepared);
         if(!pool)for(const placement of placements){
@@ -1105,6 +1151,7 @@ export class SplineObjectController extends Component {
         this._graphMetrics={computed:0,reused:0,nodes:0};this._graphWarning='';
         this._signature=this.signature();
         this._runtimeSpawned=!EDITOR_NOT_IN_PREVIEW;
+        profile?.end('commit',commitStart);
         return this._generated.length;
     }
     private *ordinaryPlacements(prepared:NonNullable<ReturnType<SplineObjectController['preparePlacement']>>):IterableIterator<PopulationPlacement&{name:string;index:number}>{
