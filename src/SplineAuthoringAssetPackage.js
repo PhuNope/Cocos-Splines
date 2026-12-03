@@ -92,17 +92,28 @@ function scanGltfExternalResources(bytes,sourcePath){
     if(!Buffer.isBuffer(bytes)||bytes.length>MAX_SCAN)throw Error('glTF JSON exceeds scan budget.');
     packageAssetPath(sourcePath);
     if(path.posix.extname(sourcePath).toLowerCase()!=='.gltf')throw Error('Invalid glTF source path.');
+    return scanGltfModelResources(parseGltfDocument(bytes),sourcePath,null);
+}
+function parseGltfDocument(bytes){
     let model;try{model=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));}catch{throw Error('Invalid glTF JSON.');}
     if(!model||typeof model!=='object'||Array.isArray(model)||model.asset?.version!=='2.0')throw Error('Unsupported glTF version; expected 2.0.');
+    return model;
+}
+function scanGltfModelResources(model,sourcePath,embeddedBytes){
+    let usesEmbedded=false;
     const resources=new Map();
     for(const [key,kind] of [['buffers','buffer'],['images','image']]){
         const entries=model[key]===undefined?[]:model[key];
         if(!Array.isArray(entries)||entries.length>MAX_ASSETS)throw Error('Invalid glTF resource table: '+key);
-        for(const entry of entries){
+        for(const [index,entry] of entries.entries()){
             if(!entry||typeof entry!=='object'||Array.isArray(entry))throw Error('Invalid glTF resource record.');
             if(kind==='buffer'&&(!Number.isSafeInteger(entry.byteLength)||entry.byteLength<1||entry.byteLength>MAX_FILE))throw Error('Invalid glTF buffer byteLength.');
             if(entry.uri===undefined){
                 if(kind==='image'&&Number.isInteger(entry.bufferView)&&entry.bufferView>=0)continue;
+                if(kind==='buffer'&&index===0&&embeddedBytes!==null){
+                    if(entry.byteLength>embeddedBytes||embeddedBytes-entry.byteLength>3)throw Error('GLB BIN chunk does not match declared buffer byteLength.');
+                    usesEmbedded=true;continue;
+                }
                 throw Error('Missing glTF '+kind+' URI.');
             }
             const uri=entry.uri;
@@ -123,7 +134,38 @@ function scanGltfExternalResources(bytes,sourcePath){
             if(resources.size>MAX_ASSETS)throw Error('glTF external resource budget exceeded.');
         }
     }
+    if(embeddedBytes!==null&&!usesEmbedded)throw Error('GLB BIN chunk has no corresponding embedded buffer.');
     return [...resources.values()];
+}
+// GLB 2.0 container parser. Only decode the bounded JSON chunk; BIN stays a view.
+function readGlbDocument(bytes){
+    if(!Buffer.isBuffer(bytes)||bytes.length<20||bytes.length>MAX_FILE)throw Error('Invalid GLB binary size.');
+    if(bytes.readUInt32LE(0)!==0x46546c67||bytes.readUInt32LE(4)!==2||bytes.readUInt32LE(8)!==bytes.length)throw Error('Invalid GLB 2.0 header or declared length.');
+    let offset=12,json=null,bin=null,chunks=0,unknownChunks=0;
+    while(offset<bytes.length){
+        if(++chunks>512||bytes.length-offset<8)throw Error('Invalid GLB chunk header or count.');
+        const length=bytes.readUInt32LE(offset),type=bytes.readUInt32LE(offset+4);
+        offset+=8;
+        if(length%4!==0||length>bytes.length-offset)throw Error('Invalid GLB chunk length or alignment.');
+        if(chunks===1&&type!==0x4e4f534a)throw Error('GLB JSON must be the first chunk.');
+        if(type===0x4e4f534a){
+            if(json!==null||length<4||length>MAX_SCAN)throw Error('Invalid GLB JSON chunk or scan budget.');
+            json=bytes.subarray(offset,offset+length);
+        }else if(type===0x004e4942){
+            if(bin!==null||chunks!==2)throw Error('GLB BIN chunk must occur once, directly after JSON.');
+            bin=length;
+        }else unknownChunks++;
+        offset+=length;
+    }
+    if(json===null)throw Error('Missing GLB JSON chunk.');
+    const model=parseGltfDocument(json);
+    return {model,json,bin,unknownChunks};
+}
+function scanGlbExternalResources(bytes,sourcePath){
+    packageAssetPath(sourcePath);
+    if(path.posix.extname(sourcePath).toLowerCase()!=='.glb')throw Error('Invalid GLB source path.');
+    const {model,bin}=readGlbDocument(bytes);
+    return scanGltfModelResources(model,sourcePath,bin);
 }
 function verifyGltfResourceCoverage(resources,files){
     for(const ref of resources){
@@ -220,8 +262,8 @@ async function collectAssetPackage(input,{project,request,guard=()=>{}}){
         if(ext==='.terrain')addWarning('Terrain binary dependency coverage is partial; importer and nonserialized dependencies must be checked in Creator: assets/'+rel);
         if(ext==='.prefab')addWarning('Prefab script/component classes must already exist in destination: assets/'+rel);
         if(ext==='.effect')addWarning('Effect include dependencies are not traversed: assets/'+rel);
-        if(ext==='.gltf'){
-            const resources=scanGltfExternalResources(bytes,'assets/'+rel);
+        if(ext==='.gltf'||ext==='.glb'){
+            const resources=ext==='.glb'?scanGlbExternalResources(bytes,'assets/'+rel):scanGltfExternalResources(bytes,'assets/'+rel);
             for(const ref of resources){
                 const dep=await fetch('query-uuid','db://'+ref.path);
                 if(typeof dep!=='string'||!UUID.test(dep)||dep.includes('@')||await fetch('query-url',dep)!=='db://'+ref.path)throw Error('glTF external dependency is missing or not indexed: '+ref.path);
@@ -230,6 +272,16 @@ async function collectAssetPackage(input,{project,request,guard=()=>{}}){
                 gltfResources.set(ref.path,{...ref,uuid:dep,minBytes:Math.max(ref.minBytes,prior?.minBytes||0)});
                 if(!seen.has(dep)&&!queue.some(q=>q.uuid===dep))queue.push({uuid:dep,from:uuid});
                 if(queue.length>MAX_ASSETS||gltfResources.size>MAX_ASSETS)throw Error('Asset package exceeds 512 dependency UUIDs.');
+            }
+        }
+        if(ext==='.glb'){
+            const doc=readGlbDocument(bytes);
+            if(doc.unknownChunks)addWarning('GLB unknown chunks are opaque: assets/'+rel);
+            const scan=scanSerializedReferences(doc.json.toString('utf8'));
+            for(const raw of scan.unknown)addWarning('Unsupported serialized UUID reference: '+raw);
+            for(const dep of scan.refs){
+                if(!seen.has(dep)&&!queue.some(q=>q.uuid===dep))queue.push({uuid:dep,from:uuid});
+                if(queue.length>MAX_ASSETS)throw Error('Asset package exceeds 512 dependency UUIDs.');
             }
         }
         if(ext==='.terrain'){
@@ -258,7 +310,7 @@ async function collectAssetPackage(input,{project,request,guard=()=>{}}){
     guard();
     verifyGltfResourceCoverage(gltfResources.values(),new Map([...files].map(([rel,file])=>['assets/'+rel,file])));
     const authoring=serializeSplineAuthoringGroupJSON(model),mapping=JSON.stringify(createPortableAssetMapping(model),null,2)+'\n';
-    const manifest={format:FORMAT,version:2,groupVersion:model.version,coverage:'explicit-uuid-and-local-gltf-resources',
+    const manifest={format:FORMAT,version:3,groupVersion:model.version,coverage:'explicit-uuid-and-local-gltf-glb-resources',
         complete:false,required:direct.length,entries,unresolved,warnings:[...warnings],
         authoringSha256:sha(Buffer.from(authoring)),mappingSha256:sha(Buffer.from(mapping)),
         files:[...files].map(([rel,x])=>({path:'assets/'+rel,sourceUuid:x.uuid,bytes:x.bytes.length,sha256:sha(x.bytes),metaBytes:x.meta.length,metaSha256:sha(x.meta)}))};
@@ -325,7 +377,7 @@ const isHash=h=>typeof h==='string'&&/^[0-9a-f]{64}$/.test(h);
 const boundedText=(s,n)=>typeof s==='string'&&s.length>0&&s.length<=n;
 function validateAssetPackageManifest(value,model){
     exactRecord(value,['format','version','groupVersion','coverage','complete','required','entries','unresolved','warnings','authoringSha256','mappingSha256','files'],'package manifest');
-    if(value.format!==FORMAT||!((value.version===1&&value.coverage==='explicit-serialized-uuid-references-only')||(value.version===2&&value.coverage==='explicit-uuid-and-local-gltf-resources'))||value.groupVersion!==model.version||value.complete!==false||
+    if(value.format!==FORMAT||!((value.version===1&&value.coverage==='explicit-serialized-uuid-references-only')||(value.version===2&&value.coverage==='explicit-uuid-and-local-gltf-resources')||(value.version===3&&value.coverage==='explicit-uuid-and-local-gltf-glb-resources'))||value.groupVersion!==model.version||value.complete!==false||
        !isHash(value.authoringSha256)||!isHash(value.mappingSha256)||!Array.isArray(value.files)||!value.files.length||value.files.length>MAX_ASSETS||
        !Array.isArray(value.entries)||!Array.isArray(value.unresolved)||value.entries.length+value.unresolved.length>MAX_ASSETS||
        !Array.isArray(value.warnings)||value.warnings.length>512||!value.warnings.every(w=>boundedText(w,1024)))
@@ -406,6 +458,11 @@ function readVerifiedAssetPackage(manifestFile){
     for(const item of files.values()){
         const ext=path.extname(item.path).toLowerCase();
         if(ext==='.gltf')verifyGltfResourceCoverage(scanGltfExternalResources(item.bytesData,item.path),files);
+        if(ext==='.glb'){
+            verifyGltfResourceCoverage(scanGlbExternalResources(item.bytesData,item.path),files);
+            const scan=scanSerializedReferences(readGlbDocument(item.bytesData).json.toString('utf8'));
+            for(const uuid of scan.refs)if(!observed.has(uuid))throw Error('Undeclared GLB serialized dependency: '+uuid);
+        }
         if(ext==='.terrain'){
             const scan=scanTerrainReferences(item.bytesData);
             for(const uuid of scan.refs)if(!observed.has(uuid))throw Error('Undeclared Terrain texture dependency: '+uuid+'; re-export package.');
@@ -621,6 +678,6 @@ async function installVerifiedAssetPackage(manifestFile,approvedPlan,{project,re
         throw Error(String(error?.message||error)+(createdFiles.length?' (new files rolled back)':''));
     }
 }
-module.exports={FORMAT,normalizeReference,scanGltfExternalResources,scanTerrainReferences,scanSerializedReferences,collectAssetPackage,writeAssetPackage,packageAssetPath,validateAssetPackageManifest,readVerifiedAssetPackage,planAssetPackageImport,assertInstallPlanUnchanged,installVerifiedAssetPackage};
+module.exports={FORMAT,normalizeReference,scanGlbExternalResources,scanGltfExternalResources,scanTerrainReferences,scanSerializedReferences,collectAssetPackage,writeAssetPackage,packageAssetPath,validateAssetPackageManifest,readVerifiedAssetPackage,planAssetPackageImport,assertInstallPlanUnchanged,installVerifiedAssetPackage};
 
 

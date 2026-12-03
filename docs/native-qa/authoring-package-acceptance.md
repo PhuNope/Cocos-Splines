@@ -28,3 +28,7 @@ Use an actual saved `.terrain` containing distinct detail and normal textures, i
 ### glTF external resources (AP02/AP09)
 
 Use a real glTF 2.0 model with external .bin, shared texture and percent-encoded relative image path. Confirm native AssetDB indexes each source with its .meta; export/verify/install/reuse, compare relative layout and exact bytes, reopen imported mesh and check rendered materials. Missing/unindexed .bin must block export (no guessed UUID or raw sidecar installation). Test a legacy incomplete manifest and an unsafe URI; expect verification rejection. Record native importer results separately; NOT RUN.
+
+### GLB binary resources (AP02/AP09)
+
+Use an actual GLB 2.0 containing embedded BIN, an external texture and (if supported by native importer) an external buffer. Verify export/install/reuse with original bytes and UUIDs, compare materials/geometry in Creator, and record importer support. Remove an external source or tamper with a chunk header in a disposable copy; expect rejection. Legacy incomplete manifests must fail verification. Unknown chunks are not certified. NOT RUN.
