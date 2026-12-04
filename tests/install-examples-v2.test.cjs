@@ -31,6 +31,11 @@ try {
  assert(fs.readFileSync(path.join(first.folder,'Population/BatchControllerSetup.md'),'utf8').includes('SplinePopulationBatchController'));
  assert(fs.readFileSync(path.join(first.folder,'Performance/NativeProfilingSetup.ts'),'utf8').includes('CocosSplinesNativeProfilingV2'));
  assert(fs.existsSync(path.join(first.folder,'Performance/NativeFrameWindow.ts')));
+ for(const file of ['NativeTrainProbeMath.ts','NativeTrainProbe.ts','TrainBenchmarkSetup.md']){
+  const rel='Performance/'+file;
+  assert(EXAMPLE_FILES.some(([target,source])=>target===rel&&source==='examples/installable/'+rel));
+  assert.deepEqual(fs.readFileSync(path.join(first.folder,rel)),fs.readFileSync(path.join(root,'examples/installable',rel)));
+ }
  assert(fs.existsSync(path.join(first.folder,'Performance/NativeGeometryProbeMath.ts')));
  assert(fs.existsSync(path.join(first.folder,'Performance/NativeGeometryRebuildProbe.ts')));
  assert(fs.existsSync(path.join(first.folder,'Performance/NativeLodChunkProbeMath.ts')));
