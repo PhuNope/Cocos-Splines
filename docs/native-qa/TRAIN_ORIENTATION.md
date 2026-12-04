@@ -54,3 +54,6 @@ Enable Auto Brake At End with Dynamic Coupler Slack on a fixed open route; defau
 
 ## Native train probe (5.1c9f5)
 See installed Performance/TrainBenchmarkSetup.md. Runtime-only fixture with native Cocos spline evaluation and Node transforms, manual fixed timestep controller, modes 0–3 × car counts 1/4/8/16. Bounded raw samples and geometry/stopping predicates, warmup and reset seek, cold seek versus synchronous tick timing, JSON with build SHA and clock, explicit cleanup request. No runtime instrumentation, render/physics/FPS claim or actual native evidence. Creator NOT RUN; repeat each case separately before native review.
+
+## Native train evidence review (5.1c9f6)
+Use `review-native-train.cjs init` and `review` with the NT01–NT16 manifest described in [TRAIN_PERFORMANCE.md](TRAIN_PERFORMANCE.md). Raw tick geometry, analytic absolute-time motion/bias and timing summaries are reviewed independently; require 3–5 equal repeats per build, matching protocol/environment and reported trace parity. No comparison when evidence is incomplete or incompatible. Native NOT RUN.

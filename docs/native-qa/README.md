@@ -651,3 +651,6 @@ See [POPULATION_PERFORMANCE.md](POPULATION_PERFORMANCE.md). `gate-native-populat
 
 ### Population native acceptance pack
 See [POPULATION_ACCEPTANCE.md](POPULATION_ACCEPTANCE.md) for the combined functional/performance evidence workflow and manual review checklist.
+
+### Native Train performance review
+See [TRAIN_PERFORMANCE.md](TRAIN_PERFORMANCE.md) for the NT01–NT16 matrix and `review-native-train.cjs`. Reported comparisons only; native acceptance NOT_CERTIFIED.
