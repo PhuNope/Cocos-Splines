@@ -255,6 +255,33 @@ export function advanceTrainSlackMotion(state:TrainSlackMotion,targetSpeed:numbe
     const bias=Math.max(-1,Math.min(1,during*Math.exp(-(dt-ramp)/response)));
     return {speed,bias,distance};
 }
+/** Exact cascade of equal-time-constant first-order filters. Stage zero
+ * is the existing shared drive bias. Downstream stages are detached values
+ * for ordered coupler pairs, not physical forces or car velocities. */
+export interface TrainSlackPropagationStep extends TrainSlackStep {readonly downstream:readonly number[]}
+export function advanceTrainSlackPropagation(state:TrainSlackMotion,downstream:readonly number[],
+    targetSpeed:number,acceleration:number,deceleration:number,response:number,dt:number):TrainSlackPropagationStep{
+    const step=advanceTrainSlackMotion(state,targetSpeed,acceleration,deceleration,response,dt);
+    if(!Array.isArray(downstream)||downstream.length>14)throw Error('Invalid train slack propagation count.');
+    for(const bias of downstream)if(!Number.isFinite(bias)||Math.abs(bias)>1)
+        throw Error('Invalid train slack propagation bias.');
+    const difference=targetSpeed-state.speed,direction=Math.sign(difference);
+    const ramp=Math.min(dt,Math.abs(difference)/(direction>=0?acceleration:deceleration));
+    const evolve=(values:readonly number[],input:number,duration:number):number[]=>{
+        if(duration===0)return values.slice();
+        const x=duration/response,weights=[Math.exp(-x)];
+        for(let k=1;k<values.length;k++)weights.push(weights[k-1]*x/k);
+        // Matrix exponential of a lower bidiagonal cascade. Nonnegative
+        // weights keep each stage in range, even at very large timesteps.
+        return values.map((_,i)=>{
+            let sum=0,mass=0;
+            for(let k=0;k<=i;k++){sum+=weights[k]*values[i-k];mass+=weights[k];}
+            return Math.max(-1,Math.min(1,sum+input*Math.max(0,1-mass)));
+        });
+    };
+    const values=evolve(evolve([state.bias,...downstream],direction,ramp),0,dt-ramp);
+    return {...step,downstream:values.slice(1)};
+}
 export interface TrainCouplerSample {front:TrainDirection;forward:TrainDirection}
 export interface TrainCouplerSolution<T extends TrainCouplerSample>{gap:number;measured:number;sample:T}
 /** Search locally behind the preceding car. Positive separation must point

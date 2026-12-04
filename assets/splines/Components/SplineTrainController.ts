@@ -3,7 +3,7 @@ import {EDITOR_NOT_IN_PREVIEW} from 'cc/env';
 import {SplineContainer} from '../Core/SplineContainer';
 import {headwayWorldArc} from '../Core/SplineHeadwayWorldArc';
 import {createWorldFrameField} from '../Core/SplineWorldFrames';
-import {compileTrainRoute,locateTrainCars,locateTrainDistance,trainChordAxes,solveTrainWheelbase,solveTrainCoupler,trainCouplerGapRange,advanceTrainSlackMotion,compileTrainCouplerBudget,compileTrainCouplerLayout,normalizeTrainHead,advanceTrainHead,MAX_TRAIN_CARS,MAX_TRAIN_LEGS} from '../Core/SplineTrainMath';
+import {compileTrainRoute,locateTrainCars,locateTrainDistance,trainChordAxes,solveTrainWheelbase,solveTrainCoupler,trainCouplerGapRange,advanceTrainSlackMotion,advanceTrainSlackPropagation,compileTrainCouplerBudget,compileTrainCouplerLayout,normalizeTrainHead,advanceTrainHead,MAX_TRAIN_CARS,MAX_TRAIN_LEGS} from '../Core/SplineTrainMath';
 import type {TrainRouteMetric,TrainCarLocation,TrainSpacingLayout,TrainCouplerOffsets,TrainSlackMotion} from '../Core/SplineTrainMath';
 import {compileTrainSpacing,compileTrainLengthSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead} from '../Core/SplineTrainMath';
 import {trainTailOffset,trainHistoryDiscardCount} from '../Core/SplineTrainMath';
@@ -103,6 +103,8 @@ export class SplineTrainController extends Component {
     couplerSlack=0;
     @property({type:CCBoolean,tooltip:'Ramp train speed and bias coupler slack during acceleration/braking. Fixed non-traffic only.'})
     dynamicCouplerSlack=false;
+    @property({type:CCBoolean,tooltip:'Pass slack response through each pair in order. Seek or restart after enabling or reordering.'})
+    propagateCouplerSlack=false;
     @property({min:.01,max:10000,tooltip:'Acceleration toward Speed in world units per second squared.'})
     driveAcceleration=4;
     @property({min:.01,max:10000,tooltip:'Deceleration toward Speed in world units per second squared.'})
@@ -139,9 +141,17 @@ export class SplineTrainController extends Component {
     private error='';
     private locations:TrainCarLocation[]=[];
     private slackMotion:TrainSlackMotion={speed:0,bias:0};
+    private slackPropagation:{cars:Node[];downstream:readonly number[]}|null=null;
     /** Last committed modeled speed and bias; pause freezes both. */
     public get dynamicSpeed():number{return this.dynamicCouplerSlack?this.slackMotion.speed:0;}
     public get dynamicSlackBias():number{return this.dynamicCouplerSlack?this.slackMotion.bias:0;}
+    /** Detached committed pair biases, in the last successful Cars order. */
+    public getCouplerSlackBiases():number[]{
+        if(!this.dynamicCouplerSlack)return [];
+        if(!this.propagateCouplerSlack)return Array.from({length:Math.max(0,this.cars.length-1)},()=>this.slackMotion.bias);
+        const state=this.slackPropagation;
+        return state&&state.cars.length>1?[this.slackMotion.bias,...state.downstream]:[];
+    }
     public get currentDistance():number{return this.head+this.historyOffset;}
     /** Origin of retained history in cumulative route coordinates. */
     public get historyStartDistance():number{return this.historyOffset;}
@@ -456,7 +466,7 @@ export class SplineTrainController extends Component {
         this.dynamicLegs=configs;this.trafficRoute=next;this.route=next;this.trafficLayout=layout;
         this.head=head;this.locations=locations;this.historyOffset+=offset;this.discardedLegs+=count;
     }
-    private place(route:PreparedRoute,distance:number,slackBias=0):void{
+    private place(route:PreparedRoute,distance:number,slackBias=0,downstream:readonly number[]=[]):void{
         const spacing=this.resolveSpacingLayout();
         const head=spacing?normalizeSpacedTrainHead(route.metric,distance,spacing):normalizeTrainHead(route.metric,distance,this.cars.length,this.centerSpacing);
         const locations=spacing?locateSpacedTrainCars(route.metric,head,spacing):locateTrainCars(route.metric,head,this.cars.length,this.centerSpacing);
@@ -530,7 +540,7 @@ export class SplineTrainController extends Component {
                     nominalGap,available,this.couplingGap,gap=>{
                         const location=locateTrainDistance(route.metric,previousDistance-gap),geometry=geometryAt(location,i);
                         return {front:anchor(geometry,anchors[i].front),forward:geometry.axes!.forward,location,geometry};
-                    },this.couplerSlack,this.dynamicCouplerSlack?slackBias:undefined);
+                    },this.couplerSlack,this.dynamicCouplerSlack?(this.propagateCouplerSlack&&i>1?downstream[i-2]??0:slackBias):undefined);
                 if(!solution)throw Error('Train coupler cannot fit car '+(i+1)+' in local search range.');
                 travelled+=solution.gap;
                 if(travelled>budget.travelLimit+1e-8)throw Error('Train coupler exceeded route arc budget.');
@@ -597,7 +607,9 @@ export class SplineTrainController extends Component {
                     const first=new SplineTrainLeg();first.spline=this.legs[0].spline;first.backwards=this.legs[0].backwards;this.dynamicLegs=[first];this.dynamicInitial=first;
                 }
             }else this.place(route,distance);
-            this.slackMotion={speed:0,bias:0};this.initialized=true;return true;
+            this.slackMotion={speed:0,bias:0};
+            this.slackPropagation=this.dynamicCouplerSlack&&this.propagateCouplerSlack?{cars:this.cars.slice(),downstream:new Array<number>(Math.max(0,this.cars.length-2)).fill(0)}:null;
+            this.initialized=true;return true;
         }
         catch(error){this.error=String(error);this.playing=false;return false;}
     }
@@ -620,13 +632,20 @@ export class SplineTrainController extends Component {
             const route=this.prepare(),spacing=this.resolveSpacingLayout();
             if(this.dynamicCouplerSlack){
                 if(this.trafficRoute||!spacing)throw Error('Invalid train dynamic slack mode.');
-                const step=advanceTrainSlackMotion(this.slackMotion,this.speed,this.driveAcceleration,this.driveDeceleration,this.slackResponseTime,dt);
+                const propagation=this.propagateCouplerSlack?this.slackPropagation:null;
+                if(this.propagateCouplerSlack&&(!propagation||propagation.cars.length!==this.cars.length||
+                    propagation.cars.some((car,i)=>car!==this.cars[i])))
+                    throw Error('Train slack propagation requires seek or restart after enabling or changing Cars.');
+                const propagated=propagation?advanceTrainSlackPropagation(this.slackMotion,propagation.downstream,
+                    this.speed,this.driveAcceleration,this.driveDeceleration,this.slackResponseTime,dt):null;
+                const step=propagated??advanceTrainSlackMotion(this.slackMotion,this.speed,this.driveAcceleration,this.driveDeceleration,this.slackResponseTime,dt);
                 const start=normalizeSpacedTrainHead(route.metric,this.head,spacing);
                 const distance=normalizeSpacedTrainHead(route.metric,start+step.distance,spacing);
                 const arrived=!route.metric.loop&&distance>=route.metric.length-(spacing.openFront??0);
-                this.place(route,distance,step.bias);
+                this.place(route,distance,step.bias,propagated?.downstream);
                 // Commit motion only after the entire pose transaction succeeds.
                 this.slackMotion=arrived?{speed:0,bias:step.bias}:{speed:step.speed,bias:step.bias};
+                this.slackPropagation=propagation&&propagated?{cars:propagation.cars,downstream:propagated.downstream}:null;
                 if(arrived)this.pause();
                 return;
             }
@@ -644,10 +663,10 @@ export class SplineTrainController extends Component {
                     if(period>0&&move.distance>=period)this.completedLaps++;
                 }catch(error){move.rollback();throw error;}
                 if(!move.blocked&&next.arrived)this.pause();
-            }else{this.place(route,next.distance);this.slackMotion={speed:0,bias:0};if(next.arrived)this.pause();}
+            }else{this.place(route,next.distance);this.slackMotion={speed:0,bias:0};this.slackPropagation=null;if(next.arrived)this.pause();}
         }catch(error){this.error=String(error);this.pause();}
     }
-    private resetTraffic():void{this.slackMotion={speed:0,bias:0};if(this.dynamicLegs.length){this.route=null;this.locations=[];this.head=0;}this.traffic.clear();this.trafficRoute=null;this.trafficLayout=[];this.trafficCars=[];this.dynamicLegs=[];this.dynamicInitial=null;this.historyOffset=0;this.discardedLegs=0;this.pendingLeg=null;this.dynamicFinished=false;this.completedLaps=0;this.initialized=false;}
+    private resetTraffic():void{this.slackMotion={speed:0,bias:0};this.slackPropagation=null;if(this.dynamicLegs.length){this.route=null;this.locations=[];this.head=0;}this.traffic.clear();this.trafficRoute=null;this.trafficLayout=[];this.trafficCars=[];this.dynamicLegs=[];this.dynamicInitial=null;this.historyOffset=0;this.discardedLegs=0;this.pendingLeg=null;this.dynamicFinished=false;this.completedLaps=0;this.initialized=false;}
     onDisable():void{this.pause();this.resetTraffic();}
     onDestroy():void{this.pause();this.resetTraffic();this.route=null;this.locations=[];}
 }

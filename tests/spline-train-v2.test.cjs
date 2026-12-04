@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const root=path.resolve(__dirname,'..'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'spline-train-'));
 try{
  cp.execFileSync('tsc',['-p',root+'/tsconfig.runtime.json','--noEmit','false','--outDir',dir],{stdio:'pipe'});
- const {compileTrainRoute,locateTrainCars,normalizeTrainHead,advanceTrainHead,trainProgressAtDistance,trainHistoryDiscardCount,locateTrainDistance,trainChordAxes,solveTrainWheelbase,solveTrainCoupler,trainCouplerGapRange,advanceTrainSlackMotion,compileTrainCouplerBudget,compileTrainCouplerLayout,compileTrainSpacing,compileTrainLengthSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead}=require(dir+'/Core/SplineTrainMath.js');
+ const {compileTrainRoute,locateTrainCars,normalizeTrainHead,advanceTrainHead,trainProgressAtDistance,trainHistoryDiscardCount,locateTrainDistance,trainChordAxes,solveTrainWheelbase,solveTrainCoupler,trainCouplerGapRange,advanceTrainSlackMotion,advanceTrainSlackPropagation,compileTrainCouplerBudget,compileTrainCouplerLayout,compileTrainSpacing,compileTrainLengthSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead}=require(dir+'/Core/SplineTrainMath.js');
  const arc=(length)=>[{progress:0,distance:0},{progress:.5,distance:length*.25},{progress:1,distance:length}];
  const leg=(length,backwards=false)=>({arc:arc(length),backwards});
  const route=compileTrainRoute([leg(10),leg(20,true)],false);
@@ -176,6 +176,27 @@ try{
  const fallback=solveTrainCoupler(p(10),p(1),6,6,1,g=>({front:p(15-g),forward:p(1)}),.5,1);
  assert(fallback&&fallback.measured===1);
  assert.throws(()=>solveTrainCoupler(p(10),p(1),6,12,1,g=>({front:p(15-g),forward:p(1)}),.5,2));
+ // Exact cascade: each pair lags its predecessor, including through
+ // ramp-to-cruise transitions, without a frame-count-dependent delay.
+ const cascade=advanceTrainSlackPropagation(motion0,[0,0],4,4,6,.3,.5);
+ assert.equal(cascade.speed,step1.speed);assert.equal(cascade.bias,step1.bias);
+ assert(cascade.bias>cascade.downstream[0]&&cascade.downstream[0]>cascade.downstream[1]&&cascade.downstream[1]>0);
+ const x=.5/.3;
+ assert(Math.abs(cascade.downstream[0]-(1-Math.exp(-x)*(1+x)))<1e-12);
+ assert(Math.abs(cascade.downstream[1]-(1-Math.exp(-x)*(1+x+x*x/2)))<1e-12);
+ const fullCascade=advanceTrainSlackPropagation(motion0,[0,0],4,4,6,.3,2);
+ let splitCascade={...motion0,downstream:[0,0]},cascadeDistance=0;
+ for(let i=0;i<8;i++){
+  splitCascade=advanceTrainSlackPropagation(splitCascade,splitCascade.downstream,4,4,6,.3,.25);cascadeDistance+=splitCascade.distance;
+ }
+ assert.equal(cascadeDistance,fullCascade.distance);
+ for(let i=0;i<2;i++)assert(Math.abs(splitCascade.downstream[i]-fullCascade.downstream[i])<1e-12);
+ const negativeCascade=advanceTrainSlackPropagation({speed:4,bias:0},[0,0],0,4,6,.3,.25);
+ assert(negativeCascade.bias<negativeCascade.downstream[0]&&negativeCascade.downstream[0]<negativeCascade.downstream[1]&&negativeCascade.downstream[1]<0);
+ const hugeCascade=advanceTrainSlackPropagation(motion0,Array(14).fill(1),4,4,6,.01,1e6);
+ assert(hugeCascade.downstream.every(v=>Number.isFinite(v)&&v===0));
+ assert.deepEqual(advanceTrainSlackPropagation(motion0,[.2,-.3],4,4,6,.3,0).downstream,[.2,-.3]);
+ for(const invalid of [[NaN],[2],Array(15).fill(0),Array(1)])assert.throws(()=>advanceTrainSlackPropagation(motion0,invalid,4,4,6,.3,1));
  const chord=trainChordAxes(p(0),p(1,0,1),p(1),up);
  assert(Math.abs(chord.forward.x-Math.SQRT1_2)<1e-12&&Math.abs(chord.forward.z-Math.SQRT1_2)<1e-12);
  assert.equal(chord.up.y,1);
@@ -638,6 +659,41 @@ try{
   assert(drive.seekRouteDistance(period-.25),drive.lastError);assert(drive.play());drive.lateUpdate(.5);
   assert(drive.isPlaying,drive.lastError);assert(Math.abs(drive.currentDistance-.25)<1e-8);assert.equal(drive.dynamicSpeed,2);
   drive.onDisable();assert.equal(drive.dynamicSpeed,0);assert.equal(drive.dynamicSlackBias,0);
+
+  // Propagation state follows ordered pairs, resets on seek, and is
+  // committed only after successful body and bogie transform writes.
+  const propagatedTrain=new SplineTrainController();
+  propagatedTrain.legs=[{spline:a,backwards:false},{spline:b,backwards:true}];
+  propagatedTrain.cars=[new Node(),new Node(),new Node(),new Node()];
+  propagatedTrain.useCarLengths=true;propagatedTrain.defaultCarLength=4;propagatedTrain.couplingGap=1;propagatedTrain.couplerSlack=.4;
+  propagatedTrain.orientationSpan=2;propagatedTrain.centerOnBogieChord=true;propagatedTrain.rigidWheelbase=true;propagatedTrain.constrainCouplers=true;
+  propagatedTrain.dynamicCouplerSlack=true;propagatedTrain.propagateCouplerSlack=true;propagatedTrain.speed=4;
+  assert(propagatedTrain.seekRouteDistance(20),propagatedTrain.lastError);
+  assert.deepEqual(propagatedTrain.getCouplerSlackBiases(),[0,0,0]);
+  assert(propagatedTrain.play());propagatedTrain.lateUpdate(.5);
+  assert(propagatedTrain.isPlaying,propagatedTrain.lastError);
+  const biases=propagatedTrain.getCouplerSlackBiases();
+  assert(biases[0]>biases[1]&&biases[1]>biases[2]&&biases[2]>0);
+  assert.equal(biases[0],propagatedTrain.dynamicSlackBias);
+  const actualGaps=propagatedTrain.cars.slice(1).map((car,i)=>propagatedTrain.cars[i].worldPosition.x-car.worldPosition.x-4);
+  actualGaps.forEach((g,i)=>assert(Math.abs(g-(1+.36*biases[i]))<2e-5));
+  biases[0]=-1;assert(propagatedTrain.getCouplerSlackBiases()[0]>0);
+  const snapshot=()=>[propagatedTrain.currentDistance,propagatedTrain.dynamicSpeed,propagatedTrain.getCouplerSlackBiases(),propagatedTrain.getCarLocations(),propagatedTrain.cars.map(n=>n.worldPosition.clone())];
+  const committed=snapshot();
+  propagatedTrain.cars[3].fail=true;propagatedTrain.lateUpdate(.25);assert(!propagatedTrain.isPlaying);
+  assert.deepEqual(snapshot(),committed);
+  propagatedTrain.cars.reverse();assert(propagatedTrain.play());propagatedTrain.lateUpdate(.25);
+  assert(!propagatedTrain.isPlaying);assert.match(propagatedTrain.lastError,/seek or restart/i);
+  assert(propagatedTrain.seekRouteDistance(20));assert.deepEqual(propagatedTrain.getCouplerSlackBiases(),[0,0,0]);
+  propagatedTrain.propagateCouplerSlack=false;assert(propagatedTrain.play());propagatedTrain.lateUpdate(.25);
+  assert(propagatedTrain.isPlaying,propagatedTrain.lastError);assert(propagatedTrain.getCouplerSlackBiases().every(v=>v===propagatedTrain.dynamicSlackBias));
+  propagatedTrain.propagateCouplerSlack=true;propagatedTrain.lateUpdate(.25);
+  assert(!propagatedTrain.isPlaying);assert.match(propagatedTrain.lastError,/seek or restart/i);
+  propagatedTrain.legs=[{spline:circleLeg(0,period/2),backwards:false},{spline:circleLeg(period,period/2),backwards:true}];propagatedTrain.loopRoute=true;
+  assert(propagatedTrain.seekRouteDistance(period-.25),propagatedTrain.lastError);assert(propagatedTrain.play());propagatedTrain.lateUpdate(.5);
+  assert(propagatedTrain.isPlaying,propagatedTrain.lastError);assert(Math.abs(propagatedTrain.currentDistance-.25)<1e-8);
+  assert(propagatedTrain.getCouplerSlackBiases()[2]>0);
+  propagatedTrain.onDisable();assert.deepEqual(propagatedTrain.getCouplerSlackBiases(),[]);
 
   const {splineTrafficGate:gate}=require(dir+'/Core/SplineTrafficGate.js');
   const junction=(from,to,reverse=false)=>{const j={node:new Node(),enabled:true,connections:[{spline:from,getProgress:()=>1},{spline:to,getProgress:()=>reverse?1:0,exitDirection:reverse?2:1,maxFollowers:1,trafficSignal:0}]};activeJunctions.add(j);return j;};
