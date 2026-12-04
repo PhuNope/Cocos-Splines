@@ -50,7 +50,7 @@ jobs:
             builds/population-profile-v2.md
           if-no-files-found: error
           retention-days: 90
-      - name: Profile train wheelbase (headless, no native performance thresholds)
+      - name: Profile train core and dynamic controller (headless, no native performance thresholds)
         run: npm run profile:train
       - name: Upload V2 train profiling report
         if: github.ref == 'refs/heads/v2'

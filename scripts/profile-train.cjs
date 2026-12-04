@@ -91,13 +91,16 @@ try{
   }
   couplerScenarios.push({scenario:mode,pairs:count,solved:optimized.solutions.filter(Boolean).length,referenceProbes:baseline.probes,optimizedProbes:optimized.probes,referenceReads:baseline.reads,optimizedReads:optimized.reads,reference:stats(times.reference),optimized:stats(times.optimized)});
  }
- const report={schema:'cocos-splines/train-wheelbase-profile/v1',environment:'node-headless-analytic-not-native-cocos',nativeAcceptance:'NOT_CERTIFIED',commit:process.env.GITHUB_SHA||process.env.BUILD_SHA||null,node:process.version,generatedAt:new Date().toISOString(),samples,warmups,notes:'Independent solver calls, not a full consist or native frame evaluation. Exact solution and sample counts gated; timings observational.',scenarios:results,couplerScenarios};
+ const dynamicController=require('./profile-train-controller.cjs')(tmp);
+ const report={schema:'cocos-splines/train-wheelbase-profile/v1',environment:'node-headless-analytic-not-native-cocos',nativeAcceptance:'NOT_CERTIFIED',commit:process.env.GITHUB_SHA||process.env.BUILD_SHA||null,node:process.version,generatedAt:new Date().toISOString(),samples,warmups,notes:'Analytic pairs and separate stubbed full-controller runs. Exact solution/trace and operation counts gated; timings observational, not native.',scenarios:results,couplerScenarios,dynamicController};
  const dir=path.join(root,'builds');fs.mkdirSync(dir,{recursive:true});
  fs.writeFileSync(path.join(dir,'train-profile-v2.json'),JSON.stringify(report,null,2)+'\n');
  const lines=['# Train wheelbase headless profile','','NOT_CERTIFIED. Analytic solver only; no native frame or Scene costs.','','| Scenario | Cars | Reference reads | Optimized reads | Reference median ms | Optimized median ms |','|---|---:|---:|---:|---:|---:|'];
  for(const r of results)lines.push('| '+[r.scenario,r.cars,r.referenceReads,r.optimizedReads,r.reference.medianMs.toFixed(3),r.optimized.medianMs.toFixed(3)].join(' | ')+' |');
  lines.push('','## Coupler nested analytic pairs','','| Scenario | Pairs | Reference probes | Optimized probes | Reference reads | Optimized reads | Reference median ms | Optimized median ms |','|---|---:|---:|---:|---:|---:|---:|---:|');
  for(const r of couplerScenarios)lines.push('| '+[r.scenario,r.pairs,r.referenceProbes,r.optimizedProbes,r.referenceReads,r.optimizedReads,r.reference.medianMs.toFixed(3),r.optimized.medianMs.toFixed(3)].join(' | ')+' |');
+ lines.push('','## Full dynamic controller (Cocos stubs)','','| Mode | Cars | Ticks | Max wheelbase solves/tick | Max candidate probes/tick | Max frame reads/tick | Median tick ms | p95 tick ms |','|---|---:|---:|---:|---:|---:|---:|---:|');
+ for(const r of dynamicController.scenarios)lines.push('| '+[r.mode,r.cars,r.ticks,r.maxPerTick.wheelbaseCalls,r.maxPerTick.candidateProbes,r.maxPerTick.frameReads,r.tickLatency.medianMs.toFixed(3),r.tickLatency.p95Ms.toFixed(3)].join(' | ')+' |');
  fs.writeFileSync(path.join(dir,'train-profile-v2.md'),lines.join('\n')+'\n');
- console.log('TRAIN PROFILE PASS: exact solver parity and bounded sample counts for '+results.length+' wheelbase and '+couplerScenarios.length+' coupler scenarios');
+ console.log('TRAIN PROFILE PASS: exact solver parity and bounded sample counts for '+results.length+' wheelbase and '+couplerScenarios.length+' coupler and '+dynamicController.scenarios.length+' controller scenarios');
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}
