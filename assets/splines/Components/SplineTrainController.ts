@@ -3,7 +3,7 @@ import {EDITOR_NOT_IN_PREVIEW} from 'cc/env';
 import {SplineContainer} from '../Core/SplineContainer';
 import {headwayWorldArc} from '../Core/SplineHeadwayWorldArc';
 import {createWorldFrameField} from '../Core/SplineWorldFrames';
-import {compileTrainRoute,locateTrainCars,locateTrainDistance,trainChordAxes,solveTrainWheelbase,solveTrainCoupler,compileTrainCouplerBudget,compileTrainCouplerLayout,normalizeTrainHead,advanceTrainHead,MAX_TRAIN_CARS,MAX_TRAIN_LEGS} from '../Core/SplineTrainMath';
+import {compileTrainRoute,locateTrainCars,locateTrainDistance,trainChordAxes,solveTrainWheelbase,solveTrainCoupler,trainCouplerGapRange,compileTrainCouplerBudget,compileTrainCouplerLayout,normalizeTrainHead,advanceTrainHead,MAX_TRAIN_CARS,MAX_TRAIN_LEGS} from '../Core/SplineTrainMath';
 import type {TrainRouteMetric,TrainCarLocation,TrainSpacingLayout,TrainCouplerOffsets} from '../Core/SplineTrainMath';
 import {compileTrainSpacing,compileTrainLengthSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead} from '../Core/SplineTrainMath';
 import {trainTailOffset,trainHistoryDiscardCount} from '../Core/SplineTrainMath';
@@ -99,6 +99,8 @@ export class SplineTrainController extends Component {
     rigidWheelbase=false;
     @property({type:CCBoolean,tooltip:'Solve nominal coupler gap. Fixed non-traffic route, lengths and rigid wheelbase, max 16 cars.'})
     constrainCouplers=false;
+    @property({min:0,max:5000,tooltip:'Allowed gap deviation either way. 0 uses exact coupling. Active with Constrain Couplers.'})
+    couplerSlack=0;
     @property({type:[SplineTrainCouplerOffset],tooltip:'Optional asymmetric anchors. Unlisted cars use half length. Active with Constrain Couplers.'})
     couplerOffsets:SplineTrainCouplerOffset[]=[];
     @property({tooltip:'Additional local Euler rotation applied to every car.'}) rotationOffset=new Vec3();
@@ -235,7 +237,10 @@ export class SplineTrainController extends Component {
             if(this.spacingOverrides.length)throw Error('Train length mode cannot combine with Spacing Overrides.');
             if(this.enableTraffic||this.dynamicRouting)throw Error('Train length mode requires a fixed non-traffic route.');
             const lengths=this.resolveCarLengths();
-            if(this.constrainCouplers)return compileTrainCouplerLayout(lengths,this.couplingGap,this.resolveCouplerOffsets(lengths)).spacing;
+            if(this.constrainCouplers){
+                trainCouplerGapRange(this.couplingGap,this.couplerSlack);
+                return compileTrainCouplerLayout(lengths,this.couplingGap,this.resolveCouplerOffsets(lengths)).spacing;
+            }
             return compileTrainLengthSpacing(lengths,this.couplingGap);
         }
         if(!this.spacingOverrides.length)return null;
@@ -509,7 +514,7 @@ export class SplineTrainController extends Component {
                     nominalGap,available,this.couplingGap,gap=>{
                         const location=locateTrainDistance(route.metric,previousDistance-gap),geometry=geometryAt(location,i);
                         return {front:anchor(geometry,anchors[i].front),forward:geometry.axes!.forward,location,geometry};
-                    });
+                    },this.couplerSlack);
                 if(!solution)throw Error('Train coupler cannot fit car '+(i+1)+' in local search range.');
                 travelled+=solution.gap;
                 if(travelled>budget.travelLimit+1e-8)throw Error('Train coupler exceeded route arc budget.');

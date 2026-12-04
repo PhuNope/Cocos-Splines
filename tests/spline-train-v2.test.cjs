@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const root=path.resolve(__dirname,'..'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'spline-train-'));
 try{
  cp.execFileSync('tsc',['-p',root+'/tsconfig.runtime.json','--noEmit','false','--outDir',dir],{stdio:'pipe'});
- const {compileTrainRoute,locateTrainCars,normalizeTrainHead,advanceTrainHead,trainProgressAtDistance,trainHistoryDiscardCount,locateTrainDistance,trainChordAxes,solveTrainWheelbase,solveTrainCoupler,compileTrainCouplerBudget,compileTrainCouplerLayout,compileTrainSpacing,compileTrainLengthSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead}=require(dir+'/Core/SplineTrainMath.js');
+ const {compileTrainRoute,locateTrainCars,normalizeTrainHead,advanceTrainHead,trainProgressAtDistance,trainHistoryDiscardCount,locateTrainDistance,trainChordAxes,solveTrainWheelbase,solveTrainCoupler,trainCouplerGapRange,compileTrainCouplerBudget,compileTrainCouplerLayout,compileTrainSpacing,compileTrainLengthSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead}=require(dir+'/Core/SplineTrainMath.js');
  const arc=(length)=>[{progress:0,distance:0},{progress:.5,distance:length*.25},{progress:1,distance:length}];
  const leg=(length,backwards=false)=>({arc:arc(length),backwards});
  const route=compileTrainRoute([leg(10),leg(20,true)],false);
@@ -136,6 +136,25 @@ try{
  assert.equal(solveTrainCoupler(p(10),p(1),6,12,1,()=>({front:p(11),forward:p(1)})),null);
  assert.equal(solveTrainCoupler(p(10),p(1),6,12,1,()=>({front:p(9),forward:p(-1)})),null);
  assert.throws(()=>solveTrainCoupler(p(10),p(1),6,12,0,()=>({front:p(9),forward:p(1)})));
+ // Slack is a strict geometric interval, not a force or accumulated state.
+ assert.deepEqual(trainCouplerGapRange(1,.25),{minimum:.75,maximum:1.25});
+ assert.deepEqual(trainCouplerGapRange(.01,0),{minimum:.01,maximum:.01});
+ assert.deepEqual(trainCouplerGapRange(5000,0),{minimum:5000,maximum:5000});
+ assert.deepEqual(trainCouplerGapRange(1,.99),{minimum:Math.max(.01,1-.99),maximum:1.99});
+ for(const [target,slack] of [[1,1],[1,-1],[1,NaN],[1,Infinity],[5000,.01],[0,0],[NaN,0]])
+  assert.throws(()=>trainCouplerGapRange(target,slack));
+ assert.deepEqual(solveTrainCoupler(p(10),p(1),6,12,1,g=>({front:p(15.5-g),forward:p(1)}),0),shiftedCoupler);
+ let slackReads=0;
+ const compressed=solveTrainCoupler(p(10),p(1),6,12,1,g=>{slackReads++;return {front:p(15.5-g),forward:p(1)};},.5);
+ assert(compressed&&compressed.gap===6&&compressed.measured===.5);assert.equal(slackReads,1);
+ const stretched=solveTrainCoupler(p(10),p(1),6,12,1,g=>({front:p(14.5-g),forward:p(1)}),.5);
+ assert(stretched&&stretched.gap===6&&stretched.measured===1.5);
+ const adjusted=solveTrainCoupler(p(10),p(1),6,12,1,g=>({front:p(15.5-g),forward:p(1)}),.1);
+ assert(adjusted&&adjusted.measured>=.9&&adjusted.measured<=1.1);
+ assert.equal(solveTrainCoupler(p(10),p(1),6,12,1,()=>({front:p(9),forward:p(-1)}),.5),null);
+ assert.equal(solveTrainCoupler(p(10),p(1),6,12,1,()=>({front:p(11),forward:p(1)}),.5),null);
+ assert.equal(solveTrainCoupler(p(10),p(1),6,12,1,()=>({front:p(7),forward:p(1)}),.5),null);
+ assert.throws(()=>solveTrainCoupler(p(10),p(1),6,0,1,()=>({front:p(9),forward:p(1)}),-1));
  const chord=trainChordAxes(p(0),p(1,0,1),p(1),up);
  assert(Math.abs(chord.forward.x-Math.SQRT1_2)<1e-12&&Math.abs(chord.forward.z-Math.SQRT1_2)<1e-12);
  assert.equal(chord.up.y,1);
@@ -527,6 +546,45 @@ try{
   // Disabling overrides restores the former coupled path.
   offsetTrain.constrainCouplers=true;offsetTrain.couplerOffsets=[];
   assert(offsetTrain.seekRouteDistance(10),offsetTrain.lastError);
+
+  // Slack accepts a nominal curved placement inside its allowed interval.
+  const slackTrain=new SplineTrainController();
+  slackTrain.legs=[{spline:circleLeg(0,period/2),backwards:false},{spline:circleLeg(period,period/2),backwards:true}];
+  slackTrain.loopRoute=true;slackTrain.cars=[new Node(),new Node(),new Node()];
+  slackTrain.useCarLengths=true;slackTrain.defaultCarLength=4;slackTrain.couplingGap=1;slackTrain.orientationSpan=2;
+  slackTrain.centerOnBogieChord=true;slackTrain.rigidWheelbase=true;slackTrain.constrainCouplers=true;
+  const slackMeasured=()=>{
+   const anchor=(car,offset)=>{const pos=car.worldPosition,axis=car.worldRotation.axes.z;return p(pos.x+axis.x*offset,pos.y+axis.y*offset,pos.z+axis.z*offset);};
+   return slackTrain.cars.slice(1).map((car,i)=>dist(anchor(slackTrain.cars[i],-2),anchor(car,2)));
+  };
+  assert(slackTrain.seekRouteDistance(1),slackTrain.lastError);
+  const exactSlackLocations=slackTrain.getCarLocations();
+  for(const g of slackMeasured())assert(Math.abs(g-1)<=1e-5);
+  slackTrain.couplerSlack=.2;
+  for(const d of [0,1,period/2,period-1]){
+   assert(slackTrain.seekRouteDistance(d),slackTrain.lastError);
+   const expected=[d,(d-5+period)%period,(d-10+period)%period];
+   slackTrain.getCarLocations().forEach((l,i)=>assert(Math.abs(l.routeDistance-expected[i])<1e-8));
+   for(const g of slackMeasured())assert(g>=.8&&g<=1.2);
+   assert(slackMeasured().some(g=>Math.abs(g-1)>1e-4));
+  }
+  slackTrain.speed=4;assert(slackTrain.play());slackTrain.lateUpdate(.5);
+  assert(slackTrain.isPlaying);assert(Math.abs(slackTrain.currentDistance-1)<1e-8);
+  for(const g of slackMeasured())assert(g>=.8&&g<=1.2);
+  const priorSlack=slackTrain.getCarLocations(),priorSlackPoses=slackTrain.cars.map(n=>n.worldPosition.clone());
+  for(const invalid of [-1,1,NaN,Infinity]){
+   slackTrain.couplerSlack=invalid;assert(!slackTrain.seekRouteDistance(3));assert.match(slackTrain.lastError,/slack/i);
+   assert.deepEqual(slackTrain.getCarLocations(),priorSlack);assert.deepEqual(slackTrain.cars.map(n=>n.worldPosition),priorSlackPoses);
+  }
+  slackTrain.couplerSlack=.2;slackTrain.cars[2].fail=true;assert(!slackTrain.seekRouteDistance(3));
+  assert.deepEqual(slackTrain.getCarLocations(),priorSlack);assert.deepEqual(slackTrain.cars.map(n=>n.worldPosition),priorSlackPoses);
+  slackTrain.couplerSlack=0;assert(slackTrain.seekRouteDistance(1));
+  assert.deepEqual(slackTrain.getCarLocations(),exactSlackLocations);
+  slackTrain.constrainCouplers=false;slackTrain.couplerSlack=NaN;
+  assert(slackTrain.seekRouteDistance(1),slackTrain.lastError);
+  // Nominal route budget is unchanged; slack does not authorize oversize consists.
+  slackTrain.constrainCouplers=true;slackTrain.couplerSlack=.2;slackTrain.loopRoute=false;
+  slackTrain.legs=[{spline:a,backwards:false}];assert(!slackTrain.seekRouteDistance(8));
 
   const {splineTrafficGate:gate}=require(dir+'/Core/SplineTrafficGate.js');
   const junction=(from,to,reverse=false)=>{const j={node:new Node(),enabled:true,connections:[{spline:from,getProgress:()=>1},{spline:to,getProgress:()=>reverse?1:0,exitDirection:reverse?2:1,maxFollowers:1,trafficSignal:0}]};activeJunctions.add(j);return j;};
