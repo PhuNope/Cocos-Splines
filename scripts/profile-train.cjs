@@ -2,12 +2,13 @@
 // Synthetic core-only benchmark. Native engine frame cost is not measured.
 const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),cp=require('node:child_process'),{performance}=require('node:perf_hooks');
 const reference=require('../tests/fixtures/train-wheelbase-reference.cjs');
+const couplerReference=require('../tests/fixtures/train-coupler-reference.cjs');
 const root=path.resolve(__dirname,'..'),tmp=fs.mkdtempSync(path.join(os.tmpdir(),'train-profile-'));
 const p=(x,y=0,z=0)=>({x,y,z}),samples=12,warmups=3;
 const stats=values=>{const s=values.slice().sort((a,b)=>a-b);return {minMs:s[0],medianMs:(s[5]+s[6])/2,p95Ms:s[Math.ceil(.95*s.length)-1],maxMs:s.at(-1)};};
 try{
  cp.execFileSync('tsc',['-p',path.join(root,'tsconfig.runtime.json'),'--noEmit','false','--outDir',tmp],{stdio:'pipe'});
- const {compileTrainRoute,solveTrainWheelbase}=require(path.join(tmp,'Core/SplineTrainMath.js'));
+ const {compileTrainRoute,solveTrainWheelbase,solveTrainCoupler}=require(path.join(tmp,'Core/SplineTrainMath.js'));
  const route=(length,loop=false)=>compileTrainRoute([{arc:[{progress:0,distance:0},{progress:1,distance:length}],backwards:false}],loop);
  const line=route(1000),circle=route(20*Math.PI,true);
  const circular=d=>p(10*Math.cos(d/10),0,10*Math.sin(d/10));
@@ -41,11 +42,62 @@ try{
   }
   results.push({scenario:f.name,cars:count,solved,referenceReads:baseline.reads,optimizedReads:optimized.reads,reference:stats(times.reference),optimized:stats(times.optimized)});
  }
- const report={schema:'cocos-splines/train-wheelbase-profile/v1',environment:'node-headless-analytic-not-native-cocos',nativeAcceptance:'NOT_CERTIFIED',commit:process.env.GITHUB_SHA||process.env.BUILD_SHA||null,node:process.version,generatedAt:new Date().toISOString(),samples,warmups,notes:'Independent solver calls, not a full consist or native frame evaluation. Exact solution and sample counts gated; timings observational.',scenarios:results};
+ // Nested analytic wheelbase + coupler benchmark. Independent pairs
+ // deliberately cover repeatable nominal, scan and impossible cases.
+ const couplerScenarios=[];
+ for(const mode of ['straight','curve','limited-repeat','impossible'])for(const count of [1,4,8,15]){
+  const execute=solver=>{
+   let probes=0,reads=0;
+   const start=performance.now(),solutions=[];
+   for(let i=0;i<count;i++){
+    const curved=mode==='curve',r=curved?circle:line,center=curved?30+i*.1:100+i*6;
+    const point=d=>{reads++;return curved?circular(d):p(d);};
+    const body=d=>{
+     const s=solveTrainWheelbase(r,d,2,point);assert(s);
+     const a=point(s.rearDistance),b=point(s.frontDistance),n=Math.hypot(b.x-a.x,b.z-a.z);
+     const axis=p((b.x-a.x)/n,0,(b.z-a.z)/n);
+     const mid=p((a.x+b.x)/2,0,(a.z+b.z)/2);
+     const anchor=offset=>p(mid.x+axis.x*offset,0,mid.z+axis.z*offset);
+     return {front:anchor(2),rear:anchor(-2),forward:axis};
+    };
+    const ahead=body(center);
+    const available=mode==='limited-repeat'?7.5:mode==='impossible'?2.5:10;
+    // Use 0.5 shifted trailing anchor only in the repeat fixture to
+    // force a scan past the exact nominal grid point.
+    const sol=solver(ahead.rear,ahead.forward,5,available,1,g=>{
+     probes++;
+     const trailing=body(center-g);
+     if(mode==='limited-repeat')trailing.front.x+=.5;
+     if(mode==='impossible')trailing.front=p(ahead.rear.x+1,ahead.rear.y,ahead.rear.z);
+     return trailing;
+    });
+    solutions.push(sol);
+   }
+   return {solutions,probes,reads,ms:performance.now()-start};
+  };
+  const baseline=execute(couplerReference),optimized=execute(solveTrainCoupler);
+  assert.deepEqual(optimized.solutions,baseline.solutions);
+  assert(optimized.probes<=baseline.probes&&baseline.probes<=50*count);
+  assert(optimized.reads<=baseline.reads);
+  if(mode==='limited-repeat')assert(optimized.probes<baseline.probes&&optimized.reads<baseline.reads);
+  assert.equal(optimized.solutions.filter(Boolean).length,mode==='impossible'?0:count);
+  for(const s of optimized.solutions)if(s)assert(Math.abs(s.measured-1)<=1e-5);
+  const times={reference:[],optimized:[]},modes={reference:couplerReference,optimized:solveTrainCoupler};
+  for(let pass=0;pass<warmups+samples;pass++)for(const key of pass%2?['optimized','reference']:['reference','optimized']){
+   const actual=execute(modes[key]);assert.deepEqual(actual.solutions,baseline.solutions);
+   const expected=key==='reference'?baseline:optimized;
+   assert.equal(actual.probes,expected.probes);assert.equal(actual.reads,expected.reads);
+   if(pass>=warmups)times[key].push(actual.ms);
+  }
+  couplerScenarios.push({scenario:mode,pairs:count,solved:optimized.solutions.filter(Boolean).length,referenceProbes:baseline.probes,optimizedProbes:optimized.probes,referenceReads:baseline.reads,optimizedReads:optimized.reads,reference:stats(times.reference),optimized:stats(times.optimized)});
+ }
+ const report={schema:'cocos-splines/train-wheelbase-profile/v1',environment:'node-headless-analytic-not-native-cocos',nativeAcceptance:'NOT_CERTIFIED',commit:process.env.GITHUB_SHA||process.env.BUILD_SHA||null,node:process.version,generatedAt:new Date().toISOString(),samples,warmups,notes:'Independent solver calls, not a full consist or native frame evaluation. Exact solution and sample counts gated; timings observational.',scenarios:results,couplerScenarios};
  const dir=path.join(root,'builds');fs.mkdirSync(dir,{recursive:true});
  fs.writeFileSync(path.join(dir,'train-profile-v2.json'),JSON.stringify(report,null,2)+'\n');
  const lines=['# Train wheelbase headless profile','','NOT_CERTIFIED. Analytic solver only; no native frame or Scene costs.','','| Scenario | Cars | Reference reads | Optimized reads | Reference median ms | Optimized median ms |','|---|---:|---:|---:|---:|---:|'];
  for(const r of results)lines.push('| '+[r.scenario,r.cars,r.referenceReads,r.optimizedReads,r.reference.medianMs.toFixed(3),r.optimized.medianMs.toFixed(3)].join(' | ')+' |');
+ lines.push('','## Coupler nested analytic pairs','','| Scenario | Pairs | Reference probes | Optimized probes | Reference reads | Optimized reads | Reference median ms | Optimized median ms |','|---|---:|---:|---:|---:|---:|---:|---:|');
+ for(const r of couplerScenarios)lines.push('| '+[r.scenario,r.pairs,r.referenceProbes,r.optimizedProbes,r.referenceReads,r.optimizedReads,r.reference.medianMs.toFixed(3),r.optimized.medianMs.toFixed(3)].join(' | ')+' |');
  fs.writeFileSync(path.join(dir,'train-profile-v2.md'),lines.join('\n')+'\n');
- console.log('TRAIN PROFILE PASS: exact solver parity and bounded sample counts for '+results.length+' scenarios');
+ console.log('TRAIN PROFILE PASS: exact solver parity and bounded sample counts for '+results.length+' wheelbase and '+couplerScenarios.length+' coupler scenarios');
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

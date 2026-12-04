@@ -443,18 +443,24 @@ export class SplineTrainController extends Component {
             const span=spans.get(this.cars[i])??this.orientationSpan,half=span/2;
             const solved=this.rigidWheelbase?solveTrainWheelbase(route.metric,p.routeDistance,span,positionAt):null;
             if(this.rigidWheelbase&&!solved)throw Error('Train rigid wheelbase cannot fit car '+(i+1)+' in local search range.');
-            const samplePair=half>0&&(this.alignToRoute||binding)?{
+            // Coupler candidates need the center frame to validate the chord,
+            // but never need full bogie frames until a bound pose is accepted.
+            const deferBogieFrames=this.constrainCouplers&&!!solved;
+            const samplePair=!deferBogieFrames&&half>0&&(this.alignToRoute||binding)?{
                 rear:frameAt(solved?solved.rearDistance:p.routeDistance-half),front:frameAt(solved?solved.frontDistance:p.routeDistance+half)
             }:null;
-            const axes=this.alignToRoute&&samplePair?trainChordAxes(samplePair.rear.frame.position,samplePair.front.frame.position,v(f.tangent,sign),f.up):null;
+            const pair=deferBogieFrames&&solved?{
+                rear:positionAt(solved.rearDistance),front:positionAt(solved.frontDistance)
+            }:samplePair?{rear:samplePair.rear.frame.position,front:samplePair.front.frame.position}:null;
+            const axes=this.alignToRoute&&pair?trainChordAxes(pair.rear,pair.front,v(f.tangent,sign),f.up):null;
             if(this.rigidWheelbase&&!axes)throw Error('Invalid train rigid wheelbase chord orientation for car '+(i+1)+'.');
             const position=v(f.position);
-            if(this.centerOnBogieChord&&axes&&samplePair){
-                const a=samplePair.rear.frame.position,b=samplePair.front.frame.position;
+            if(this.centerOnBogieChord&&axes&&pair){
+                const a=pair.rear,b=pair.front;
                 position.x=a.x*.5+b.x*.5;position.y=a.y*.5+b.y*.5;position.z=a.z*.5+b.z*.5;
             }
             if(!finite(position))throw Error('Invalid train body position.');
-            return {f,sign,binding,samplePair,axes,position};
+            return {f,sign,binding,samplePair,solved,axes,position};
         };
         type Geometry=ReturnType<typeof geometryAt>;
         const resolved:Geometry[]=[];
@@ -478,7 +484,8 @@ export class SplineTrainController extends Component {
             }
         }
         const poses:Pose[]=locations.map((p,i)=>{
-            const {f,sign,binding,samplePair,axes,position}=resolved[i]??geometryAt(p,i);
+            const {f,sign,binding,samplePair:readyPair,solved,axes,position}=resolved[i]??geometryAt(p,i);
+            const samplePair=readyPair??(binding&&solved?{rear:frameAt(solved.rearDistance),front:frameAt(solved.frontDistance)}:null);
             if(binding&&samplePair){
                 const offset=binding.rotationOffset,correction=Quat.fromEuler(new Quat(),offset.x,offset.y,offset.z);
                 for(const side of ['front','rear'] as const){

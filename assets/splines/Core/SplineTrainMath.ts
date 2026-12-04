@@ -199,16 +199,20 @@ export function solveTrainCoupler<T extends TrainCouplerSample>(rear:TrainDirect
         return {result:{gap,measured,sample:s},valid,error:valid?measured-target:-measured-target};
     };
     const accepted=(v:ReturnType<typeof evaluate>)=>v.valid&&Math.abs(v.result.measured-target)<=tolerance;
-    if(nominalGap<=maximum){const v=evaluate(nominalGap);if(accepted(v))return v.result;}
-    let lo=minimum,prior=evaluate(lo);
+    // Reuse the nominal probe if the deterministic scan visits it again.
+    // No cross-pair or cross-frame caching, and no change in root order.
+    const nominal=nominalGap<=maximum?evaluate(nominalGap):null;
+    if(nominal&&accepted(nominal))return nominal.result;
+    const probe=(gap:number)=>nominal&&gap===nominalGap?nominal:evaluate(gap);
+    let lo=minimum,prior=probe(lo);
     if(accepted(prior))return prior.result;
     for(let step=1;step<=16;step++){
         let hi=minimum+(maximum-minimum)*step/16;
-        const next=evaluate(hi);
+        const next=probe(hi);
         if(accepted(next))return next.result;
         if(prior.error<0&&next.error>0){
             for(let i=0;i<32;i++){
-                const mid=lo+(hi-lo)*.5,v=evaluate(mid);
+                const mid=lo+(hi-lo)*.5,v=probe(mid);
                 if(accepted(v))return v.result;
                 if(v.error<0)lo=mid;else hi=mid;
             }

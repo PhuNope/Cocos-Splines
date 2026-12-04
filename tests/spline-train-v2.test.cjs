@@ -99,6 +99,12 @@ try{
  assert.throws(()=>solveTrainWheelbase(route,NaN,4,straight));
  assert.throws(()=>solveTrainWheelbase(route,15,4,()=>p(NaN)));
  // Signed ordering rejects a backwards anchor even at the requested distance.
+ const couplerReference=require('./fixtures/train-coupler-reference.cjs');
+ let refProbes=0,fastProbes=0;
+ const probeAt=g=>({front:p(15.5-g),forward:p(1)});
+ const refCoupler=couplerReference(p(10),p(1),6,9,1,g=>{refProbes++;return probeAt(g);});
+ const fastCoupler=solveTrainCoupler(p(10),p(1),6,9,1,g=>{fastProbes++;return probeAt(g);});
+ assert.deepEqual(fastCoupler,refCoupler);assert(fastProbes<refProbes);
  const straightCoupler=solveTrainCoupler(p(10),p(1),6,12,1,g=>({front:p(15-g),forward:p(1)}));
  assert(straightCoupler&&Math.abs(straightCoupler.gap-6)<1e-5);
  const shiftedCoupler=solveTrainCoupler(p(10),p(1),6,12,1,g=>({front:p(15.5-g),forward:p(1)}));
@@ -403,8 +409,16 @@ try{
   };
   assert(coupled.seekRouteDistance(12),coupled.lastError);checkCouplers();
   assert.deepEqual(coupled.getCarLocations().map(x=>x.routeDistance),[12,7,2]);
+  let coupledFrames=frameReads;assert(coupled.seekRouteDistance(12));
+  assert.equal(frameReads-coupledFrames,3); // no unbound bogie frames
+  const coupledBinding=new SplineTrainBogieBinding();coupledBinding.car=coupled.cars[1];
+  coupledBinding.front=new Node();coupledBinding.rear=new Node();coupledBinding.front.parent=coupledBinding.rear.parent=coupledBinding.car;
+  coupled.bogieBindings=[coupledBinding];coupledFrames=frameReads;assert(coupled.seekRouteDistance(12));
+  assert.equal(frameReads-coupledFrames,5); // one accepted pair only
+  assert(Math.abs(dist(coupledBinding.front.worldPosition,coupledBinding.rear.worldPosition)-2)<=2e-6);
   coupled.legs=[{spline:circleLeg(0,period/2),backwards:false}];
   assert(coupled.seekRouteDistance(22),coupled.lastError);checkCouplers();
+  assert(Math.abs(dist(coupledBinding.front.worldPosition,coupledBinding.rear.worldPosition)-2)<=2e-6);
   const coupledLocations=coupled.getCarLocations();
   assert(Math.abs(coupledLocations[1].routeDistance-17)>1e-4);
   const previousCoupled=coupled.cars.map(n=>[n.worldPosition.clone(),n.worldRotation.clone()]);
