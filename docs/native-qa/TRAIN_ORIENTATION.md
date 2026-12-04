@@ -57,3 +57,6 @@ See installed Performance/TrainBenchmarkSetup.md. Runtime-only fixture with nati
 
 ## Native train evidence review (5.1c9f6)
 Use `review-native-train.cjs init` and `review` with the NT01–NT16 manifest described in [TRAIN_PERFORMANCE.md](TRAIN_PERFORMANCE.md). Raw tick geometry, analytic absolute-time motion/bias and timing summaries are reviewed independently; require 3–5 equal repeats per build, matching protocol/environment and reported trace parity. No comparison when evidence is incomplete or incompatible. Native NOT RUN.
+
+## Native train budget gate (5.1c9f7)
+See [TRAIN_PERFORMANCE.md](TRAIN_PERFORMANCE.md) for 48 explicit per-case cold seek/P95/P99 rules. Requires complete comparable raw matrix and high-resolution clock; no default thresholds, no pooled tails or cross-case averages. Native NOT RUN.

@@ -56,5 +56,57 @@ try{
  assert.equal(cp.spawnSync(process.execPath,[cli,'review',manifest,out]).status,2);
  const blank=path.join(dir,'blank.json');assert.equal(cp.spawnSync(process.execPath,[cli,'init',blank]).status,0);
  assert.equal(JSON.parse(fs.readFileSync(blank)).schema,m.schema);
- console.log('NATIVE TRAIN REVIEW PASS: synthetic matrix only; native execution NOT RUN.');
+ // Budget gate shares the validated synthetic matrix and re-reads raw files.
+ const gatePath=path.resolve(__dirname,'../docs/native-qa/gate-native-train.cjs'),gate=require(gatePath);
+ const policy=gate.template();assert.equal(policy.rules.length,48);
+ assert.throws(()=>gate.validateBudgets(policy),/explicit nonnegative/);
+ for(const rule of policy.rules){rule.maxIncreaseAbsoluteMs=0;rule.maxIncreasePercent=0;}
+ assert.equal(gate.validateBudgets(policy).size,48);
+ const valid=gate.reviewBudget(m,dir,policy);
+ assert.equal(valid.status,'WITHIN_REPORTED_BUDGET');assert.deepEqual(valid.totals,{expected:48,evaluated:48,within:48,over:0});
+ assert.equal(valid.nativeAcceptance,'NOT_CERTIFIED');
+ const cap=structuredClone(policy);cap.rules.find(r=>r.case==='NT16'&&r.metric==='p99Ms').maxCandidateMedianMs=.5;
+ const capped=gate.reviewBudget(m,dir,cap);
+ assert.equal(capped.status,'OVER_BUDGET');assert.equal(capped.totals.over,1);
+ assert.equal(capped.checks.find(r=>r.status==='over-budget').case,'NT16');
+ assert.equal(capped.checks.find(r=>r.status==='over-budget').relativeOk,true);
+ const incomplete=structuredClone(m);incomplete.candidate.cases.NT16.pop();
+ assert.equal(gate.reviewBudget(incomplete,dir,policy).status,'NOT_COMPARABLE');
+ assert.equal(gate.reviewBudget(incomplete,dir,policy).checks.length,0);
+ for(const mutate of [
+  p=>p.rules.pop(),p=>p.rules[1]=p.rules[0],p=>p.rules[0].metric='meanMs',p=>p.rules[0].case='NT17',
+  p=>p.rules[0].maxIncreaseAbsoluteMs=-1,p=>p.rules[0].maxIncreasePercent=NaN,
+  p=>p.rules[0].maxCandidateMedianMs=null,p=>p.rules[0].maxIncreasePercent=1001
+ ]){const invalid=structuredClone(policy);mutate(invalid);assert.throws(()=>gate.validateBudgets(invalid));}
+ // Isolate a regression to one case; no average across cases may hide it.
+ const changedFiles=m.candidate.cases.NT16.map(name=>path.join(dir,name));
+ const originals=changedFiles.map(file=>fs.readFileSync(file,'utf8'));
+ changedFiles.forEach((file,i)=>{
+  const r=JSON.parse(originals[i]);r.coldSeekMs=21;r.samples.forEach(s=>s.durationMs=2.1);
+  r.timing=summarize(r.samples.map(s=>s.durationMs));fs.writeFileSync(file,JSON.stringify(r));
+ });
+ const regression=gate.reviewBudget(m,dir,policy);assert.equal(regression.totals.over,3);
+ assert(regression.checks.filter(r=>r.status==='over-budget').every(r=>r.case==='NT16'));
+ const tolerant=structuredClone(policy);
+ for(const r of tolerant.rules.filter(r=>r.case==='NT16')){r.maxIncreaseAbsoluteMs=r.metric==='coldSeekMs'?1.01:.11;r.maxIncreasePercent=0;}
+ assert.equal(gate.reviewBudget(m,dir,tolerant).status,'WITHIN_REPORTED_BUDGET');
+ const percent=structuredClone(policy);
+ for(const r of percent.rules.filter(r=>r.case==='NT16'))r.maxIncreasePercent=6;
+ assert.equal(gate.reviewBudget(m,dir,percent).status,'WITHIN_REPORTED_BUDGET');
+ changedFiles.forEach((file,i)=>fs.writeFileSync(file,originals[i]));
+ // Low resolution is comparable for observation but not budget evidence.
+ const lowFiles=['baseline','candidate'].flatMap(side=>CASES.flatMap(f=>m[side].cases[f.id])).map(name=>path.join(dir,name));
+ const lowOriginals=lowFiles.map(file=>fs.readFileSync(file,'utf8'));
+ lowFiles.forEach((file,i)=>{const r=JSON.parse(lowOriginals[i]);r.clock='Date.now';fs.writeFileSync(file,JSON.stringify(r));});
+ assert.equal(reviewTrain(m,dir).status,'REPORTED_COMPARABLE');
+ const low=gate.reviewBudget(m,dir,policy);assert.equal(low.status,'NOT_COMPARABLE');assert.equal(low.checks.length,0);
+ lowFiles.forEach((file,i)=>fs.writeFileSync(file,lowOriginals[i]));
+ const budgetFile=path.join(dir,'budget.json'),gateOut=path.join(dir,'budget-result.json');fs.writeFileSync(budgetFile,JSON.stringify(policy));
+ assert.equal(cp.spawnSync(process.execPath,[gatePath,'check',manifest,budgetFile,gateOut]).status,0);
+ const hashes=JSON.parse(fs.readFileSync(gateOut)).inputSha256;assert.match(hashes.manifest,/^[a-f0-9]{64}$/);assert.match(hashes.budgets,/^[a-f0-9]{64}$/);
+ assert.equal(cp.spawnSync(process.execPath,[gatePath,'check',manifest,budgetFile,gateOut]).status,2);
+ fs.writeFileSync(budgetFile,JSON.stringify(cap));
+ assert.equal(cp.spawnSync(process.execPath,[gatePath,'check',manifest,budgetFile,path.join(dir,'over.json')]).status,1);
+ assert.equal(cp.spawnSync(process.execPath,[gatePath,'init',path.join(dir,'empty-budget.json')]).status,0);
+ console.log('NATIVE TRAIN REVIEW AND BUDGET PASS: synthetic matrix only; native execution NOT RUN.');
 }finally{fs.rmSync(dir,{recursive:true,force:true});}

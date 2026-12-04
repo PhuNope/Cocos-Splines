@@ -654,3 +654,6 @@ See [POPULATION_ACCEPTANCE.md](POPULATION_ACCEPTANCE.md) for the combined functi
 
 ### Native Train performance review
 See [TRAIN_PERFORMANCE.md](TRAIN_PERFORMANCE.md) for the NT01–NT16 matrix and `review-native-train.cjs`. Reported comparisons only; native acceptance NOT_CERTIFIED.
+
+### Native Train budget gate
+See [TRAIN_PERFORMANCE.md](TRAIN_PERFORMANCE.md). `gate-native-train.cjs init budgets.json` creates 48 unfilled per-case Cold Seek/P95/P99 thresholds. `check manifest.json budgets.json result.json` independently re-reads all raw evidence and requires performance.now; no release certification.
