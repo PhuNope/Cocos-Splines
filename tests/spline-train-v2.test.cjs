@@ -55,7 +55,7 @@ try{
   return original.call(this,name,parent,isMain);
  };
  try{
-  const {SplineTrainController,SplineTrainBogieBinding}=require(dir+'/Components/SplineTrainController.js');
+  const {SplineTrainController,SplineTrainBogieBinding,SplineTrainOrientationOverride}=require(dir+'/Components/SplineTrainController.js');
   const spline=(start,end)=>({start,end,arc:[{progress:0,distance:0},{progress:1,distance:Math.abs(end-start)}],count:2,node:new Node(),enabled:true});
   const a=spline(0,10),b=spline(30,10),train=new SplineTrainController();
   train.legs=[{spline:a,backwards:false},{spline:b,backwards:true}];train.cars=[new Node(),new Node(),new Node()];
@@ -146,6 +146,57 @@ try{
   assert(visual.seekRouteDistance(30));assert.equal(body.worldPosition.x,30);
   visual.bogieBindings=[];const savedFront=front.worldPosition.clone();
   assert(visual.seekRouteDistance(12));assert.deepEqual(front.worldPosition,savedFront);
+
+  // Exact arc-length circle with a backwards-authored second leg.
+  const radius=10,period=2*Math.PI*radius;
+  const point=d=>new Vec3(radius*Math.cos(d/radius),0,radius*Math.sin(d/radius));
+  const tangentAt=d=>new Vec3(-Math.sin(d/radius),0,Math.cos(d/radius));
+  const circleLeg=(start,end)=>{
+   const s=spline(start,end),sign=Math.sign(end-start),at=p=>start+(end-start)*p;
+   s.point=p=>point(at(p));s.tangent=p=>{const t=tangentAt(at(p));return new Vec3(t.x*sign,0,t.z*sign);};
+   s.right=p=>{const t=s.tangent(p);return new Vec3(t.z,0,-t.x);};return s;
+  };
+  const circle=new SplineTrainController();
+  circle.legs=[{spline:circleLeg(0,period/2),backwards:false},{spline:circleLeg(period,period/2),backwards:true}];
+  circle.loopRoute=true;circle.cars=[new Node(),new Node()];circle.centerSpacing=5;circle.orientationSpan=4;
+  const override=new SplineTrainOrientationOverride();override.car=circle.cars[1];override.span=8;
+  circle.orientationOverrides=[override];
+  const pivotBinding=new SplineTrainBogieBinding();pivotBinding.car=override.car;
+  pivotBinding.front=new Node();pivotBinding.rear=new Node();pivotBinding.front.parent=pivotBinding.rear.parent=override.car;
+  circle.bogieBindings=[pivotBinding];circle.centerOnBogieChord=true;
+  const near=(a,b)=>assert(Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z)<1e-8);
+  const checkCircle=head=>{
+   assert(circle.seekRouteDistance(head),circle.lastError);
+   for(const [i,car] of circle.cars.entries()){
+    const d=head-i*5,half=car===override.car?4:2;
+    const a=point(d-half),b=point(d+half);
+    near(car.worldPosition,new Vec3((a.x+b.x)/2,0,(a.z+b.z)/2));
+    near(car.worldRotation.axes.z,tangentAt(d));
+    if(car===override.car){near(pivotBinding.front.worldPosition,b);near(pivotBinding.rear.worldPosition,a);}
+   }
+   assert.equal(circle.currentDistance,head);
+  };
+  for(const head of [0,1,period/2,period/2+1,period-1])checkCircle(head);
+  circle.cars.reverse();checkCircle(1);
+  const priorCircle=circle.cars.map(n=>n.worldPosition.clone());
+  const rejectCircle=()=>{assert(!circle.seekRouteDistance(2));assert.deepEqual(circle.cars.map(n=>n.worldPosition),priorCircle);assert.equal(circle.currentDistance,1);};
+  override.span=0;rejectCircle();override.span=period;rejectCircle();override.span=NaN;rejectCircle();override.span=8;
+  circle.orientationOverrides=[override,override];rejectCircle();circle.orientationOverrides=[override];
+  override.car=new Node();rejectCircle();override.car=circle.cars[0];
+  circle.enableTraffic=true;rejectCircle();circle.enableTraffic=false;
+  circle.centerOnBogieChord=false;circle.orientationSpan=0;assert(circle.seekRouteDistance(1),circle.lastError);
+  near(circle.cars[0].worldPosition,point(1));near(circle.cars[1].worldPosition,point(-4));
+  near(pivotBinding.front.worldPosition,point(5));near(pivotBinding.rear.worldPosition,point(-3));
+  const zero=new SplineTrainOrientationOverride();zero.car=circle.cars[1];zero.span=0;
+  circle.orientationSpan=4;circle.orientationOverrides.push(zero);
+  assert(circle.seekRouteDistance(2),circle.lastError);near(circle.cars[1].worldPosition,point(-3));
+  // Coincident front/rear samples retain center pose.
+  const folded=spline(0,10);folded.point=p=>new Vec3(Math.abs(p-.5)*10);
+  folded.tangent=()=>new Vec3(1);folded.right=()=>new Vec3(0,0,-1);
+  const fallback=new SplineTrainController();fallback.legs=[{spline:folded,backwards:false}];fallback.cars=[new Node()];
+  fallback.orientationSpan=4;fallback.centerOnBogieChord=true;
+  assert(fallback.seekRouteDistance(5),fallback.lastError);near(fallback.cars[0].worldPosition,new Vec3());
+  near(fallback.cars[0].worldRotation.axes.z,new Vec3(1));
 
   const {splineTrafficGate:gate}=require(dir+'/Core/SplineTrafficGate.js');
   const junction=(from,to,reverse=false)=>{const j={node:new Node(),enabled:true,connections:[{spline:from,getProgress:()=>1},{spline:to,getProgress:()=>reverse?1:0,exitDirection:reverse?2:1,maxFollowers:1,trafficSignal:0}]};activeJunctions.add(j);return j;};

@@ -26,6 +26,12 @@ export class SplineTrainBogieBinding {
     @property({type:Node,tooltip:'Rear bogie pivot, a direct child of Car.'}) rear:Node|null=null;
     @property({tooltip:'Local Euler correction for both bogie pivots.'}) rotationOffset=new Vec3();
 }
+/** Optional per-car world-arc orientation span, keyed by Node identity. */
+@ccclass('Splines.SplineTrainOrientationOverride')
+export class SplineTrainOrientationOverride {
+    @property({type:Node,tooltip:'Car body from the Cars array.'}) car:Node|null=null;
+    @property({min:0,max:10000,tooltip:'World-arc span for this car. 0 uses center tangent.'}) span=0;
+}
 type FrameField=ReturnType<typeof createWorldFrameField>;
 interface PreparedLeg {spline:SplineContainer;backwards:boolean;arc:ReturnType<typeof headwayWorldArc>;field:FrameField}
 interface PreparedRoute {legs:PreparedLeg[];metric:TrainRouteMetric;gap:number;angle:number}
@@ -55,9 +61,11 @@ export class SplineTrainController extends Component {
     @property({type:CCBoolean}) playOnStart=true;
     @property({type:CCBoolean}) alignToRoute=true;
     @property({min:0,max:10000,tooltip:'World-arc span between orientation samples. 0 uses tangent. Fixed non-traffic only.'}) orientationSpan=0;
-    @property({type:[SplineTrainBogieBinding],tooltip:'Optional front/rear visual pivots for selected cars. Requires positive Orientation Span.'})
+    @property({type:[SplineTrainOrientationOverride],tooltip:'Optional per-car span overrides. Unlisted cars use Orientation Span.'})
+    orientationOverrides:SplineTrainOrientationOverride[]=[];
+    @property({type:[SplineTrainBogieBinding],tooltip:'Optional front/rear visual pivots. Requires positive effective span.'})
     bogieBindings:SplineTrainBogieBinding[]=[];
-    @property({type:CCBoolean,tooltip:'Place body at bogie chord midpoint. Requires aligned fixed non-traffic route and positive span.'})
+    @property({type:CCBoolean,tooltip:'Place body at chord midpoint. Aligned fixed non-traffic route; positive span for all cars.'})
     centerOnBogieChord=false;
     @property({tooltip:'Additional local Euler rotation applied to every car.'}) rotationOffset=new Vec3();
     @property({min:0,max:1,tooltip:'Maximum world gap between consecutive route leg endpoints.'}) maxJoinGap=.01;
@@ -113,7 +121,7 @@ export class SplineTrainController extends Component {
             throw Error('Invalid train orientation span.');
         if(this.orientationSpan>0&&(this.enableTraffic||this.dynamicRouting))
             throw Error('Train orientation span currently requires a fixed non-traffic route.');
-        if(this.centerOnBogieChord&&(!this.alignToRoute||this.orientationSpan<=0||this.enableTraffic||this.dynamicRouting))
+        if(this.centerOnBogieChord&&(!this.alignToRoute||this.enableTraffic||this.dynamicRouting))
             throw Error('Train chord midpoint requires Align To Route, positive span and fixed non-traffic route.');
         const carSet=new Set<Node>();
         for(const car of this.cars){
@@ -121,6 +129,7 @@ export class SplineTrainController extends Component {
             for(const other of carSet)if(ancestor(car,other)||ancestor(other,car))throw Error('Train cars must not be ancestors of each other.');
             carSet.add(car);
         }
+        this.resolveOrientationSpans(carSet);
         this.validateBogieBindings(carSet,config);
         const cached=this.route,old=new Map<SplineContainer,PreparedLeg>();
         for(const l of cached?.legs??[])old.set(l.spline,l);
@@ -153,11 +162,26 @@ export class SplineTrainController extends Component {
         }
         return {legs:prepared,metric:compileTrainRoute(prepared,this.loopRoute),gap:this.maxJoinGap,angle:this.maxJoinAngle};
     }
+    private resolveOrientationSpans(cars:ReadonlySet<Node>):Map<Node,number>{
+        if(!Array.isArray(this.orientationOverrides)||this.orientationOverrides.length>cars.size)
+            throw Error('Invalid train orientation override count.');
+        if(this.orientationOverrides.length&&(this.enableTraffic||this.dynamicRouting))
+            throw Error('Train orientation overrides require a fixed non-traffic route.');
+        const spans=new Map<Node,number>();
+        for(const row of this.orientationOverrides){
+            if(!row?.car||!cars.has(row.car)||spans.has(row.car)||!Number.isFinite(row.span)||row.span<0||row.span>10000)
+                throw Error('Invalid or duplicate train orientation override.');
+            spans.set(row.car,row.span);
+        }
+        if(this.centerOnBogieChord&&[...cars].some(car=>(spans.get(car)??this.orientationSpan)<=0))
+            throw Error('Train chord midpoint requires a positive effective span for every car.');
+        return spans;
+    }
     private validateBogieBindings(cars:ReadonlySet<Node>,config:ReadonlyArray<SplineTrainLeg>):void{
         if(!Array.isArray(this.bogieBindings)||this.bogieBindings.length>cars.size)
             throw Error('Invalid train bogie binding count.');
         if(!this.bogieBindings.length)return;
-        if(this.orientationSpan<=0||this.enableTraffic||this.dynamicRouting)
+        if(this.enableTraffic||this.dynamicRouting)
             throw Error('Train bogie bindings require positive Orientation Span and a fixed non-traffic route.');
         const bound=new Set<Node>(),pivots=new Set<Node>();
         for(const binding of this.bogieBindings){
@@ -329,7 +353,11 @@ export class SplineTrainController extends Component {
         if(!finite(this.rotationOffset))throw Error('Invalid train rotation offset.');
         if(this.orientationSpan>0&&this.orientationSpan>=route.metric.length)
             throw Error('Train orientation span must be shorter than the route.');
-        const half=this.orientationSpan/2;
+        const spans=this.resolveOrientationSpans(new Set(this.cars));
+        for(const span of spans.values())if(span>=route.metric.length)
+            throw Error('Train orientation override span must be shorter than the route.');
+        for(const binding of this.bogieBindings)if((spans.get(binding.car!)??this.orientationSpan)<=0)
+            throw Error('Train bogie bindings require a positive effective orientation span.');
         const frameAt=(distance:number)=>{
             const sample=locateTrainDistance(route.metric,distance),leg=route.legs[sample.legIndex];
             return {frame:leg.field.at(sample.progress),sign:leg.backwards?-1:1};
@@ -341,6 +369,7 @@ export class SplineTrainController extends Component {
             const leg=route.legs[p.legIndex],f=leg.field.at(p.progress),sign=leg.backwards?-1:1;
             if(!finite(f.position)||!finite(f.right)||!finite(f.up)||!finite(f.tangent))throw Error('Invalid train pose.');
             const binding=byCar.get(this.cars[i]);
+            const half=(spans.get(this.cars[i])??this.orientationSpan)/2;
             const samplePair=half>0&&(this.alignToRoute||binding)?{
                 rear:frameAt(p.routeDistance-half),front:frameAt(p.routeDistance+half)
             }:null;
