@@ -177,6 +177,47 @@ export function solveTrainWheelbase(route:TrainRouteMetric,center:number,target:
     return null;
 }
 const dot=(a:TrainDirection,b:TrainDirection)=>a.x*b.x+a.y*b.y+a.z*b.z;
+/** A nominal front anchor and travel direction for a candidate trailing car. */
+export interface TrainCouplerSample {front:TrainDirection;forward:TrainDirection}
+export interface TrainCouplerSolution<T extends TrainCouplerSample>{gap:number;measured:number;sample:T}
+/** Search locally behind the preceding car. Positive separation must point
+ * forward along both bodies; a backwards/overlapping anchor is not a root.
+ * Callback returns detached deterministic samples for this synchronous solve. */
+export function solveTrainCoupler<T extends TrainCouplerSample>(rear:TrainDirection,forward:TrainDirection,
+    nominalGap:number,available:number,target:number,sample:(gap:number)=>T):TrainCouplerSolution<T>|null{
+    if(![rear.x,rear.y,rear.z,forward.x,forward.y,forward.z,nominalGap,available,target].every(Number.isFinite)||
+       nominalGap<.01||nominalGap>10000||available<0||target<.01||target>5000)
+        throw Error('Invalid train coupler settings.');
+    const minimum=nominalGap*.5,maximum=Math.min(nominalGap*2,available);
+    if(maximum<minimum)return null;
+    const tolerance=Math.max(1e-5,target*1e-5);
+    const evaluate=(gap:number)=>{
+        const s=sample(gap),d={x:rear.x-s.front.x,y:rear.y-s.front.y,z:rear.z-s.front.z};
+        const measured=Math.hypot(d.x,d.y,d.z),a=dot(d,forward),b=dot(d,s.forward);
+        if(![measured,a,b].every(Number.isFinite))throw Error('Invalid train coupler sample.');
+        const valid=a>0&&b>0&&dot(forward,s.forward)>0;
+        return {result:{gap,measured,sample:s},valid,error:valid?measured-target:-measured-target};
+    };
+    const accepted=(v:ReturnType<typeof evaluate>)=>v.valid&&Math.abs(v.result.measured-target)<=tolerance;
+    if(nominalGap<=maximum){const v=evaluate(nominalGap);if(accepted(v))return v.result;}
+    let lo=minimum,prior=evaluate(lo);
+    if(accepted(prior))return prior.result;
+    for(let step=1;step<=16;step++){
+        let hi=minimum+(maximum-minimum)*step/16;
+        const next=evaluate(hi);
+        if(accepted(next))return next.result;
+        if(prior.error<0&&next.error>0){
+            for(let i=0;i<32;i++){
+                const mid=lo+(hi-lo)*.5,v=evaluate(mid);
+                if(accepted(v))return v.result;
+                if(v.error<0)lo=mid;else hi=mid;
+            }
+            return null;
+        }
+        lo=hi;prior=next;
+    }
+    return null;
+}
 const cross=(a:TrainDirection,b:TrainDirection)=>({x:a.y*b.z-a.z*b.y,y:a.z*b.x-a.x*b.z,z:a.x*b.y-a.y*b.x});
 function unit(v:TrainDirection):TrainDirection|null{
     const n=Math.hypot(v.x,v.y,v.z);

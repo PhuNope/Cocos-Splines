@@ -3,7 +3,7 @@ import {EDITOR_NOT_IN_PREVIEW} from 'cc/env';
 import {SplineContainer} from '../Core/SplineContainer';
 import {headwayWorldArc} from '../Core/SplineHeadwayWorldArc';
 import {createWorldFrameField} from '../Core/SplineWorldFrames';
-import {compileTrainRoute,locateTrainCars,locateTrainDistance,trainChordAxes,solveTrainWheelbase,normalizeTrainHead,advanceTrainHead,MAX_TRAIN_CARS,MAX_TRAIN_LEGS} from '../Core/SplineTrainMath';
+import {compileTrainRoute,locateTrainCars,locateTrainDistance,trainChordAxes,solveTrainWheelbase,solveTrainCoupler,normalizeTrainHead,advanceTrainHead,MAX_TRAIN_CARS,MAX_TRAIN_LEGS} from '../Core/SplineTrainMath';
 import type {TrainRouteMetric,TrainCarLocation,TrainSpacingLayout} from '../Core/SplineTrainMath';
 import {compileTrainSpacing,compileTrainLengthSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead} from '../Core/SplineTrainMath';
 import {trainTailOffset,trainHistoryDiscardCount} from '../Core/SplineTrainMath';
@@ -90,6 +90,8 @@ export class SplineTrainController extends Component {
     centerOnBogieChord=false;
     @property({type:CCBoolean,tooltip:'Solve fixed world bogie separation. Requires Center On Bogie Chord and positive spans.'})
     rigidWheelbase=false;
+    @property({type:CCBoolean,tooltip:'Solve nominal coupler gap. Open fixed route, length mode and rigid wheelbase, max 16 cars.'})
+    constrainCouplers=false;
     @property({tooltip:'Additional local Euler rotation applied to every car.'}) rotationOffset=new Vec3();
     @property({min:0,max:1,tooltip:'Maximum world gap between consecutive route leg endpoints.'}) maxJoinGap=.01;
     @property({min:0,max:180,tooltip:'Maximum travel tangent angle between route legs.'}) maxJoinAngle=30;
@@ -144,6 +146,10 @@ export class SplineTrainController extends Component {
             throw Error('Invalid train orientation span.');
         if(this.orientationSpan>0&&(this.enableTraffic||this.dynamicRouting))
             throw Error('Train orientation span currently requires a fixed non-traffic route.');
+        if(this.constrainCouplers&&(!this.useCarLengths||!this.rigidWheelbase||this.loopRoute||this.enableTraffic||this.dynamicRouting||
+            this.cars.length>16||!Number.isFinite(this.couplingGap)||this.couplingGap<.01||this.couplingGap>5000||
+            !finite(this.rotationOffset)||this.rotationOffset.x!==0||this.rotationOffset.y!==0||this.rotationOffset.z!==0))
+            throw Error('Train coupler constraint requires open fixed route, lengths, rigid wheelbase, positive gap, zero body offset and at most 16 cars.');
         if(this.rigidWheelbase&&!this.centerOnBogieChord)
             throw Error('Train rigid wheelbase requires Center On Bogie Chord.');
         if(this.centerOnBogieChord&&(!this.alignToRoute||this.enableTraffic||this.dynamicRouting))
@@ -188,22 +194,25 @@ export class SplineTrainController extends Component {
         }
         return {legs:prepared,metric:compileTrainRoute(prepared,this.loopRoute),gap:this.maxJoinGap,angle:this.maxJoinAngle};
     }
+    private resolveCarLengths():number[]{
+        if(!Array.isArray(this.lengthOverrides)||this.lengthOverrides.length>this.cars.length||
+           !Number.isFinite(this.defaultCarLength)||this.defaultCarLength<.01||this.defaultCarLength>5000)
+            throw Error('Invalid train length settings.');
+        const cars=new Set(this.cars),lengths=new Map<Node,number>();
+        for(const row of this.lengthOverrides){
+            if(!row?.car||!cars.has(row.car)||lengths.has(row.car)||!Number.isFinite(row.length)||row.length<.01||row.length>5000)
+                throw Error('Invalid or duplicate train length override.');
+            lengths.set(row.car,row.length);
+        }
+        return this.cars.map(car=>lengths.get(car)??this.defaultCarLength);
+    }
     private resolveSpacingLayout():TrainSpacingLayout|null{
         if(!Array.isArray(this.spacingOverrides)||this.spacingOverrides.length>this.cars.length)
             throw Error('Invalid train spacing override count.');
         if(this.useCarLengths){
             if(this.spacingOverrides.length)throw Error('Train length mode cannot combine with Spacing Overrides.');
             if(this.enableTraffic||this.dynamicRouting)throw Error('Train length mode requires a fixed non-traffic route.');
-            if(!Array.isArray(this.lengthOverrides)||this.lengthOverrides.length>this.cars.length||
-               !Number.isFinite(this.defaultCarLength)||this.defaultCarLength<.01||this.defaultCarLength>5000)
-                throw Error('Invalid train length settings.');
-            const cars=new Set(this.cars),lengths=new Map<Node,number>();
-            for(const row of this.lengthOverrides){
-                if(!row?.car||!cars.has(row.car)||lengths.has(row.car)||!Number.isFinite(row.length)||row.length<.01||row.length>5000)
-                    throw Error('Invalid or duplicate train length override.');
-                lengths.set(row.car,row.length);
-            }
-            return compileTrainLengthSpacing(this.cars.map(car=>lengths.get(car)??this.defaultCarLength),this.couplingGap);
+            return compileTrainLengthSpacing(this.resolveCarLengths(),this.couplingGap);
         }
         if(!this.spacingOverrides.length)return null;
         if(this.enableTraffic||this.dynamicRouting)throw Error('Train spacing overrides require a fixed non-traffic route.');
@@ -427,7 +436,7 @@ export class SplineTrainController extends Component {
         const byCar=new Map(this.bogieBindings.map(b=>[b.car!,b]));
         const bogies:Pose[]=[];
         const delta=Quat.fromEuler(new Quat(),this.rotationOffset.x,this.rotationOffset.y,this.rotationOffset.z);
-        const poses:Pose[]=locations.map((p,i)=>{
+        const geometryAt=(p:TrainCarLocation,i:number)=>{
             const leg=route.legs[p.legIndex],f=leg.field.at(p.progress),sign=leg.backwards?-1:1;
             if(!finite(f.position)||!finite(f.right)||!finite(f.up)||!finite(f.tangent))throw Error('Invalid train pose.');
             const binding=byCar.get(this.cars[i]);
@@ -439,6 +448,37 @@ export class SplineTrainController extends Component {
             }:null;
             const axes=this.alignToRoute&&samplePair?trainChordAxes(samplePair.rear.frame.position,samplePair.front.frame.position,v(f.tangent,sign),f.up):null;
             if(this.rigidWheelbase&&!axes)throw Error('Invalid train rigid wheelbase chord orientation for car '+(i+1)+'.');
+            const position=v(f.position);
+            if(this.centerOnBogieChord&&axes&&samplePair){
+                const a=samplePair.rear.frame.position,b=samplePair.front.frame.position;
+                position.x=a.x*.5+b.x*.5;position.y=a.y*.5+b.y*.5;position.z=a.z*.5+b.z*.5;
+            }
+            if(!finite(position))throw Error('Invalid train body position.');
+            return {f,sign,binding,samplePair,axes,position};
+        };
+        type Geometry=ReturnType<typeof geometryAt>;
+        const resolved:Geometry[]=[];
+        if(this.constrainCouplers){
+            const lengths=this.resolveCarLengths();
+            const anchor=(g:Geometry,offset:number)=>{
+                const axis=g.axes!.forward;
+                return {x:g.position.x+axis.x*offset,y:g.position.y+axis.y*offset,z:g.position.z+axis.z*offset};
+            };
+            resolved.push(geometryAt(locations[0],0));
+            for(let i=1;i<locations.length;i++){
+                const previous=resolved[i-1],previousDistance=locations[i-1].routeDistance;
+                const nominalGap=lengths[i-1]*.5+lengths[i]*.5+this.couplingGap;
+                const solution=solveTrainCoupler(anchor(previous,-lengths[i-1]*.5),previous.axes!.forward,
+                    nominalGap,previousDistance-lengths[i]*.5,this.couplingGap,gap=>{
+                        const location=locateTrainDistance(route.metric,previousDistance-gap),geometry=geometryAt(location,i);
+                        return {front:anchor(geometry,lengths[i]*.5),forward:geometry.axes!.forward,location,geometry};
+                    });
+                if(!solution)throw Error('Train coupler cannot fit car '+(i+1)+' in local search range.');
+                locations[i]=solution.sample.location;resolved.push(solution.sample.geometry);
+            }
+        }
+        const poses:Pose[]=locations.map((p,i)=>{
+            const {f,sign,binding,samplePair,axes,position}=resolved[i]??geometryAt(p,i);
             if(binding&&samplePair){
                 const offset=binding.rotationOffset,correction=Quat.fromEuler(new Quat(),offset.x,offset.y,offset.z);
                 for(const side of ['front','rear'] as const){
@@ -456,14 +496,6 @@ export class SplineTrainController extends Component {
                 Quat.fromAxes(new Quat(),v(f.right,sign),v(f.up),v(f.tangent,sign));
             const rotation=this.alignToRoute?Quat.multiply(new Quat(),q,delta):this.cars[i].worldRotation.clone();
             if(![rotation.x,rotation.y,rotation.z,rotation.w].every(Number.isFinite))throw Error('Invalid train rotation.');
-            // Keep logical route coordinates unchanged. Use the same valid
-            // chord as orientation; degenerate chords retain the center frame.
-            const position=v(f.position);
-            if(this.centerOnBogieChord&&axes&&samplePair){
-                const a=samplePair.rear.frame.position,b=samplePair.front.frame.position;
-                position.x=a.x*.5+b.x*.5;position.y=a.y*.5+b.y*.5;position.z=a.z*.5+b.z*.5;
-            }
-            if(!finite(position))throw Error('Invalid train body position.');
             return {node:this.cars[i],position,rotation,rotate:this.alignToRoute};
         });
         const bodyCount=poses.length;
