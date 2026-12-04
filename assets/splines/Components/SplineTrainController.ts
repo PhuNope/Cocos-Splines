@@ -3,8 +3,8 @@ import {EDITOR_NOT_IN_PREVIEW} from 'cc/env';
 import {SplineContainer} from '../Core/SplineContainer';
 import {headwayWorldArc} from '../Core/SplineHeadwayWorldArc';
 import {createWorldFrameField} from '../Core/SplineWorldFrames';
-import {compileTrainRoute,locateTrainCars,locateTrainDistance,trainChordAxes,solveTrainWheelbase,solveTrainCoupler,compileTrainCouplerBudget,normalizeTrainHead,advanceTrainHead,MAX_TRAIN_CARS,MAX_TRAIN_LEGS} from '../Core/SplineTrainMath';
-import type {TrainRouteMetric,TrainCarLocation,TrainSpacingLayout} from '../Core/SplineTrainMath';
+import {compileTrainRoute,locateTrainCars,locateTrainDistance,trainChordAxes,solveTrainWheelbase,solveTrainCoupler,compileTrainCouplerBudget,compileTrainCouplerLayout,normalizeTrainHead,advanceTrainHead,MAX_TRAIN_CARS,MAX_TRAIN_LEGS} from '../Core/SplineTrainMath';
+import type {TrainRouteMetric,TrainCarLocation,TrainSpacingLayout,TrainCouplerOffsets} from '../Core/SplineTrainMath';
 import {compileTrainSpacing,compileTrainLengthSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead} from '../Core/SplineTrainMath';
 import {trainTailOffset,trainHistoryDiscardCount} from '../Core/SplineTrainMath';
 import {SplineJunction,JunctionExitDirection,JunctionTrafficSignal} from './SplineJunction';
@@ -44,6 +44,13 @@ export class SplineTrainSpacingOverride {
 export class SplineTrainLengthOverride {
     @property({type:Node,tooltip:'Car body from the Cars array.'}) car:Node|null=null;
     @property({min:.01,max:5000,tooltip:'Nominal total car length in world-arc units.'}) length=2;
+}
+/** Optional asymmetric nominal longitudinal anchors, keyed by body Node. */
+@ccclass('Splines.SplineTrainCouplerOffset')
+export class SplineTrainCouplerOffset {
+    @property({type:Node,tooltip:'Car body from the Cars array.'}) car:Node|null=null;
+    @property({min:0,max:5000,tooltip:'World distance from body midpoint toward its front.'}) front=1;
+    @property({min:0,max:5000,tooltip:'World distance from body midpoint toward its rear.'}) rear=1;
 }
 type FrameField=ReturnType<typeof createWorldFrameField>;
 interface PreparedLeg {spline:SplineContainer;backwards:boolean;arc:ReturnType<typeof headwayWorldArc>;field:FrameField}
@@ -92,6 +99,8 @@ export class SplineTrainController extends Component {
     rigidWheelbase=false;
     @property({type:CCBoolean,tooltip:'Solve nominal coupler gap. Fixed non-traffic route, lengths and rigid wheelbase, max 16 cars.'})
     constrainCouplers=false;
+    @property({type:[SplineTrainCouplerOffset],tooltip:'Optional asymmetric anchors. Unlisted cars use half length. Active with Constrain Couplers.'})
+    couplerOffsets:SplineTrainCouplerOffset[]=[];
     @property({tooltip:'Additional local Euler rotation applied to every car.'}) rotationOffset=new Vec3();
     @property({min:0,max:1,tooltip:'Maximum world gap between consecutive route leg endpoints.'}) maxJoinGap=.01;
     @property({min:0,max:180,tooltip:'Maximum travel tangent angle between route legs.'}) maxJoinAngle=30;
@@ -206,13 +215,28 @@ export class SplineTrainController extends Component {
         }
         return this.cars.map(car=>lengths.get(car)??this.defaultCarLength);
     }
+    private resolveCouplerOffsets(lengths:readonly number[]):TrainCouplerOffsets[]|undefined{
+        if(!Array.isArray(this.couplerOffsets)||this.couplerOffsets.length>this.cars.length)
+            throw Error('Invalid train coupler offset count.');
+        if(!this.couplerOffsets.length)return undefined;
+        const cars=new Set(this.cars),offsets=new Map<Node,TrainCouplerOffsets>();
+        for(const row of this.couplerOffsets){
+            if(!row?.car||!cars.has(row.car)||offsets.has(row.car)||
+                ![row.front,row.rear].every(v=>Number.isFinite(v)&&v>=0&&v<=5000))
+                throw Error('Invalid or duplicate train coupler offset.');
+            offsets.set(row.car,{front:row.front,rear:row.rear});
+        }
+        return this.cars.map((car,i)=>offsets.get(car)??{front:lengths[i]*.5,rear:lengths[i]*.5});
+    }
     private resolveSpacingLayout():TrainSpacingLayout|null{
         if(!Array.isArray(this.spacingOverrides)||this.spacingOverrides.length>this.cars.length)
             throw Error('Invalid train spacing override count.');
         if(this.useCarLengths){
             if(this.spacingOverrides.length)throw Error('Train length mode cannot combine with Spacing Overrides.');
             if(this.enableTraffic||this.dynamicRouting)throw Error('Train length mode requires a fixed non-traffic route.');
-            return compileTrainLengthSpacing(this.resolveCarLengths(),this.couplingGap);
+            const lengths=this.resolveCarLengths();
+            if(this.constrainCouplers)return compileTrainCouplerLayout(lengths,this.couplingGap,this.resolveCouplerOffsets(lengths)).spacing;
+            return compileTrainLengthSpacing(lengths,this.couplingGap);
         }
         if(!this.spacingOverrides.length)return null;
         if(this.enableTraffic||this.dynamicRouting)throw Error('Train spacing overrides require a fixed non-traffic route.');
@@ -465,7 +489,9 @@ export class SplineTrainController extends Component {
         type Geometry=ReturnType<typeof geometryAt>;
         const resolved:Geometry[]=[];
         if(this.constrainCouplers){
-            const lengths=this.resolveCarLengths(),budget=compileTrainCouplerBudget(route.metric,head,lengths,this.couplingGap);
+            const lengths=this.resolveCarLengths(),offsets=this.resolveCouplerOffsets(lengths);
+            const budget=compileTrainCouplerBudget(route.metric,head,lengths,this.couplingGap,offsets);
+            const anchors=offsets??lengths.map(length=>({front:length*.5,rear:length*.5}));
             const anchor=(g:Geometry,offset:number)=>{
                 const axis=g.axes!.forward;
                 return {x:g.position.x+axis.x*offset,y:g.position.y+axis.y*offset,z:g.position.z+axis.z*offset};
@@ -476,13 +502,13 @@ export class SplineTrainController extends Component {
             let travelled=0;
             for(let i=1;i<locations.length;i++){
                 const previous=resolved[i-1],previousDistance=head-travelled;
-                const nominalGap=lengths[i-1]*.5+lengths[i]*.5+this.couplingGap;
+                const nominalGap=anchors[i-1].rear+anchors[i].front+this.couplingGap;
                 const available=budget.travelLimit-travelled-budget.remainingMinimum[i];
                 if(available<nominalGap*.5)throw Error('Train coupler insufficient remaining arc for car '+(i+1)+'.');
-                const solution=solveTrainCoupler(anchor(previous,-lengths[i-1]*.5),previous.axes!.forward,
+                const solution=solveTrainCoupler(anchor(previous,-anchors[i-1].rear),previous.axes!.forward,
                     nominalGap,available,this.couplingGap,gap=>{
                         const location=locateTrainDistance(route.metric,previousDistance-gap),geometry=geometryAt(location,i);
-                        return {front:anchor(geometry,lengths[i]*.5),forward:geometry.axes!.forward,location,geometry};
+                        return {front:anchor(geometry,anchors[i].front),forward:geometry.axes!.forward,location,geometry};
                     });
                 if(!solution)throw Error('Train coupler cannot fit car '+(i+1)+' in local search range.');
                 travelled+=solution.gap;

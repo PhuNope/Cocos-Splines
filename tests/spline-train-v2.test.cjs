@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const root=path.resolve(__dirname,'..'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'spline-train-'));
 try{
  cp.execFileSync('tsc',['-p',root+'/tsconfig.runtime.json','--noEmit','false','--outDir',dir],{stdio:'pipe'});
- const {compileTrainRoute,locateTrainCars,normalizeTrainHead,advanceTrainHead,trainProgressAtDistance,trainHistoryDiscardCount,locateTrainDistance,trainChordAxes,solveTrainWheelbase,solveTrainCoupler,compileTrainCouplerBudget,compileTrainSpacing,compileTrainLengthSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead}=require(dir+'/Core/SplineTrainMath.js');
+ const {compileTrainRoute,locateTrainCars,normalizeTrainHead,advanceTrainHead,trainProgressAtDistance,trainHistoryDiscardCount,locateTrainDistance,trainChordAxes,solveTrainWheelbase,solveTrainCoupler,compileTrainCouplerBudget,compileTrainCouplerLayout,compileTrainSpacing,compileTrainLengthSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead}=require(dir+'/Core/SplineTrainMath.js');
  const arc=(length)=>[{progress:0,distance:0},{progress:.5,distance:length*.25},{progress:1,distance:length}];
  const leg=(length,backwards=false)=>({arc:arc(length),backwards});
  const route=compileTrainRoute([leg(10),leg(20,true)],false);
@@ -107,6 +107,20 @@ try{
  assert.throws(()=>compileTrainCouplerBudget(route,0,[4,4,4],1));
  assert.throws(()=>compileTrainCouplerBudget(loop,0,[15,15],1));
  assert.throws(()=>compileTrainCouplerBudget(loop,0,[4],0));
+ // Asymmetric anchors drive nominal gaps, while body extents are retained.
+ const asymmetric=[{front:3,rear:2.5},{front:1.5,rear:3},{front:2.5,rear:4}];
+ const asymLayout=compileTrainCouplerLayout([4,4,4],1,asymmetric);
+ assert.deepEqual(asymLayout,{spacing:{offsets:[0,5,11.5],tail:11.5,loopMinimum:19.5,openFront:3,openRear:4},gaps:[8,5,6.5]});
+ assert.equal(normalizeSpacedTrainHead(route,0,asymLayout.spacing),15.5);
+ assert.equal(normalizeSpacedTrainHead(route,30,asymLayout.spacing),27);
+ assert.deepEqual(compileTrainCouplerBudget(route,15.5,[4,4,4],1,asymmetric),{travelLimit:11.5,remainingMinimum:[5.75,3.25,0]});
+ assert.deepEqual(compileTrainCouplerBudget(loop,0,[4,4,4],1,asymmetric),{travelLimit:22,remainingMinimum:[5.75,3.25,0]});
+ const inner=compileTrainCouplerLayout([6,4],1,[{front:0,rear:0},{front:0,rear:0}]);
+ assert.equal(inner.spacing.openFront,3);assert.equal(inner.spacing.openRear,2);assert.deepEqual(inner.gaps,[6,1]);
+ assert.deepEqual(compileTrainCouplerLayout([4,4,4],1).spacing,compileTrainLengthSpacing([4,4,4],1));
+ for(const invalid of [[],[null],[{front:NaN,rear:0}],[{front:1,rear:-1}],[{front:5001,rear:1}],Array(1)])
+  assert.throws(()=>compileTrainCouplerLayout([4],1,invalid));
+ assert.throws(()=>compileTrainCouplerLayout([4],1,[{front:5000,rear:5000}]));
  // Signed ordering rejects a backwards anchor even at the requested distance.
  const couplerReference=require('./fixtures/train-coupler-reference.cjs');
  let refProbes=0,fastProbes=0;
@@ -148,7 +162,7 @@ try{
   return original.call(this,name,parent,isMain);
  };
  try{
-  const {SplineTrainController,SplineTrainBogieBinding,SplineTrainOrientationOverride,SplineTrainSpacingOverride,SplineTrainLengthOverride}=require(dir+'/Components/SplineTrainController.js');
+  const {SplineTrainController,SplineTrainBogieBinding,SplineTrainOrientationOverride,SplineTrainSpacingOverride,SplineTrainLengthOverride,SplineTrainCouplerOffset}=require(dir+'/Components/SplineTrainController.js');
   const spline=(start,end)=>({start,end,evaluateWorldPosition(p){positionReads++;return this.point?this.point(p):new Vec3(start+(end-start)*p);},arc:[{progress:0,distance:0},{progress:1,distance:Math.abs(end-start)}],count:2,node:new Node(),enabled:true});
   const a=spline(0,10),b=spline(30,10),train=new SplineTrainController();
   train.legs=[{spline:a,backwards:false},{spline:b,backwards:true}];train.cars=[new Node(),new Node(),new Node()];
@@ -472,6 +486,47 @@ try{
   coupled.orientationOverrides=[];assert(coupled.seekRouteDistance(0),coupled.lastError);checkCouplers();
   assert.equal(coupled.currentDistance,12);
   assert(coupled.seekRouteDistance(30),coupled.lastError);checkCouplers();assert.equal(coupled.currentDistance,28);
+
+  // Coupler anchors are associated by Node identity, not by array index.
+  const offsetTrain=new SplineTrainController();offsetTrain.legs=[{spline:a,backwards:false},{spline:b,backwards:true}];
+  offsetTrain.cars=[new Node(),new Node(),new Node()];offsetTrain.useCarLengths=true;offsetTrain.defaultCarLength=4;
+  offsetTrain.couplingGap=1;offsetTrain.orientationSpan=2;offsetTrain.centerOnBogieChord=true;offsetTrain.rigidWheelbase=true;offsetTrain.constrainCouplers=true;
+  const rows=offsetTrain.cars.map((car,i)=>Object.assign(new SplineTrainCouplerOffset(),{car,...asymmetric[i]}));
+  offsetTrain.couplerOffsets=rows;
+  const checkOffsetGap=()=>{
+   const anchor=(car,offset)=>{const pos=car.worldPosition,axis=car.worldRotation.axes.z;return p(pos.x+axis.x*offset,pos.y+axis.y*offset,pos.z+axis.z*offset);};
+   for(let i=1;i<offsetTrain.cars.length;i++){
+    const ahead=offsetTrain.cars[i-1],behind=offsetTrain.cars[i];
+    const rear=rows.find(r=>r.car===ahead)?.rear??2,front=rows.find(r=>r.car===behind)?.front??2;
+    assert(Math.abs(dist(anchor(ahead,-rear),anchor(behind,front))-1)<=1e-5);
+   }
+  };
+  assert(offsetTrain.seekRouteDistance(20),offsetTrain.lastError);checkOffsetGap();
+  assert.deepEqual(offsetTrain.getCarLocations().map(x=>x.routeDistance),[20,15,8.5]);
+  assert(offsetTrain.seekRouteDistance(0));assert.equal(offsetTrain.currentDistance,15.5);checkOffsetGap();
+  assert(offsetTrain.seekRouteDistance(30));assert.equal(offsetTrain.currentDistance,27);checkOffsetGap();
+  offsetTrain.cars.reverse();assert(offsetTrain.seekRouteDistance(20),offsetTrain.lastError);checkOffsetGap();
+  assert.deepEqual(offsetTrain.getCarLocations().map(x=>x.routeDistance),[20,13.5,6.5]);
+  const savedOffsets=offsetTrain.getCarLocations(),savedOffsetPoses=offsetTrain.cars.map(n=>n.worldPosition.clone());
+  const rejectOffsets=()=>{assert(!offsetTrain.seekRouteDistance(22));assert.deepEqual(offsetTrain.getCarLocations(),savedOffsets);assert.deepEqual(offsetTrain.cars.map(n=>n.worldPosition),savedOffsetPoses);};
+  rows[0].front=NaN;rejectOffsets();rows[0].front=3;
+  rows[0].rear=-1;rejectOffsets();rows[0].rear=2.5;
+  offsetTrain.couplerOffsets=[rows[0],rows[0]];rejectOffsets();offsetTrain.couplerOffsets=rows;
+  const originalOffsetCar=rows[0].car;rows[0].car=new Node();rejectOffsets();rows[0].car=originalOffsetCar;
+  rows[0].front=5000;rejectOffsets();rows[0].front=3;
+  offsetTrain.cars[1].fail=true;rejectOffsets();
+  offsetTrain.legs=[{spline:circleLeg(0,period/2),backwards:false},{spline:circleLeg(period,period/2),backwards:true}];offsetTrain.loopRoute=true;
+  for(const d of [0,.5,period/2,period-1]){assert(offsetTrain.seekRouteDistance(d),offsetTrain.lastError);checkOffsetGap();}
+  offsetTrain.couplerOffsets=[rows[0]];assert(offsetTrain.seekRouteDistance(.5),offsetTrain.lastError);
+  // Unlisted cars inherit half-length anchors, even after reordering.
+  const remainingRows=rows.splice(1);checkOffsetGap();rows.push(...remainingRows);
+  offsetTrain.couplerOffsets=rows;offsetTrain.constrainCouplers=false;rows[0].front=NaN;
+  assert(offsetTrain.seekRouteDistance(10),offsetTrain.lastError);
+  assert.deepEqual(offsetTrain.getCarLocations().map(x=>x.routeDistance),[10,5,0]);
+  rows[0].front=3;
+  // Disabling overrides restores the former coupled path.
+  offsetTrain.constrainCouplers=true;offsetTrain.couplerOffsets=[];
+  assert(offsetTrain.seekRouteDistance(10),offsetTrain.lastError);
 
   const {splineTrafficGate:gate}=require(dir+'/Core/SplineTrafficGate.js');
   const junction=(from,to,reverse=false)=>{const j={node:new Node(),enabled:true,connections:[{spline:from,getProgress:()=>1},{spline:to,getProgress:()=>reverse?1:0,exitDirection:reverse?2:1,maxFollowers:1,trafficSignal:0}]};activeJunctions.add(j);return j;};

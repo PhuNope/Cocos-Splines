@@ -111,6 +111,34 @@ export function compileTrainLengthSpacing(lengths:readonly number[],gap:number):
     const layout=compileTrainSpacing(gaps);
     return Object.freeze({...layout,openFront:lengths[0]*.5,openRear:lengths[last]*.5});
 }
+/** Longitudinal world distances from the body midpoint, not local node units. */
+export interface TrainCouplerOffsets {readonly front:number;readonly rear:number}
+export interface TrainCouplerLayout {
+    readonly spacing:TrainSpacingLayout;
+    /** Entry zero is reserved seam spacing; remaining entries are nominal pair gaps. */
+    readonly gaps:readonly number[];
+}
+/** Anchor distances determine pair spacing, while nominal body extents
+ * and any longer anchor are both reserved at open ends and the free seam. */
+export function compileTrainCouplerLayout(lengths:readonly number[],gap:number,anchors?:readonly TrainCouplerOffsets[]):TrainCouplerLayout{
+    const legacy=compileTrainLengthSpacing(lengths,gap);
+    if(gap<.01||lengths.length>16)throw Error('Invalid train coupler layout.');
+    const last=lengths.length-1;
+    if(anchors===undefined){
+        const gaps=lengths.map((length,i)=>length*.5+lengths[(i+last)%lengths.length]*.5+gap);
+        return Object.freeze({spacing:legacy,gaps:Object.freeze(gaps)});
+    }
+    if(!Array.isArray(anchors)||anchors.length!==lengths.length)throw Error('Invalid train coupler offset count.');
+    for(let i=0;i<lengths.length;i++){
+        const a=anchors[i];
+        if(!a||![a.front,a.rear].every(v=>Number.isFinite(v)&&v>=0&&v<=5000))
+            throw Error('Invalid train coupler offset.');
+    }
+    const front=Math.max(lengths[0]*.5,anchors[0].front),rear=Math.max(lengths[last]*.5,anchors[last].rear);
+    const gaps=lengths.map((_,i)=>i===0?front+rear+gap:anchors[i-1].rear+anchors[i].front+gap);
+    const spacing=Object.freeze({...compileTrainSpacing(gaps),openFront:front,openRear:rear});
+    return Object.freeze({spacing,gaps:Object.freeze(gaps)});
+}
 export function normalizeSpacedTrainHead(route:TrainRouteMetric,head:number,layout:TrainSpacingLayout):number{
     if(!Number.isFinite(head)||Math.abs(head)>1e12)throw Error('Invalid train head distance.');
     const lower=layout.tail+(layout.openRear??0),upper=route.length-(layout.openFront??0);
@@ -186,17 +214,17 @@ export interface TrainCouplerBudget {
     readonly travelLimit:number;
     readonly remainingMinimum:readonly number[];
 }
-export function compileTrainCouplerBudget(route:TrainRouteMetric,head:number,lengths:readonly number[],gap:number):TrainCouplerBudget{
-    const layout=compileTrainLengthSpacing(lengths,gap);
+export function compileTrainCouplerBudget(route:TrainRouteMetric,head:number,lengths:readonly number[],gap:number,anchors?:readonly TrainCouplerOffsets[]):TrainCouplerBudget{
+    const {spacing:layout,gaps}=compileTrainCouplerLayout(lengths,gap,anchors);
     if(gap<.01||lengths.length>16||!Number.isFinite(head)||head<0||head>route.length)
         throw Error('Invalid train coupler budget.');
     if(normalizeSpacedTrainHead(route,head,layout)!==head)
         throw Error('Train coupler head must fit nominal route bounds.');
     const last=lengths.length-1;
-    const travelLimit=route.loop?route.length-(lengths[0]*.5+lengths[last]*.5+gap):head-lengths[last]*.5;
+    const travelLimit=route.loop?route.length-gaps[0]:head-layout.openRear!;
     const remainingMinimum=new Array<number>(lengths.length).fill(0);
     for(let i=last-1;i>=0;i--)
-        remainingMinimum[i]=remainingMinimum[i+1]+(lengths[i]*.5+lengths[i+1]*.5+gap)*.5;
+        remainingMinimum[i]=remainingMinimum[i+1]+gaps[i+1]*.5;
     return Object.freeze({travelLimit,remainingMinimum:Object.freeze(remainingMinimum)});
 }
 export interface TrainCouplerSample {front:TrainDirection;forward:TrainDirection}
