@@ -418,6 +418,12 @@ export class SplineTrainController extends Component {
             const sample=locateTrainDistance(route.metric,distance),leg=route.legs[sample.legIndex];
             return {frame:leg.field.at(sample.progress),sign:leg.backwards?-1:1};
         };
+        // The search needs positions only. Evaluate the same uniform world
+        // position used by the frame field, but skip derivative/up/frame work.
+        const positionAt=(distance:number)=>{
+            const sample=locateTrainDistance(route.metric,distance);
+            return route.legs[sample.legIndex].spline.evaluateWorldPosition(sample.progress);
+        };
         const byCar=new Map(this.bogieBindings.map(b=>[b.car!,b]));
         const bogies:Pose[]=[];
         const delta=Quat.fromEuler(new Quat(),this.rotationOffset.x,this.rotationOffset.y,this.rotationOffset.z);
@@ -426,7 +432,7 @@ export class SplineTrainController extends Component {
             if(!finite(f.position)||!finite(f.right)||!finite(f.up)||!finite(f.tangent))throw Error('Invalid train pose.');
             const binding=byCar.get(this.cars[i]);
             const span=spans.get(this.cars[i])??this.orientationSpan,half=span/2;
-            const solved=this.rigidWheelbase?solveTrainWheelbase(route.metric,p.routeDistance,span,d=>frameAt(d).frame.position):null;
+            const solved=this.rigidWheelbase?solveTrainWheelbase(route.metric,p.routeDistance,span,positionAt):null;
             if(this.rigidWheelbase&&!solved)throw Error('Train rigid wheelbase cannot fit car '+(i+1)+' in local search range.');
             const samplePair=half>0&&(this.alignToRoute||binding)?{
                 rear:frameAt(solved?solved.rearDistance:p.routeDistance-half),front:frameAt(solved?solved.frontDistance:p.routeDistance+half)

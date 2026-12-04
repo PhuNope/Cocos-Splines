@@ -137,7 +137,9 @@ export interface TrainWheelbaseSolution {
 /** Bounded local chord solve. For open routes slide the whole sampling
  * window inward at endpoints; for loops use unwrapped coordinates.
  * Search the first sampled crossing, never assume a global monotone curve.
- * A narrow unsampled crossing or discontinuity may fail to converge. */
+ * A narrow unsampled crossing or discontinuity may fail to converge.
+ * Sample must be deterministic for the duration of this synchronous solve;
+ * repeated clamped endpoints reuse copied scalar coordinates. */
 export function solveTrainWheelbase(route:TrainRouteMetric,center:number,target:number,
     sample:(distance:number)=>TrainDirection):TrainWheelbaseSolution|null{
     if(!Number.isFinite(center)||center<0||center>route.length||
@@ -146,11 +148,13 @@ export function solveTrainWheelbase(route:TrainRouteMetric,center:number,target:
         throw Error('Invalid train wheelbase settings.');
     const maximum=Math.min(target*4,route.loop?route.length*.5:route.length);
     const tolerance=Math.max(1e-6,target*1e-6);
+    let rearKey=NaN,frontKey=NaN,ax=0,ay=0,az=0,bx=0,by=0,bz=0;
     const evaluate=(span:number):TrainWheelbaseSolution=>{
         const rearDistance=route.loop?center-span*.5:Math.max(0,Math.min(route.length-span,center-span*.5));
         const frontDistance=rearDistance+span;
-        const a=sample(rearDistance),ax=a.x,ay=a.y,az=a.z,b=sample(frontDistance);
-        const measured=Math.hypot(b.x-ax,b.y-ay,b.z-az);
+        if(rearDistance!==rearKey){const a=sample(rearDistance);ax=a.x;ay=a.y;az=a.z;rearKey=rearDistance;}
+        if(frontDistance!==frontKey){const b=sample(frontDistance);bx=b.x;by=b.y;bz=b.z;frontKey=frontDistance;}
+        const measured=Math.hypot(bx-ax,by-ay,bz-az);
         if(!Number.isFinite(measured))throw Error('Invalid train wheelbase sample.');
         return {rearDistance,frontDistance,measured};
     };

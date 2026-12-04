@@ -67,7 +67,13 @@ try{
  for(const lengths of [[],[NaN],[0],[5001],Array(129).fill(1),Array(2)])assert.throws(()=>compileTrainLengthSpacing(lengths,0));
  for(const gap of [-1,NaN,Infinity,5001])assert.throws(()=>compileTrainLengthSpacing([1],gap));
  const p=(x,y=0,z=0)=>({x,y,z}),up=p(0,1);
+ const reference=require('./fixtures/train-wheelbase-reference.cjs');
  const straight=d=>p(d);
+ // Mutable scratch output is safe because both solvers snapshot coordinates.
+ const scratch=p(0);let oldReads=0,newReads=0;
+ const oldSol=reference(route,0,3.1,d=>{oldReads++;return Object.assign(scratch,p(d));});
+ const newSol=solveTrainWheelbase(route,0,3.1,d=>{newReads++;return Object.assign(scratch,p(d));});
+ assert.deepEqual(newSol,oldSol);assert(newReads<oldReads);
  for(const center of [0,1,15,29,30]){
   const sol=solveTrainWheelbase(route,center,4,straight);
   assert(sol);assert(Math.abs(sol.measured-4)<=4e-6);
@@ -105,7 +111,7 @@ try{
  class Node{constructor(){this.parent=null;this.isValid=true;this.activeInHierarchy=true;this.worldPosition=new Vec3();this.worldRotation=new Quat();}setWorldPosition(p){if(this.fail){this.fail=false;throw Error('injected transform failure');}this.worldPosition=p.clone();}setWorldRotation(q){this.worldRotation=q.clone();}}
  class Component{constructor(){this.node=new Node();this.enabled=true;}}
  class SplineContainer{}
- let editor=false,frameBuilds=0;const activeJunctions=new Set();
+ let editor=false,frameBuilds=0,frameReads=0,positionReads=0;const activeJunctions=new Set();
  const cc={_decorator:{ccclass:()=>x=>x,menu:()=>x=>x,property:()=>{}},Component,Node,Vec3,Quat,CCBoolean:'boolean',CCInteger:'integer'};
  const original=Module._load;
  Module._load=function(name,parent,isMain){
@@ -114,12 +120,12 @@ try{
   if(name==='../Core/SplineContainer')return {SplineContainer};
   if(name==='./SplineJunction')return {SplineJunction:{active:activeJunctions},JunctionExitDirection:{Preserve:0,Forward:1,Backward:2},JunctionTrafficSignal:{Green:0,Red:1,Yellow:2}};
   if(name==='../Core/SplineHeadwayWorldArc')return {headwayWorldArc:s=>s.arc};
-  if(name==='../Core/SplineWorldFrames')return {createWorldFrameField:s=>{frameBuilds++;return {at:p=>({position:s.point?s.point(p):new Vec3(s.start+(s.end-s.start)*p),tangent:s.tangent?s.tangent(p):new Vec3(Math.sign(s.end-s.start)),right:s.right?s.right(p):new Vec3(0,0,-Math.sign(s.end-s.start)),up:new Vec3(0,1,0)})};}};
+  if(name==='../Core/SplineWorldFrames')return {createWorldFrameField:s=>{frameBuilds++;return {at:p=>{frameReads++;return {position:s.point?s.point(p):new Vec3(s.start+(s.end-s.start)*p),tangent:s.tangent?s.tangent(p):new Vec3(Math.sign(s.end-s.start)),right:s.right?s.right(p):new Vec3(0,0,-Math.sign(s.end-s.start)),up:new Vec3(0,1,0)};}};}};
   return original.call(this,name,parent,isMain);
  };
  try{
   const {SplineTrainController,SplineTrainBogieBinding,SplineTrainOrientationOverride,SplineTrainSpacingOverride,SplineTrainLengthOverride}=require(dir+'/Components/SplineTrainController.js');
-  const spline=(start,end)=>({start,end,arc:[{progress:0,distance:0},{progress:1,distance:Math.abs(end-start)}],count:2,node:new Node(),enabled:true});
+  const spline=(start,end)=>({start,end,evaluateWorldPosition(p){positionReads++;return this.point?this.point(p):new Vec3(start+(end-start)*p);},arc:[{progress:0,distance:0},{progress:1,distance:Math.abs(end-start)}],count:2,node:new Node(),enabled:true});
   const a=spline(0,10),b=spline(30,10),train=new SplineTrainController();
   train.legs=[{spline:a,backwards:false},{spline:b,backwards:true}];train.cars=[new Node(),new Node(),new Node()];
   train.centerSpacing=4;train.startDistance=0;train.speed=4;train.onEnable();
@@ -343,6 +349,10 @@ try{
    assert.equal(circle.currentDistance,head);
    assert(Math.abs(circle.getCarLocations()[1].routeDistance-((head-7+period)%period))<1e-8);
   }
+  // Warm route: exactly one center and two final full frames per car.
+  const beforeFrames=frameReads,beforePositions=positionReads;
+  assert(circle.seekRouteDistance(period-1),circle.lastError);
+  assert.equal(frameReads-beforeFrames,6);assert(positionReads-beforePositions>6);
   const rigidNodes=[...circle.cars,pivotBinding.front,pivotBinding.rear];
   const priorRigid=rigidNodes.map(n=>[n.worldPosition.clone(),n.worldRotation.clone()]);
   const oldHead=circle.currentDistance;
