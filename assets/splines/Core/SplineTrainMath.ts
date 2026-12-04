@@ -129,6 +129,49 @@ export function advanceSpacedTrainHead(route:TrainRouteMetric,head:number,speed:
     return {distance,arrived:!route.loop&&distance>=route.length-(layout.openFront??0)};
 }
 export interface TrainDirection{x:number;y:number;z:number}
+export interface TrainWheelbaseSolution {
+    readonly rearDistance:number;
+    readonly frontDistance:number;
+    readonly measured:number;
+}
+/** Bounded local chord solve. For open routes slide the whole sampling
+ * window inward at endpoints; for loops use unwrapped coordinates.
+ * Search the first sampled crossing, never assume a global monotone curve.
+ * A narrow unsampled crossing or discontinuity may fail to converge. */
+export function solveTrainWheelbase(route:TrainRouteMetric,center:number,target:number,
+    sample:(distance:number)=>TrainDirection):TrainWheelbaseSolution|null{
+    if(!Number.isFinite(center)||center<0||center>route.length||
+       !Number.isFinite(target)||target<.01||target>10000||
+       !Number.isFinite(route.length)||route.length<=0)
+        throw Error('Invalid train wheelbase settings.');
+    const maximum=Math.min(target*4,route.loop?route.length*.5:route.length);
+    const tolerance=Math.max(1e-6,target*1e-6);
+    const evaluate=(span:number):TrainWheelbaseSolution=>{
+        const rearDistance=route.loop?center-span*.5:Math.max(0,Math.min(route.length-span,center-span*.5));
+        const frontDistance=rearDistance+span;
+        const a=sample(rearDistance),ax=a.x,ay=a.y,az=a.z,b=sample(frontDistance);
+        const measured=Math.hypot(b.x-ax,b.y-ay,b.z-az);
+        if(!Number.isFinite(measured))throw Error('Invalid train wheelbase sample.');
+        return {rearDistance,frontDistance,measured};
+    };
+    let lo=0;
+    for(let step=1;step<=32;step++){
+        let hi=maximum*step/32;
+        const candidate=evaluate(hi);
+        if(Math.abs(candidate.measured-target)<=tolerance)return candidate;
+        if(candidate.measured>target){
+            for(let i=0;i<32;i++){
+                const mid=lo+(hi-lo)*.5,result=evaluate(mid);
+                if(Math.abs(result.measured-target)<=tolerance)return result;
+                if(result.measured<target)lo=mid;else hi=mid;
+            }
+            // Never report success on interval width alone.
+            return null;
+        }
+        lo=hi;
+    }
+    return null;
+}
 const dot=(a:TrainDirection,b:TrainDirection)=>a.x*b.x+a.y*b.y+a.z*b.z;
 const cross=(a:TrainDirection,b:TrainDirection)=>({x:a.y*b.z-a.z*b.y,y:a.z*b.x-a.x*b.z,z:a.x*b.y-a.y*b.x});
 function unit(v:TrainDirection):TrainDirection|null{

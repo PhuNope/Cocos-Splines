@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const root=path.resolve(__dirname,'..'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'spline-train-'));
 try{
  cp.execFileSync('tsc',['-p',root+'/tsconfig.runtime.json','--noEmit','false','--outDir',dir],{stdio:'pipe'});
- const {compileTrainRoute,locateTrainCars,normalizeTrainHead,advanceTrainHead,trainProgressAtDistance,trainHistoryDiscardCount,locateTrainDistance,trainChordAxes,compileTrainSpacing,compileTrainLengthSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead}=require(dir+'/Core/SplineTrainMath.js');
+ const {compileTrainRoute,locateTrainCars,normalizeTrainHead,advanceTrainHead,trainProgressAtDistance,trainHistoryDiscardCount,locateTrainDistance,trainChordAxes,solveTrainWheelbase,compileTrainSpacing,compileTrainLengthSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead}=require(dir+'/Core/SplineTrainMath.js');
  const arc=(length)=>[{progress:0,distance:0},{progress:.5,distance:length*.25},{progress:1,distance:length}];
  const leg=(length,backwards=false)=>({arc:arc(length),backwards});
  const route=compileTrainRoute([leg(10),leg(20,true)],false);
@@ -67,6 +67,31 @@ try{
  for(const lengths of [[],[NaN],[0],[5001],Array(129).fill(1),Array(2)])assert.throws(()=>compileTrainLengthSpacing(lengths,0));
  for(const gap of [-1,NaN,Infinity,5001])assert.throws(()=>compileTrainLengthSpacing([1],gap));
  const p=(x,y=0,z=0)=>({x,y,z}),up=p(0,1);
+ const straight=d=>p(d);
+ for(const center of [0,1,15,29,30]){
+  const sol=solveTrainWheelbase(route,center,4,straight);
+  assert(sol);assert(Math.abs(sol.measured-4)<=4e-6);
+  assert(sol.rearDistance>=0&&sol.frontDistance<=30);
+  assert(Math.abs((sol.frontDistance+sol.rearDistance)/2-Math.max(2,Math.min(28,center)))<1e-5);
+ }
+ const circular=compileTrainRoute([leg(20*Math.PI)],true);
+ const onCircle=d=>p(10*Math.cos(d/10),0,10*Math.sin(d/10));
+ for(const center of [0,1,31,20*Math.PI-1])for(const target of [.01,4,8,20]){
+  const sol=solveTrainWheelbase(circular,center,target,onCircle);
+  assert(sol);assert(Math.abs(sol.measured-target)<=Math.max(1e-6,target*1e-6));
+  assert(Math.abs((sol.frontDistance+sol.rearDistance)/2-center)<1e-10);
+  if(target===8)assert(Math.abs(sol.frontDistance-sol.rearDistance-20*Math.asin(.4))<1e-4);
+ }
+ let samples=0;
+ assert.equal(solveTrainWheelbase(circular,0,21,d=>{samples++;return onCircle(d);}),null);
+ assert(samples<=128);
+ assert.equal(solveTrainWheelbase(route,15,31,straight),null);
+ assert.equal(solveTrainWheelbase(route,15,4,()=>p(0)),null);
+ // A jump over the target cannot pass merely by shrinking the bracket.
+ assert.equal(solveTrainWheelbase(route,15,4,d=>p(d<15?0:10)),null);
+ assert.throws(()=>solveTrainWheelbase(route,0,0,straight));
+ assert.throws(()=>solveTrainWheelbase(route,NaN,4,straight));
+ assert.throws(()=>solveTrainWheelbase(route,15,4,()=>p(NaN)));
  const chord=trainChordAxes(p(0),p(1,0,1),p(1),up);
  assert(Math.abs(chord.forward.x-Math.SQRT1_2)<1e-12&&Math.abs(chord.forward.z-Math.SQRT1_2)<1e-12);
  assert.equal(chord.up.y,1);
@@ -307,6 +332,43 @@ try{
   near(pivotBinding.front.worldPosition,point(6));near(pivotBinding.rear.worldPosition,point(-2));
   assert(Math.abs(circle.getCarLocations()[1].routeDistance-(period-5))<1e-8);
   circle.couplingGap=period;assert(!circle.seekRouteDistance(3));assert.equal(circle.currentDistance,2);
+
+  // Rigid wheelbase mode: exact world distance, not fixed arc separation.
+  circle.couplingGap=1;circle.centerOnBogieChord=true;circle.rigidWheelbase=true;zero.span=4;
+  const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
+  for(const head of [0,1,period/2,period-1]){
+   assert(circle.seekRouteDistance(head),circle.lastError);
+   assert(Math.abs(dist(pivotBinding.front.worldPosition,pivotBinding.rear.worldPosition)-8)<=8e-6);
+   near(circle.cars[0].worldPosition,new Vec3((pivotBinding.front.worldPosition.x+pivotBinding.rear.worldPosition.x)/2,0,(pivotBinding.front.worldPosition.z+pivotBinding.rear.worldPosition.z)/2));
+   assert.equal(circle.currentDistance,head);
+   assert(Math.abs(circle.getCarLocations()[1].routeDistance-((head-7+period)%period))<1e-8);
+  }
+  const rigidNodes=[...circle.cars,pivotBinding.front,pivotBinding.rear];
+  const priorRigid=rigidNodes.map(n=>[n.worldPosition.clone(),n.worldRotation.clone()]);
+  const oldHead=circle.currentDistance;
+  const rejectRigid=()=>{assert(!circle.seekRouteDistance(2));assert.deepEqual(rigidNodes.map(n=>[n.worldPosition,n.worldRotation]),priorRigid);assert.equal(circle.currentDistance,oldHead);};
+  // Fail the second car after the first has solved; no transform is written.
+  zero.span=21;rejectRigid();zero.span=4;
+  circle.centerOnBogieChord=false;rejectRigid();circle.centerOnBogieChord=true;
+  circle.alignToRoute=false;rejectRigid();circle.alignToRoute=true;
+  circle.enableTraffic=true;rejectRigid();circle.enableTraffic=false;
+  pivotBinding.rear.fail=true;rejectRigid();
+  circle.rigidWheelbase=false;assert(circle.seekRouteDistance(2));
+  assert(dist(pivotBinding.front.worldPosition,pivotBinding.rear.worldPosition)<8);
+  // Open endpoints slide the sampling window without leaving the route.
+  const rigidOpen=new SplineTrainController();rigidOpen.legs=[{spline:a,backwards:false},{spline:b,backwards:true}];
+  rigidOpen.cars=[new Node()];rigidOpen.orientationSpan=4;rigidOpen.centerOnBogieChord=true;rigidOpen.rigidWheelbase=true;
+  const endBinding=new SplineTrainBogieBinding();endBinding.car=rigidOpen.cars[0];endBinding.front=new Node();endBinding.rear=new Node();
+  endBinding.front.parent=endBinding.rear.parent=endBinding.car;rigidOpen.bogieBindings=[endBinding];
+  for(const d of [0,1,10,29,30]){
+   assert(rigidOpen.seekRouteDistance(d),rigidOpen.lastError);
+   assert(Math.abs(dist(endBinding.front.worldPosition,endBinding.rear.worldPosition)-4)<=4e-6);
+   assert(endBinding.rear.worldPosition.x>=0&&endBinding.front.worldPosition.x<=30);
+   assert(Math.abs(endBinding.car.worldPosition.x-Math.max(2,Math.min(28,d)))<1e-5);
+   assert.equal(rigidOpen.currentDistance,d);
+  }
+  fallback.rigidWheelbase=true;assert(!fallback.seekRouteDistance(5));
+  assert.equal(fallback.currentDistance,5);near(fallback.cars[0].worldPosition,new Vec3());
 
   const {splineTrafficGate:gate}=require(dir+'/Core/SplineTrafficGate.js');
   const junction=(from,to,reverse=false)=>{const j={node:new Node(),enabled:true,connections:[{spline:from,getProgress:()=>1},{spline:to,getProgress:()=>reverse?1:0,exitDirection:reverse?2:1,maxFollowers:1,trafficSignal:0}]};activeJunctions.add(j);return j;};

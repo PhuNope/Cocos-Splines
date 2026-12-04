@@ -3,7 +3,7 @@ import {EDITOR_NOT_IN_PREVIEW} from 'cc/env';
 import {SplineContainer} from '../Core/SplineContainer';
 import {headwayWorldArc} from '../Core/SplineHeadwayWorldArc';
 import {createWorldFrameField} from '../Core/SplineWorldFrames';
-import {compileTrainRoute,locateTrainCars,locateTrainDistance,trainChordAxes,normalizeTrainHead,advanceTrainHead,MAX_TRAIN_CARS,MAX_TRAIN_LEGS} from '../Core/SplineTrainMath';
+import {compileTrainRoute,locateTrainCars,locateTrainDistance,trainChordAxes,solveTrainWheelbase,normalizeTrainHead,advanceTrainHead,MAX_TRAIN_CARS,MAX_TRAIN_LEGS} from '../Core/SplineTrainMath';
 import type {TrainRouteMetric,TrainCarLocation,TrainSpacingLayout} from '../Core/SplineTrainMath';
 import {compileTrainSpacing,compileTrainLengthSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead} from '../Core/SplineTrainMath';
 import {trainTailOffset,trainHistoryDiscardCount} from '../Core/SplineTrainMath';
@@ -31,7 +31,7 @@ export class SplineTrainBogieBinding {
 @ccclass('Splines.SplineTrainOrientationOverride')
 export class SplineTrainOrientationOverride {
     @property({type:Node,tooltip:'Car body from the Cars array.'}) car:Node|null=null;
-    @property({min:0,max:10000,tooltip:'World-arc span for this car. 0 uses center tangent.'}) span=0;
+    @property({min:0,max:10000,tooltip:'Per-car arc span, or chord length in Rigid Wheelbase mode. 0 uses tangent.'}) span=0;
 }
 /** Per-car gap to preceding car, keyed by identity. Head gap is loop-only. */
 @ccclass('Splines.SplineTrainSpacingOverride')
@@ -81,13 +81,15 @@ export class SplineTrainController extends Component {
     @property({type:CCBoolean,tooltip:'Only continuous closed routes can loop.'}) loopRoute=false;
     @property({type:CCBoolean}) playOnStart=true;
     @property({type:CCBoolean}) alignToRoute=true;
-    @property({min:0,max:10000,tooltip:'World-arc span between orientation samples. 0 uses tangent. Fixed non-traffic only.'}) orientationSpan=0;
+    @property({min:0,max:10000,tooltip:'Sample arc span, or world chord length in Rigid Wheelbase mode. 0 uses tangent.'}) orientationSpan=0;
     @property({type:[SplineTrainOrientationOverride],tooltip:'Optional per-car span overrides. Unlisted cars use Orientation Span.'})
     orientationOverrides:SplineTrainOrientationOverride[]=[];
     @property({type:[SplineTrainBogieBinding],tooltip:'Optional front/rear visual pivots. Requires positive effective span.'})
     bogieBindings:SplineTrainBogieBinding[]=[];
     @property({type:CCBoolean,tooltip:'Place body at chord midpoint. Aligned fixed non-traffic route; positive span for all cars.'})
     centerOnBogieChord=false;
+    @property({type:CCBoolean,tooltip:'Solve fixed world bogie separation. Requires Center On Bogie Chord and positive spans.'})
+    rigidWheelbase=false;
     @property({tooltip:'Additional local Euler rotation applied to every car.'}) rotationOffset=new Vec3();
     @property({min:0,max:1,tooltip:'Maximum world gap between consecutive route leg endpoints.'}) maxJoinGap=.01;
     @property({min:0,max:180,tooltip:'Maximum travel tangent angle between route legs.'}) maxJoinAngle=30;
@@ -142,6 +144,8 @@ export class SplineTrainController extends Component {
             throw Error('Invalid train orientation span.');
         if(this.orientationSpan>0&&(this.enableTraffic||this.dynamicRouting))
             throw Error('Train orientation span currently requires a fixed non-traffic route.');
+        if(this.rigidWheelbase&&!this.centerOnBogieChord)
+            throw Error('Train rigid wheelbase requires Center On Bogie Chord.');
         if(this.centerOnBogieChord&&(!this.alignToRoute||this.enableTraffic||this.dynamicRouting))
             throw Error('Train chord midpoint requires Align To Route, positive span and fixed non-traffic route.');
         const carSet=new Set<Node>();
@@ -421,11 +425,14 @@ export class SplineTrainController extends Component {
             const leg=route.legs[p.legIndex],f=leg.field.at(p.progress),sign=leg.backwards?-1:1;
             if(!finite(f.position)||!finite(f.right)||!finite(f.up)||!finite(f.tangent))throw Error('Invalid train pose.');
             const binding=byCar.get(this.cars[i]);
-            const half=(spans.get(this.cars[i])??this.orientationSpan)/2;
+            const span=spans.get(this.cars[i])??this.orientationSpan,half=span/2;
+            const solved=this.rigidWheelbase?solveTrainWheelbase(route.metric,p.routeDistance,span,d=>frameAt(d).frame.position):null;
+            if(this.rigidWheelbase&&!solved)throw Error('Train rigid wheelbase cannot fit car '+(i+1)+' in local search range.');
             const samplePair=half>0&&(this.alignToRoute||binding)?{
-                rear:frameAt(p.routeDistance-half),front:frameAt(p.routeDistance+half)
+                rear:frameAt(solved?solved.rearDistance:p.routeDistance-half),front:frameAt(solved?solved.frontDistance:p.routeDistance+half)
             }:null;
             const axes=this.alignToRoute&&samplePair?trainChordAxes(samplePair.rear.frame.position,samplePair.front.frame.position,v(f.tangent,sign),f.up):null;
+            if(this.rigidWheelbase&&!axes)throw Error('Invalid train rigid wheelbase chord orientation for car '+(i+1)+'.');
             if(binding&&samplePair){
                 const offset=binding.rotationOffset,correction=Quat.fromEuler(new Quat(),offset.x,offset.y,offset.z);
                 for(const side of ['front','rear'] as const){
