@@ -4,7 +4,8 @@ import {SplineContainer} from '../Core/SplineContainer';
 import {headwayWorldArc} from '../Core/SplineHeadwayWorldArc';
 import {createWorldFrameField} from '../Core/SplineWorldFrames';
 import {compileTrainRoute,locateTrainCars,locateTrainDistance,trainChordAxes,normalizeTrainHead,advanceTrainHead,MAX_TRAIN_CARS,MAX_TRAIN_LEGS} from '../Core/SplineTrainMath';
-import type {TrainRouteMetric,TrainCarLocation} from '../Core/SplineTrainMath';
+import type {TrainRouteMetric,TrainCarLocation,TrainSpacingLayout} from '../Core/SplineTrainMath';
+import {compileTrainSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead} from '../Core/SplineTrainMath';
 import {trainTailOffset,trainHistoryDiscardCount} from '../Core/SplineTrainMath';
 import {SplineJunction,JunctionExitDirection,JunctionTrafficSignal} from './SplineJunction';
 import {SplineTrainTrafficBinding} from '../Core/SplineTrainTrafficBinding';
@@ -32,6 +33,12 @@ export class SplineTrainOrientationOverride {
     @property({type:Node,tooltip:'Car body from the Cars array.'}) car:Node|null=null;
     @property({min:0,max:10000,tooltip:'World-arc span for this car. 0 uses center tangent.'}) span=0;
 }
+/** Per-car gap to preceding car, keyed by identity. Head gap is loop-only. */
+@ccclass('Splines.SplineTrainSpacingOverride')
+export class SplineTrainSpacingOverride {
+    @property({type:Node,tooltip:'Car body from Cars. Head row sets the minimum loop gap.'}) car:Node|null=null;
+    @property({min:.01,max:10000,tooltip:'World-arc gap ahead of this car. Head gap is ignored on open routes.'}) spacing=3;
+}
 type FrameField=ReturnType<typeof createWorldFrameField>;
 interface PreparedLeg {spline:SplineContainer;backwards:boolean;arc:ReturnType<typeof headwayWorldArc>;field:FrameField}
 interface PreparedRoute {legs:PreparedLeg[];metric:TrainRouteMetric;gap:number;angle:number}
@@ -55,6 +62,8 @@ export class SplineTrainController extends Component {
     @property({type:[Node],tooltip:'Locomotive followed by wagons. Assign independent Nodes; no competing transform writer.'})
     cars:Node[]=[];
     @property({min:.01,max:10000,tooltip:'Distance between car centers along world arc length.'}) centerSpacing=3;
+    @property({type:[SplineTrainSpacingOverride],tooltip:'Optional gaps ahead of cars. Unlisted cars use Center Spacing. Fixed non-traffic only.'})
+    spacingOverrides:SplineTrainSpacingOverride[]=[];
     @property({min:0,max:10000,tooltip:'World arc units per second.'}) speed=4;
     @property({min:0,tooltip:'Initial head route distance. Open route clamps to fit the complete train.'}) startDistance=12;
     @property({type:CCBoolean,tooltip:'Only continuous closed routes can loop.'}) loopRoute=false;
@@ -129,6 +138,7 @@ export class SplineTrainController extends Component {
             for(const other of carSet)if(ancestor(car,other)||ancestor(other,car))throw Error('Train cars must not be ancestors of each other.');
             carSet.add(car);
         }
+        this.resolveSpacingLayout();
         this.resolveOrientationSpans(carSet);
         this.validateBogieBindings(carSet,config);
         const cached=this.route,old=new Map<SplineContainer,PreparedLeg>();
@@ -161,6 +171,21 @@ export class SplineTrainController extends Component {
                 throw Error('Train route discontinuity at leg '+(i+1)+': gap or tangent angle exceeds limit.');
         }
         return {legs:prepared,metric:compileTrainRoute(prepared,this.loopRoute),gap:this.maxJoinGap,angle:this.maxJoinAngle};
+    }
+    private resolveSpacingLayout():TrainSpacingLayout|null{
+        if(!Array.isArray(this.spacingOverrides)||this.spacingOverrides.length>this.cars.length)
+            throw Error('Invalid train spacing override count.');
+        if(!this.spacingOverrides.length)return null;
+        if(this.enableTraffic||this.dynamicRouting)throw Error('Train spacing overrides require a fixed non-traffic route.');
+        // Validate the legacy default even if every car has an override.
+        trainTailOffset(this.cars.length,this.centerSpacing);
+        const cars=new Set(this.cars),gaps=new Map<Node,number>();
+        for(const row of this.spacingOverrides){
+            if(!row?.car||!cars.has(row.car)||gaps.has(row.car)||!Number.isFinite(row.spacing)||row.spacing<.01||row.spacing>10000)
+                throw Error('Invalid or duplicate train spacing override.');
+            gaps.set(row.car,row.spacing);
+        }
+        return compileTrainSpacing(this.cars.map(car=>gaps.get(car)??this.centerSpacing));
     }
     private resolveOrientationSpans(cars:ReadonlySet<Node>):Map<Node,number>{
         if(!Array.isArray(this.orientationOverrides)||this.orientationOverrides.length>cars.size)
@@ -348,8 +373,9 @@ export class SplineTrainController extends Component {
         this.head=head;this.locations=locations;this.historyOffset+=offset;this.discardedLegs+=count;
     }
     private place(route:PreparedRoute,distance:number):void{
-        const head=normalizeTrainHead(route.metric,distance,this.cars.length,this.centerSpacing);
-        const locations=locateTrainCars(route.metric,head,this.cars.length,this.centerSpacing);
+        const spacing=this.resolveSpacingLayout();
+        const head=spacing?normalizeSpacedTrainHead(route.metric,distance,spacing):normalizeTrainHead(route.metric,distance,this.cars.length,this.centerSpacing);
+        const locations=spacing?locateSpacedTrainCars(route.metric,head,spacing):locateTrainCars(route.metric,head,this.cars.length,this.centerSpacing);
         if(!finite(this.rotationOffset))throw Error('Invalid train rotation offset.');
         if(this.orientationSpan>0&&this.orientationSpan>=route.metric.length)
             throw Error('Train orientation span must be shorter than the route.');
@@ -459,7 +485,8 @@ export class SplineTrainController extends Component {
         try{
             if((this.dynamicLegs.length>0)!==this.dynamicRouting)throw Error('Dynamic train mode changed; disable and reinitialize safely.');
             if(this.dynamicRouting){this.advanceDynamic(dt);return;}
-            const route=this.prepare(),next=advanceTrainHead(route.metric,this.head,this.speed,dt,this.cars.length,this.centerSpacing);
+            const route=this.prepare(),spacing=this.resolveSpacingLayout();
+            const next=spacing?advanceSpacedTrainHead(route.metric,this.head,this.speed,dt,spacing):advanceTrainHead(route.metric,this.head,this.speed,dt,this.cars.length,this.centerSpacing);
             if(!!this.trafficRoute!==this.enableTraffic)throw Error('Train traffic mode changed; disable and reinitialize safely.');
             if(this.enableTraffic){
                 const transitions=this.trafficTransitions(route);this.verifyTrafficLayout(route,transitions);

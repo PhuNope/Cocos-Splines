@@ -74,6 +74,42 @@ export function locateTrainDistance(route:TrainRouteMetric,distance:number):Trai
     const leg=route.legs[lo],local=Math.max(0,Math.min(leg.length,d-leg.start));
     return {legIndex:lo,progress:trainProgressAtDistance(leg.arc,leg.backwards?leg.length-local:local),routeDistance:d};
 }
+/** Distances ahead of each car. Entry zero is the minimum tail-to-head
+ * gap for a loop, ignored for open routes. Other entries are cumulative
+ * offsets from the locomotive, not rigid-body or coupler distances. */
+export interface TrainSpacingLayout {
+    readonly offsets:readonly number[];
+    readonly tail:number;
+    readonly loopMinimum:number;
+}
+export function compileTrainSpacing(gaps:readonly number[]):TrainSpacingLayout{
+    if(!Array.isArray(gaps)||gaps.length<1||gaps.length>MAX_TRAIN_CARS)
+        throw Error('Invalid train spacing count.');
+    const offsets=[0];
+    let tail=0;
+    for(let i=0;i<gaps.length;i++){
+        const gap=gaps[i];
+        if(!Number.isFinite(gap)||gap<.01||gap>10000)throw Error('Invalid train car spacing.');
+        if(i>0){tail+=gap;offsets.push(tail);}
+    }
+    return Object.freeze({offsets:Object.freeze(offsets),tail,loopMinimum:tail+gaps[0]});
+}
+export function normalizeSpacedTrainHead(route:TrainRouteMetric,head:number,layout:TrainSpacingLayout):number{
+    if(!Number.isFinite(head)||Math.abs(head)>1e12)throw Error('Invalid train head distance.');
+    if((route.loop?layout.loopMinimum:layout.tail)>route.length)throw Error('Train does not fit on route.');
+    return route.loop?wrapDistance(head,route.length):Math.max(layout.tail,Math.min(route.length,head));
+}
+export function locateSpacedTrainCars(route:TrainRouteMetric,head:number,layout:TrainSpacingLayout):TrainCarLocation[]{
+    const h=normalizeSpacedTrainHead(route,head,layout);
+    return layout.offsets.map(offset=>locateTrainDistance(route,h-offset));
+}
+export function advanceSpacedTrainHead(route:TrainRouteMetric,head:number,speed:number,dt:number,layout:TrainSpacingLayout):{distance:number;arrived:boolean}{
+    if(!Number.isFinite(speed)||speed<0||speed>10000||!Number.isFinite(dt)||dt<0||dt>1e6)
+        throw Error('Invalid train speed or timestep.');
+    const start=normalizeSpacedTrainHead(route,head,layout);
+    const distance=normalizeSpacedTrainHead(route,start+speed*dt,layout);
+    return {distance,arrived:!route.loop&&distance>=route.length};
+}
 export interface TrainDirection{x:number;y:number;z:number}
 const dot=(a:TrainDirection,b:TrainDirection)=>a.x*b.x+a.y*b.y+a.z*b.z;
 const cross=(a:TrainDirection,b:TrainDirection)=>({x:a.y*b.z-a.z*b.y,y:a.z*b.x-a.x*b.z,z:a.x*b.y-a.y*b.x});

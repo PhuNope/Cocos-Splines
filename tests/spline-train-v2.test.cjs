@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const root=path.resolve(__dirname,'..'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'spline-train-'));
 try{
  cp.execFileSync('tsc',['-p',root+'/tsconfig.runtime.json','--noEmit','false','--outDir',dir],{stdio:'pipe'});
- const {compileTrainRoute,locateTrainCars,normalizeTrainHead,advanceTrainHead,trainProgressAtDistance,trainHistoryDiscardCount,locateTrainDistance,trainChordAxes}=require(dir+'/Core/SplineTrainMath.js');
+ const {compileTrainRoute,locateTrainCars,normalizeTrainHead,advanceTrainHead,trainProgressAtDistance,trainHistoryDiscardCount,locateTrainDistance,trainChordAxes,compileTrainSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead}=require(dir+'/Core/SplineTrainMath.js');
  const arc=(length)=>[{progress:0,distance:0},{progress:.5,distance:length*.25},{progress:1,distance:length}];
  const leg=(length,backwards=false)=>({arc:arc(length),backwards});
  const route=compileTrainRoute([leg(10),leg(20,true)],false);
@@ -28,6 +28,23 @@ try{
  assert.deepEqual(locateTrainDistance(loop,-2),locateTrainDistance(loop,28));
  assert.deepEqual(locateTrainDistance(loop,30),locateTrainDistance(loop,0));
  assert.throws(()=>locateTrainDistance(route,NaN));
+ const layout=compileTrainSpacing([6,4,7]);
+ assert.deepEqual(layout,{offsets:[0,4,11],tail:11,loopMinimum:17});
+ assert(Object.isFrozen(layout)&&Object.isFrozen(layout.offsets));
+ assert.equal(normalizeSpacedTrainHead(route,0,layout),11);
+ assert.deepEqual(locateSpacedTrainCars(route,14,layout).map(x=>[x.legIndex,x.routeDistance]),[[1,14],[1,10],[0,3]]);
+ assert.deepEqual(locateSpacedTrainCars(loop,2,layout).map(x=>x.routeDistance),[2,28,21]);
+ assert.deepEqual(advanceSpacedTrainHead(route,28,4,2,layout),{distance:30,arrived:true});
+ assert.deepEqual(advanceSpacedTrainHead(loop,28,4,2,layout),{distance:6,arrived:false});
+ assert.equal(normalizeSpacedTrainHead(loop,0,compileTrainSpacing([19,4,7])),0);
+ assert.throws(()=>normalizeSpacedTrainHead(loop,0,compileTrainSpacing([20,4,7])),/fit/);
+ assert.throws(()=>normalizeSpacedTrainHead(route,0,compileTrainSpacing([1,31])),/fit/);
+ assert.equal(normalizeSpacedTrainHead(route,0,compileTrainSpacing([10000])),0);
+ for(const gaps of [[],[0],[NaN],[Infinity],[10001],Array(129).fill(1),Array(2)])assert.throws(()=>compileTrainSpacing(gaps));
+ assert.equal(compileTrainSpacing(Array(128).fill(10000)).tail,1270000);
+ // Uniform integer gaps reproduce old route math exactly.
+ for(const r of [route,loop])for(const d of [-1,0,10,29,30,31])
+  assert.deepEqual(locateSpacedTrainCars(r,d,compileTrainSpacing([4,4,4])),locateTrainCars(r,d,3,4));
  const p=(x,y=0,z=0)=>({x,y,z}),up=p(0,1);
  const chord=trainChordAxes(p(0),p(1,0,1),p(1),up);
  assert(Math.abs(chord.forward.x-Math.SQRT1_2)<1e-12&&Math.abs(chord.forward.z-Math.SQRT1_2)<1e-12);
@@ -55,7 +72,7 @@ try{
   return original.call(this,name,parent,isMain);
  };
  try{
-  const {SplineTrainController,SplineTrainBogieBinding,SplineTrainOrientationOverride}=require(dir+'/Components/SplineTrainController.js');
+  const {SplineTrainController,SplineTrainBogieBinding,SplineTrainOrientationOverride,SplineTrainSpacingOverride}=require(dir+'/Components/SplineTrainController.js');
   const spline=(start,end)=>({start,end,arc:[{progress:0,distance:0},{progress:1,distance:Math.abs(end-start)}],count:2,node:new Node(),enabled:true});
   const a=spline(0,10),b=spline(30,10),train=new SplineTrainController();
   train.legs=[{spline:a,backwards:false},{spline:b,backwards:true}];train.cars=[new Node(),new Node(),new Node()];
@@ -197,6 +214,42 @@ try{
   fallback.orientationSpan=4;fallback.centerOnBogieChord=true;
   assert(fallback.seekRouteDistance(5),fallback.lastError);near(fallback.cars[0].worldPosition,new Vec3());
   near(fallback.cars[0].worldRotation.axes.z,new Vec3(1));
+
+  // Variable gaps remain logical world-arc offsets across reversed legs.
+  const spaced=new SplineTrainController();spaced.legs=[{spline:a,backwards:false},{spline:b,backwards:true}];
+  spaced.cars=[new Node(),new Node(),new Node()];spaced.centerSpacing=3;spaced.speed=4;
+  const gap=new SplineTrainSpacingOverride();gap.car=spaced.cars[1];gap.spacing=7;
+  spaced.spacingOverrides=[gap];
+  assert(spaced.seekRouteDistance(0),spaced.lastError);
+  assert.equal(spaced.currentDistance,10);assert.deepEqual(spaced.cars.map(n=>n.worldPosition.x),[10,3,0]);
+  assert(spaced.play());spaced.lateUpdate(1);
+  assert.equal(spaced.currentDistance,14);assert.deepEqual(spaced.cars.map(n=>n.worldPosition.x),[14,7,4]);
+  spaced.cars.reverse();assert(spaced.seekRouteDistance(20));
+  assert.deepEqual(spaced.cars.map(n=>n.worldPosition.x),[20,13,10]);
+  // The override follows the Node; if moved to head it is a loop-only gap.
+  spaced.cars=[gap.car,spaced.cars[0],spaced.cars[2]];assert(spaced.seekRouteDistance(20));
+  assert.deepEqual(spaced.cars.map(n=>n.worldPosition.x),[20,17,14]);
+  const oldSpaced=spaced.cars.map(n=>n.worldPosition.clone());
+  const rejectSpacing=()=>{assert(!spaced.seekRouteDistance(25));assert.deepEqual(spaced.cars.map(n=>n.worldPosition),oldSpaced);assert.equal(spaced.currentDistance,20);};
+  gap.spacing=0;rejectSpacing();gap.spacing=NaN;rejectSpacing();gap.spacing=7;
+  spaced.spacingOverrides=[gap,gap];rejectSpacing();spaced.spacingOverrides=[gap];
+  const savedCar=gap.car;gap.car=new Node();rejectSpacing();gap.car=savedCar;
+  spaced.enableTraffic=true;rejectSpacing();spaced.enableTraffic=false;
+  spaced.dynamicRouting=true;rejectSpacing();spaced.dynamicRouting=false;
+  spaced.centerSpacing=20;rejectSpacing();spaced.centerSpacing=3;
+  spaced.cars[2].fail=true;rejectSpacing();
+  spaced.spacingOverrides=[];assert(spaced.seekRouteDistance(25));
+  assert.deepEqual(spaced.cars.map(n=>n.worldPosition.x),[25,22,19]);
+  // Loop seam, nonuniform spacing and individual bogie span compose.
+  const circleGap=new SplineTrainSpacingOverride();circleGap.car=circle.cars[1];circleGap.spacing=9;
+  circle.spacingOverrides=[circleGap];circle.centerOnBogieChord=false;
+  assert(circle.seekRouteDistance(2),circle.lastError);
+  near(circle.cars[0].worldPosition,point(2));near(circle.cars[1].worldPosition,point(-7));
+  assert(Math.abs(circle.getCarLocations()[1].routeDistance-(period-7))<1e-8);
+  near(pivotBinding.front.worldPosition,point(6));near(pivotBinding.rear.worldPosition,point(-2));
+  const headGap=new SplineTrainSpacingOverride();headGap.car=circle.cars[0];headGap.spacing=period-9+1;
+  circle.spacingOverrides.push(headGap);assert(!circle.seekRouteDistance(3));assert.equal(circle.currentDistance,2);
+  headGap.spacing=period-9-1;assert(circle.seekRouteDistance(3),circle.lastError);
 
   const {splineTrafficGate:gate}=require(dir+'/Core/SplineTrafficGate.js');
   const junction=(from,to,reverse=false)=>{const j={node:new Node(),enabled:true,connections:[{spline:from,getProgress:()=>1},{spline:to,getProgress:()=>reverse?1:0,exitDirection:reverse?2:1,maxFollowers:1,trafficSignal:0}]};activeJunctions.add(j);return j;};
