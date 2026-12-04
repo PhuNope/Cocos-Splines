@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const root=path.resolve(__dirname,'..'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'spline-train-'));
 try{
  cp.execFileSync('tsc',['-p',root+'/tsconfig.runtime.json','--noEmit','false','--outDir',dir],{stdio:'pipe'});
- const {compileTrainRoute,locateTrainCars,normalizeTrainHead,advanceTrainHead,trainProgressAtDistance,trainHistoryDiscardCount,locateTrainDistance,trainChordAxes,solveTrainWheelbase,solveTrainCoupler,trainCouplerGapRange,compileTrainCouplerBudget,compileTrainCouplerLayout,compileTrainSpacing,compileTrainLengthSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead}=require(dir+'/Core/SplineTrainMath.js');
+ const {compileTrainRoute,locateTrainCars,normalizeTrainHead,advanceTrainHead,trainProgressAtDistance,trainHistoryDiscardCount,locateTrainDistance,trainChordAxes,solveTrainWheelbase,solveTrainCoupler,trainCouplerGapRange,advanceTrainSlackMotion,compileTrainCouplerBudget,compileTrainCouplerLayout,compileTrainSpacing,compileTrainLengthSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead}=require(dir+'/Core/SplineTrainMath.js');
  const arc=(length)=>[{progress:0,distance:0},{progress:.5,distance:length*.25},{progress:1,distance:length}];
  const leg=(length,backwards=false)=>({arc:arc(length),backwards});
  const route=compileTrainRoute([leg(10),leg(20,true)],false);
@@ -155,6 +155,27 @@ try{
  assert.equal(solveTrainCoupler(p(10),p(1),6,12,1,()=>({front:p(11),forward:p(1)}),.5),null);
  assert.equal(solveTrainCoupler(p(10),p(1),6,12,1,()=>({front:p(7),forward:p(1)}),.5),null);
  assert.throws(()=>solveTrainCoupler(p(10),p(1),6,0,1,()=>({front:p(9),forward:p(1)}),-1));
+ // Exact speed ramp integration and time-based bias (split-step parity).
+ const motion0={speed:0,bias:0},step1=advanceTrainSlackMotion(motion0,4,4,6,.3,.5);
+ assert.equal(step1.speed,2);assert.equal(step1.distance,.5);assert(step1.bias>0&&step1.bias<1);
+ const whole=advanceTrainSlackMotion(motion0,4,4,6,.3,2);
+ let split=motion0,total=0;
+ for(let i=0;i<4;i++){split=advanceTrainSlackMotion(split,4,4,6,.3,.5);total+=split.distance;}
+ assert.equal(whole.distance,6);assert.equal(total,whole.distance);assert.equal(split.speed,whole.speed);
+ assert(Math.abs(split.bias-whole.bias)<1e-12);
+ const braking=advanceTrainSlackMotion({speed:4,bias:0},0,4,6,.3,.5);
+ assert.equal(braking.speed,1);assert.equal(braking.distance,1.25);assert(braking.bias<0);
+ const stop=advanceTrainSlackMotion({speed:4,bias:0},0,4,6,.3,2);
+ assert.equal(stop.speed,0);assert(Math.abs(stop.distance-4/3)<1e-12);
+ assert(Math.abs(stop.bias)<Math.abs(braking.bias));
+ assert.throws(()=>advanceTrainSlackMotion(motion0,4,0,6,.3,1));
+ assert.throws(()=>advanceTrainSlackMotion(motion0,4,4,6,NaN,1));
+ assert.throws(()=>advanceTrainSlackMotion(motion0,4,4,6,.3,-1));
+ const pref=solveTrainCoupler(p(10),p(1),6,12,1,g=>({front:p(15-g),forward:p(1)}),.5,1);
+ assert(pref&&Math.abs(pref.measured-1.45)<2e-5);
+ const fallback=solveTrainCoupler(p(10),p(1),6,6,1,g=>({front:p(15-g),forward:p(1)}),.5,1);
+ assert(fallback&&fallback.measured===1);
+ assert.throws(()=>solveTrainCoupler(p(10),p(1),6,12,1,g=>({front:p(15-g),forward:p(1)}),.5,2));
  const chord=trainChordAxes(p(0),p(1,0,1),p(1),up);
  assert(Math.abs(chord.forward.x-Math.SQRT1_2)<1e-12&&Math.abs(chord.forward.z-Math.SQRT1_2)<1e-12);
  assert.equal(chord.up.y,1);
@@ -585,6 +606,38 @@ try{
   // Nominal route budget is unchanged; slack does not authorize oversize consists.
   slackTrain.constrainCouplers=true;slackTrain.couplerSlack=.2;slackTrain.loopRoute=false;
   slackTrain.legs=[{spline:a,backwards:false}];assert(!slackTrain.seekRouteDistance(8));
+
+  // Dynamic slack is a transactional drive ramp plus preferred anchor gap.
+  const drive=new SplineTrainController();
+  drive.legs=[{spline:a,backwards:false},{spline:b,backwards:true}];drive.cars=[new Node(),new Node()];
+  drive.useCarLengths=true;drive.defaultCarLength=4;drive.couplingGap=1;drive.couplerSlack=.4;
+  drive.orientationSpan=2;drive.centerOnBogieChord=true;drive.rigidWheelbase=true;drive.constrainCouplers=true;
+  drive.dynamicCouplerSlack=true;drive.speed=4;drive.driveAcceleration=4;drive.driveDeceleration=6;drive.slackResponseTime=.3;
+  const measuredDrive=()=>drive.cars[0].worldPosition.x-drive.cars[1].worldPosition.x-4;
+  assert(drive.seekRouteDistance(12),drive.lastError);assert.equal(drive.dynamicSpeed,0);assert.equal(drive.dynamicSlackBias,0);
+  assert(drive.play());drive.lateUpdate(.5);assert(drive.isPlaying,drive.lastError);
+  assert.equal(drive.currentDistance,12.5);assert.equal(drive.dynamicSpeed,2);
+  assert(drive.dynamicSlackBias>0);assert(measuredDrive()>1&&measuredDrive()<=1.4);
+  drive.lateUpdate(.5);assert.equal(drive.dynamicSpeed,4);assert.equal(drive.currentDistance,14);
+  drive.speed=0;drive.lateUpdate(.5);assert(drive.isPlaying,drive.lastError);
+  assert.equal(drive.dynamicSpeed,1);assert.equal(drive.currentDistance,15.25);
+  assert(drive.dynamicSlackBias<0);assert(measuredDrive()<1&&measuredDrive()>=.6);
+  const stateBefore=[drive.currentDistance,drive.dynamicSpeed,drive.dynamicSlackBias,drive.getCarLocations(),drive.cars.map(n=>n.worldPosition.clone())];
+  drive.cars[1].fail=true;drive.lateUpdate(.2);assert(!drive.isPlaying);
+  assert.deepEqual([drive.currentDistance,drive.dynamicSpeed,drive.dynamicSlackBias,drive.getCarLocations(),drive.cars.map(n=>n.worldPosition)],stateBefore);
+  assert(drive.play());drive.pause();assert.equal(drive.dynamicSpeed,stateBefore[1]);assert.equal(drive.dynamicSlackBias,stateBefore[2]);
+  drive.driveAcceleration=NaN;assert(!drive.seekRouteDistance(15));
+  drive.driveAcceleration=4;assert(drive.seekRouteDistance(15));assert.equal(drive.dynamicSpeed,0);assert.equal(drive.dynamicSlackBias,0);
+  drive.speed=4;assert(drive.seekRouteDistance(27));assert(drive.play());drive.lateUpdate(1);
+  assert(!drive.isPlaying);assert.equal(drive.currentDistance,28);assert.equal(drive.dynamicSpeed,0);
+  drive.dynamicCouplerSlack=false;drive.driveAcceleration=NaN;
+  assert(drive.seekRouteDistance(12));assert(drive.play());drive.lateUpdate(.5);assert.equal(drive.currentDistance,14);
+  drive.dynamicCouplerSlack=true;drive.driveAcceleration=4;drive.couplerSlack=0;assert(!drive.seekRouteDistance(12));
+  drive.couplerSlack=.4;drive.constrainCouplers=false;assert(!drive.seekRouteDistance(12));
+  drive.constrainCouplers=true;drive.loopRoute=true;drive.legs=[{spline:circleLeg(0,period/2),backwards:false},{spline:circleLeg(period,period/2),backwards:true}];
+  assert(drive.seekRouteDistance(period-.25),drive.lastError);assert(drive.play());drive.lateUpdate(.5);
+  assert(drive.isPlaying,drive.lastError);assert(Math.abs(drive.currentDistance-.25)<1e-8);assert.equal(drive.dynamicSpeed,2);
+  drive.onDisable();assert.equal(drive.dynamicSpeed,0);assert.equal(drive.dynamicSlackBias,0);
 
   const {splineTrafficGate:gate}=require(dir+'/Core/SplineTrafficGate.js');
   const junction=(from,to,reverse=false)=>{const j={node:new Node(),enabled:true,connections:[{spline:from,getProgress:()=>1},{spline:to,getProgress:()=>reverse?1:0,exitDirection:reverse?2:1,maxFollowers:1,trafficSignal:0}]};activeJunctions.add(j);return j;};

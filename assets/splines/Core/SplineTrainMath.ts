@@ -235,17 +235,48 @@ export function trainCouplerGapRange(target:number,slack=0):TrainCouplerGapRange
         throw Error('Invalid train coupler slack: gap range must stay within .01–5000.');
     return {minimum:Math.max(.01,target-slack),maximum:Math.min(5000,target+slack)};
 }
+/** Kinematic drive and shared normalized slack bias. No forces or masses. */
+export interface TrainSlackMotion {readonly speed:number;readonly bias:number}
+export interface TrainSlackStep extends TrainSlackMotion {readonly distance:number}
+export function advanceTrainSlackMotion(state:TrainSlackMotion,targetSpeed:number,acceleration:number,deceleration:number,response:number,dt:number):TrainSlackStep{
+    if(![state.speed,state.bias,targetSpeed,acceleration,deceleration,response,dt].every(Number.isFinite)||
+        state.speed<0||state.speed>10000||Math.abs(state.bias)>1||targetSpeed<0||targetSpeed>10000||
+        acceleration<.01||acceleration>10000||deceleration<.01||deceleration>10000||
+        response<.01||response>60||dt<0||dt>1e6)
+        throw Error('Invalid train dynamic slack motion.');
+    const difference=targetSpeed-state.speed,direction=Math.sign(difference);
+    const rate=direction>=0?acceleration:deceleration;
+    const ramp=Math.min(dt,Math.abs(difference)/rate);
+    const speed=ramp>=Math.abs(difference)/rate?targetSpeed:state.speed+direction*rate*ramp;
+    // Exact integral of a linear speed ramp followed by constant speed.
+    const distance=(state.speed+speed)*.5*ramp+speed*(dt-ramp);
+    // Exponential response during ramp, then relax to neutral at cruise.
+    const during=direction+(state.bias-direction)*Math.exp(-ramp/response);
+    const bias=Math.max(-1,Math.min(1,during*Math.exp(-(dt-ramp)/response)));
+    return {speed,bias,distance};
+}
 export interface TrainCouplerSample {front:TrainDirection;forward:TrainDirection}
 export interface TrainCouplerSolution<T extends TrainCouplerSample>{gap:number;measured:number;sample:T}
 /** Search locally behind the preceding car. Positive separation must point
  * forward along both bodies; a backwards/overlapping anchor is not a root.
  * Callback returns detached deterministic samples for this synchronous solve. */
 export function solveTrainCoupler<T extends TrainCouplerSample>(rear:TrainDirection,forward:TrainDirection,
-    nominalGap:number,available:number,target:number,sample:(gap:number)=>T,slack=0):TrainCouplerSolution<T>|null{
+    nominalGap:number,available:number,target:number,sample:(gap:number)=>T,slack=0,preferredBias?:number):TrainCouplerSolution<T>|null{
     if(![rear.x,rear.y,rear.z,forward.x,forward.y,forward.z,nominalGap,available,target].every(Number.isFinite)||
        nominalGap<.01||nominalGap>10000||available<0||target<.01||target>5000)
         throw Error('Invalid train coupler settings.');
     const range=trainCouplerGapRange(target,slack);
+    if(preferredBias!==undefined){
+        if(!Number.isFinite(preferredBias)||Math.abs(preferredBias)>1)throw Error('Invalid train dynamic slack bias.');
+        if(slack>0){
+            // Prefer an interior gap, preserving the strict configured interval
+            // even with the exact solver's numerical tolerance. Fall back to
+            // the existing geometric interval if the preferred root is absent.
+            const preferred=target+slack*.9*preferredBias;
+            const solved=solveTrainCoupler(rear,forward,nominalGap,available,preferred,sample);
+            if(solved&&solved.measured>=range.minimum&&solved.measured<=range.maximum)return solved;
+        }
+    }
     const minimum=nominalGap*.5,maximum=Math.min(nominalGap*2,available);
     if(maximum<minimum)return null;
     const tolerance=Math.max(1e-5,target*1e-5);
