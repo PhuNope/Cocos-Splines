@@ -178,6 +178,27 @@ export function solveTrainWheelbase(route:TrainRouteMetric,center:number,target:
 }
 const dot=(a:TrainDirection,b:TrainDirection)=>a.x*b.x+a.y*b.y+a.z*b.z;
 /** A nominal front anchor and travel direction for a candidate trailing car. */
+/** Arc budget for a sequential, NOT circularly connected, consist.
+ * A loop reserves the nominal tail-to-head gap; an open route reserves
+ * the nominal rear extent. Each remaining pair needs at least half of
+ * its nominal center gap under the bounded local coupler search. */
+export interface TrainCouplerBudget {
+    readonly travelLimit:number;
+    readonly remainingMinimum:readonly number[];
+}
+export function compileTrainCouplerBudget(route:TrainRouteMetric,head:number,lengths:readonly number[],gap:number):TrainCouplerBudget{
+    const layout=compileTrainLengthSpacing(lengths,gap);
+    if(gap<.01||lengths.length>16||!Number.isFinite(head)||head<0||head>route.length)
+        throw Error('Invalid train coupler budget.');
+    if(normalizeSpacedTrainHead(route,head,layout)!==head)
+        throw Error('Train coupler head must fit nominal route bounds.');
+    const last=lengths.length-1;
+    const travelLimit=route.loop?route.length-(lengths[0]*.5+lengths[last]*.5+gap):head-lengths[last]*.5;
+    const remainingMinimum=new Array<number>(lengths.length).fill(0);
+    for(let i=last-1;i>=0;i--)
+        remainingMinimum[i]=remainingMinimum[i+1]+(lengths[i]*.5+lengths[i+1]*.5+gap)*.5;
+    return Object.freeze({travelLimit,remainingMinimum:Object.freeze(remainingMinimum)});
+}
 export interface TrainCouplerSample {front:TrainDirection;forward:TrainDirection}
 export interface TrainCouplerSolution<T extends TrainCouplerSample>{gap:number;measured:number;sample:T}
 /** Search locally behind the preceding car. Positive separation must point
