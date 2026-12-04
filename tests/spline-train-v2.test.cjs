@@ -136,6 +136,14 @@ try{
   assert.equal(front.worldPosition.x,30);assert.equal(rear.worldPosition.x,28);
   assert.equal(body.worldPosition.x,30);
   assert(visual.seekRouteDistance(4));assert.equal(front.worldPosition.x,6);assert.equal(rear.worldPosition.x,2);
+  // Opt-in chord midpoint shifts only the visual center at an open end.
+  visual.centerOnBogieChord=true;
+  assert(visual.seekRouteDistance(30));assert.equal(body.worldPosition.x,29);
+  assert.equal(front.worldPosition.x,30);assert.equal(rear.worldPosition.x,28);
+  assert.equal(visual.getCarLocations()[0].routeDistance,30);
+  visual.alignToRoute=false;assert(!visual.seekRouteDistance(12));assert.equal(body.worldPosition.x,29);
+  visual.alignToRoute=true;visual.centerOnBogieChord=false;
+  assert(visual.seekRouteDistance(30));assert.equal(body.worldPosition.x,30);
   visual.bogieBindings=[];const savedFront=front.worldPosition.clone();
   assert(visual.seekRouteDistance(12));assert.deepEqual(front.worldPosition,savedFront);
 

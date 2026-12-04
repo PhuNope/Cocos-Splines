@@ -57,6 +57,8 @@ export class SplineTrainController extends Component {
     @property({min:0,max:10000,tooltip:'World-arc span between orientation samples. 0 uses tangent. Fixed non-traffic only.'}) orientationSpan=0;
     @property({type:[SplineTrainBogieBinding],tooltip:'Optional front/rear visual pivots for selected cars. Requires positive Orientation Span.'})
     bogieBindings:SplineTrainBogieBinding[]=[];
+    @property({type:CCBoolean,tooltip:'Place body at bogie chord midpoint. Requires aligned fixed non-traffic route and positive span.'})
+    centerOnBogieChord=false;
     @property({tooltip:'Additional local Euler rotation applied to every car.'}) rotationOffset=new Vec3();
     @property({min:0,max:1,tooltip:'Maximum world gap between consecutive route leg endpoints.'}) maxJoinGap=.01;
     @property({min:0,max:180,tooltip:'Maximum travel tangent angle between route legs.'}) maxJoinAngle=30;
@@ -111,6 +113,8 @@ export class SplineTrainController extends Component {
             throw Error('Invalid train orientation span.');
         if(this.orientationSpan>0&&(this.enableTraffic||this.dynamicRouting))
             throw Error('Train orientation span currently requires a fixed non-traffic route.');
+        if(this.centerOnBogieChord&&(!this.alignToRoute||this.orientationSpan<=0||this.enableTraffic||this.dynamicRouting))
+            throw Error('Train chord midpoint requires Align To Route, positive span and fixed non-traffic route.');
         const carSet=new Set<Node>();
         for(const car of this.cars){
             if(!car||car.isValid===false||carSet.has(car))throw Error('Train requires unique valid car Nodes.');
@@ -358,7 +362,15 @@ export class SplineTrainController extends Component {
                 Quat.fromAxes(new Quat(),v(f.right,sign),v(f.up),v(f.tangent,sign));
             const rotation=this.alignToRoute?Quat.multiply(new Quat(),q,delta):this.cars[i].worldRotation.clone();
             if(![rotation.x,rotation.y,rotation.z,rotation.w].every(Number.isFinite))throw Error('Invalid train rotation.');
-            return {node:this.cars[i],position:v(f.position),rotation,rotate:this.alignToRoute};
+            // Keep logical route coordinates unchanged. Use the same valid
+            // chord as orientation; degenerate chords retain the center frame.
+            const position=v(f.position);
+            if(this.centerOnBogieChord&&axes&&samplePair){
+                const a=samplePair.rear.frame.position,b=samplePair.front.frame.position;
+                position.x=a.x*.5+b.x*.5;position.y=a.y*.5+b.y*.5;position.z=a.z*.5+b.z*.5;
+            }
+            if(!finite(position))throw Error('Invalid train body position.');
+            return {node:this.cars[i],position,rotation,rotate:this.alignToRoute};
         });
         const bodyCount=poses.length;
         poses.push(...bogies);
