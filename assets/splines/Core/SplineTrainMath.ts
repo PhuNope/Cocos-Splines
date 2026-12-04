@@ -282,6 +282,56 @@ export function advanceTrainSlackPropagation(state:TrainSlackMotion,downstream:r
     const values=evolve(evolve([state.bias,...downstream],direction,ramp),0,dt-ramp);
     return {...step,downstream:values.slice(1)};
 }
+/** Endpoint-aware trapezoidal/triangular drive profile. Split a tick at
+ * phase boundaries, preserving the exact slack cascade for each segment. */
+export interface TrainEndpointSlackStep extends TrainSlackPropagationStep {readonly arrived:boolean}
+export function advanceTrainEndpointSlack(state:TrainSlackMotion,downstream:readonly number[],
+    targetSpeed:number,acceleration:number,deceleration:number,response:number,dt:number,remaining:number):TrainEndpointSlackStep{
+    // Validate the entire input, including a tick that stops immediately.
+    let current=advanceTrainSlackPropagation(state,downstream,targetSpeed,acceleration,deceleration,response,0);
+    if(!Number.isFinite(dt)||dt<0||dt>1e6||!Number.isFinite(remaining)||remaining<0||remaining>1e9)
+        throw Error('Invalid train endpoint braking bounds.');
+    const stopping=state.speed*state.speed/(2*deceleration);
+    const tolerance=1e-8+64*Number.EPSILON*Math.max(1,remaining,stopping);
+    if(stopping>remaining+tolerance)
+        throw Error('Train endpoint braking infeasible at current speed; seek or restart.');
+    let time=dt,travel=0;
+    const finish=(arrived=false):TrainEndpointSlackStep=>({...current,distance:arrived?remaining:Math.min(remaining,travel),arrived});
+    const segment=(target:number,duration:number):boolean=>{
+        if(duration<=0)return true;
+        const used=Math.min(time,duration);
+        if(used>0){
+            current=advanceTrainSlackPropagation(current,current.downstream,target,acceleration,deceleration,response,used);
+            travel+=current.distance;time=Math.max(0,time-used);
+        }
+        return used===duration;
+    };
+    if(remaining===0&&state.speed===0)return finish(true);
+    if(dt===0)return finish();
+    // A lowered speed command may stop short. Never accelerate to the
+    // endpoint when the command is zero.
+    if(current.speed>targetSpeed){
+        if(!segment(targetSpeed,(current.speed-targetSpeed)/deceleration))return finish();
+    }
+    if(targetSpeed===0){
+        if(current.speed===0&&remaining-travel<=tolerance)return finish(true);
+        segment(0,time);return finish();
+    }
+    const left=Math.max(0,remaining-travel);
+    const speed=current.speed;
+    // Solve acceleration distance + braking distance = remaining distance.
+    const peak=Math.max(speed,Math.min(targetSpeed,
+        Math.sqrt((2*acceleration*deceleration*left+deceleration*speed*speed)/(acceleration+deceleration))));
+    if(!segment(peak,(peak-speed)/acceleration))return finish();
+    const brakeDistance=current.speed*current.speed/(2*deceleration);
+    const cruise=Math.max(0,remaining-travel-brakeDistance);
+    if(current.speed>0&&!segment(current.speed,cruise/current.speed))return finish();
+    if(!segment(0,current.speed/deceleration))return finish();
+    if(Math.abs(remaining-travel)>tolerance||current.speed!==0)
+        throw Error('Train endpoint braking did not converge.');
+    // Ignore unused time after arrival; playback pauses at the endpoint.
+    return finish(true);
+}
 export interface TrainCouplerSample {front:TrainDirection;forward:TrainDirection}
 export interface TrainCouplerSolution<T extends TrainCouplerSample>{gap:number;measured:number;sample:T}
 /** Search locally behind the preceding car. Positive separation must point

@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const root=path.resolve(__dirname,'..'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'spline-train-'));
 try{
  cp.execFileSync('tsc',['-p',root+'/tsconfig.runtime.json','--noEmit','false','--outDir',dir],{stdio:'pipe'});
- const {compileTrainRoute,locateTrainCars,normalizeTrainHead,advanceTrainHead,trainProgressAtDistance,trainHistoryDiscardCount,locateTrainDistance,trainChordAxes,solveTrainWheelbase,solveTrainCoupler,trainCouplerGapRange,advanceTrainSlackMotion,advanceTrainSlackPropagation,compileTrainCouplerBudget,compileTrainCouplerLayout,compileTrainSpacing,compileTrainLengthSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead}=require(dir+'/Core/SplineTrainMath.js');
+ const {compileTrainRoute,locateTrainCars,normalizeTrainHead,advanceTrainHead,trainProgressAtDistance,trainHistoryDiscardCount,locateTrainDistance,trainChordAxes,solveTrainWheelbase,solveTrainCoupler,trainCouplerGapRange,advanceTrainSlackMotion,advanceTrainSlackPropagation,advanceTrainEndpointSlack,compileTrainCouplerBudget,compileTrainCouplerLayout,compileTrainSpacing,compileTrainLengthSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead}=require(dir+'/Core/SplineTrainMath.js');
  const arc=(length)=>[{progress:0,distance:0},{progress:.5,distance:length*.25},{progress:1,distance:length}];
  const leg=(length,backwards=false)=>({arc:arc(length),backwards});
  const route=compileTrainRoute([leg(10),leg(20,true)],false);
@@ -197,6 +197,35 @@ try{
  assert(hugeCascade.downstream.every(v=>Number.isFinite(v)&&v===0));
  assert.deepEqual(advanceTrainSlackPropagation(motion0,[.2,-.3],4,4,6,.3,0).downstream,[.2,-.3]);
  for(const invalid of [[NaN],[2],Array(15).fill(0),Array(1)])assert.throws(()=>advanceTrainSlackPropagation(motion0,invalid,4,4,6,.3,1));
+ // Endpoint profile: exact phase boundaries, triangular and trapezoidal
+ // cases, explicit stop-short command, unsafe edited speed/remaining.
+ const endpoint=(state,downstream,command,dt,left)=>advanceTrainEndpointSlack(state,downstream,command,4,6,.3,dt,left);
+ const longStop=endpoint(motion0,[0,0],4,10,20);
+ assert(longStop.arrived&&longStop.speed===0&&longStop.distance===20);
+ const shortStop=endpoint(motion0,[0,0],10,10,2);
+ assert(shortStop.arrived&&shortStop.speed===0&&shortStop.distance===2);
+ const cruiseStep=endpoint(motion0,[],4,2,20);assert.equal(cruiseStep.distance,6);assert.equal(cruiseStep.speed,4);assert(!cruiseStep.arrived);
+ const brakingStep=endpoint({speed:4,bias:0},[],4,.25,4/3);
+ assert(!brakingStep.arrived);assert.equal(brakingStep.speed,2.5);assert(brakingStep.bias<0);
+ const stopShort=endpoint({speed:4,bias:0},[],0,2,20);
+ assert(!stopShort.arrived&&stopShort.speed===0);assert(Math.abs(stopShort.distance-4/3)<1e-12);
+ assert(endpoint(motion0,[],4,1,0).arrived);
+ assert.throws(()=>endpoint({speed:4,bias:0},[],4,1,1),/infeasible/);
+ assert.throws(()=>endpoint(motion0,[],4,1,NaN));
+ for(const [command,length] of [[4,20],[10,2],[4,4/3],[.1,.05]]){
+  const expected=endpoint(motion0,[0,0],command,100,length);
+  let state={...motion0,downstream:[0,0]},left=length;
+  for(let i=0;i<10000;i++){
+   state=endpoint(state,state.downstream,command,.013,left);
+   left-=state.distance;
+   assert(left>=-1e-10);
+   if(state.arrived)break;
+   assert(state.speed*state.speed/12<=left+1e-7);
+  }
+  assert(state.arrived&&Math.abs(left)<1e-9);
+  assert(Math.abs(state.bias-expected.bias)<1e-7);
+  for(let i=0;i<2;i++)assert(Math.abs(state.downstream[i]-expected.downstream[i])<1e-7);
+ }
  const chord=trainChordAxes(p(0),p(1,0,1),p(1),up);
  assert(Math.abs(chord.forward.x-Math.SQRT1_2)<1e-12&&Math.abs(chord.forward.z-Math.SQRT1_2)<1e-12);
  assert.equal(chord.up.y,1);
@@ -694,6 +723,35 @@ try{
   assert(propagatedTrain.isPlaying,propagatedTrain.lastError);assert(Math.abs(propagatedTrain.currentDistance-.25)<1e-8);
   assert(propagatedTrain.getCouplerSlackBiases()[2]>0);
   propagatedTrain.onDisable();assert.deepEqual(propagatedTrain.getCouplerSlackBiases(),[]);
+
+  // Auto braking stops at the body-aware nominal endpoint without a
+  // high-speed clamp. A failed tick preserves all committed motion state.
+  const auto=new SplineTrainController();auto.legs=[{spline:a,backwards:false},{spline:b,backwards:true}];
+  auto.cars=[new Node(),new Node(),new Node()];auto.useCarLengths=true;auto.defaultCarLength=4;auto.couplingGap=1;auto.couplerSlack=.4;
+  auto.orientationSpan=2;auto.centerOnBogieChord=true;auto.rigidWheelbase=true;auto.constrainCouplers=true;
+  auto.dynamicCouplerSlack=true;auto.propagateCouplerSlack=true;auto.autoBrakeAtEnd=true;auto.speed=4;
+  assert(auto.seekRouteDistance(20),auto.lastError);assert(auto.play());
+  let sawBrake=false,lastSpeed=0;
+  for(let i=0;i<200&&auto.isPlaying;i++){
+   auto.lateUpdate(.05);assert.equal(auto.lastError,'');
+   assert(auto.currentDistance<=28);assert(auto.dynamicSpeed*auto.dynamicSpeed/12<=28-auto.currentDistance+1e-7);
+   if(auto.dynamicSpeed<lastSpeed&&auto.dynamicSpeed>0)sawBrake=true;
+   lastSpeed=auto.dynamicSpeed;
+  }
+  assert(sawBrake&&!auto.isPlaying);assert.equal(auto.currentDistance,28);assert.equal(auto.dynamicSpeed,0);
+  assert(auto.dynamicSlackBias<0);
+  assert(auto.seekRouteDistance(27));assert(auto.play());auto.lateUpdate(10);
+  assert.equal(auto.currentDistance,28);assert(!auto.isPlaying);assert.equal(auto.dynamicSpeed,0);
+  assert(auto.seekRouteDistance(20));assert(auto.play());auto.lateUpdate(.5);
+  const autoSnapshot=()=>[auto.currentDistance,auto.dynamicSpeed,auto.getCouplerSlackBiases(),auto.getCarLocations(),auto.cars.map(n=>n.worldPosition.clone())];
+  const beforeAuto=autoSnapshot();
+  auto.cars[2].fail=true;auto.lateUpdate(.1);assert(!auto.isPlaying);assert.deepEqual(autoSnapshot(),beforeAuto);
+  auto.driveDeceleration=.01;assert(auto.play());auto.lateUpdate(.1);assert(!auto.isPlaying);assert.match(auto.lastError,/infeasible/);
+  assert.deepEqual(autoSnapshot(),beforeAuto);auto.driveDeceleration=6;
+  auto.speed=0;assert(auto.play());auto.lateUpdate(2);assert(auto.isPlaying);assert(auto.currentDistance<28);assert.equal(auto.dynamicSpeed,0);
+  auto.speed=4;auto.loopRoute=true;assert(!auto.seekRouteDistance(20));assert.match(auto.lastError,/endpoint braking/);
+  auto.loopRoute=false;auto.dynamicCouplerSlack=false;assert(!auto.seekRouteDistance(20));
+  auto.autoBrakeAtEnd=false;assert(auto.seekRouteDistance(20));
 
   const {splineTrafficGate:gate}=require(dir+'/Core/SplineTrafficGate.js');
   const junction=(from,to,reverse=false)=>{const j={node:new Node(),enabled:true,connections:[{spline:from,getProgress:()=>1},{spline:to,getProgress:()=>reverse?1:0,exitDirection:reverse?2:1,maxFollowers:1,trafficSignal:0}]};activeJunctions.add(j);return j;};

@@ -3,7 +3,7 @@ import {EDITOR_NOT_IN_PREVIEW} from 'cc/env';
 import {SplineContainer} from '../Core/SplineContainer';
 import {headwayWorldArc} from '../Core/SplineHeadwayWorldArc';
 import {createWorldFrameField} from '../Core/SplineWorldFrames';
-import {compileTrainRoute,locateTrainCars,locateTrainDistance,trainChordAxes,solveTrainWheelbase,solveTrainCoupler,trainCouplerGapRange,advanceTrainSlackMotion,advanceTrainSlackPropagation,compileTrainCouplerBudget,compileTrainCouplerLayout,normalizeTrainHead,advanceTrainHead,MAX_TRAIN_CARS,MAX_TRAIN_LEGS} from '../Core/SplineTrainMath';
+import {compileTrainRoute,locateTrainCars,locateTrainDistance,trainChordAxes,solveTrainWheelbase,solveTrainCoupler,trainCouplerGapRange,advanceTrainSlackMotion,advanceTrainSlackPropagation,advanceTrainEndpointSlack,compileTrainCouplerBudget,compileTrainCouplerLayout,normalizeTrainHead,advanceTrainHead,MAX_TRAIN_CARS,MAX_TRAIN_LEGS} from '../Core/SplineTrainMath';
 import type {TrainRouteMetric,TrainCarLocation,TrainSpacingLayout,TrainCouplerOffsets,TrainSlackMotion} from '../Core/SplineTrainMath';
 import {compileTrainSpacing,compileTrainLengthSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead} from '../Core/SplineTrainMath';
 import {trainTailOffset,trainHistoryDiscardCount} from '../Core/SplineTrainMath';
@@ -105,6 +105,8 @@ export class SplineTrainController extends Component {
     dynamicCouplerSlack=false;
     @property({type:CCBoolean,tooltip:'Pass slack response through each pair in order. Seek or restart after enabling or reordering.'})
     propagateCouplerSlack=false;
+    @property({type:CCBoolean,tooltip:'Brake automatically at the nominal open-route end. Requires Dynamic Coupler Slack.'})
+    autoBrakeAtEnd=false;
     @property({min:.01,max:10000,tooltip:'Acceleration toward Speed in world units per second squared.'})
     driveAcceleration=4;
     @property({min:.01,max:10000,tooltip:'Deceleration toward Speed in world units per second squared.'})
@@ -187,6 +189,8 @@ export class SplineTrainController extends Component {
             if(!this.constrainCouplers||this.couplerSlack<=0)throw Error('Train dynamic slack requires Constrain Couplers and positive Coupler Slack.');
             advanceTrainSlackMotion(this.slackMotion,this.speed,this.driveAcceleration,this.driveDeceleration,this.slackResponseTime,0);
         }
+        if(this.autoBrakeAtEnd&&(!this.dynamicCouplerSlack||this.loopRoute))
+            throw Error('Train automatic endpoint braking requires dynamic slack on an open route.');
         if(this.rigidWheelbase&&!this.centerOnBogieChord)
             throw Error('Train rigid wheelbase requires Center On Bogie Chord.');
         if(this.centerOnBogieChord&&(!this.alignToRoute||this.enableTraffic||this.dynamicRouting))
@@ -636,12 +640,15 @@ export class SplineTrainController extends Component {
                 if(this.propagateCouplerSlack&&(!propagation||propagation.cars.length!==this.cars.length||
                     propagation.cars.some((car,i)=>car!==this.cars[i])))
                     throw Error('Train slack propagation requires seek or restart after enabling or changing Cars.');
-                const propagated=propagation?advanceTrainSlackPropagation(this.slackMotion,propagation.downstream,
-                    this.speed,this.driveAcceleration,this.driveDeceleration,this.slackResponseTime,dt):null;
-                const step=propagated??advanceTrainSlackMotion(this.slackMotion,this.speed,this.driveAcceleration,this.driveDeceleration,this.slackResponseTime,dt);
                 const start=normalizeSpacedTrainHead(route.metric,this.head,spacing);
-                const distance=normalizeSpacedTrainHead(route.metric,start+step.distance,spacing);
-                const arrived=!route.metric.loop&&distance>=route.metric.length-(spacing.openFront??0);
+                const end=route.metric.length-(spacing.openFront??0);
+                const endpoint=this.autoBrakeAtEnd?advanceTrainEndpointSlack(this.slackMotion,propagation?.downstream??[],
+                    this.speed,this.driveAcceleration,this.driveDeceleration,this.slackResponseTime,dt,end-start):null;
+                const propagated=endpoint??(propagation?advanceTrainSlackPropagation(this.slackMotion,propagation.downstream,
+                    this.speed,this.driveAcceleration,this.driveDeceleration,this.slackResponseTime,dt):null);
+                const step=propagated??advanceTrainSlackMotion(this.slackMotion,this.speed,this.driveAcceleration,this.driveDeceleration,this.slackResponseTime,dt);
+                const distance=endpoint?.arrived?end:normalizeSpacedTrainHead(route.metric,start+step.distance,spacing);
+                const arrived=endpoint?endpoint.arrived:!route.metric.loop&&distance>=end;
                 this.place(route,distance,step.bias,propagated?.downstream);
                 // Commit motion only after the entire pose transaction succeeds.
                 this.slackMotion=arrived?{speed:0,bias:step.bias}:{speed:step.speed,bias:step.bias};
