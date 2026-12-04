@@ -5,7 +5,7 @@ import {headwayWorldArc} from '../Core/SplineHeadwayWorldArc';
 import {createWorldFrameField} from '../Core/SplineWorldFrames';
 import {compileTrainRoute,locateTrainCars,locateTrainDistance,trainChordAxes,normalizeTrainHead,advanceTrainHead,MAX_TRAIN_CARS,MAX_TRAIN_LEGS} from '../Core/SplineTrainMath';
 import type {TrainRouteMetric,TrainCarLocation,TrainSpacingLayout} from '../Core/SplineTrainMath';
-import {compileTrainSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead} from '../Core/SplineTrainMath';
+import {compileTrainSpacing,compileTrainLengthSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead} from '../Core/SplineTrainMath';
 import {trainTailOffset,trainHistoryDiscardCount} from '../Core/SplineTrainMath';
 import {SplineJunction,JunctionExitDirection,JunctionTrafficSignal} from './SplineJunction';
 import {SplineTrainTrafficBinding} from '../Core/SplineTrainTrafficBinding';
@@ -39,6 +39,12 @@ export class SplineTrainSpacingOverride {
     @property({type:Node,tooltip:'Car body from Cars. Head row sets the minimum loop gap.'}) car:Node|null=null;
     @property({min:.01,max:10000,tooltip:'World-arc gap ahead of this car. Head gap is ignored on open routes.'}) spacing=3;
 }
+/** Nominal symmetric car length in world-arc units, keyed by body Node. */
+@ccclass('Splines.SplineTrainLengthOverride')
+export class SplineTrainLengthOverride {
+    @property({type:Node,tooltip:'Car body from the Cars array.'}) car:Node|null=null;
+    @property({min:.01,max:5000,tooltip:'Nominal total car length in world-arc units.'}) length=2;
+}
 type FrameField=ReturnType<typeof createWorldFrameField>;
 interface PreparedLeg {spline:SplineContainer;backwards:boolean;arc:ReturnType<typeof headwayWorldArc>;field:FrameField}
 interface PreparedRoute {legs:PreparedLeg[];metric:TrainRouteMetric;gap:number;angle:number}
@@ -64,6 +70,12 @@ export class SplineTrainController extends Component {
     @property({min:.01,max:10000,tooltip:'Distance between car centers along world arc length.'}) centerSpacing=3;
     @property({type:[SplineTrainSpacingOverride],tooltip:'Optional gaps ahead of cars. Unlisted cars use Center Spacing. Fixed non-traffic only.'})
     spacingOverrides:SplineTrainSpacingOverride[]=[];
+    @property({type:CCBoolean,tooltip:'Derive center spacing from nominal car lengths and coupling gap. Fixed non-traffic only.'})
+    useCarLengths=false;
+    @property({min:.01,max:5000,tooltip:'Nominal length of cars without a length override.'}) defaultCarLength=2;
+    @property({min:0,max:5000,tooltip:'Extra world-arc gap between nominal car ends.'}) couplingGap=.5;
+    @property({type:[SplineTrainLengthOverride],tooltip:'Optional per-car nominal lengths when Use Car Lengths is enabled.'})
+    lengthOverrides:SplineTrainLengthOverride[]=[];
     @property({min:0,max:10000,tooltip:'World arc units per second.'}) speed=4;
     @property({min:0,tooltip:'Initial head route distance. Open route clamps to fit the complete train.'}) startDistance=12;
     @property({type:CCBoolean,tooltip:'Only continuous closed routes can loop.'}) loopRoute=false;
@@ -175,6 +187,20 @@ export class SplineTrainController extends Component {
     private resolveSpacingLayout():TrainSpacingLayout|null{
         if(!Array.isArray(this.spacingOverrides)||this.spacingOverrides.length>this.cars.length)
             throw Error('Invalid train spacing override count.');
+        if(this.useCarLengths){
+            if(this.spacingOverrides.length)throw Error('Train length mode cannot combine with Spacing Overrides.');
+            if(this.enableTraffic||this.dynamicRouting)throw Error('Train length mode requires a fixed non-traffic route.');
+            if(!Array.isArray(this.lengthOverrides)||this.lengthOverrides.length>this.cars.length||
+               !Number.isFinite(this.defaultCarLength)||this.defaultCarLength<.01||this.defaultCarLength>5000)
+                throw Error('Invalid train length settings.');
+            const cars=new Set(this.cars),lengths=new Map<Node,number>();
+            for(const row of this.lengthOverrides){
+                if(!row?.car||!cars.has(row.car)||lengths.has(row.car)||!Number.isFinite(row.length)||row.length<.01||row.length>5000)
+                    throw Error('Invalid or duplicate train length override.');
+                lengths.set(row.car,row.length);
+            }
+            return compileTrainLengthSpacing(this.cars.map(car=>lengths.get(car)??this.defaultCarLength),this.couplingGap);
+        }
         if(!this.spacingOverrides.length)return null;
         if(this.enableTraffic||this.dynamicRouting)throw Error('Train spacing overrides require a fixed non-traffic route.');
         // Validate the legacy default even if every car has an override.

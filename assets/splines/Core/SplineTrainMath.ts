@@ -81,6 +81,9 @@ export interface TrainSpacingLayout {
     readonly offsets:readonly number[];
     readonly tail:number;
     readonly loopMinimum:number;
+    /** Optional nominal body extents for length-derived spacing. */
+    readonly openFront?:number;
+    readonly openRear?:number;
 }
 export function compileTrainSpacing(gaps:readonly number[]):TrainSpacingLayout{
     if(!Array.isArray(gaps)||gaps.length<1||gaps.length>MAX_TRAIN_CARS)
@@ -94,10 +97,25 @@ export function compileTrainSpacing(gaps:readonly number[]):TrainSpacingLayout{
     }
     return Object.freeze({offsets:Object.freeze(offsets),tail,loopMinimum:tail+gaps[0]});
 }
+/** Nominal symmetric car lengths in world-arc units. Center gaps are
+ * half of each adjacent length plus the coupling gap. No mesh bounds,
+ * rigid wheelbase or Euclidean collision inference. */
+export function compileTrainLengthSpacing(lengths:readonly number[],gap:number):TrainSpacingLayout{
+    if(!Array.isArray(lengths)||lengths.length<1||lengths.length>MAX_TRAIN_CARS||
+       !Number.isFinite(gap)||gap<0||gap>5000)
+        throw Error('Invalid train length layout or coupling gap.');
+    for(const length of lengths)
+        if(!Number.isFinite(length)||length<.01||length>5000)throw Error('Invalid train car length.');
+    const last=lengths.length-1;
+    const gaps=lengths.map((length,i)=>length*.5+lengths[(i+last)%lengths.length]*.5+gap);
+    const layout=compileTrainSpacing(gaps);
+    return Object.freeze({...layout,openFront:lengths[0]*.5,openRear:lengths[last]*.5});
+}
 export function normalizeSpacedTrainHead(route:TrainRouteMetric,head:number,layout:TrainSpacingLayout):number{
     if(!Number.isFinite(head)||Math.abs(head)>1e12)throw Error('Invalid train head distance.');
-    if((route.loop?layout.loopMinimum:layout.tail)>route.length)throw Error('Train does not fit on route.');
-    return route.loop?wrapDistance(head,route.length):Math.max(layout.tail,Math.min(route.length,head));
+    const lower=layout.tail+(layout.openRear??0),upper=route.length-(layout.openFront??0);
+    if(route.loop?layout.loopMinimum>route.length:lower>upper)throw Error('Train does not fit on route.');
+    return route.loop?wrapDistance(head,route.length):Math.max(lower,Math.min(upper,head));
 }
 export function locateSpacedTrainCars(route:TrainRouteMetric,head:number,layout:TrainSpacingLayout):TrainCarLocation[]{
     const h=normalizeSpacedTrainHead(route,head,layout);
@@ -108,7 +126,7 @@ export function advanceSpacedTrainHead(route:TrainRouteMetric,head:number,speed:
         throw Error('Invalid train speed or timestep.');
     const start=normalizeSpacedTrainHead(route,head,layout);
     const distance=normalizeSpacedTrainHead(route,start+speed*dt,layout);
-    return {distance,arrived:!route.loop&&distance>=route.length};
+    return {distance,arrived:!route.loop&&distance>=route.length-(layout.openFront??0)};
 }
 export interface TrainDirection{x:number;y:number;z:number}
 const dot=(a:TrainDirection,b:TrainDirection)=>a.x*b.x+a.y*b.y+a.z*b.z;
