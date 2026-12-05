@@ -75,7 +75,7 @@ export class SplineTrainController extends Component {
     @property({type:[Node],tooltip:'Locomotive followed by wagons. Assign independent Nodes; no competing transform writer.'})
     cars:Node[]=[];
     @property({min:.01,max:10000,tooltip:'Distance between car centers along world arc length.'}) centerSpacing=3;
-    @property({type:[SplineTrainSpacingOverride],tooltip:'Optional gaps ahead of cars. Unlisted cars use Center Spacing. Fixed non-traffic only.'})
+    @property({type:[SplineTrainSpacingOverride],tooltip:'Per-car center gaps. Unlisted cars use Center Spacing. Fixed routes, including fixed traffic.'})
     spacingOverrides:SplineTrainSpacingOverride[]=[];
     @property({type:CCBoolean,tooltip:'Derive center spacing from nominal car lengths and gap. Fixed routes, including fixed traffic.'})
     useCarLengths=false;
@@ -275,7 +275,7 @@ export class SplineTrainController extends Component {
             return compileTrainLengthSpacing(lengths,this.couplingGap);
         }
         if(!this.spacingOverrides.length)return null;
-        if(this.enableTraffic||this.dynamicRouting)throw Error('Train spacing overrides require a fixed non-traffic route.');
+        if(this.dynamicRouting)throw Error('Train spacing overrides require a fixed route; dynamic routing is unsupported.');
         // Validate the legacy default even if every car has an override.
         trainTailOffset(this.cars.length,this.centerSpacing);
         const cars=new Set(this.cars),gaps=new Map<Node,number>();
