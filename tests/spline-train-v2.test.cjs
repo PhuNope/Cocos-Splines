@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const root=path.resolve(__dirname,'..'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'spline-train-'));
 try{
  cp.execFileSync('tsc',['-p',root+'/tsconfig.runtime.json','--noEmit','false','--outDir',dir],{stdio:'pipe'});
- const {compileTrainRoute,locateTrainCars,normalizeTrainHead,advanceTrainHead,trainProgressAtDistance,trainHistoryDiscardCount,locateTrainDistance,trainChordAxes,solveTrainWheelbase,trainWheelbaseSampleEnvelope,compileTrainAuthoredTrafficFootprint,compileTrainDynamicAuthoredTrafficFootprint,compileTrainCoupledTrafficFootprint,compileTrainDynamicBounds,solveTrainCoupler,trainCouplerGapRange,advanceTrainSlackMotion,advanceTrainSlackPropagation,reconcileTrainTrafficSlack,advanceTrainEndpointSlack,planTrainTrafficBrake,compileTrainCouplerBudget,compileTrainCouplerLayout,trainTrafficEnvelope,compileTrainSpacing,compileTrainLengthSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead}=require(dir+'/Core/SplineTrainMath.js');
+ const {compileTrainRoute,locateTrainCars,normalizeTrainHead,advanceTrainHead,trainProgressAtDistance,trainHistoryDiscardCount,locateTrainDistance,trainChordAxes,solveTrainWheelbase,trainWheelbaseSampleEnvelope,compileTrainAuthoredTrafficFootprint,compileTrainDynamicAuthoredTrafficFootprint,compileTrainCoupledTrafficFootprint,compileTrainDynamicCoupledTrafficFootprint,compileTrainDynamicBounds,solveTrainCoupler,trainCouplerGapRange,advanceTrainSlackMotion,advanceTrainSlackPropagation,reconcileTrainTrafficSlack,advanceTrainEndpointSlack,planTrainTrafficBrake,compileTrainCouplerBudget,compileTrainCouplerLayout,trainTrafficEnvelope,compileTrainSpacing,compileTrainLengthSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead}=require(dir+'/Core/SplineTrainMath.js');
  const arc=(length)=>[{progress:0,distance:0},{progress:.5,distance:length*.25},{progress:1,distance:length}];
  const leg=(length,backwards=false)=>({arc:arc(length),backwards});
  const route=compileTrainRoute([leg(10),leg(20,true)],false);
@@ -205,6 +205,80 @@ try{
   assert.throws(()=>compileTrainCoupledTrafficFootprint(longOpen,lengths,0,targets,extents,.5,2,70));
   assert.throws(()=>compileTrainCoupledTrafficFootprint(longOpen,lengths,1,targets,[],.5,2,70));
   assert.throws(()=>compileTrainCoupledTrafficFootprint(longLoop,[60,60],1,[1,1],zero.slice(0,2),.5,2,70),/fit/);
+ }
+ // Dynamic coupled footprint: full wheelbase windows plus the complete
+ // sequential pair budget survive appends and strict history rebases.
+ {
+  const make=n=>compileTrainRoute([leg(n)],false);
+  const lengths=[4,4,4],anchors=[{front:3,rear:2.5},{front:1.5,rear:3},{front:2.5,rear:8}];
+  const spans=[.5,.5,.5],rows=lengths.map(()=>({front:0,rear:0}));
+  const layout=compileTrainCouplerLayout(lengths,1,anchors);
+  const plan=metric=>compileTrainDynamicCoupledTrafficFootprint(metric,lengths,1,spans,rows,.5,.5,anchors);
+  const fixed=compileTrainCoupledTrafficFootprint(make(60),lengths,1,spans,rows,.5,.5,null,anchors);
+  assert.equal(fixed.rearOffset,25);
+  const env=plan(make(60));
+  assert.deepEqual(env,{frontOffset:3,rearOffset:31,tailOffset:31,stopGap:3.5,initialHeadMin:31,initialHeadMax:57,openHeadMax:57,minimumOffsets:[0,2.5,5.75],maximumOffsets:[0,10,23]});
+  assert(Object.isFrozen(env)&&Object.isFrozen(env.maximumOffsets)&&Object.isFrozen(env.minimumOffsets));
+  for(const n of [35,60,120]){
+   const route=make(n),p=plan(route);
+   assert.equal(p.tailOffset,31);assert.equal(p.stopGap,3.5);
+   assert.equal(compileTrainDynamicBounds(route,3,4,.5,layout.spacing,false,p).pendingHeadMax,n-3.5);
+   for(const head of [31,n-3.5,n-3]){
+    const budget=compileTrainCouplerBudget(route,head,lengths,1,anchors);
+    // Every maximum-prefix choice still leaves enough for the full next
+    // pair interval, not merely the remaining minimum reserve.
+    for(let i=1;i<lengths.length;i++){
+     const available=budget.travelLimit-p.maximumOffsets[i-1]-budget.remainingMinimum[i];
+     assert(available>=p.maximumOffsets[i]-p.maximumOffsets[i-1]);
+    }
+   }
+  }
+  assert.throws(()=>plan(make(33.99)),/does not fit/);
+  assert.throws(()=>compileTrainDynamicBounds(make(34),3,4,.5,layout.spacing,false,plan(make(34))),/stop margin/);
+  assert.equal(compileTrainDynamicBounds(make(34),3,4,.5,layout.spacing,true,plan(make(34))).finalHeadMax,31);
+  assert.throws(()=>plan(compileTrainRoute([leg(60)],true)),/open route/);
+  assert.throws(()=>compileTrainDynamicCoupledTrafficFootprint(make(60),lengths,1,[16,.5,.5],rows,.5,.5,anchors),/full wheelbase/);
+  assert.throws(()=>compileTrainDynamicCoupledTrafficFootprint(make(60),lengths,1,[0,.5,.5],rows,.5,.5,anchors));
+  // Authored rear reach may still dominate the nominal full pair budget.
+  const longRear=compileTrainDynamicCoupledTrafficFootprint(make(80),lengths,1,spans,
+    [{front:0,rear:0},{front:0,rear:30},{front:0,rear:0}],.5,.5,anchors);
+  assert.equal(longRear.rearOffset,42);
+  const single=compileTrainDynamicCoupledTrafficFootprint(make(20),[10],1,[.5],[{front:0,rear:0}],.5,.5);
+  assert.equal(single.rearOffset,5);assert.deepEqual(single.maximumOffsets,[0]);
+  // Run the actual sequential solver on identical world geometry across
+  // a prefix rebase and append. Exact, static slack and biased roots must
+  // use unchanged search intervals even at the lower head bound.
+  const radius=40,point=d=>p(radius*Math.cos(d/radius),0,radius*Math.sin(d/radius));
+  const forward=d=>p(-Math.sin(d/radius),0,Math.cos(d/radius));
+  const geometry=(metric,origin,d,i)=>{
+   const sample=x=>point(origin+x),wheel=solveTrainWheelbase(metric,d,spans[i],sample);assert(wheel);
+   const a=sample(wheel.rearDistance),b=sample(wheel.frontDistance);
+   const axes=trainChordAxes(a,b,forward(origin+d),up);assert(axes);
+   return {position:p((a.x+b.x)/2,0,(a.z+b.z)/2),forward:axes.forward};
+  };
+  const anchorAt=(g,d)=>p(g.position.x+g.forward.x*d,g.position.y+g.forward.y*d,g.position.z+g.forward.z*d);
+  const solve=(metric,origin,head,slack,bias)=>{
+   const budget=compileTrainCouplerBudget(metric,head,lengths,1,anchors);
+   let travelled=0,previous=geometry(metric,origin,head,0);
+   const gaps=[],positions=[previous.position];
+   for(let i=1;i<lengths.length;i++){
+    const nominal=layout.gaps[i],available=budget.travelLimit-travelled-budget.remainingMinimum[i];
+    assert(available>=nominal*2);
+    const root=solveTrainCoupler(anchorAt(previous,-anchors[i-1].rear),previous.forward,nominal,available,1,gap=>{
+     const body=geometry(metric,origin,head-travelled-gap,i);
+     return {front:anchorAt(body,anchors[i].front),forward:body.forward,body};
+    },slack,bias);
+    assert(root);travelled+=root.gap;gaps.push(root.gap);previous=root.sample.body;positions.push(previous.position);
+   }
+   return {gaps,positions};
+  };
+  for(const slack of [0,.2])for(const bias of [undefined,-1,1]){
+   const a=solve(make(100),0,61,slack,bias),b=solve(make(70),30,31,slack,bias),c=solve(make(140),0,61,slack,bias);
+   for(const other of [b,c]){
+    a.gaps.forEach((gap,i)=>assert(Math.abs(gap-other.gaps[i])<1e-7));
+    a.positions.forEach((v,i)=>assert(Math.hypot(v.x-other.positions[i].x,v.y-other.positions[i].y,v.z-other.positions[i].z)<1e-7));
+   }
+  }
  }
  // Traffic motion reconciliation: consumed moving prefix, hard stop,
  // waiting freeze, bounded loop cap, stable acceleration/deceleration inverse.

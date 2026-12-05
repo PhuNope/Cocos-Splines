@@ -391,6 +391,29 @@ export function compileTrainCoupledTrafficFootprint(route:TrainRouteMetric,lengt
     const plan=compileTrainTrafficAdmission(route,conservative,stopGap,tailClearance,firstGateDistance);
     return Object.freeze({...plan,minimumOffsets:Object.freeze(minimumOffsets),maximumOffsets:Object.freeze(maximumOffsets)});
 }
+/** Dynamic open history must preserve not only the entire wheelbase
+ * search window, but also the full sequential pair search interval.
+ * The ordinary fixed-route plan can permit an open-route budget to
+ * shorten pair search intervals. That is unsuitable for prefix rebasing:
+ * a changed search interval may change the sampled root on the same curve.
+ * Reserve maximum cumulative center travel PLUS nominal rear anchor/body
+ * extent, in addition to the authored wheelbase sample envelope. This
+ * ensures every pair's available budget is >= its full upper search bound
+ * even after a cleared prefix is removed. No initial gate assumption. */
+export function compileTrainDynamicCoupledTrafficFootprint(route:TrainRouteMetric,lengths:readonly number[],
+    gap:number,targets:readonly number[],extents:readonly TrainTrafficFootprintExtent[],
+    stopGap:number,tailClearance:number,anchors?:readonly TrainCouplerOffsets[]):TrainCoupledTrafficFootprint{
+    if(!route||route.loop!==false||!Array.isArray(targets)||
+       targets.some(target=>!Number.isFinite(target)||target<.01||target>10000||
+           trainWheelbaseFullSearchSpan(target)>route.length))
+        throw Error('Dynamic coupled footprint requires an open route with the full wheelbase search span.');
+    const fixed=compileTrainCoupledTrafficFootprint(route,lengths,gap,targets,extents,stopGap,tailClearance,null,anchors);
+    const {spacing}=compileTrainCouplerLayout(lengths,gap,anchors);
+    const fullBudgetRear=fixed.maximumOffsets[fixed.maximumOffsets.length-1]+(spacing.openRear??0);
+    const sample={frontOffset:fixed.frontOffset,rearOffset:Math.max(fixed.rearOffset,fullBudgetRear)};
+    const plan=compileTrainTrafficAdmission(route,sample,stopGap,tailClearance,null);
+    return Object.freeze({...plan,minimumOffsets:fixed.minimumOffsets,maximumOffsets:fixed.maximumOffsets});
+}
 export interface TrainCouplerBudget {
     readonly travelLimit:number;
     readonly remainingMinimum:readonly number[];
