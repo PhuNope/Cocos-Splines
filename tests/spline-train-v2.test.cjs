@@ -287,6 +287,11 @@ try{
   assert.deepEqual(compileTrainDynamicBounds(metric,3,4,.5,manual),{tailOffset:11,stopGap:.5,pendingHeadMax:60.5,finalHeadMax:61});
   assert.deepEqual(compileTrainDynamicBounds(metric,3,4,.5),{tailOffset:8,stopGap:.5,pendingHeadMax:60.5,finalHeadMax:61});
   assert(Object.isFrozen(compileTrainDynamicBounds(metric,3,4,.5,lengths)));
+  assert.deepEqual(compileTrainDynamicBounds(metric,3,4,.5,manual,false,{frontOffset:3,rearOffset:14}),
+   {tailOffset:14,stopGap:3.5,pendingHeadMax:57.5,finalHeadMax:58});
+  assert.deepEqual(compileTrainDynamicBounds(metric,3,4,.5,lengths,false,{frontOffset:0,rearOffset:0}),
+   compileTrainDynamicBounds(metric,3,4,.5,lengths));
+  assert.throws(()=>compileTrainDynamicBounds(metric,3,4,.5,manual,false,{frontOffset:NaN,rearOffset:14}),/footprint/);
   const tight=compileTrainRoute([leg(14)],false);
   assert.throws(()=>compileTrainDynamicBounds(tight,3,4,.5,lengths),/stop margin/);
   assert.equal(compileTrainDynamicBounds(tight,3,4,.5,lengths,true).finalHeadMax,11);
@@ -1533,7 +1538,7 @@ try{
    if(lengthMode)lengths[1].length=5;else gap.spacing=6;
    train.lateUpdate(.25);assert(!train.isPlaying);assert.match(train.lastError,/consist changed/);
    assert.deepEqual(train.getCarLocations(),before);assert.deepEqual(train.cars.map(n=>n.worldPosition),poses);assert.equal(train.trafficReservations,2);
-   if(lengthMode)lengths[1].length=6;else gap.spacing=7;
+   if(lengthMode)lengths[1].length=4;else gap.spacing=7;
    assert(train.play());train.lateUpdate(.25);close(train.currentDistance,41.75);
    assert.equal(train.historyStartDistance,30);assert.equal(train.historyDiscardedLegs,1);assert.equal(gate.count(j1,1),0);assert.equal(gate.count(j2,1),1);
    assert(gate.move(waiter,j1,1,1));gate.release(waiter);
@@ -1544,6 +1549,48 @@ try{
    train.lateUpdate(100);close(train.currentDistance,61-.5-front);assert(train.awaitingRouteChoice);
    assert(train.finishDynamicRoute());train.lateUpdate(1);close(train.currentDistance,61-front);assert(!train.isPlaying);
    train.onDisable();assert.equal(gate.size,0);assert.equal(gate.waitingCount,0);
+  }
+  // Dynamic authored center-only footprint, including an interior front
+  // extent and a trailing rear extension. Rebase can retain a short first
+  // leg: do not re-apply fresh first-gate admission to committed history.
+  {
+   const a=spline(0,30),b=spline(30,36),c=spline(36,70),j1=junction(a,b),j2=junction(b,c);
+   const train=new SplineTrainController();
+   train.legs=[{spline:a,backwards:false}];train.cars=[new Node(),new Node(),new Node()];
+   train.centerSpacing=4;train.spacingOverrides=[Object.assign(new SplineTrainSpacingOverride(),{car:train.cars[2],spacing:7})];
+   train.enableTraffic=true;train.dynamicRouting=true;train.useAuthoredTrafficFootprint=true;
+   train.speed=1;train.trafficStopGap=.5;train.trafficTailClearance=.5;
+   const rows=train.cars.map((car,i)=>Object.assign(new SplineTrainTrafficFootprint(),{car,front:[1,7,0][i],rear:[1,1,3][i]}));
+   train.trafficFootprints=rows.slice().reverse();
+   const close=(a,b)=>assert(Math.abs(a-b)<1e-8,a+' != '+b);
+   train.useCarLengths=true;assert(!train.seekRouteDistance(0));train.useCarLengths=false;
+   train.trafficFootprints=[rows[0],rows[1],rows[1]];assert(!train.seekRouteDistance(0));train.trafficFootprints=rows.slice();
+   assert(!train.seekRouteDistance(27));assert.match(train.lastError,/stop margin/);
+   assert(train.seekRouteDistance(0),train.lastError);close(train.currentDistance,14);assert(train.play());
+   train.lateUpdate(100);close(train.currentDistance,26.5);assert(train.awaitingRouteChoice);
+   j1.connections[1].trafficSignal=1;assert(train.requestJunctionExit(j1,0,1),train.lastError);
+   train.lateUpdate(100);close(train.currentDistance,26.5);assert(train.trafficWaiting);assert.equal(train.getRouteHistory().length,1);
+   j1.connections[1].trafficSignal=0;const queued={};assert(!gate.move(queued,j1,1,1));
+   train.lateUpdate(100);close(train.currentDistance,32.5);assert(train.awaitingRouteChoice);assert.equal(gate.count(j1,1),1);
+   assert(train.requestJunctionExit(j2,0,1));train.lateUpdate(12);close(train.currentDistance,44.5);
+   assert.equal(train.trafficReservations,2);assert.equal(train.historyDiscardedLegs,0);
+   const before=train.getCarLocations(),poses=train.cars.map(n=>n.worldPosition.clone());
+   rows[0].front=0;train.lateUpdate(.25);assert(!train.isPlaying);assert.match(train.lastError,/consist changed/);
+   assert.deepEqual(train.getCarLocations(),before);assert.deepEqual(train.cars.map(n=>n.worldPosition),poses);assert.equal(train.trafficReservations,2);
+   rows[0].front=1;train.trafficFootprints=rows.slice().reverse();assert(train.play());
+   train.lateUpdate(.25);close(train.currentDistance,44.75);assert.equal(train.historyStartDistance,30);assert.equal(gate.count(j1,1),0);
+   assert(gate.move(queued,j1,1,1));gate.release(queued);
+   // Retained history starts with a six-unit leg, shorter than the footprint.
+   train.lateUpdate(5.75);close(train.currentDistance,50.5);assert.equal(gate.count(j2,1),1);
+   train.lateUpdate(.25);close(train.currentDistance,50.75);assert.equal(train.historyStartDistance,36);assert.equal(gate.size,0);
+   train.getCarLocations().forEach((p,i)=>close(p.routeDistance,[50.75,46.75,39.75][i]));
+   train.lateUpdate(100);close(train.currentDistance,66.5);assert(train.awaitingRouteChoice);
+   assert(train.finishDynamicRoute());train.lateUpdate(100);close(train.currentDistance,67);assert(!train.isPlaying);
+   train.onDisable();assert.equal(gate.waitingCount,0);
+   // Failed branch pose transaction must not commit the extension or slot.
+   assert(train.seekRouteDistance(0));assert(train.play());assert(train.requestJunctionExit(j1,0,1));
+   train.cars[1].fail=true;train.lateUpdate(100);assert(!train.isPlaying);close(train.currentDistance,14);
+   assert.equal(train.getRouteHistory().length,1);assert.equal(gate.size,0);train.onDisable();
   }
   // Fixed loop: seam gate, wrap, tail retention and bounded repeated history.
   const la=spline(0,10),lb=spline(10,0),join=junction(la,lb),seam=junction(lb,la);

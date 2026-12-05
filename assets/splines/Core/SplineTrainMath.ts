@@ -160,11 +160,16 @@ export interface TrainDynamicBounds extends TrainTrafficEnvelope {
     readonly finalHeadMax:number;
 }
 export function compileTrainDynamicBounds(route:TrainRouteMetric,carCount:number,centerSpacing:number,
-    stopGap:number,layout:TrainSpacingLayout|null=null,finished=false):TrainDynamicBounds{
+    stopGap:number,layout:TrainSpacingLayout|null=null,finished=false,
+    sample:TrainWheelbaseSampleEnvelope|null=null):TrainDynamicBounds{
     if(!route||route.loop!==false||!Number.isFinite(route.length)||route.length<=0||route.length>1e9||
        typeof finished!=='boolean')throw Error('Invalid dynamic train route bounds.');
-    const envelope=trainTrafficEnvelope(carCount,centerSpacing,stopGap,layout);
-    const pendingHeadMax=route.length-envelope.stopGap,finalHeadMax=route.length-(layout?.openFront??0);
+    const nominal=trainTrafficEnvelope(carCount,centerSpacing,stopGap,layout);
+    if(sample&&![sample.frontOffset,sample.rearOffset].every(v=>Number.isFinite(v)&&v>=0&&v<=1e9))
+        throw Error('Invalid dynamic train footprint bounds.');
+    const front=Math.max(layout?.openFront??0,sample?.frontOffset??0);
+    const envelope={tailOffset:Math.max(nominal.tailOffset,sample?.rearOffset??0),stopGap:front+stopGap};
+    const pendingHeadMax=route.length-envelope.stopGap,finalHeadMax=route.length-front;
     if(finalHeadMax<envelope.tailOffset||(!finished&&pendingHeadMax<envelope.tailOffset))
         throw Error('Dynamic train must fit before initial endpoint stop margin.');
     return Object.freeze({...envelope,pendingHeadMax,finalHeadMax});
