@@ -248,6 +248,36 @@ try{
   const zero=plan(state,down,0,10,3);assert(!zero.stopped);assert.equal(zero.distance,0);assert.equal(zero.speed,0);
   for(const invalid of [-1,NaN,Infinity]){assert.throws(()=>plan(state,down,4,1,invalid));assert.throws(()=>plan(state,down,4,1,3,invalid));}
  }
+ // Deterministic stress: integrate the same fixed stop profile with
+ // different time partitions, then check capped free and braking prefixes.
+ {
+  const close=(a,b)=>assert(Math.abs(a-b)<=2e-7, a+' != '+b);
+  for(const initial of [{speed:0,bias:0},{speed:2,bias:.3}])
+   for(const remaining of [3,10,35])for(const command of [2,4,8]){
+    const down=[.1,-.2,.3],duration=.75;
+    const whole=planTrainTrafficBrake(initial,down,command,4,6,.3,duration,remaining,100);
+    for(const pieces of [3,15,75]){
+     let state=initial,pairs=down.slice(),travel=0;
+     for(let i=0;i<pieces;i++){
+      const next=planTrainTrafficBrake(state,pairs,command,4,6,.3,duration/pieces,Math.max(0,remaining-travel),100);
+      travel+=next.distance;state={speed:next.speed,bias:next.bias};pairs=next.downstream;
+      assert(travel<=remaining+1e-8);assert(state.speed>=0);
+      assert(pairs.every(x=>Number.isFinite(x)&&Math.abs(x)<=1));
+     }
+     close(travel,whole.distance);close(state.speed,whole.speed);close(state.bias,whole.bias);
+     pairs.forEach((v,i)=>close(v,whole.downstream[i]));
+    }
+   }
+  // The bounded-loop cap should preserve moving-prefix speed, not zero it.
+  for(const dt of [10,100,10000,1e6]){
+   const free=planTrainTrafficBrake({speed:0,bias:0},[0],4,4,6,.3,dt,null,6);
+   assert(free.capped&&!free.stopped&&!free.emergency);
+   close(free.distance,6);close(free.speed,4);
+   const brake=planTrainTrafficBrake({speed:0,bias:0},[0],4,4,6,.3,dt,8,7.5);
+   assert(brake.capped&&!brake.stopped&&!brake.emergency);close(brake.distance,7.5);
+   close(brake.speed,Math.sqrt(6));assert(brake.bias<0);
+  }
+ }
  // Sequential arc budgets reserve space for all downstream pairs and the uncoupled loop seam.
  const openBudget=compileTrainCouplerBudget(route,12,[4,4,4],1);
  assert.deepEqual(openBudget,{travelLimit:10,remainingMinimum:[5,2.5,0]});
@@ -1337,6 +1367,69 @@ try{
    train.lateUpdate(1.75);close(train.currentDistance,90.5);close(train.dynamicSpeed,2);
    train.lateUpdate(.5);close(train.currentDistance,91);assert(!train.isPlaying);assert.equal(train.dynamicSpeed,0);
    train.onDisable();
+  }
+  // Periodic coupled traffic stress: two independent train controllers
+  // share exit capacity and FIFO. No inter-train body/headway collision
+  // claim: only the junction reservation contract is tested here.
+  {
+   const ca=circleLeg(0,period/2),cb=circleLeg(period,period/2),cj=junction(ca,cb,true),cs=junction(cb,ca);
+   cs.connections[0].getProgress=()=>0;
+   const close=(a,b)=>assert(Math.abs(a-b)<1e-7,a+' != '+b);
+   const joinStop=period/2-5.5,seamStop=period-5.5;
+   const make=head=>{
+    const train=new SplineTrainController();
+    train.legs=[{spline:ca,backwards:false,entryJunction:cs,junctionEntryIndex:0,junctionExitIndex:1},{spline:cb,backwards:true,entryJunction:cj,junctionEntryIndex:0,junctionExitIndex:1}];
+    train.loopRoute=true;train.cars=[new Node(),new Node()];train.useCarLengths=true;train.defaultCarLength=4;
+    train.couplingGap=1;train.couplerSlack=.4;train.orientationSpan=2;train.rigidWheelbase=true;train.centerOnBogieChord=true;
+    train.constrainCouplers=true;train.dynamicCouplerSlack=true;train.propagateCouplerSlack=true;
+    train.enableTraffic=true;train.useAuthoredTrafficFootprint=true;train.autoBrakeForTraffic=true;
+    train.trafficFootprints=train.cars.map(car=>Object.assign(new SplineTrainTrafficFootprint(),{car,front:1,rear:1}));
+    train.trafficStopGap=.5;train.trafficTailClearance=.5;train.speed=4;
+    train.driveAcceleration=4;train.driveDeceleration=4;train.slackResponseTime=.3;
+    assert(train.seekRouteDistance(head),train.lastError);assert(train.play());return train;
+   };
+   const tick=(train,dt)=>{
+    const before=train.currentDistance,laps=train.trafficCompletedLaps;
+    train.lateUpdate(dt);assert(train.isPlaying,train.lastError);
+    const delta=train.currentDistance-before+(train.trafficCompletedLaps-laps)*period;
+    assert(delta>=-1e-7&&delta<=period-5.5+1e-7);
+    assert(train.trafficCompletedLaps-laps<=1);
+    assert(train.currentDistance>=0&&train.currentDistance<period);
+    assert(train.dynamicSpeed>=0&&train.dynamicSpeed<=4+1e-8);
+    assert(train.getCouplerSlackBiases().every(v=>Number.isFinite(v)&&Math.abs(v)<=1));
+    for(const j of [cj,cs])assert(gate.count(j,1)<=1);
+    const a=train.cars[0],b=train.cars[1],pa=a.worldPosition,pb=b.worldPosition,va=a.worldRotation.axes.z,vb=b.worldRotation.axes.z;
+    const gap=dist({x:pa.x-2*va.x,y:pa.y-2*va.y,z:pa.z-2*va.z},{x:pb.x+2*vb.x,y:pb.y+2*vb.y,z:pb.z+2*vb.z});
+    assert(gap>=.6-1e-6&&gap<=1.4+1e-6);
+   };
+   cj.connections[1].trafficSignal=1;cs.connections[1].trafficSignal=1;
+   const first=make(15),second=make(20);
+   tick(first,100);tick(second,100);close(first.currentDistance,joinStop);close(second.currentDistance,joinStop);
+   assert(first.trafficWaiting&&second.trafficWaiting);assert.equal(gate.waiting(cj,1),2);assert.equal(gate.size,0);
+   cj.connections[1].trafficSignal=0;
+   tick(second,.5);assert(second.trafficWaiting);close(second.currentDistance,joinStop);
+   tick(first,.5);assert.equal(gate.count(cj,1),1);assert(!first.trafficWaiting);close(first.dynamicSpeed,2);
+   tick(second,100);assert(second.trafficWaiting);close(second.dynamicSpeed,0);
+   tick(first,100);close(first.currentDistance,seamStop);assert(first.trafficWaiting);assert.equal(gate.count(cj,1),0);
+   tick(second,100);close(second.currentDistance,seamStop);assert(second.trafficWaiting);assert.equal(gate.waiting(cs,1),2);
+   cs.connections[1].trafficSignal=0;
+   tick(second,.5);close(second.currentDistance,seamStop);
+   tick(first,.5);assert.equal(gate.count(cs,1),1);assert(!first.trafficWaiting);
+   tick(first,100);assert.equal(first.trafficCompletedLaps,1);assert.equal(gate.count(cs,1),0);
+   tick(second,.5);assert.equal(gate.count(cs,1),1);assert(!second.trafficWaiting);
+   // Mixed dt, reversed update order and unlimited loop repetition.
+   for(let i=0;i<24;i++){
+    const dt=[.016,.125,.5,1,10,100][i%6];
+    if(i%2){tick(first,dt);tick(second,dt);}else{tick(second,dt);tick(first,dt);}
+   }
+   assert(first.trafficCompletedLaps>=2);assert(second.trafficCompletedLaps>=1);
+   first.onDisable();second.onDisable();assert.equal(gate.size,0);assert.equal(gate.waitingCount,0);
+   cj.connections[1].trafficSignal=0;cs.connections[1].trafficSignal=0;
+   // A single train with green gates must make progress despite huge ticks.
+   const solo=make(15);
+   for(let i=0;i<12;i++)tick(solo,10000);
+   assert(solo.trafficCompletedLaps>=4);
+   solo.onDestroy();assert.equal(gate.size,0);assert.equal(gate.waitingCount,0);
   }
   // Manual dynamic branch history. A branch may be changed while waiting,
   // but never after admission; wagons sample the committed prefix.
