@@ -191,10 +191,22 @@ export interface TrainWheelbaseSampleEnvelope {
 }
 export function trainWheelbaseSampleEnvelope(route:TrainRouteMetric,offsets:readonly number[],
     targets:readonly number[]):TrainWheelbaseSampleEnvelope{
+    return compileTrainSampleEnvelope(route,offsets,targets);
+}
+/** Authored additional ARC reach beyond each car's possible sample window.
+ * Not a local mesh length, Collider radius, or Euclidean projection. */
+export interface TrainTrafficFootprintExtent {
+    readonly front:number;
+    readonly rear:number;
+}
+function compileTrainSampleEnvelope(route:TrainRouteMetric,offsets:readonly number[],
+    targets:readonly number[],extents?:readonly TrainTrafficFootprintExtent[]):TrainWheelbaseSampleEnvelope{
     if(!route||typeof route.loop!=='boolean'||!Number.isFinite(route.length)||route.length<=0||route.length>1e9||
        !Array.isArray(offsets)||!Array.isArray(targets)||offsets.length<1||offsets.length>MAX_TRAIN_CARS||
        targets.length!==offsets.length||offsets[0]!==0)
         throw Error('Invalid train wheelbase sample envelope.');
+    if(extents!==undefined&&(!Array.isArray(extents)||extents.length!==offsets.length))
+        throw Error('Invalid train traffic footprint count.');
     let frontOffset=0,rearOffset=0,previous=-1;
     for(let i=0;i<offsets.length;i++){
         const offset=offsets[i],target=targets[i];
@@ -203,11 +215,50 @@ export function trainWheelbaseSampleEnvelope(route:TrainRouteMetric,offsets:read
            (target!==0&&target<.01))
             throw Error('Invalid train wheelbase sample envelope row.');
         const reach=trainWheelbaseSearchSpan(route,target)*(route.loop ? .5 : 1);
-        frontOffset=Math.max(frontOffset,reach-offset);
-        rearOffset=Math.max(rearOffset,offset+reach);
+        const extent=extents===undefined?{front:0,rear:0}:extents[i];
+        if(!extent||![extent.front,extent.rear].every(v=>Number.isFinite(v)&&v>=0&&v<=10000))
+            throw Error('Invalid train traffic footprint extent.');
+        frontOffset=Math.max(frontOffset,reach+extent.front-offset);
+        rearOffset=Math.max(rearOffset,offset+reach+extent.rear);
         previous=offset;
     }
     return Object.freeze({frontOffset,rearOffset});
+}
+/** Fixed route admission contract; no runtime traffic integration yet.
+ * Offsets/targets/extents are in ordered Cars identity order. The caller must
+ * separately validate nominal layout fit and all intermediate gate spacings.
+ * On open routes the movement interval keeps the declared footprint inside
+ * the route. On loops only the initial interval is restricted; running heads
+ * may wrap. A loop must have an explicit first gate (possibly the seam).
+ * All quantities use represented arc distance, not actual mesh clearance. */
+export interface TrainAuthoredTrafficFootprint extends TrainWheelbaseSampleEnvelope,TrainTrafficEnvelope {
+    readonly initialHeadMin:number;
+    readonly initialHeadMax:number;
+    /** Null on loops, otherwise the inclusive upper bound for running head. */
+    readonly openHeadMax:number|null;
+}
+export function compileTrainAuthoredTrafficFootprint(route:TrainRouteMetric,
+    offsets:readonly number[],targets:readonly number[],extents:readonly TrainTrafficFootprintExtent[],
+    stopGap:number,tailClearance:number,firstGateDistance:number|null):TrainAuthoredTrafficFootprint{
+    if(!Array.isArray(extents))throw Error('Train traffic footprint requires one explicit extent per car.');
+    const sample=compileTrainSampleEnvelope(route,offsets,targets,extents);
+    if(!Number.isFinite(stopGap)||stopGap<.001||stopGap>1||
+       !Number.isFinite(tailClearance)||tailClearance<0||tailClearance>10000)
+        throw Error('Invalid train traffic footprint clearance.');
+    if(firstGateDistance===null?route.loop:
+       !Number.isFinite(firstGateDistance)||firstGateDistance<=0||firstGateDistance>route.length)
+        throw Error('Invalid train traffic footprint first gate.');
+    const effectiveStop=sample.frontOffset+stopGap;
+    const tailOffset=sample.rearOffset;
+    if(route.loop&&route.length<=tailOffset+tailClearance+effectiveStop)
+        throw Error('Train traffic footprint does not fit loop with clearance.');
+    const openHeadMax=route.loop?null:route.length-sample.frontOffset;
+    const initialHeadMax=Math.min(openHeadMax??route.length,
+        firstGateDistance===null?route.length:firstGateDistance-effectiveStop);
+    if(initialHeadMax<tailOffset)
+        throw Error('Train traffic footprint does not fit before first gate or endpoint.');
+    return Object.freeze({...sample,tailOffset,stopGap:effectiveStop,
+        initialHeadMin:tailOffset,initialHeadMax,openHeadMax});
 }
 /** Bounded local chord solve. For open routes slide the whole sampling
  * window inward at endpoints; for loops use unwrapped coordinates.

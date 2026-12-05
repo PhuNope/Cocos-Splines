@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const root=path.resolve(__dirname,'..'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'spline-train-'));
 try{
  cp.execFileSync('tsc',['-p',root+'/tsconfig.runtime.json','--noEmit','false','--outDir',dir],{stdio:'pipe'});
- const {compileTrainRoute,locateTrainCars,normalizeTrainHead,advanceTrainHead,trainProgressAtDistance,trainHistoryDiscardCount,locateTrainDistance,trainChordAxes,solveTrainWheelbase,trainWheelbaseSampleEnvelope,solveTrainCoupler,trainCouplerGapRange,advanceTrainSlackMotion,advanceTrainSlackPropagation,advanceTrainEndpointSlack,compileTrainCouplerBudget,compileTrainCouplerLayout,trainTrafficEnvelope,compileTrainSpacing,compileTrainLengthSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead}=require(dir+'/Core/SplineTrainMath.js');
+ const {compileTrainRoute,locateTrainCars,normalizeTrainHead,advanceTrainHead,trainProgressAtDistance,trainHistoryDiscardCount,locateTrainDistance,trainChordAxes,solveTrainWheelbase,trainWheelbaseSampleEnvelope,compileTrainAuthoredTrafficFootprint,solveTrainCoupler,trainCouplerGapRange,advanceTrainSlackMotion,advanceTrainSlackPropagation,advanceTrainEndpointSlack,compileTrainCouplerBudget,compileTrainCouplerLayout,trainTrafficEnvelope,compileTrainSpacing,compileTrainLengthSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead}=require(dir+'/Core/SplineTrainMath.js');
  const arc=(length)=>[{progress:0,distance:0},{progress:.5,distance:length*.25},{progress:1,distance:length}];
  const leg=(length,backwards=false)=>({arc:arc(length),backwards});
  const route=compileTrainRoute([leg(10),leg(20,true)],false);
@@ -108,6 +108,36 @@ try{
    assert.throws(()=>trainWheelbaseSampleEnvelope(route,offsets,targets));
   assert.throws(()=>trainWheelbaseSampleEnvelope(loop,[0,30],[1,1]));
   assert.throws(()=>trainWheelbaseSampleEnvelope({...route,length:NaN},[0],[1]));
+ }
+ // Explicit authored arc footprint: additional asymmetric reach per car,
+ // including interior cars, admission bounds and strict loop clearance.
+ {
+  const longOpen=compileTrainRoute([leg(100)],false),longLoop=compileTrainRoute([leg(100)],true);
+  const offsets=[0,4,11],targets=[2,8,1],extents=[{front:1,rear:2},{front:3,rear:5},{front:0,rear:1}];
+  const compile=(metric=longOpen,gate=80,margin=.5,clearance=2)=>compileTrainAuthoredTrafficFootprint(metric,offsets,targets,extents,margin,clearance,gate);
+  const authored=compile();
+  assert.deepEqual(authored,{frontOffset:31,rearOffset:41,tailOffset:41,stopGap:31.5,initialHeadMin:41,initialHeadMax:48.5,openHeadMax:69});
+  assert(Object.isFrozen(authored));
+  assert.deepEqual(compile(longLoop,80),{frontOffset:15,rearOffset:25,tailOffset:25,stopGap:15.5,initialHeadMin:25,initialHeadMax:64.5,openHeadMax:null});
+  assert.equal(compile(longOpen,null).initialHeadMax,69);
+  assert.equal(compile(longOpen,72.5).initialHeadMax,41);
+  assert.throws(()=>compile(longOpen,72.49),/does not fit/);
+  assert.throws(()=>compile(longLoop,null),/first gate/);
+  for(const g of [NaN,0,-1,101,Infinity,undefined])assert.throws(()=>compileTrainAuthoredTrafficFootprint(longOpen,offsets,targets,extents,.5,2,g),/first gate/);
+  for(const [m,c] of [[0,2],[1.01,2],[NaN,2],[.5,-1],[.5,10001],[.5,Infinity]])assert.throws(()=>compile(longOpen,80,m,c),/clearance/);
+  assert.throws(()=>compile(longLoop,80,.5,59.5),/does not fit loop/);
+  assert.equal(compile(longLoop,80,.5,59.49).openHeadMax,null);
+  const zero=[{front:0,rear:0},{front:0,rear:0},{front:0,rear:0}];
+  const zeroPlan=compileTrainAuthoredTrafficFootprint(longOpen,offsets,[0,0,0],zero,.5,2,80);
+  assert.deepEqual(zeroPlan,{frontOffset:0,rearOffset:11,tailOffset:11,stopGap:.5,initialHeadMin:11,initialHeadMax:79.5,openHeadMax:100});
+  const nominal=compileTrainAuthoredTrafficFootprint(longOpen,[0,6,10],[0,0,0],[{front:3,rear:3},{front:2,rear:2},{front:1,rear:1}],.5,2,80);
+  assert.deepEqual({tailOffset:nominal.tailOffset,stopGap:nominal.stopGap},trainTrafficEnvelope(3,3,.5,compileTrainLengthSpacing([6,4,2],1)));
+  const one=compileTrainAuthoredTrafficFootprint(compileTrainRoute([leg(10)],false),[0],[0],[{front:4,rear:6}],.5,2,null);
+  assert.equal(one.initialHeadMin,6);assert.equal(one.initialHeadMax,6);
+  for(const rows of [null,undefined,[],[{}],Array(3),[extents[0],{front:NaN,rear:0},extents[2]],[extents[0],{front:0,rear:-1},extents[2]],[extents[0],{front:10001,rear:0},extents[2]]])
+   assert.throws(()=>compileTrainAuthoredTrafficFootprint(longOpen,offsets,targets,rows,.5,2,80));
+  // Authored extensions are copied into scalar bounds; caller edits cannot mutate a compiled plan.
+  extents[1].front=100;assert.equal(authored.frontOffset,31);
  }
  for(const center of [0,1,31,20*Math.PI-1])for(const target of [.01,4,8,20]){
   const sol=solveTrainWheelbase(circular,center,target,onCircle);
