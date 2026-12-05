@@ -11,6 +11,12 @@ export interface TrainTrafficTransition {
 }
 interface Held {token:object;transition:TrainTrafficTransition}
 export interface TrainTrafficMove {distance:number;blocked:boolean;commit():void;rollback():void}
+/** Read-only prediction in the same unwrapped coordinates as prepare(). */
+export interface TrainTrafficBlockedStop {
+    readonly index:number;
+    readonly gateDistance:number;
+    readonly stopDistance:number;
+}
 export class SplineTrainTrafficBinding {
     private held=new Map<number,Held>();
     private waiting:{index:number;token:object}|null=null;
@@ -35,10 +41,7 @@ export class SplineTrainTrafficBinding {
         this.held=remapped;
         if(this.waiting)this.waiting={index:this.waiting.index-count,token:this.waiting.token};
     }
-    public prepare(transitions:ReadonlyArray<TrainTrafficTransition>,from:number,to:number,tailOffset:number,clearance:number,stopGap:number,period=0):TrainTrafficMove{
-        if(![from,to,tailOffset,clearance,stopGap,period].every(Number.isFinite)||from<0||to<from||tailOffset<0||clearance<0||stopGap<=0||period<0||
-           (period>0&&(from>=period||period<=tailOffset+clearance+stopGap||to-from>period-stopGap+1e-8)))
-            throw Error('Invalid train traffic movement.');
+    private validateHeld(transitions:ReadonlyArray<TrainTrafficTransition>):void{
         for(const [index,h] of this.held){
             const current=transitions[index],slot=splineTrafficGate.reservation(h.token);
             if(!current||current.junction!==h.transition.junction||current.exitIndex!==h.transition.exitIndex||
@@ -46,6 +49,37 @@ export class SplineTrainTrafficBinding {
                (h.transition.capacity>0&&(!slot||slot.junction!==current.junction||slot.exitIndex!==current.exitIndex)))
                 throw Error('Train traffic reservation invalidated; stop and reinitialize safely.');
         }
+    }
+    private upcomingEvents(transitions:ReadonlyArray<TrainTrafficTransition>,from:number,period:number){
+        const events=transitions.map((t,index)=>({index,t:period>0&&t.distance<=from?{...t,distance:t.distance+period}:t}));
+        if(period>0)events.sort((a,b)=>a.t.distance-b.t.distance);
+        return events;
+    }
+    /** Preview the first currently unavailable gate without enqueuing,
+     * granting, releasing, or replacing tokens. Not a promise of admission:
+     * the authoritative prepare() must still run for the actual movement. */
+    public firstBlockedStop(transitions:ReadonlyArray<TrainTrafficTransition>,from:number,stopGap:number,period=0):TrainTrafficBlockedStop|null{
+        if(![from,stopGap,period].every(Number.isFinite)||from<0||stopGap<=0||period<0||
+           (period>0&&(from>=period||stopGap>=period)))
+            throw Error('Invalid train traffic lookahead.');
+        this.validateHeld(transitions);
+        for(const {index,t} of this.upcomingEvents(transitions,from,period)){
+            if(t.distance<=from)continue;
+            const held=this.held.get(index);
+            if(held&&(period===0||Math.abs(held.transition.distance-t.distance)<1e-8))continue;
+            // An old loop occurrence cannot be overwritten, even if the
+            // gate would otherwise accept this owner. Same rule as prepare.
+            const token=this.waiting?.index===index?this.waiting.token:{};
+            if(held||!splineTrafficGate.canEnter(token,t.junction,t.exitIndex,t.capacity,t.green,0))
+                return Object.freeze({index,gateDistance:t.distance,stopDistance:Math.max(from,t.distance-stopGap)});
+        }
+        return null;
+    }
+    public prepare(transitions:ReadonlyArray<TrainTrafficTransition>,from:number,to:number,tailOffset:number,clearance:number,stopGap:number,period=0):TrainTrafficMove{
+        if(![from,to,tailOffset,clearance,stopGap,period].every(Number.isFinite)||from<0||to<from||tailOffset<0||clearance<0||stopGap<=0||period<0||
+           (period>0&&(from>=period||period<=tailOffset+clearance+stopGap||to-from>period-stopGap+1e-8)))
+            throw Error('Invalid train traffic movement.');
+        this.validateHeld(transitions);
         const acquired:number[]=[];
         let distance=to,blocked=false,finished=false;
         const rollback=()=>{
@@ -54,9 +88,7 @@ export class SplineTrainTrafficBinding {
             this.cancelWait();
         };
         try{
-            const events=transitions.map((t,index)=>({index,t:period>0&&t.distance<=from?{...t,distance:t.distance+period}:t}));
-            if(period>0)events.sort((a,b)=>a.t.distance-b.t.distance);
-            for(const {index,t} of events){
+            for(const {index,t} of this.upcomingEvents(transitions,from,period)){
                 if(t.distance<=from||t.distance-stopGap>to)continue;
                 const held=this.held.get(index);
                 if(held){

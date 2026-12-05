@@ -508,6 +508,52 @@ export function advanceTrainEndpointSlack(state:TrainSlackMotion,downstream:read
     // Ignore unused time after arrival; playback pauses at the endpoint.
     return finish(true);
 }
+/** Pure traffic braking proposal, before actual gate admission. */
+export interface TrainTrafficBrakeStep extends TrainSlackPropagationStep {
+    readonly stopped:boolean;
+    readonly emergency:boolean;
+    readonly capped:boolean;
+}
+/** A finite stop distance is a current lookahead bound, not a reservation.
+ * Plan an analytic stop using the existing endpoint profile. If stopping
+ * distance is already too long, command maximum deceleration and clamp
+ * with a kinematic hard stop only at contact. A work cap truncates elapsed
+ * time rather than forcing a stop. No state mutation or gate side effects. */
+export function planTrainTrafficBrake(state:TrainSlackMotion,downstream:readonly number[],
+    targetSpeed:number,acceleration:number,deceleration:number,response:number,dt:number,
+    remaining:number|null,travelCap:number):TrainTrafficBrakeStep{
+    const free=advanceTrainSlackPropagation(state,downstream,targetSpeed,acceleration,deceleration,response,dt);
+    if((remaining!==null&&(!Number.isFinite(remaining)||remaining<0||remaining>1e9))||
+       !Number.isFinite(travelCap)||travelCap<0||travelCap>1e9)
+        throw Error('Invalid train traffic braking bounds.');
+    const stopping=state.speed*state.speed/(2*deceleration);
+    const tolerance=remaining===null?0:1e-8+64*Number.EPSILON*Math.max(1,remaining,stopping);
+    const emergency=remaining!==null&&stopping>remaining+tolerance;
+    const evaluate=(time:number):TrainSlackPropagationStep=>{
+        if(remaining===null)return time===dt?free:advanceTrainSlackPropagation(state,downstream,targetSpeed,acceleration,deceleration,response,time);
+        if(emergency){
+            const braking=advanceTrainSlackPropagation(state,downstream,0,acceleration,deceleration,response,time);
+            return braking.distance>=remaining?reconcileTrainTrafficSlack(state,downstream,0,acceleration,deceleration,response,time,remaining,true):braking;
+        }
+        return advanceTrainEndpointSlack(state,downstream,targetSpeed,acceleration,deceleration,response,time,remaining);
+    };
+    // A stationary denied train must not evolve bias while waiting.
+    if(remaining===0)return {speed:0,bias:state.bias,downstream:downstream.slice(),distance:0,stopped:true,emergency,capped:false};
+    let step=evaluate(dt),capped=false;
+    if(step.distance>travelCap){
+        // Invert the monotone integrated distance of the actual multi-phase
+        // profile, not the free acceleration ramp. Keep the lower bracket
+        // so rounding never pushes the proposal beyond the work cap.
+        let lo=0,hi=dt;
+        step=evaluate(0);
+        for(let i=0;i<56;i++){
+            const mid=lo+(hi-lo)*.5,trial=evaluate(mid);
+            if(trial.distance<=travelCap){lo=mid;step=trial;}else hi=mid;
+        }
+        capped=true;
+    }
+    return {...step,stopped:remaining!==null&&step.distance>=remaining&&step.speed===0,emergency,capped};
+}
 export interface TrainCouplerSample {front:TrainDirection;forward:TrainDirection}
 export interface TrainCouplerSolution<T extends TrainCouplerSample>{gap:number;measured:number;sample:T}
 /** Search locally behind the preceding car. Positive separation must point

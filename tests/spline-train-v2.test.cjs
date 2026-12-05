@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const root=path.resolve(__dirname,'..'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'spline-train-'));
 try{
  cp.execFileSync('tsc',['-p',root+'/tsconfig.runtime.json','--noEmit','false','--outDir',dir],{stdio:'pipe'});
- const {compileTrainRoute,locateTrainCars,normalizeTrainHead,advanceTrainHead,trainProgressAtDistance,trainHistoryDiscardCount,locateTrainDistance,trainChordAxes,solveTrainWheelbase,trainWheelbaseSampleEnvelope,compileTrainAuthoredTrafficFootprint,compileTrainCoupledTrafficFootprint,solveTrainCoupler,trainCouplerGapRange,advanceTrainSlackMotion,advanceTrainSlackPropagation,reconcileTrainTrafficSlack,advanceTrainEndpointSlack,compileTrainCouplerBudget,compileTrainCouplerLayout,trainTrafficEnvelope,compileTrainSpacing,compileTrainLengthSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead}=require(dir+'/Core/SplineTrainMath.js');
+ const {compileTrainRoute,locateTrainCars,normalizeTrainHead,advanceTrainHead,trainProgressAtDistance,trainHistoryDiscardCount,locateTrainDistance,trainChordAxes,solveTrainWheelbase,trainWheelbaseSampleEnvelope,compileTrainAuthoredTrafficFootprint,compileTrainCoupledTrafficFootprint,solveTrainCoupler,trainCouplerGapRange,advanceTrainSlackMotion,advanceTrainSlackPropagation,reconcileTrainTrafficSlack,advanceTrainEndpointSlack,planTrainTrafficBrake,compileTrainCouplerBudget,compileTrainCouplerLayout,trainTrafficEnvelope,compileTrainSpacing,compileTrainLengthSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead}=require(dir+'/Core/SplineTrainMath.js');
  const arc=(length)=>[{progress:0,distance:0},{progress:.5,distance:length*.25},{progress:1,distance:length}];
  const leg=(length,backwards=false)=>({arc:arc(length),backwards});
  const route=compileTrainRoute([leg(10),leg(20,true)],false);
@@ -226,6 +226,27 @@ try{
    result.downstream.forEach((v,i)=>assert(Math.abs(v-expected.downstream[i])<1e-8));
   }
   for(const bad of [-1,NaN,Infinity,free.distance+1])assert.throws(()=>run(state,down,4,2,bad,false));
+ }
+ // Traffic-aware braking proposal: exact moving profile, no gate side
+ // effects, emergency clamp and bounded time-prefix truncation.
+ {
+  const state={speed:0,bias:0},down=[0,.2];
+  const plan=(s=state,d=down,command=4,dt=10,remaining=3,cap=100)=>planTrainTrafficBrake(s,d,command,4,6,.3,dt,remaining,cap);
+  const close=(a,b)=>assert(Math.abs(a-b)<1e-8);
+  const stop=plan();assert(stop.stopped);assert(!stop.emergency);assert.equal(stop.speed,0);assert.equal(stop.distance,3);assert(stop.bias<0);
+  const expected=advanceTrainEndpointSlack(state,down,4,4,6,.3,10,3);
+  close(stop.bias,expected.bias);stop.downstream.forEach((x,i)=>close(x,expected.downstream[i]));
+  const early=plan(state,down,4,.25,3);assert(!early.stopped);assert.equal(early.speed,1);assert.equal(early.distance,.125);
+  const cap=plan(state,down,4,10,3,.5);assert(cap.capped);assert(!cap.stopped);close(cap.distance,.5);close(cap.speed,2);
+  const duringBrake=plan(state,down,4,10,3,2.8);assert(duringBrake.capped);close(duringBrake.distance,2.8);assert(duringBrake.speed<4&&duringBrake.speed>0);
+  const free=plan(state,down,4,2,null,100);assert(!free.stopped);assert.equal(free.distance,6);assert.equal(free.speed,4);
+  const fast={speed:4,bias:.3},emergency=plan(fast,down,4,10,.25);
+  assert(emergency.emergency&&emergency.stopped);assert.equal(emergency.speed,0);assert.equal(emergency.distance,.25);
+  const braking=plan(fast,down,4,.01,.25);assert(braking.emergency&&!braking.stopped);close(braking.speed,3.94);assert(braking.distance<.25);
+  const frozen=plan({speed:0,bias:stop.bias},stop.downstream,4,100,0);
+  assert(frozen.stopped);assert.equal(frozen.bias,stop.bias);assert.deepEqual(frozen.downstream,stop.downstream);
+  const zero=plan(state,down,0,10,3);assert(!zero.stopped);assert.equal(zero.distance,0);assert.equal(zero.speed,0);
+  for(const invalid of [-1,NaN,Infinity]){assert.throws(()=>plan(state,down,4,1,invalid));assert.throws(()=>plan(state,down,4,1,3,invalid));}
  }
  // Sequential arc budgets reserve space for all downstream pairs and the uncoupled loop seam.
  const openBudget=compileTrainCouplerBudget(route,12,[4,4,4],1);
@@ -893,6 +914,40 @@ try{
   auto.autoBrakeAtEnd=false;assert(auto.seekRouteDistance(20));
 
   const {splineTrafficGate:gate}=require(dir+'/Core/SplineTrafficGate.js');
+  // Lookahead is observational: no queue or slot until prepare; current
+  // held occurrences bypass signals, next lap occurrences cannot overwrite.
+  {
+   const {SplineTrainTrafficBinding}=require(dir+'/Core/SplineTrainTrafficBinding.js');
+   const binding=new SplineTrainTrafficBinding(),ja={},jb={};
+   const first={distance:20,junction:ja,exitIndex:0,capacity:1,green:true};
+   const second={distance:40,junction:jb,exitIndex:0,capacity:1,green:false};
+   const rows=[first,second];
+   const inspect=(from=5,period=0)=>binding.firstBlockedStop(rows,from,2,period);
+   assert.deepEqual(inspect(),{index:1,gateDistance:40,stopDistance:38});
+   assert.equal(gate.size,0);assert.equal(gate.waitingCount,0);
+   const other={};assert(gate.move(other,ja,0,1));
+   assert.deepEqual(inspect(),{index:0,gateDistance:20,stopDistance:18});
+   assert.equal(gate.size,1);assert.equal(gate.waitingCount,0);
+   const waiting=binding.prepare(rows,5,18,4,.5,2);assert(waiting.blocked);waiting.commit();
+   assert.equal(gate.waiting(ja,0),1);gate.release(other);
+   const behind={};assert(!gate.move(behind,ja,0,1));
+   assert.deepEqual(inspect(18),{index:1,gateDistance:40,stopDistance:38});
+   assert.equal(gate.waiting(ja,0),2);assert.equal(gate.size,0);
+   binding.prepare(rows,18,19,4,.5,2).commit();assert.equal(gate.count(ja,0),1);
+   first.green=false;assert.deepEqual(inspect(19),{index:1,gateDistance:40,stopDistance:38});
+   assert.equal(gate.count(ja,0),1);
+   first.green=true;second.green=true;
+   assert.deepEqual(inspect(21,60),{index:0,gateDistance:80,stopDistance:78});
+   assert.equal(gate.count(ja,0),1);
+   binding.clear();gate.release(behind);assert.equal(gate.size,0);assert.equal(gate.waitingCount,0);
+   assert.equal(inspect(21,60),null);
+   second.green=false;assert.deepEqual(inspect(39,60),{index:1,gateDistance:40,stopDistance:39});
+   assert.deepEqual(inspect(41,60),{index:1,gateDistance:100,stopDistance:98});
+   assert.throws(()=>binding.firstBlockedStop(rows,60,2,60),/lookahead/);
+   binding.prepare(rows,5,19,4,.5,2).commit();gate.releaseJunction(ja);
+   assert.throws(()=>inspect(19),/invalidated/);binding.clear();
+   assert.equal(gate.size,0);assert.equal(gate.waitingCount,0);
+  }
   const junction=(from,to,reverse=false)=>{const j={node:new Node(),enabled:true,connections:[{spline:from,getProgress:()=>1},{spline:to,getProgress:()=>reverse?1:0,exitDirection:reverse?2:1,maxFollowers:1,trafficSignal:0}]};activeJunctions.add(j);return j;};
   const x=spline(0,10),y=spline(10,13),z=spline(13,40),j1=junction(x,y),j2=junction(y,z);
   const t=new SplineTrainController();t.legs=[{spline:x,backwards:false},{spline:y,backwards:false,entryJunction:j1,junctionEntryIndex:0,junctionExitIndex:1},{spline:z,backwards:false,entryJunction:j2,junctionEntryIndex:0,junctionExitIndex:1}];
