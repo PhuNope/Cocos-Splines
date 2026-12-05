@@ -960,6 +960,16 @@ try{
    middle.span=0;assert(!rigidTraffic.seekRouteDistance(0));middle.span=4;
    middle.span=30;assert(!rigidTraffic.seekRouteDistance(0));middle.span=4;
    assert(!rigidTraffic.seekRouteDistance(71));assert.match(rigidTraffic.lastError,/first junction/);
+   const bound=rigidTraffic.cars.slice(0,2).map(car=>{
+    const binding=new SplineTrainBogieBinding();binding.car=car;
+    binding.front=new Node();binding.rear=new Node();binding.front.parent=binding.rear.parent=car;
+    return binding;
+   });
+   rigidTraffic.bogieBindings=bound.slice();
+   bound[0].front.parent=null;assert(!rigidTraffic.seekRouteDistance(0));assert.match(rigidTraffic.lastError,/direct children/);
+   bound[0].front.parent=bound[0].car;
+   rigidTraffic.bogieBindings=[bound[0],bound[0]];assert(!rigidTraffic.seekRouteDistance(0));
+   rigidTraffic.bogieBindings=bound.slice();
    rj1.connections[1].trafficSignal=1;
    assert(rigidTraffic.seekRouteDistance(0),rigidTraffic.lastError);assert.equal(rigidTraffic.currentDistance,29);
    assert.deepEqual(rigidTraffic.getCarLocations().map(p=>p.routeDistance),[29,19,9]);
@@ -968,7 +978,22 @@ try{
    rigidTraffic.lateUpdate(39);assert.equal(rigidTraffic.currentDistance,109.5);assert.equal(gate.count(rj1,1),1);
    rigidTraffic.lateUpdate(.25);assert.equal(gate.count(rj1,1),0);assert(gate.move(waiter,rj1,1,1));gate.release(waiter);
    rigidTraffic.lateUpdate(10.25);assert.equal(rigidTraffic.currentDistance,120);assert.equal(gate.count(rj2,1),1);
+   const nodes=[...rigidTraffic.cars,...bound.flatMap(b=>[b.front,b.rear])];
+   const poseSnapshot=()=>nodes.map(n=>({p:n.worldPosition.clone(),q:n.worldRotation.clone()}));
    const old=rigidTraffic.cars.map(n=>n.worldPosition.clone());
+   const oldPoses=poseSnapshot();
+   const rejectBogieEdit=()=>{
+    assert(rigidTraffic.play());rigidTraffic.lateUpdate(1);
+    assert(!rigidTraffic.isPlaying);assert.match(rigidTraffic.lastError,/consist changed/);
+    assert.equal(rigidTraffic.currentDistance,120);assert.equal(gate.count(rj2,1),1);
+    assert.deepEqual(poseSnapshot(),oldPoses);
+   };
+   const firstFront=bound[0].front;
+   bound[0].front=bound[0].rear;bound[0].rear=firstFront;rejectBogieEdit();
+   bound[0].rear=bound[0].front;bound[0].front=firstFront;
+   bound[0].rotationOffset.y=10;rejectBogieEdit();bound[0].rotationOffset.y=0;
+   rigidTraffic.bogieBindings=[bound[0]];rejectBogieEdit();rigidTraffic.bogieBindings=bound.slice().reverse();
+   assert(rigidTraffic.play());
    // Valid span edit that leaves the aggregate unchanged must still stop.
    middle.span=3.9;rigidTraffic.lateUpdate(1);assert(!rigidTraffic.isPlaying);assert.match(rigidTraffic.lastError,/consist changed/);
    assert.equal(gate.count(rj2,1),1);assert.deepEqual(rigidTraffic.cars.map(n=>n.worldPosition),old);
@@ -976,7 +1001,16 @@ try{
    assert(!rigidTraffic.isPlaying);assert.equal(gate.size,0);
    rigidTraffic.onDisable();assert(rigidTraffic.seekRouteDistance(0));assert(rigidTraffic.play());rigidTraffic.cars[1].fail=true;
    rigidTraffic.lateUpdate(100);assert(!rigidTraffic.isPlaying);assert.equal(rigidTraffic.currentDistance,29);assert.equal(gate.size,0);
-   rigidTraffic.onDisable();
+   // Fail a pivot write after all body writes while acquiring a new gate.
+   const initial=poseSnapshot();assert(rigidTraffic.play());bound[1].rear.fail=true;
+   rigidTraffic.lateUpdate(60);assert(!rigidTraffic.isPlaying);assert.equal(rigidTraffic.currentDistance,29);
+   assert.equal(gate.size,0);assert.deepEqual(poseSnapshot(),initial);
+   // Fail after a previous slot is committed; only newly acquired slots roll back.
+   assert(rigidTraffic.play());rigidTraffic.lateUpdate(51);assert.equal(rigidTraffic.currentDistance,80);assert.equal(gate.count(rj1,1),1);
+   const admitted=poseSnapshot();bound[0].front.fail=true;
+   rigidTraffic.lateUpdate(40);assert(!rigidTraffic.isPlaying);assert.equal(rigidTraffic.currentDistance,80);
+   assert.equal(gate.count(rj1,1),1);assert.equal(gate.count(rj2,1),0);assert.deepEqual(poseSnapshot(),admitted);
+   rigidTraffic.onDisable();assert.equal(gate.size,0);
    const ca=circleLeg(0,period/2),cb=circleLeg(period,period/2),cj=junction(ca,cb,true),cs=junction(cb,ca);
    cs.connections[0].getProgress=()=>0;
    const rtLoop=new SplineTrainController();
@@ -985,6 +1019,9 @@ try{
    rtLoop.rigidWheelbase=true;rtLoop.centerOnBogieChord=true;rtLoop.cars=[new Node(),new Node()];rtLoop.centerSpacing=5;
    rtLoop.orientationSpan=2;rtLoop.orientationOverrides=[Object.assign(new SplineTrainOrientationOverride(),{car:rtLoop.cars[1],span:4})];
    rtLoop.trafficFootprints=rtLoop.cars.map(car=>Object.assign(new SplineTrainTrafficFootprint(),{car,front:1,rear:1}));
+   const loopBinding=new SplineTrainBogieBinding();loopBinding.car=rtLoop.cars[1];
+   loopBinding.front=new Node();loopBinding.rear=new Node();loopBinding.front.parent=loopBinding.rear.parent=loopBinding.car;
+   rtLoop.bogieBindings=[loopBinding];
    rtLoop.trafficStopGap=.5;rtLoop.trafficTailClearance=.5;rtLoop.speed=1;
    assert(!rtLoop.seekRouteDistance(13));assert.match(rtLoop.lastError,/after the seam/);
    assert(rtLoop.seekRouteDistance(14),rtLoop.lastError);assert(rtLoop.play());
@@ -997,6 +1034,11 @@ try{
     const d=rtLoop.currentDistance-i*5,half=radius*Math.asin((i?4:2)/(2*radius)),a=point(d-half),b=point(d+half);
     assert(Math.hypot(car.worldPosition.x-(a.x+b.x)/2,car.worldPosition.z-(a.z+b.z)/2)<1e-5);
    }
+   const loopD=rtLoop.currentDistance-5,loopHalf=radius*Math.asin(4/(2*radius));
+   const loopFront=point(loopD+loopHalf),loopRear=point(loopD-loopHalf);
+   for(const [actual,expected] of [[loopBinding.front.worldPosition,loopFront],[loopBinding.rear.worldPosition,loopRear]])
+    assert(Math.hypot(actual.x-expected.x,actual.y-expected.y,actual.z-expected.z)<1e-5);
+   assert(Math.abs(Math.hypot(loopBinding.front.worldPosition.x-loopBinding.rear.worldPosition.x,loopBinding.front.worldPosition.z-loopBinding.rear.worldPosition.z)-4)<1e-5);
    rtLoop.lateUpdate(13.49);assert.equal(gate.count(cs,1),1);rtLoop.lateUpdate(.02);assert.equal(gate.count(cs,1),0);
    rtLoop.onDisable();assert.equal(gate.size,0);
   }
