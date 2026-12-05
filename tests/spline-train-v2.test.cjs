@@ -1093,6 +1093,88 @@ try{
    rtLoop.lateUpdate(13.49);assert.equal(gate.count(cs,1),1);rtLoop.lateUpdate(.02);assert.equal(gate.count(cs,1),0);
    rtLoop.onDisable();assert.equal(gate.size,0);
   }
+  // Static coupled traffic: variable logical centers, conservative gate
+  // envelope, effective geometry snapshot, and transactional solver failure.
+  {
+   const sa=spline(0,100),sb=spline(100,160),sc=spline(160,240),sj1=junction(sa,sb),sj2=junction(sb,sc);
+   const train=new SplineTrainController();
+   train.legs=[{spline:sa,backwards:false},{spline:sb,backwards:false,entryJunction:sj1,junctionEntryIndex:0,junctionExitIndex:1},{spline:sc,backwards:false,entryJunction:sj2,junctionEntryIndex:0,junctionExitIndex:1}];
+   train.cars=[new Node(),new Node(),new Node()];
+   train.useCarLengths=true;train.defaultCarLength=4;train.couplingGap=1;
+   const lengths=train.cars.map((car,i)=>Object.assign(new SplineTrainLengthOverride(),{car,length:[4,6,2][i]}));
+   train.lengthOverrides=lengths;
+   const anchors=train.cars.map((car,i)=>Object.assign(new SplineTrainCouplerOffset(),{car,front:[2,3,1][i],rear:[2,3,1][i]}));
+   train.couplerOffsets=anchors;
+   train.rigidWheelbase=true;train.centerOnBogieChord=true;train.constrainCouplers=true;train.orientationSpan=2;
+   train.orientationOverrides=[Object.assign(new SplineTrainOrientationOverride(),{car:train.cars[1],span:4}),Object.assign(new SplineTrainOrientationOverride(),{car:train.cars[2],span:1})];
+   train.trafficFootprints=train.cars.map((car,i)=>Object.assign(new SplineTrainTrafficFootprint(),{car,front:[1,3,0][i],rear:[2,4,1][i]}));
+   const binding=new SplineTrainBogieBinding();binding.car=train.cars[1];binding.front=new Node();binding.rear=new Node();binding.front.parent=binding.rear.parent=binding.car;
+   train.bogieBindings=[binding];
+   train.enableTraffic=true;train.speed=1;train.trafficStopGap=.5;train.trafficTailClearance=.5;
+   assert(!train.seekRouteDistance(0));train.useAuthoredTrafficFootprint=true;
+   train.dynamicCouplerSlack=true;assert(!train.seekRouteDistance(0));assert.match(train.lastError,/Dynamic coupler slack/);train.dynamicCouplerSlack=false;
+   train.couplerSlack=.2;train.constrainCouplers=false;assert(!train.seekRouteDistance(0));train.constrainCouplers=true;
+   assert(!train.seekRouteDistance(84));assert.match(train.lastError,/first junction/);
+   sj1.connections[1].trafficSignal=1;
+   assert(train.seekRouteDistance(0),train.lastError);assert.equal(train.currentDistance,32);
+   assert.deepEqual(train.getCarLocations().map(x=>x.routeDistance),[32,26,21]);
+   const checkGap=()=>{
+    for(let i=1;i<train.cars.length;i++){
+     const ahead=train.cars[i-1],behind=train.cars[i];
+     const anchor=(car,d)=>{const p=car.worldPosition,v=car.worldRotation.axes.z;return {x:p.x+v.x*d,y:p.y+v.y*d,z:p.z+v.z*d};};
+     const value=dist(anchor(ahead,-anchors[i-1].rear),anchor(behind,anchors[i].front));
+     assert(value>=.8&&value<=1.2);
+    }
+    assert(Math.abs(dist(binding.front.worldPosition,binding.rear.worldPosition)-4)<4e-6);
+   };
+   checkGap();assert(train.play());train.lateUpdate(100);assert.equal(train.currentDistance,83.5);assert(train.trafficWaiting);checkGap();
+   sj1.connections[1].trafficSignal=0;const queued={};assert(!gate.move(queued,sj1,1,1));
+   train.lateUpdate(49);assert.equal(train.currentDistance,132.5);assert.equal(gate.count(sj1,1),1);
+   train.lateUpdate(.25);assert.equal(gate.count(sj1,1),0);assert(gate.move(queued,sj1,1,1));gate.release(queued);
+   train.lateUpdate(27.25);assert.equal(train.currentDistance,160);assert.equal(gate.count(sj2,1),1);checkGap();
+   const nodes=[...train.cars,binding.front,binding.rear];
+   const snapshot=()=>({head:train.currentDistance,locations:train.getCarLocations(),poses:nodes.map(n=>[n.worldPosition.clone(),n.worldRotation.clone()])});
+   const before=snapshot();
+   const rejectEdit=()=>{assert(train.play());train.lateUpdate(1);assert(!train.isPlaying);assert.match(train.lastError,/consist changed/);assert.deepEqual(snapshot(),before);assert.equal(gate.count(sj2,1),1);};
+   // The interior length edit leaves explicit anchor spacing unchanged.
+   lengths[1].length=5;rejectEdit();lengths[1].length=6;
+   // Counterbalancing anchor edits preserve both pair gaps and outer bounds.
+   anchors[0].rear=2.1;anchors[1].front=2.9;rejectEdit();anchors[0].rear=2;anchors[1].front=3;
+   train.couplerSlack=.1;rejectEdit();train.couplerSlack=.2;
+   train.couplerOffsets=anchors.slice().reverse();train.lengthOverrides=lengths.slice().reverse();
+   assert(train.play());train.lateUpdate(100);assert.equal(train.currentDistance,224);assert(!train.isPlaying);assert.equal(gate.size,0);checkGap();
+   train.onDisable();assert(train.seekRouteDistance(0));assert(train.play());train.lateUpdate(68);
+   assert.equal(train.currentDistance,100);assert.equal(gate.count(sj1,1),1);
+   const admitted=snapshot();
+   // A degenerate candidate geometry fails the solve after gate acquisition.
+   const savedPoint=sc.point;sc.point=()=>new Vec3(160);
+   train.lateUpdate(70);assert(!train.isPlaying);assert.match(train.lastError,/wheelbase|coupler/i);
+   assert.deepEqual(snapshot(),admitted);assert.equal(gate.count(sj1,1),1);assert.equal(gate.count(sj2,1),0);sc.point=savedPoint;
+   assert(train.play());binding.rear.fail=true;train.lateUpdate(60);assert(!train.isPlaying);
+   assert.deepEqual(snapshot(),admitted);assert.equal(gate.count(sj1,1),1);assert.equal(gate.count(sj2,1),0);
+   train.onDisable();assert.equal(gate.size,0);
+   // Curved reversed loop, exact geometric coupling, no seam pair.
+   const ca=circleLeg(0,period/2),cb=circleLeg(period,period/2),cj=junction(ca,cb,true),cs=junction(cb,ca);
+   cs.connections[0].getProgress=()=>0;
+   train.legs=[{spline:ca,backwards:false,entryJunction:cs,junctionEntryIndex:0,junctionExitIndex:1},{spline:cb,backwards:true,entryJunction:cj,junctionEntryIndex:0,junctionExitIndex:1}];
+   train.loopRoute=true;train.lengthOverrides=[];train.couplerOffsets=[];train.orientationOverrides=[];train.couplerSlack=0;
+   train.trafficFootprints=train.cars.map(car=>Object.assign(new SplineTrainTrafficFootprint(),{car,front:1,rear:1}));
+   assert(!train.seekRouteDistance(24));assert.match(train.lastError,/after the seam/);
+   assert(train.seekRouteDistance(25),train.lastError);assert(train.play());
+   cj.connections[1].trafficSignal=1;train.lateUpdate(100);assert(Math.abs(train.currentDistance-(period/2-5.5))<1e-8);
+   cj.connections[1].trafficSignal=0;cs.connections[1].trafficSignal=1;train.lateUpdate(100);
+   assert(Math.abs(train.currentDistance-(period-5.5))<1e-8);assert.equal(gate.count(cj,1),0);
+   cs.connections[1].trafficSignal=0;train.lateUpdate(6.5);
+   assert(Math.abs(train.currentDistance-1)<1e-8);assert.equal(train.trafficCompletedLaps,1);assert.equal(gate.count(cs,1),1);
+   const positions=train.getCarLocations().map(x=>(train.currentDistance-x.routeDistance+period)%period);
+   for(let i=1;i<positions.length;i++){
+    const a=train.cars[i-1],b=train.cars[i],pa=a.worldPosition,pb=b.worldPosition,va=a.worldRotation.axes.z,vb=b.worldRotation.axes.z;
+    const gap=dist({x:pa.x-2*va.x,y:pa.y-2*va.y,z:pa.z-2*va.z},{x:pb.x+2*vb.x,y:pb.y+2*vb.y,z:pb.z+2*vb.z});
+    assert(Math.abs(gap-1)<1e-5);assert(positions[i]-positions[i-1]>=2.5&&positions[i]-positions[i-1]<=10);
+   }
+   train.lateUpdate(24.49);assert.equal(gate.count(cs,1),1);train.lateUpdate(.02);assert.equal(gate.count(cs,1),0);
+   train.onDisable();assert.equal(gate.size,0);
+  }
   // Manual dynamic branch history. A branch may be changed while waiting,
   // but never after admission; wagons sample the committed prefix.
   const main=spline(0,10),left=spline(10,25),right=spline(35,10),end=spline(35,60);
