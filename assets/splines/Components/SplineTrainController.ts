@@ -3,7 +3,7 @@ import {EDITOR_NOT_IN_PREVIEW} from 'cc/env';
 import {SplineContainer} from '../Core/SplineContainer';
 import {headwayWorldArc} from '../Core/SplineHeadwayWorldArc';
 import {createWorldFrameField} from '../Core/SplineWorldFrames';
-import {compileTrainRoute,locateTrainCars,locateTrainDistance,trainChordAxes,solveTrainWheelbase,solveTrainCoupler,trainCouplerGapRange,advanceTrainSlackMotion,advanceTrainSlackPropagation,advanceTrainEndpointSlack,compileTrainCouplerBudget,compileTrainCouplerLayout,trainTrafficEnvelope,compileTrainAuthoredTrafficFootprint,compileTrainCoupledTrafficFootprint,normalizeTrainHead,advanceTrainHead,MAX_TRAIN_CARS,MAX_TRAIN_LEGS} from '../Core/SplineTrainMath';
+import {compileTrainRoute,locateTrainCars,locateTrainDistance,trainChordAxes,solveTrainWheelbase,solveTrainCoupler,trainCouplerGapRange,advanceTrainSlackMotion,advanceTrainSlackPropagation,reconcileTrainTrafficSlack,advanceTrainEndpointSlack,compileTrainCouplerBudget,compileTrainCouplerLayout,trainTrafficEnvelope,compileTrainAuthoredTrafficFootprint,compileTrainCoupledTrafficFootprint,normalizeTrainHead,advanceTrainHead,MAX_TRAIN_CARS,MAX_TRAIN_LEGS} from '../Core/SplineTrainMath';
 import type {TrainRouteMetric,TrainCarLocation,TrainSpacingLayout,TrainCouplerOffsets,TrainSlackMotion,TrainTrafficFootprintExtent,TrainAuthoredTrafficFootprint} from '../Core/SplineTrainMath';
 import {compileTrainSpacing,compileTrainLengthSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead} from '../Core/SplineTrainMath';
 import {trainTailOffset,trainHistoryDiscardCount} from '../Core/SplineTrainMath';
@@ -72,6 +72,8 @@ interface TrainTrafficCouplerSnapshot {
     readonly anchors:readonly TrainCouplerOffsets[];
     readonly gap:number;
     readonly slack:number;
+    readonly dynamic:boolean;
+    readonly propagate:boolean;
 }
 interface PreparedTrafficFootprint {
     readonly plan:TrainAuthoredTrafficFootprint;
@@ -129,11 +131,11 @@ export class SplineTrainController extends Component {
     constrainCouplers=false;
     @property({min:0,max:5000,tooltip:'Allowed gap deviation either way. 0 uses exact coupling. Active with Constrain Couplers.'})
     couplerSlack=0;
-    @property({type:CCBoolean,tooltip:'Ramp train speed and bias coupler slack during acceleration/braking. Fixed non-traffic only.'})
+    @property({type:CCBoolean,tooltip:'Ramp speed and bias slack. Authored traffic uses a hard stop at denied gates.'})
     dynamicCouplerSlack=false;
     @property({type:CCBoolean,tooltip:'Pass slack response through each pair in order. Seek or restart after enabling or reordering.'})
     propagateCouplerSlack=false;
-    @property({type:CCBoolean,tooltip:'Brake automatically at the nominal open-route end. Requires Dynamic Coupler Slack.'})
+    @property({type:CCBoolean,tooltip:'Brake at the nominal open end. Dynamic Coupler Slack, non-traffic only.'})
     autoBrakeAtEnd=false;
     @property({min:.01,max:10000,tooltip:'Acceleration toward Speed in world units per second squared.'})
     driveAcceleration=4;
@@ -230,7 +232,7 @@ export class SplineTrainController extends Component {
             !finite(this.rotationOffset)||this.rotationOffset.x!==0||this.rotationOffset.y!==0||this.rotationOffset.z!==0))
             throw Error('Train coupler constraint requires fixed route, lengths, rigid wheelbase, positive gap, zero body offset and at most 16 cars; traffic requires authored footprint.');
         if(this.dynamicCouplerSlack){
-            if(this.enableTraffic)throw Error('Dynamic coupler slack is unsupported in train traffic.');
+            if(this.enableTraffic&&this.autoBrakeAtEnd)throw Error('Automatic endpoint braking is unsupported in dynamic coupler traffic.');
             if(!this.constrainCouplers||this.couplerSlack<=0)throw Error('Train dynamic slack requires Constrain Couplers and positive Coupler Slack.');
             advanceTrainSlackMotion(this.slackMotion,this.speed,this.driveAcceleration,this.driveDeceleration,this.slackResponseTime,0);
         }
@@ -392,7 +394,8 @@ export class SplineTrainController extends Component {
             const anchors=Object.freeze((this.resolveCouplerOffsets(lengths)??lengths.map(length=>({front:length*.5,rear:length*.5})))
                 .map(a=>Object.freeze({front:a.front,rear:a.rear})));
             trainCouplerGapRange(this.couplingGap,this.couplerSlack);
-            couplers=Object.freeze({lengths,anchors,gap:this.couplingGap,slack:this.couplerSlack});
+            couplers=Object.freeze({lengths,anchors,gap:this.couplingGap,slack:this.couplerSlack,
+                dynamic:this.dynamicCouplerSlack,propagate:this.dynamicCouplerSlack&&this.propagateCouplerSlack});
         }
         const plan=couplers?compileTrainCoupledTrafficFootprint(route.metric,couplers.lengths,couplers.gap,
             spans,rows,this.trafficStopGap,this.trafficTailClearance,firstGate,couplers.anchors):
@@ -464,7 +467,8 @@ export class SplineTrainController extends Component {
             }));
         const couplers=footprint?.couplers??null,oldCouplers=this.committedTrafficCouplers;
         const sameCouplers=(!couplers&&!oldCouplers)||!!(couplers&&oldCouplers&&couplers.gap===oldCouplers.gap&&
-            couplers.slack===oldCouplers.slack&&couplers.lengths.length===oldCouplers.lengths.length&&
+            couplers.slack===oldCouplers.slack&&couplers.dynamic===oldCouplers.dynamic&&couplers.propagate===oldCouplers.propagate&&
+            couplers.lengths.length===oldCouplers.lengths.length&&
             couplers.lengths.every((length,i)=>length===oldCouplers.lengths[i]&&
                 couplers.anchors[i].front===oldCouplers.anchors[i].front&&couplers.anchors[i].rear===oldCouplers.anchors[i].rear));
         if(route!==this.trafficRoute||!sameSpacing||!sameFootprint||!sameSpans||!sameBogies||!sameCouplers||(!spacing&&this.centerSpacing!==this.trafficSpacing)||
@@ -755,12 +759,38 @@ export class SplineTrainController extends Component {
             if((this.dynamicLegs.length>0)!==this.dynamicRouting)throw Error('Dynamic train mode changed; disable and reinitialize safely.');
             if(this.dynamicRouting){this.advanceDynamic(dt);return;}
             const route=this.prepare(),spacing=this.resolveSpacingLayout();
+            if(!!this.trafficRoute!==this.enableTraffic)throw Error('Train traffic mode changed; disable and reinitialize safely.');
             if(this.dynamicCouplerSlack){
-                if(this.trafficRoute||!spacing)throw Error('Invalid train dynamic slack mode.');
+                if(!spacing)throw Error('Invalid train dynamic slack mode.');
                 const propagation=this.propagateCouplerSlack?this.slackPropagation:null;
                 if(this.propagateCouplerSlack&&(!propagation||propagation.cars.length!==this.cars.length||
                     propagation.cars.some((car,i)=>car!==this.cars[i])))
                     throw Error('Train slack propagation requires seek or restart after enabling or changing Cars.');
+                if(this.enableTraffic){
+                    const footprint=this.resolveTrafficFootprint(route,spacing);
+                    if(!footprint)throw Error('Dynamic train traffic requires an authored footprint.');
+                    const transitions=this.trafficTransitions(route,this.legs,0,footprint);
+                    this.verifyTrafficLayout(route,transitions,footprint);
+                    const plan=footprint.plan,period=route.metric.loop?route.metric.length:0;
+                    const downstream=propagation?.downstream??[];
+                    const free=advanceTrainSlackPropagation(this.slackMotion,downstream,this.speed,
+                        this.driveAcceleration,this.driveDeceleration,this.slackResponseTime,dt);
+                    const target=period>0?this.head+Math.min(free.distance,period-plan.stopGap):
+                        Math.min(this.head+free.distance,plan.openHeadMax!);
+                    const move=this.traffic.prepare(transitions,this.head,target,plan.tailOffset,this.trafficTailClearance,plan.stopGap,period);
+                    const arrived=period===0&&!move.blocked&&move.distance>=plan.openHeadMax!;
+                    try{
+                        const step=reconcileTrainTrafficSlack(this.slackMotion,downstream,this.speed,
+                            this.driveAcceleration,this.driveDeceleration,this.slackResponseTime,dt,move.distance-this.head,move.blocked||arrived);
+                        this.place(route,move.distance,step.bias,step.downstream);
+                        move.commit();
+                        this.slackMotion={speed:step.speed,bias:step.bias};
+                        this.slackPropagation=propagation?{cars:propagation.cars,downstream:step.downstream}:null;
+                        if(period>0&&move.distance>=period)this.completedLaps++;
+                    }catch(error){move.rollback();throw error;}
+                    if(arrived)this.pause();
+                    return;
+                }
                 const start=normalizeSpacedTrainHead(route.metric,this.head,spacing);
                 const end=route.metric.length-(spacing.openFront??0);
                 const endpoint=this.autoBrakeAtEnd?advanceTrainEndpointSlack(this.slackMotion,propagation?.downstream??[],
@@ -778,7 +808,6 @@ export class SplineTrainController extends Component {
                 return;
             }
             const next=spacing?advanceSpacedTrainHead(route.metric,this.head,this.speed,dt,spacing):advanceTrainHead(route.metric,this.head,this.speed,dt,this.cars.length,this.centerSpacing);
-            if(!!this.trafficRoute!==this.enableTraffic)throw Error('Train traffic mode changed; disable and reinitialize safely.');
             if(this.enableTraffic){
                 const footprint=this.resolveTrafficFootprint(route,spacing);
                 const transitions=this.trafficTransitions(route,this.legs,0,footprint);this.verifyTrafficLayout(route,transitions,footprint);

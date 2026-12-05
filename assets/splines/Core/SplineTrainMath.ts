@@ -426,6 +426,38 @@ export function advanceTrainSlackPropagation(state:TrainSlackMotion,downstream:r
     const values=evolve(evolve([state.bias,...downstream],direction,ramp),0,dt-ramp);
     return {...step,downstream:values.slice(1)};
 }
+/** Reconcile a free drive proposal with the distance actually admitted by
+ * traffic. Integrate only the elapsed moving prefix; discard unused time
+ * at a bounded tick cap. A denied gate or endpoint is a kinematic hard
+ * stop (not a braking model); freeze bias at contact, including at rest.
+ * Pure: callers commit state only after pose and reservation commit. */
+export function reconcileTrainTrafficSlack(state:TrainSlackMotion,downstream:readonly number[],
+    targetSpeed:number,acceleration:number,deceleration:number,response:number,dt:number,
+    admittedDistance:number,hardStop:boolean):TrainSlackPropagationStep{
+    const full=advanceTrainSlackPropagation(state,downstream,targetSpeed,acceleration,deceleration,response,dt);
+    const tolerance=1e-8+32*Number.EPSILON*Math.max(1,full.distance,admittedDistance);
+    if(!Number.isFinite(admittedDistance)||admittedDistance<0||admittedDistance>full.distance+tolerance||typeof hardStop!=='boolean')
+        throw Error('Invalid admitted train traffic motion.');
+    const admitted=Math.min(admittedDistance,full.distance);
+    let used=dt;
+    if(hardStop&&admitted===0)used=0;
+    else if(admitted<full.distance){
+        const difference=targetSpeed-state.speed;
+        const rate=difference>=0?acceleration:-deceleration;
+        const ramp=Math.min(dt,Math.abs(difference/rate));
+        const rampSpeed=state.speed+rate*ramp;
+        const rampDistance=(state.speed+rampSpeed)*.5*ramp;
+        // Stable inverse of d = v*t + a*t²/2, then constant-speed cruise.
+        if(admitted===0)used=0;
+        else if(admitted<=rampDistance){
+            const endSpeed=Math.sqrt(Math.max(0,state.speed*state.speed+2*rate*admitted));
+            used=2*admitted/(state.speed+endSpeed);
+        }else used=ramp+(admitted-rampDistance)/targetSpeed;
+        used=Math.max(0,Math.min(dt,used));
+    }
+    const step=used===dt?full:advanceTrainSlackPropagation(state,downstream,targetSpeed,acceleration,deceleration,response,used);
+    return {...step,distance:admitted,speed:hardStop?0:step.speed};
+}
 /** Endpoint-aware trapezoidal/triangular drive profile. Split a tick at
  * phase boundaries, preserving the exact slack cascade for each segment. */
 export interface TrainEndpointSlackStep extends TrainSlackPropagationStep {readonly arrived:boolean}
