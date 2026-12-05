@@ -198,8 +198,9 @@ export interface TrainWheelbaseSolution {
     readonly measured:number;
 }
 /** Shared maximum search span; do not change independently of the solver. */
+function trainWheelbaseFullSearchSpan(target:number):number{return target*4;}
 function trainWheelbaseSearchSpan(route:TrainRouteMetric,target:number):number{
-    return Math.min(target*4,route.loop?route.length*.5:route.length);
+    return Math.min(trainWheelbaseFullSearchSpan(target),route.loop?route.length*.5:route.length);
 }
 /** Head-relative envelope of possible wheelbase SAMPLE coordinates over
  * all legal fixed-spacing head positions. Rear offset is nonnegative.
@@ -265,6 +266,20 @@ export function compileTrainAuthoredTrafficFootprint(route:TrainRouteMetric,
     stopGap:number,tailClearance:number,firstGateDistance:number|null):TrainAuthoredTrafficFootprint{
     if(!Array.isArray(extents))throw Error('Train traffic footprint requires one explicit extent per car.');
     return compileTrainTrafficAdmission(route,compileTrainSampleEnvelope(route,offsets,targets,extents),stopGap,tailClearance,firstGateDistance);
+}
+/** Open append-only history must reserve the FULL search span, even if a
+ * short initial or rebased route could otherwise clamp the solver's cap.
+ * A fitting envelope keeps every center at least that far inside both
+ * endpoints, so neither append nor prefix discard changes its search window.
+ * No first-gate check here: retained history is not fresh admission. */
+export function compileTrainDynamicAuthoredTrafficFootprint(route:TrainRouteMetric,
+    offsets:readonly number[],targets:readonly number[],extents:readonly TrainTrafficFootprintExtent[],
+    stopGap:number,tailClearance:number):TrainAuthoredTrafficFootprint{
+    if(!route||route.loop!==false||!Array.isArray(targets)||
+       targets.some(target=>!Number.isFinite(target)||target<0||target>10000||
+           trainWheelbaseFullSearchSpan(target)>route.length))
+        throw Error('Dynamic train footprint requires an open route with the full wheelbase search span.');
+    return compileTrainAuthoredTrafficFootprint(route,offsets,targets,extents,stopGap,tailClearance,null);
 }
 function compileTrainTrafficAdmission(route:TrainRouteMetric,sample:TrainWheelbaseSampleEnvelope,
     stopGap:number,tailClearance:number,firstGateDistance:number|null):TrainAuthoredTrafficFootprint{
