@@ -943,6 +943,63 @@ try{
    authored.onDisable();rows[1].front=30;assert(!authored.seekRouteDistance(0));assert.match(authored.lastError,/does not fit/);
    rows[1].front=7;authored.useAuthoredTrafficFootprint=false;assert(authored.seekRouteDistance(0));assert.equal(authored.currentDistance,11);authored.onDisable();
   }
+  // Authored rigid traffic on open and reversed curved loop routes.
+  {
+   const ra=spline(0,80),rb=spline(80,120),rc=spline(120,160),rj1=junction(ra,rb),rj2=junction(rb,rc);
+   const rigidTraffic=new SplineTrainController();
+   rigidTraffic.legs=[{spline:ra,backwards:false},{spline:rb,backwards:false,entryJunction:rj1,junctionEntryIndex:0,junctionExitIndex:1},{spline:rc,backwards:false,entryJunction:rj2,junctionEntryIndex:0,junctionExitIndex:1}];
+   rigidTraffic.cars=[new Node(),new Node(),new Node()];rigidTraffic.centerSpacing=10;
+   rigidTraffic.enableTraffic=true;rigidTraffic.rigidWheelbase=true;rigidTraffic.centerOnBogieChord=true;
+   rigidTraffic.orientationSpan=2;rigidTraffic.speed=1;rigidTraffic.trafficStopGap=.5;rigidTraffic.trafficTailClearance=.5;
+   const middle=Object.assign(new SplineTrainOrientationOverride(),{car:rigidTraffic.cars[1],span:4});
+   rigidTraffic.orientationOverrides=[middle];
+   rigidTraffic.trafficFootprints=rigidTraffic.cars.map((car,i)=>Object.assign(new SplineTrainTrafficFootprint(),{car,front:[1,3,0][i],rear:[2,1,1][i]}));
+   assert(!rigidTraffic.seekRouteDistance(0));rigidTraffic.useAuthoredTrafficFootprint=true;
+   rigidTraffic.rotationOffset=new Vec3(0,1,0);assert(!rigidTraffic.seekRouteDistance(0));rigidTraffic.rotationOffset=new Vec3();
+   rigidTraffic.alignToRoute=false;assert(!rigidTraffic.seekRouteDistance(0));rigidTraffic.alignToRoute=true;
+   middle.span=0;assert(!rigidTraffic.seekRouteDistance(0));middle.span=4;
+   middle.span=30;assert(!rigidTraffic.seekRouteDistance(0));middle.span=4;
+   assert(!rigidTraffic.seekRouteDistance(71));assert.match(rigidTraffic.lastError,/first junction/);
+   rj1.connections[1].trafficSignal=1;
+   assert(rigidTraffic.seekRouteDistance(0),rigidTraffic.lastError);assert.equal(rigidTraffic.currentDistance,29);
+   assert.deepEqual(rigidTraffic.getCarLocations().map(p=>p.routeDistance),[29,19,9]);
+   assert(rigidTraffic.play());rigidTraffic.lateUpdate(100);assert.equal(rigidTraffic.currentDistance,70.5);assert(rigidTraffic.trafficWaiting);
+   rj1.connections[1].trafficSignal=0;const waiter={};assert(!gate.move(waiter,rj1,1,1));
+   rigidTraffic.lateUpdate(39);assert.equal(rigidTraffic.currentDistance,109.5);assert.equal(gate.count(rj1,1),1);
+   rigidTraffic.lateUpdate(.25);assert.equal(gate.count(rj1,1),0);assert(gate.move(waiter,rj1,1,1));gate.release(waiter);
+   rigidTraffic.lateUpdate(10.25);assert.equal(rigidTraffic.currentDistance,120);assert.equal(gate.count(rj2,1),1);
+   const old=rigidTraffic.cars.map(n=>n.worldPosition.clone());
+   // Valid span edit that leaves the aggregate unchanged must still stop.
+   middle.span=3.9;rigidTraffic.lateUpdate(1);assert(!rigidTraffic.isPlaying);assert.match(rigidTraffic.lastError,/consist changed/);
+   assert.equal(gate.count(rj2,1),1);assert.deepEqual(rigidTraffic.cars.map(n=>n.worldPosition),old);
+   middle.span=4;assert(rigidTraffic.play());rigidTraffic.lateUpdate(100);assert.equal(rigidTraffic.currentDistance,151);
+   assert(!rigidTraffic.isPlaying);assert.equal(gate.size,0);
+   rigidTraffic.onDisable();assert(rigidTraffic.seekRouteDistance(0));assert(rigidTraffic.play());rigidTraffic.cars[1].fail=true;
+   rigidTraffic.lateUpdate(100);assert(!rigidTraffic.isPlaying);assert.equal(rigidTraffic.currentDistance,29);assert.equal(gate.size,0);
+   rigidTraffic.onDisable();
+   const ca=circleLeg(0,period/2),cb=circleLeg(period,period/2),cj=junction(ca,cb,true),cs=junction(cb,ca);
+   cs.connections[0].getProgress=()=>0;
+   const rtLoop=new SplineTrainController();
+   rtLoop.legs=[{spline:ca,backwards:false,entryJunction:cs,junctionEntryIndex:0,junctionExitIndex:1},{spline:cb,backwards:true,entryJunction:cj,junctionEntryIndex:0,junctionExitIndex:1}];
+   rtLoop.loopRoute=true;rtLoop.enableTraffic=true;rtLoop.useAuthoredTrafficFootprint=true;
+   rtLoop.rigidWheelbase=true;rtLoop.centerOnBogieChord=true;rtLoop.cars=[new Node(),new Node()];rtLoop.centerSpacing=5;
+   rtLoop.orientationSpan=2;rtLoop.orientationOverrides=[Object.assign(new SplineTrainOrientationOverride(),{car:rtLoop.cars[1],span:4})];
+   rtLoop.trafficFootprints=rtLoop.cars.map(car=>Object.assign(new SplineTrainTrafficFootprint(),{car,front:1,rear:1}));
+   rtLoop.trafficStopGap=.5;rtLoop.trafficTailClearance=.5;rtLoop.speed=1;
+   assert(!rtLoop.seekRouteDistance(13));assert.match(rtLoop.lastError,/after the seam/);
+   assert(rtLoop.seekRouteDistance(14),rtLoop.lastError);assert(rtLoop.play());
+   cj.connections[1].trafficSignal=1;rtLoop.lateUpdate(100);assert(Math.abs(rtLoop.currentDistance-(period/2-5.5))<1e-8);
+   cj.connections[1].trafficSignal=0;cs.connections[1].trafficSignal=1;rtLoop.lateUpdate(100);
+   assert(Math.abs(rtLoop.currentDistance-(period-5.5))<1e-8);assert.equal(gate.count(cj,1),0);
+   cs.connections[1].trafficSignal=0;rtLoop.lateUpdate(6.5);assert(Math.abs(rtLoop.currentDistance-1)<1e-8);
+   assert.equal(rtLoop.trafficCompletedLaps,1);assert.equal(gate.count(cs,1),1);
+   for(const [i,car] of rtLoop.cars.entries()){
+    const d=rtLoop.currentDistance-i*5,half=radius*Math.asin((i?4:2)/(2*radius)),a=point(d-half),b=point(d+half);
+    assert(Math.hypot(car.worldPosition.x-(a.x+b.x)/2,car.worldPosition.z-(a.z+b.z)/2)<1e-5);
+   }
+   rtLoop.lateUpdate(13.49);assert.equal(gate.count(cs,1),1);rtLoop.lateUpdate(.02);assert.equal(gate.count(cs,1),0);
+   rtLoop.onDisable();assert.equal(gate.size,0);
+  }
   // Manual dynamic branch history. A branch may be changed while waiting,
   // but never after admission; wagons sample the committed prefix.
   const main=spline(0,10),left=spline(10,25),right=spline(35,10),end=spline(35,60);
