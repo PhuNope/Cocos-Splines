@@ -3,7 +3,7 @@ import {EDITOR_NOT_IN_PREVIEW} from 'cc/env';
 import {SplineContainer} from '../Core/SplineContainer';
 import {headwayWorldArc} from '../Core/SplineHeadwayWorldArc';
 import {createWorldFrameField} from '../Core/SplineWorldFrames';
-import {compileTrainRoute,locateTrainCars,locateTrainDistance,trainChordAxes,solveTrainWheelbase,solveTrainCoupler,trainCouplerGapRange,advanceTrainSlackMotion,advanceTrainSlackPropagation,reconcileTrainTrafficSlack,advanceTrainEndpointSlack,planTrainTrafficBrake,compileTrainCouplerBudget,compileTrainCouplerLayout,trainTrafficEnvelope,compileTrainAuthoredTrafficFootprint,compileTrainDynamicAuthoredTrafficFootprint,compileTrainCoupledTrafficFootprint,normalizeTrainHead,advanceTrainHead,MAX_TRAIN_CARS,MAX_TRAIN_LEGS} from '../Core/SplineTrainMath';
+import {compileTrainRoute,locateTrainCars,locateTrainDistance,trainChordAxes,solveTrainWheelbase,solveTrainCoupler,trainCouplerGapRange,advanceTrainSlackMotion,advanceTrainSlackPropagation,reconcileTrainTrafficSlack,advanceTrainEndpointSlack,planTrainTrafficBrake,compileTrainCouplerBudget,compileTrainCouplerLayout,trainTrafficEnvelope,compileTrainAuthoredTrafficFootprint,compileTrainDynamicAuthoredTrafficFootprint,compileTrainCoupledTrafficFootprint,compileTrainDynamicCoupledTrafficFootprint,normalizeTrainHead,advanceTrainHead,MAX_TRAIN_CARS,MAX_TRAIN_LEGS} from '../Core/SplineTrainMath';
 import type {TrainRouteMetric,TrainCarLocation,TrainSpacingLayout,TrainCouplerOffsets,TrainSlackMotion,TrainTrafficFootprintExtent,TrainAuthoredTrafficFootprint,TrainTrafficEnvelope} from '../Core/SplineTrainMath';
 import {compileTrainSpacing,compileTrainLengthSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead} from '../Core/SplineTrainMath';
 import {trainTailOffset,trainHistoryDiscardCount,compileTrainDynamicBounds} from '../Core/SplineTrainMath';
@@ -128,7 +128,7 @@ export class SplineTrainController extends Component {
     centerOnBogieChord=false;
     @property({type:CCBoolean,tooltip:'Solve fixed world bogie separation. Requires Center On Bogie Chord and positive spans.'})
     rigidWheelbase=false;
-    @property({type:CCBoolean,tooltip:'Solve coupler gaps. Fixed routes, lengths and rigid wheelbase, max 16 cars; traffic needs Footprint.'})
+    @property({type:CCBoolean,tooltip:'Solve coupler gaps. Lengths, rigid wheelbase, max 16 cars; traffic needs authored footprint.'})
     constrainCouplers=false;
     @property({min:0,max:5000,tooltip:'Allowed gap deviation either way. 0 uses exact coupling. Active with Constrain Couplers.'})
     couplerSlack=0;
@@ -152,7 +152,7 @@ export class SplineTrainController extends Component {
     @property({min:0,max:1,tooltip:'Maximum world gap between consecutive route leg endpoints.'}) maxJoinGap=.01;
     @property({min:0,max:180,tooltip:'Maximum travel tangent angle between route legs.'}) maxJoinAngle=30;
     @property({type:CCBoolean,tooltip:'Every join requires explicit junction links, including the first leg on fixed loops.'}) enableTraffic=false;
-    @property({type:CCBoolean,tooltip:'Reserve arc extents. Dynamic center or rigid spacing; fixed lengths need couplers.'})
+    @property({type:CCBoolean,tooltip:'Reserve arc extents for traffic. Length mode requires Constrain Couplers.'})
     useAuthoredTrafficFootprint=false;
     @property({type:[SplineTrainTrafficFootprint],tooltip:'One row per car when enabled. Front/Rear are arc distances, not mesh bounds.'})
     trafficFootprints:SplineTrainTrafficFootprint[]=[];
@@ -225,20 +225,20 @@ export class SplineTrainController extends Component {
            !Number.isFinite(this.maxJoinGap)||this.maxJoinGap<0||this.maxJoinGap>1||
            !Number.isFinite(this.maxJoinAngle)||this.maxJoinAngle<0||this.maxJoinAngle>180)
             throw Error('Invalid train route/car/continuity settings.');
-        if(this.useAuthoredTrafficFootprint&&(!this.enableTraffic||(this.useCarLengths&&!this.constrainCouplers)||
-           (this.dynamicRouting&&(this.useCarLengths||this.constrainCouplers))))
-            throw Error('Authored train footprint requires traffic; dynamic mode supports center or rigid spacing without lengths or couplers.');
+        if(this.useAuthoredTrafficFootprint&&(!this.enableTraffic||(this.useCarLengths&&!this.constrainCouplers)))
+            throw Error('Authored train footprint requires traffic; length mode requires Constrain Couplers.');
         if(!Number.isFinite(this.orientationSpan)||this.orientationSpan<0||this.orientationSpan>10000)
             throw Error('Invalid train orientation span.');
         if(this.orientationSpan>0&&(this.enableTraffic||this.dynamicRouting)&&!this.authoredRigidTraffic)
             throw Error('Train orientation span currently requires a fixed non-traffic route or authored rigid traffic.');
         if(this.authoredRigidTraffic&&(!finite(this.rotationOffset)||this.rotationOffset.x!==0||this.rotationOffset.y!==0||this.rotationOffset.z!==0))
             throw Error('Authored rigid train traffic requires zero body rotation offset.');
-        if(this.constrainCouplers&&(!this.useCarLengths||!this.rigidWheelbase||(this.enableTraffic&&!this.authoredRigidTraffic)||this.dynamicRouting||
+        if(this.constrainCouplers&&(!this.useCarLengths||!this.rigidWheelbase||(this.enableTraffic&&!this.authoredRigidTraffic)||(this.dynamicRouting&&!this.authoredRigidTraffic)||
             this.cars.length>16||!Number.isFinite(this.couplingGap)||this.couplingGap<.01||this.couplingGap>5000||
             !finite(this.rotationOffset)||this.rotationOffset.x!==0||this.rotationOffset.y!==0||this.rotationOffset.z!==0))
-            throw Error('Train coupler constraint requires fixed route, lengths, rigid wheelbase, positive gap, zero body offset and at most 16 cars; traffic requires authored footprint.');
+            throw Error('Train coupler constraint requires lengths, rigid wheelbase, positive gap, zero body offset and at most 16 cars; traffic and dynamic routing require authored footprint.');
         if(this.dynamicCouplerSlack){
+            if(this.dynamicRouting)throw Error('Dynamic coupler slack is unsupported with dynamic routing.');
             if(this.enableTraffic&&this.autoBrakeAtEnd)throw Error('Automatic endpoint braking is unsupported in dynamic coupler traffic.');
             if(!this.constrainCouplers||this.couplerSlack<=0)throw Error('Train dynamic slack requires Constrain Couplers and positive Coupler Slack.');
             advanceTrainSlackMotion(this.slackMotion,this.speed,this.driveAcceleration,this.driveDeceleration,this.slackResponseTime,0);
@@ -411,8 +411,11 @@ export class SplineTrainController extends Component {
                 dynamic:this.dynamicCouplerSlack,propagate:this.dynamicCouplerSlack&&this.propagateCouplerSlack,
                 autoBrakeForTraffic:this.autoBrakeForTraffic});
         }
-        const plan=couplers?compileTrainCoupledTrafficFootprint(route.metric,couplers.lengths,couplers.gap,
-            spans,rows,this.trafficStopGap,this.trafficTailClearance,firstGate,couplers.anchors):
+        const plan=couplers?(this.dynamicRouting?
+            compileTrainDynamicCoupledTrafficFootprint(route.metric,couplers.lengths,couplers.gap,
+                spans,rows,this.trafficStopGap,this.trafficTailClearance,couplers.anchors):
+            compileTrainCoupledTrafficFootprint(route.metric,couplers.lengths,couplers.gap,
+                spans,rows,this.trafficStopGap,this.trafficTailClearance,firstGate,couplers.anchors)):
             this.dynamicRouting?compileTrainDynamicAuthoredTrafficFootprint(route.metric,layout.offsets,spans,rows,this.trafficStopGap,this.trafficTailClearance):
             compileTrainAuthoredTrafficFootprint(route.metric,layout.offsets,spans,rows,this.trafficStopGap,this.trafficTailClearance,firstGate);
         const bindings=new Map(this.bogieBindings.map(b=>[b.car!,b]));

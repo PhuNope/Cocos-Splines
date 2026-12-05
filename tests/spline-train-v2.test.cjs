@@ -1814,6 +1814,90 @@ try{
    train.lateUpdate(.25);assert.equal(train.historyStartDistance,100);assert.equal(gate.size,0);
    train.onDisable();assert.equal(gate.waitingCount,0);
   }
+  // Static coupled dynamic routing: full pair budget, multiple held
+  // slots, branch rollback, immutable effective layout, and final fit.
+  {
+   const a=spline(0,80),b=spline(80,105),c=spline(105,180),j1=junction(a,b),j2=junction(b,c);
+   const train=new SplineTrainController();
+   train.legs=[{spline:a,backwards:false}];train.cars=[new Node(),new Node(),new Node()];
+   train.enableTraffic=true;train.dynamicRouting=true;train.useAuthoredTrafficFootprint=true;
+   train.useCarLengths=true;train.defaultCarLength=4;train.couplingGap=1;train.couplerSlack=.2;
+   train.rigidWheelbase=true;train.centerOnBogieChord=true;train.constrainCouplers=true;train.orientationSpan=2;
+   const lengths=train.cars.map((car,i)=>Object.assign(new SplineTrainLengthOverride(),{car,length:[4,6,2][i]}));
+   const anchors=train.cars.map((car,i)=>Object.assign(new SplineTrainCouplerOffset(),{car,front:[2,3,1][i],rear:[2,3,1][i]}));
+   train.lengthOverrides=lengths;train.couplerOffsets=anchors;
+   train.orientationOverrides=[Object.assign(new SplineTrainOrientationOverride(),{car:train.cars[1],span:4}),Object.assign(new SplineTrainOrientationOverride(),{car:train.cars[2],span:1})];
+   train.trafficFootprints=train.cars.map((car,i)=>Object.assign(new SplineTrainTrafficFootprint(),{car,front:[1,3,0][i],rear:[2,4,1][i]}));
+   const binding=new SplineTrainBogieBinding();binding.car=train.cars[1];binding.front=new Node();binding.rear=new Node();
+   binding.front.parent=binding.rear.parent=binding.car;train.bogieBindings=[binding];
+   train.trafficStopGap=.5;train.trafficTailClearance=.5;train.speed=1;
+   const snapshot=()=>({head:train.currentDistance,history:train.getRouteHistory(),locations:train.getCarLocations(),poses:[...train.cars,binding.front,binding.rear].map(n=>[n.worldPosition.clone(),n.worldRotation.clone()])});
+   const check=()=>{
+    const loc=train.getCarLocations();
+    for(let i=1;i<train.cars.length;i++){
+     const a=train.cars[i-1],b=train.cars[i],pa=a.worldPosition,pb=b.worldPosition,va=a.worldRotation.axes.z,vb=b.worldRotation.axes.z;
+     const rear=anchors[i-1].rear,front=anchors[i].front;
+     const gap=dist({x:pa.x-rear*va.x,y:pa.y-rear*va.y,z:pa.z-rear*va.z},{x:pb.x+front*vb.x,y:pb.y+front*vb.y,z:pb.z+front*vb.z});
+     assert(gap>=.8-1e-6&&gap<=1.2+1e-6);
+     const nominal=rear+front+1,actual=loc[i-1].routeDistance-loc[i].routeDistance;
+     assert(actual>=nominal*.5&&actual<=nominal*2);
+    }
+    assert(Math.abs(dist(binding.front.worldPosition,binding.rear.worldPosition)-4)<1e-5);
+   };
+   train.useAuthoredTrafficFootprint=false;assert(!train.seekRouteDistance(0));train.useAuthoredTrafficFootprint=true;
+   train.dynamicCouplerSlack=true;assert(!train.seekRouteDistance(0));assert.match(train.lastError,/dynamic routing/);train.dynamicCouplerSlack=false;
+   assert(!train.seekRouteDistance(64));assert.match(train.lastError,/stop margin/);
+   assert(train.seekRouteDistance(0),train.lastError);assert.equal(train.currentDistance,32);assert(train.play());check();
+   train.lateUpdate(100);assert.equal(train.currentDistance,63.5);assert(train.awaitingRouteChoice);
+   j1.connections[1].trafficSignal=1;assert(train.requestJunctionExit(j1,0,1),train.lastError);train.lateUpdate(100);
+   assert(train.trafficWaiting);assert.equal(train.getRouteHistory().length,1);check();
+   j1.connections[1].trafficSignal=0;const queued={};assert(!gate.move(queued,j1,1,1));
+   train.lateUpdate(100);assert.equal(train.currentDistance,88.5);assert.equal(gate.count(j1,1),1);check();
+   assert(train.requestJunctionExit(j2,0,1));const before=snapshot();
+   binding.rear.fail=true;train.lateUpdate(24);
+   assert(!train.isPlaying);assert.deepEqual(snapshot(),before);assert.equal(gate.count(j1,1),1);assert.equal(gate.count(j2,1),0);
+   assert(train.play());train.lateUpdate(24);assert.equal(train.currentDistance,112.5);assert.equal(train.trafficReservations,2);check();
+   const held=snapshot();
+   const reject=()=>{assert(train.play());train.lateUpdate(.25);assert(!train.isPlaying);assert.match(train.lastError,/consist changed/);assert.deepEqual(snapshot(),held);assert.equal(train.trafficReservations,2);};
+   lengths[1].length=5;reject();lengths[1].length=6;
+   anchors[0].rear=2.1;anchors[1].front=2.9;reject();anchors[0].rear=2;anchors[1].front=3;
+   train.couplerSlack=.1;reject();train.couplerSlack=.2;
+   train.lengthOverrides=lengths.slice().reverse();train.couplerOffsets=anchors.slice().reverse();
+   assert(train.play());train.lateUpdate(.25);assert.equal(train.currentDistance,112.75);assert.equal(train.historyStartDistance,80);assert.equal(gate.count(j1,1),0);check();
+   assert(gate.move(queued,j1,1,1));gate.release(queued);
+   train.lateUpdate(24.75);assert.equal(train.currentDistance,137.5);assert.equal(gate.count(j2,1),1);
+   train.lateUpdate(.25);assert.equal(train.historyStartDistance,105);assert.equal(gate.size,0);check();
+   train.lateUpdate(100);assert.equal(train.currentDistance,163.5);assert(train.awaitingRouteChoice);check();
+   assert(train.finishDynamicRoute());train.lateUpdate(100);assert.equal(train.currentDistance,164);assert(!train.isPlaying);check();
+   train.onDisable();assert.equal(gate.waitingCount,0);
+  }
+  // Reversed curved dynamic history: exact and static-slack coupling
+  // with the same full solver search after clearing and reusing a spline.
+  for(const slack of [0,.2]){
+   const a=circleLeg(0,period/2),b=circleLeg(period,period/2),j1=junction(a,b,true),j2=junction(b,a);
+   j2.connections[0].getProgress=()=>0;
+   const train=new SplineTrainController();
+   train.legs=[{spline:a,backwards:false}];train.cars=[new Node(),new Node()];
+   train.enableTraffic=true;train.dynamicRouting=true;train.useAuthoredTrafficFootprint=true;
+   train.useCarLengths=true;train.defaultCarLength=2;train.couplingGap=1;train.couplerSlack=slack;
+   train.rigidWheelbase=true;train.centerOnBogieChord=true;train.constrainCouplers=true;train.orientationSpan=1;
+   train.trafficFootprints=train.cars.map(car=>Object.assign(new SplineTrainTrafficFootprint(),{car,front:1,rear:1}));
+   train.trafficStopGap=.5;train.trafficTailClearance=.5;train.speed=1;
+   const close=(a,b)=>assert(Math.abs(a-b)<1e-7,a+' != '+b);
+   const check=()=>{
+    const [a,b]=train.cars,pa=a.worldPosition,pb=b.worldPosition,va=a.worldRotation.axes.z,vb=b.worldRotation.axes.z;
+    const measured=dist({x:pa.x-va.x,y:pa.y-va.y,z:pa.z-va.z},{x:pb.x+vb.x,y:pb.y+vb.y,z:pb.z+vb.z});
+    assert(measured>=1-slack-1e-6&&measured<=1+slack+1e-6);
+   };
+   assert(train.seekRouteDistance(0),train.lastError);close(train.currentDistance,11);assert(train.play());check();
+   train.lateUpdate(100);close(train.currentDistance,period/2-5.5);assert(train.awaitingRouteChoice);
+   assert(train.requestJunctionExit(j1,0,1),train.lastError);train.lateUpdate(100);
+   close(train.currentDistance,period-5.5);close(train.historyStartDistance,period/2);check();
+   assert(train.requestJunctionExit(j2,0,1),train.lastError);train.lateUpdate(100);
+   close(train.currentDistance,period+period/2-5.5);close(train.historyStartDistance,period);check();
+   assert(train.finishDynamicRoute());train.lateUpdate(100);close(train.currentDistance,period+period/2-5);assert(!train.isPlaying);check();
+   train.onDisable();assert.equal(gate.size,0);assert.equal(gate.waitingCount,0);
+  }
   // Fixed loop: seam gate, wrap, tail retention and bounded repeated history.
   const la=spline(0,10),lb=spline(10,0),join=junction(la,lb),seam=junction(lb,la);
   const cyc=new SplineTrainController();cyc.legs=[{spline:la,backwards:false,entryJunction:seam,junctionEntryIndex:0,junctionExitIndex:1},{spline:lb,backwards:false,entryJunction:join,junctionEntryIndex:0,junctionExitIndex:1}];
