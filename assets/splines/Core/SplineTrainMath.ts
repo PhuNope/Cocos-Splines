@@ -200,18 +200,19 @@ export interface TrainTrafficFootprintExtent {
     readonly rear:number;
 }
 function compileTrainSampleEnvelope(route:TrainRouteMetric,offsets:readonly number[],
-    targets:readonly number[],extents?:readonly TrainTrafficFootprintExtent[]):TrainWheelbaseSampleEnvelope{
+    targets:readonly number[],extents?:readonly TrainTrafficFootprintExtent[],maximumOffsets:readonly number[]=offsets):TrainWheelbaseSampleEnvelope{
     if(!route||typeof route.loop!=='boolean'||!Number.isFinite(route.length)||route.length<=0||route.length>1e9||
        !Array.isArray(offsets)||!Array.isArray(targets)||offsets.length<1||offsets.length>MAX_TRAIN_CARS||
-       targets.length!==offsets.length||offsets[0]!==0)
+       targets.length!==offsets.length||offsets[0]!==0||maximumOffsets.length!==offsets.length||maximumOffsets[0]!==0)
         throw Error('Invalid train wheelbase sample envelope.');
     if(extents!==undefined&&(!Array.isArray(extents)||extents.length!==offsets.length))
         throw Error('Invalid train traffic footprint count.');
-    let frontOffset=0,rearOffset=0,previous=-1;
+    let frontOffset=0,rearOffset=0,previous=-1,previousMaximum=-1;
     for(let i=0;i<offsets.length;i++){
-        const offset=offsets[i],target=targets[i];
+        const offset=offsets[i],maximum=maximumOffsets[i],target=targets[i];
         if(!Number.isFinite(offset)||offset<0||offset<=previous||offset>route.length||
-           (route.loop&&offset===route.length)||!Number.isFinite(target)||target<0||target>10000||
+           (route.loop&&offset===route.length)||!Number.isFinite(maximum)||maximum<offset||maximum<=previousMaximum||
+           !Number.isFinite(target)||target<0||target>10000||
            (target!==0&&target<.01))
             throw Error('Invalid train wheelbase sample envelope row.');
         const reach=trainWheelbaseSearchSpan(route,target)*(route.loop ? .5 : 1);
@@ -219,12 +220,12 @@ function compileTrainSampleEnvelope(route:TrainRouteMetric,offsets:readonly numb
         if(!extent||![extent.front,extent.rear].every(v=>Number.isFinite(v)&&v>=0&&v<=10000))
             throw Error('Invalid train traffic footprint extent.');
         frontOffset=Math.max(frontOffset,reach+extent.front-offset);
-        rearOffset=Math.max(rearOffset,offset+reach+extent.rear);
-        previous=offset;
+        rearOffset=Math.max(rearOffset,maximum+reach+extent.rear);
+        previous=offset;previousMaximum=maximum;
     }
     return Object.freeze({frontOffset,rearOffset});
 }
-/** Fixed route admission contract; no runtime traffic integration yet.
+/** Fixed route admission contract for conservative arc-domain occupancy.
  * Offsets/targets/extents are in ordered Cars identity order. The caller must
  * separately validate nominal layout fit and all intermediate gate spacings.
  * On open routes the movement interval keeps the declared footprint inside
@@ -241,7 +242,10 @@ export function compileTrainAuthoredTrafficFootprint(route:TrainRouteMetric,
     offsets:readonly number[],targets:readonly number[],extents:readonly TrainTrafficFootprintExtent[],
     stopGap:number,tailClearance:number,firstGateDistance:number|null):TrainAuthoredTrafficFootprint{
     if(!Array.isArray(extents))throw Error('Train traffic footprint requires one explicit extent per car.');
-    const sample=compileTrainSampleEnvelope(route,offsets,targets,extents);
+    return compileTrainTrafficAdmission(route,compileTrainSampleEnvelope(route,offsets,targets,extents),stopGap,tailClearance,firstGateDistance);
+}
+function compileTrainTrafficAdmission(route:TrainRouteMetric,sample:TrainWheelbaseSampleEnvelope,
+    stopGap:number,tailClearance:number,firstGateDistance:number|null):TrainAuthoredTrafficFootprint{
     if(!Number.isFinite(stopGap)||stopGap<.001||stopGap>1||
        !Number.isFinite(tailClearance)||tailClearance<0||tailClearance>10000)
         throw Error('Invalid train traffic footprint clearance.');
@@ -308,6 +312,48 @@ const dot=(a:TrainDirection,b:TrainDirection)=>a.x*b.x+a.y*b.y+a.z*b.z;
  * A loop reserves the nominal tail-to-head gap; an open route reserves
  * the nominal rear extent. Each remaining pair needs at least half of
  * its nominal center gap under the bounded local coupler search. */
+/** Common pair search bounds for both the solver and traffic analysis.
+ * A finite available arc budget can only reduce the upper bound. */
+function trainCouplerSearchBounds(nominalGap:number,available:number):{minimum:number;maximum:number}{
+    return {minimum:nominalGap*.5,maximum:Math.min(nominalGap*2,available)};
+}
+/** Conservative fixed-route sequential coupler plan. Each resolved trailing
+ * center lies within the cumulative pair search bounds, regardless of slack
+ * preference or the route-specific available budget. This is a feasibility
+ * bound, not a guarantee that a geometric root exists. */
+export interface TrainCoupledTrafficFootprint extends TrainAuthoredTrafficFootprint {
+    readonly minimumOffsets:readonly number[];
+    readonly maximumOffsets:readonly number[];
+}
+export function compileTrainCoupledTrafficFootprint(route:TrainRouteMetric,lengths:readonly number[],
+    gap:number,targets:readonly number[],extents:readonly TrainTrafficFootprintExtent[],
+    stopGap:number,tailClearance:number,firstGateDistance:number|null,
+    anchors?:readonly TrainCouplerOffsets[]):TrainCoupledTrafficFootprint{
+    const {spacing,gaps}=compileTrainCouplerLayout(lengths,gap,anchors);
+    if(!route||typeof route.loop!=='boolean'||!Number.isFinite(route.length)||route.length<=0||route.length>1e9||
+       !Array.isArray(targets)||targets.length!==lengths.length||!Array.isArray(extents)||
+       targets.some(target=>!Number.isFinite(target)||target<.01||target>=route.length||target>10000))
+        throw Error('Invalid coupled train traffic footprint.');
+    // Keep nominal center/anchor layout feasibility, even when a shorter
+    // geometric consist might happen to fit. Never treat the seam gap as
+    // another solved pair: the consist is sequential, not circularly coupled.
+    normalizeSpacedTrainHead(route,0,spacing);
+    const minimumOffsets=[0],maximumOffsets=[0];
+    for(let i=1;i<gaps.length;i++){
+        const {minimum,maximum}=trainCouplerSearchBounds(gaps[i],Infinity);
+        minimumOffsets.push(minimumOffsets[i-1]+minimum);
+        maximumOffsets.push(maximumOffsets[i-1]+maximum);
+    }
+    const sample=compileTrainSampleEnvelope(route,minimumOffsets,targets,extents,maximumOffsets);
+    // Preserve the existing nominal open head interval as well as the
+    // additional authored sample-window reach, even on a one-car consist.
+    const conservative={
+        frontOffset:Math.max(sample.frontOffset,spacing.openFront??0),
+        rearOffset:Math.max(sample.rearOffset,spacing.tail+(spacing.openRear??0))
+    };
+    const plan=compileTrainTrafficAdmission(route,conservative,stopGap,tailClearance,firstGateDistance);
+    return Object.freeze({...plan,minimumOffsets:Object.freeze(minimumOffsets),maximumOffsets:Object.freeze(maximumOffsets)});
+}
 export interface TrainCouplerBudget {
     readonly travelLimit:number;
     readonly remainingMinimum:readonly number[];
@@ -452,7 +498,7 @@ export function solveTrainCoupler<T extends TrainCouplerSample>(rear:TrainDirect
             if(solved&&solved.measured>=range.minimum&&solved.measured<=range.maximum)return solved;
         }
     }
-    const minimum=nominalGap*.5,maximum=Math.min(nominalGap*2,available);
+    const {minimum,maximum}=trainCouplerSearchBounds(nominalGap,available);
     if(maximum<minimum)return null;
     const tolerance=Math.max(1e-5,target*1e-5);
     const evaluate=(gap:number)=>{

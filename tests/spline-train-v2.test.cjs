@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const root=path.resolve(__dirname,'..'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'spline-train-'));
 try{
  cp.execFileSync('tsc',['-p',root+'/tsconfig.runtime.json','--noEmit','false','--outDir',dir],{stdio:'pipe'});
- const {compileTrainRoute,locateTrainCars,normalizeTrainHead,advanceTrainHead,trainProgressAtDistance,trainHistoryDiscardCount,locateTrainDistance,trainChordAxes,solveTrainWheelbase,trainWheelbaseSampleEnvelope,compileTrainAuthoredTrafficFootprint,solveTrainCoupler,trainCouplerGapRange,advanceTrainSlackMotion,advanceTrainSlackPropagation,advanceTrainEndpointSlack,compileTrainCouplerBudget,compileTrainCouplerLayout,trainTrafficEnvelope,compileTrainSpacing,compileTrainLengthSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead}=require(dir+'/Core/SplineTrainMath.js');
+ const {compileTrainRoute,locateTrainCars,normalizeTrainHead,advanceTrainHead,trainProgressAtDistance,trainHistoryDiscardCount,locateTrainDistance,trainChordAxes,solveTrainWheelbase,trainWheelbaseSampleEnvelope,compileTrainAuthoredTrafficFootprint,compileTrainCoupledTrafficFootprint,solveTrainCoupler,trainCouplerGapRange,advanceTrainSlackMotion,advanceTrainSlackPropagation,advanceTrainEndpointSlack,compileTrainCouplerBudget,compileTrainCouplerLayout,trainTrafficEnvelope,compileTrainSpacing,compileTrainLengthSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead}=require(dir+'/Core/SplineTrainMath.js');
  const arc=(length)=>[{progress:0,distance:0},{progress:.5,distance:length*.25},{progress:1,distance:length}];
  const leg=(length,backwards=false)=>({arc:arc(length),backwards});
  const route=compileTrainRoute([leg(10),leg(20,true)],false);
@@ -155,6 +155,57 @@ try{
  assert.throws(()=>solveTrainWheelbase(route,0,0,straight));
  assert.throws(()=>solveTrainWheelbase(route,NaN,4,straight));
  assert.throws(()=>solveTrainWheelbase(route,15,4,()=>p(NaN)));
+ // Coupled traffic feasibility uses the full sequential solver search
+ // interval, not just nominal center offsets or the last car.
+ {
+  const longOpen=compileTrainRoute([leg(100)],false),longLoop=compileTrainRoute([leg(100)],true);
+  const lengths=[4,6,2],targets=[2,4,1],extents=[{front:1,rear:2},{front:3,rear:4},{front:0,rear:1}];
+  const plan=(metric=longOpen,gate=70,clearance=2)=>compileTrainCoupledTrafficFootprint(metric,lengths,1,targets,extents,.5,clearance,gate);
+  const open=plan();
+  assert.deepEqual(open,{frontOffset:16,rearOffset:32,tailOffset:32,stopGap:16.5,initialHeadMin:32,initialHeadMax:53.5,openHeadMax:84,minimumOffsets:[0,3,5.5],maximumOffsets:[0,12,22]});
+  assert(Object.isFrozen(open)&&Object.isFrozen(open.minimumOffsets)&&Object.isFrozen(open.maximumOffsets));
+  assert.deepEqual(plan(longLoop),{frontOffset:8,rearOffset:25,tailOffset:25,stopGap:8.5,initialHeadMin:25,initialHeadMax:61.5,openHeadMax:null,minimumOffsets:[0,3,5.5],maximumOffsets:[0,12,22]});
+  assert.equal(plan(longOpen,null).initialHeadMax,84);
+  assert.equal(plan(longOpen,48.5).initialHeadMax,32);
+  assert.throws(()=>plan(longOpen,48.49),/does not fit/);
+  assert.throws(()=>plan(longLoop,null),/first gate/);
+  assert.throws(()=>plan(longLoop,70,66.5),/does not fit loop/);
+  // Check sample windows at both extremes and inside the interval;
+  // use unwrapped loop coordinates exactly as the controller does.
+  for(const [metric,heads,sample] of [[longOpen,[32,53,84],straight],[longLoop,[0,1,25,99],d=>p(100/(2*Math.PI)*Math.cos(d*2*Math.PI/100),0,100/(2*Math.PI)*Math.sin(d*2*Math.PI/100))]]){
+   const env=plan(metric);
+   for(const head of heads)for(const fraction of [0,.25,.5,.75,1])for(let i=0;i<lengths.length;i++){
+    const offset=env.minimumOffsets[i]+fraction*(env.maximumOffsets[i]-env.minimumOffsets[i]);
+    const unwrapped=head-offset,center=metric.loop?locateTrainDistance(metric,unwrapped).routeDistance:unwrapped;
+    const shift=unwrapped-center,sol=solveTrainWheelbase(metric,center,targets[i],sample);
+    assert(sol);
+    assert(sol.frontDistance+shift+extents[i].front<=head+env.frontOffset+1e-8);
+    assert(sol.rearDistance+shift-extents[i].rear>=head-env.rearOffset-1e-8);
+   }
+  }
+  const zero=[{front:0,rear:0},{front:0,rear:0},{front:0,rear:0}];
+  const anchors=[{front:3,rear:2.5},{front:1.5,rear:3},{front:2.5,rear:4}];
+  const asymmetric=compileTrainCoupledTrafficFootprint(longOpen,[4,4,4],1,[.01,.01,.01],zero,.5,2,70,anchors);
+  assert.deepEqual(asymmetric.minimumOffsets,[0,2.5,5.75]);assert.deepEqual(asymmetric.maximumOffsets,[0,10,23]);
+  assert.equal(asymmetric.frontOffset,3);assert(Math.abs(asymmetric.rearOffset-23.04)<1e-8);
+  const single=compileTrainCoupledTrafficFootprint(longOpen,[10],1,[.01],[{front:0,rear:0}],.5,2,null);
+  assert.equal(single.initialHeadMin,5);assert.equal(single.openHeadMax,95);
+  assert.deepEqual(single.maximumOffsets,[0]); // no phantom pair at seam
+  // The actual pair solver returns roots within these same bounds for
+  // exact, slack, preferred-bias and reduced available-budget searches.
+  for(const [i,nominal] of [[1,6],[2,5]])for(const slack of [0,.2])for(const preferred of [undefined,-1,1]){
+   const root=solveTrainCoupler(p(0),p(1),nominal,nominal*1.5,1,
+       travel=>({front:p(1.1-travel+nominal-1),forward:p(1)}),slack,preferred);
+   assert(root);
+   assert(root.gap>=open.minimumOffsets[i]-open.minimumOffsets[i-1]);
+   assert(root.gap<=open.maximumOffsets[i]-open.maximumOffsets[i-1]);
+  }
+  for(const bad of [[0,4,1],[2,NaN,1],[2,100,1],[2,4],Array(3)])
+   assert.throws(()=>compileTrainCoupledTrafficFootprint(longOpen,lengths,1,bad,extents,.5,2,70));
+  assert.throws(()=>compileTrainCoupledTrafficFootprint(longOpen,lengths,0,targets,extents,.5,2,70));
+  assert.throws(()=>compileTrainCoupledTrafficFootprint(longOpen,lengths,1,targets,[],.5,2,70));
+  assert.throws(()=>compileTrainCoupledTrafficFootprint(longLoop,[60,60],1,[1,1],zero.slice(0,2),.5,2,70),/fit/);
+ }
  // Sequential arc budgets reserve space for all downstream pairs and the uncoupled loop seam.
  const openBudget=compileTrainCouplerBudget(route,12,[4,4,4],1);
  assert.deepEqual(openBudget,{travelLimit:10,remainingMinimum:[5,2.5,0]});
