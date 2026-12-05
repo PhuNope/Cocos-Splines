@@ -1643,28 +1643,63 @@ try{
     train.cars.forEach((car,i)=>{
      const d=head-i*5,half=radius*Math.asin((i?3:2)/(2*radius)),a=point(d-half),b=point(d+half);
      assert(Math.hypot(car.worldPosition.x-(a.x+b.x)/2,car.worldPosition.z-(a.z+b.z)/2)<1e-5);
+     const binding=train.bogieBindings.find(row=>row.car===car);
+     if(binding){
+      for(const [pivot,arc] of [[binding.rear,d-half],[binding.front,d+half]]){
+       assert(dist(pivot.worldPosition,point(arc))<1e-5);
+       // Headless Quat mock preserves frame axes, not Euler correction.
+       assert(dist(pivot.worldRotation.axes.z,tangentAt(arc))<1e-5);
+      }
+      assert(Math.abs(dist(binding.front.worldPosition,binding.rear.worldPosition)-(i?3:2))<1e-5);
+     }
     });
    };
-   const snapshot=()=>({distance:train.currentDistance,locations:train.getCarLocations(),history:train.getRouteHistory(),poses:train.cars.map(n=>[n.worldPosition.clone(),n.worldRotation.clone()])});
+   const nodes=[...train.cars];
+   const snapshot=()=>({distance:train.currentDistance,locations:train.getCarLocations(),history:train.getRouteHistory(),poses:nodes.map(n=>[n.worldPosition.clone(),n.worldRotation.clone()])});
    train.useAuthoredTrafficFootprint=false;assert(!train.seekRouteDistance(0));train.useAuthoredTrafficFootprint=true;
    train.rotationOffset.y=1;assert(!train.seekRouteDistance(0));train.rotationOffset.y=0;
    span.span=0;assert(!train.seekRouteDistance(0));span.span=3;
-   const binding=new SplineTrainBogieBinding();binding.car=train.cars[0];binding.front=new Node();binding.rear=new Node();binding.front.parent=binding.rear.parent=binding.car;
-   train.bogieBindings=[binding];assert(!train.seekRouteDistance(0));assert.match(train.lastError,/bogie bindings/);train.bogieBindings=[];
+   const bound=train.cars.map(car=>{
+    const binding=new SplineTrainBogieBinding();binding.car=car;binding.front=new Node();binding.rear=new Node();
+    binding.front.parent=binding.rear.parent=car;return binding;
+   });
+   train.bogieBindings=bound.slice();
+   nodes.push(...bound.flatMap(b=>[b.front,b.rear]));
+   bound[0].front.parent=null;assert(!train.seekRouteDistance(0));assert.match(train.lastError,/direct children/);bound[0].front.parent=bound[0].car;
+   train.bogieBindings=[bound[0],bound[0]];assert(!train.seekRouteDistance(0));train.bogieBindings=bound.slice();
+   train.rigidWheelbase=false;train.centerOnBogieChord=false;train.orientationSpan=0;span.span=0;
+   assert(!train.seekRouteDistance(0));assert.match(train.lastError,/orientation overrides|bogie bindings/);
+   train.rigidWheelbase=true;train.centerOnBogieChord=true;train.orientationSpan=2;span.span=3;
    assert(train.seekRouteDistance(0),train.lastError);close(train.currentDistance,18);checkPose();
    assert(train.play());train.lateUpdate(100);close(train.currentDistance,period/2-9.5);assert(train.awaitingRouteChoice);checkPose();
+   // A branch source must not be driven by the very train that samples it.
+   const atChoice=snapshot();
+   cj.node.parent=bound[0].front;assert(!train.requestJunctionExit(cj,0,1));assert.match(train.lastError,/junction source/);
+   cj.node.parent=null;cb.node.parent=bound[1].rear;assert(!train.requestJunctionExit(cj,0,1));assert.match(train.lastError,/route\/controller sources|route source/);
+   cb.node.parent=null;assert.deepEqual(snapshot(),atChoice);
    cj.connections[1].trafficSignal=1;assert(train.requestJunctionExit(cj,0,1),train.lastError);train.lateUpdate(100);
    assert(train.trafficWaiting);assert.equal(train.getRouteHistory().length,1);checkPose();
    cj.connections[1].trafficSignal=0;const queued={};assert(!gate.move(queued,cj,1,1));
-   const before=snapshot();train.cars[1].fail=true;train.lateUpdate(1);
+   const before=snapshot();bound[1].rear.fail=true;train.lateUpdate(1);
    assert(!train.isPlaying);assert.deepEqual(snapshot(),before);assert.equal(gate.count(cj,1),0);
    // The failed tick relinquishes its attempted admission; a queued peer
    // can proceed before retrying the same pending branch.
    assert(gate.move(queued,cj,1,1));gate.release(queued);
    assert(train.play());train.lateUpdate(27.99);close(train.currentDistance,period/2+18.49);
    assert.equal(train.getRouteHistory().length,2);assert.equal(train.historyDiscardedLegs,0);assert.equal(gate.count(cj,1),1);checkPose();
-   const held=snapshot();span.span=2.9;train.lateUpdate(.25);assert(!train.isPlaying);assert.match(train.lastError,/consist changed/);
-   assert.deepEqual(snapshot(),held);assert.equal(gate.count(cj,1),1);span.span=3;
+   const held=snapshot();
+   const reject=()=>{
+    assert(train.play());train.lateUpdate(.25);assert(!train.isPlaying);assert.match(train.lastError,/consist changed/);
+    assert.deepEqual(snapshot(),held);assert.equal(gate.count(cj,1),1);
+   };
+   span.span=2.9;reject();span.span=3;
+   const front=bound[0].front,rear=bound[0].rear;
+   bound[0].front=rear;bound[0].rear=front;reject();bound[0].front=front;bound[0].rear=rear;
+   bound[1].rotationOffset.y=10;reject();bound[1].rotationOffset.y=0;
+   train.bogieBindings=[bound[0]];reject();train.bogieBindings=bound.slice().reverse();
+   assert(train.play());bound[0].front.fail=true;train.lateUpdate(.26);
+   assert(!train.isPlaying);assert.deepEqual(snapshot(),held);assert.equal(gate.count(cj,1),1);
+   assert.equal(train.historyDiscardedLegs,0);
    assert(train.play());train.lateUpdate(.26);close(train.currentDistance,period/2+18.75);
    close(train.historyStartDistance,period/2);assert.equal(train.historyDiscardedLegs,1);assert.equal(gate.count(cj,1),0);checkPose();
    train.lateUpdate(100);close(train.currentDistance,period-9.5);assert(train.awaitingRouteChoice);checkPose();
@@ -1672,6 +1707,38 @@ try{
    close(train.currentDistance,period+period/2-9.5);close(train.historyStartDistance,period);assert.equal(train.historyDiscardedLegs,2);checkPose();
    assert(train.finishDynamicRoute());train.lateUpdate(100);close(train.currentDistance,period+period/2-9);assert(!train.isPlaying);checkPose();
    train.onDisable();assert.equal(gate.size,0);assert.equal(gate.waitingCount,0);
+  }
+  // Dynamic bogie rollback with one existing reservation and a pending
+  // second branch. Also revalidate candidate junction hierarchy at admission.
+  {
+   const a=spline(0,80),b=spline(80,100),c=spline(100,160),j1=junction(a,b),j2=junction(b,c);
+   const train=new SplineTrainController();
+   train.legs=[{spline:a,backwards:false}];train.cars=[new Node(),new Node()];train.centerSpacing=5;
+   train.enableTraffic=true;train.dynamicRouting=true;train.useAuthoredTrafficFootprint=true;
+   train.rigidWheelbase=true;train.centerOnBogieChord=true;train.orientationSpan=2;
+   train.orientationOverrides=[Object.assign(new SplineTrainOrientationOverride(),{car:train.cars[1],span:3})];
+   train.trafficFootprints=train.cars.map(car=>Object.assign(new SplineTrainTrafficFootprint(),{car,front:1,rear:1}));
+   const binding=new SplineTrainBogieBinding();binding.car=train.cars[1];binding.front=new Node();binding.rear=new Node();
+   binding.front.parent=binding.rear.parent=binding.car;train.bogieBindings=[binding];
+   train.trafficStopGap=.5;train.trafficTailClearance=.5;train.speed=1;
+   const snapshot=()=>({head:train.currentDistance,history:train.getRouteHistory(),locations:train.getCarLocations(),poses:[...train.cars,binding.front,binding.rear].map(n=>[n.worldPosition.clone(),n.worldRotation.clone()])});
+   assert(train.seekRouteDistance(0),train.lastError);assert(train.play());
+   assert(train.requestJunctionExit(j1,0,1));train.lateUpdate(100);
+   assert.equal(train.currentDistance,90.5);assert.equal(gate.count(j1,1),1);
+   assert(train.requestJunctionExit(j2,0,1));const before=snapshot();
+   j2.node.parent=binding.rear;train.lateUpdate(9.5);
+   assert(!train.isPlaying);assert.match(train.lastError,/junction source/);assert.deepEqual(snapshot(),before);
+   assert.equal(gate.count(j1,1),1);assert.equal(gate.count(j2,1),0);
+   j2.node.parent=null;assert(train.play());binding.rear.fail=true;train.lateUpdate(9.5);
+   assert(!train.isPlaying);assert.deepEqual(snapshot(),before);
+   assert.equal(gate.count(j1,1),1);assert.equal(gate.count(j2,1),0);
+   assert(train.play());train.lateUpdate(9.5);
+   assert.equal(train.currentDistance,100);assert.equal(train.historyStartDistance,80);
+   assert.equal(gate.count(j1,1),0);assert.equal(gate.count(j2,1),1);
+   assert.equal(binding.front.worldPosition.x,96.5);assert.equal(binding.rear.worldPosition.x,93.5);
+   train.lateUpdate(18.5);assert.equal(gate.count(j2,1),1);
+   train.lateUpdate(.25);assert.equal(train.historyStartDistance,100);assert.equal(gate.size,0);
+   train.onDisable();assert.equal(gate.waitingCount,0);
   }
   // Fixed loop: seam gate, wrap, tail retention and bounded repeated history.
   const la=spline(0,10),lb=spline(10,0),join=junction(la,lb),seam=junction(lb,la);

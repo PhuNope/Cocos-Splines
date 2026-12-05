@@ -265,7 +265,14 @@ export class SplineTrainController extends Component {
             const spline=leg?.spline;
             if(!spline||spline.count<2||spline.node.isValid===false||spline.enabled===false||spline.node.activeInHierarchy===false||typeof leg.backwards!=='boolean')
                 throw Error('Train requires active spline legs, no missing slots.');
-            for(const car of carSet)if(ancestor(car,spline.node))throw Error('Train car cannot contain a route source.');
+            for(const car of carSet){
+                if(ancestor(car,spline.node))throw Error('Train car cannot contain a route source.');
+                // A proposed or committed gate must not move with any car,
+                // including descendants of its visual bogie pivots.
+                const junctionNode=leg.entryJunction?.node;
+                if(this.enableTraffic&&junctionNode&&ancestor(car,junctionNode))
+                    throw Error('Train car cannot contain a traffic junction source.');
+            }
             const arc=headwayWorldArc(spline),prior=old.get(spline);
             const field=prior?.arc===arc?prior.field:createWorldFrameField(spline,0,1,Math.min(1024,arc.length-1));
             const entry={spline,backwards:leg.backwards,arc,field};prepared.push(entry);old.set(spline,entry);
@@ -356,8 +363,8 @@ export class SplineTrainController extends Component {
         if(!Array.isArray(this.bogieBindings)||this.bogieBindings.length>cars.size)
             throw Error('Invalid train bogie binding count.');
         if(!this.bogieBindings.length)return;
-        if(this.dynamicRouting||(this.enableTraffic&&!this.authoredRigidTraffic))
-            throw Error('Train bogie bindings require fixed non-traffic or fixed authored rigid traffic.');
+        if((this.enableTraffic||this.dynamicRouting)&&!this.authoredRigidTraffic)
+            throw Error('Train bogie bindings require fixed non-traffic or authored rigid traffic.');
         const bound=new Set<Node>(),pivots=new Set<Node>();
         for(const binding of this.bogieBindings){
             const car=binding?.car,front=binding?.front,rear=binding?.rear;
