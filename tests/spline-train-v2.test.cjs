@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const root=path.resolve(__dirname,'..'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'spline-train-'));
 try{
  cp.execFileSync('tsc',['-p',root+'/tsconfig.runtime.json','--noEmit','false','--outDir',dir],{stdio:'pipe'});
- const {compileTrainRoute,locateTrainCars,normalizeTrainHead,advanceTrainHead,trainProgressAtDistance,trainHistoryDiscardCount,locateTrainDistance,trainChordAxes,solveTrainWheelbase,solveTrainCoupler,trainCouplerGapRange,advanceTrainSlackMotion,advanceTrainSlackPropagation,advanceTrainEndpointSlack,compileTrainCouplerBudget,compileTrainCouplerLayout,compileTrainSpacing,compileTrainLengthSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead}=require(dir+'/Core/SplineTrainMath.js');
+ const {compileTrainRoute,locateTrainCars,normalizeTrainHead,advanceTrainHead,trainProgressAtDistance,trainHistoryDiscardCount,locateTrainDistance,trainChordAxes,solveTrainWheelbase,solveTrainCoupler,trainCouplerGapRange,advanceTrainSlackMotion,advanceTrainSlackPropagation,advanceTrainEndpointSlack,compileTrainCouplerBudget,compileTrainCouplerLayout,trainTrafficEnvelope,compileTrainSpacing,compileTrainLengthSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead}=require(dir+'/Core/SplineTrainMath.js');
  const arc=(length)=>[{progress:0,distance:0},{progress:.5,distance:length*.25},{progress:1,distance:length}];
  const leg=(length,backwards=false)=>({arc:arc(length),backwards});
  const route=compileTrainRoute([leg(10),leg(20,true)],false);
@@ -226,6 +226,13 @@ try{
   assert(Math.abs(state.bias-expected.bias)<1e-7);
   for(let i=0;i<2;i++)assert(Math.abs(state.downstream[i]-expected.downstream[i])<1e-7);
  }
+ // Length traffic uses nominal outer extents, not only car centers.
+ assert.deepEqual(trainTrafficEnvelope(3,3,.5),{tailOffset:6,stopGap:.5});
+ const trafficLengths=compileTrainLengthSpacing([6,4,2],1);
+ assert.deepEqual(trainTrafficEnvelope(3,NaN,.5,trafficLengths),{tailOffset:11,stopGap:3.5});
+ assert.deepEqual(trainTrafficEnvelope(1,3,.5,compileTrainLengthSpacing([4],0)),{tailOffset:2,stopGap:2.5});
+ assert.throws(()=>trainTrafficEnvelope(2,3,.5,trafficLengths));
+ assert.throws(()=>trainTrafficEnvelope(3,3,0,trafficLengths));
  const chord=trainChordAxes(p(0),p(1,0,1),p(1),up);
  assert(Math.abs(chord.forward.x-Math.SQRT1_2)<1e-12&&Math.abs(chord.forward.z-Math.SQRT1_2)<1e-12);
  assert.equal(chord.up.y,1);
@@ -772,6 +779,41 @@ try{
   t.play();t.lateUpdate(2);assert.equal(gate.size,2);gate.releaseJunction(j1);t.lateUpdate(.1);assert.match(t.lastError,/invalidated/);assert.equal(t.isPlaying,false);assert.equal(gate.count(j2,1),1);
   t.onDestroy();assert.equal(gate.size,0);
   t.startDistance=15;t.onEnable();assert.match(t.lastError,/before the first junction/);assert.equal(gate.size,0);
+  // Fixed length-derived traffic: stop front extent before a red gate,
+  // retain both occupied exits until the nominal rear extent clears.
+  const fa=spline(0,25),fb=spline(25,30),fc=spline(30,60),fj1=junction(fa,fb),fj2=junction(fb,fc);
+  const lengthTraffic=new SplineTrainController();
+  lengthTraffic.legs=[{spline:fa,backwards:false},{spline:fb,backwards:false,entryJunction:fj1,junctionEntryIndex:0,junctionExitIndex:1},{spline:fc,backwards:false,entryJunction:fj2,junctionEntryIndex:0,junctionExitIndex:1}];
+  lengthTraffic.cars=[new Node(),new Node(),new Node()];lengthTraffic.useCarLengths=true;lengthTraffic.defaultCarLength=4;lengthTraffic.couplingGap=1;
+  lengthTraffic.lengthOverrides=[Object.assign(new SplineTrainLengthOverride(),{car:lengthTraffic.cars[0],length:6}),Object.assign(new SplineTrainLengthOverride(),{car:lengthTraffic.cars[2],length:2})];
+  lengthTraffic.enableTraffic=true;lengthTraffic.speed=1;lengthTraffic.trafficStopGap=.5;lengthTraffic.trafficTailClearance=.5;
+  // A train too long to fit before the first gate rejects before writes.
+  lengthTraffic.lengthOverrides[0].length=30;
+  assert(!lengthTraffic.seekRouteDistance(11));assert.match(lengthTraffic.lastError,/stop margin|first traffic junction/);
+  lengthTraffic.lengthOverrides[0].length=6;
+  fj1.connections[1].trafficSignal=1;
+  assert(lengthTraffic.seekRouteDistance(0),lengthTraffic.lastError);assert.equal(lengthTraffic.currentDistance,11);
+  assert.deepEqual(lengthTraffic.cars.map(n=>n.worldPosition.x),[11,5,1]);
+  assert(lengthTraffic.play());lengthTraffic.lateUpdate(100);
+  assert.equal(lengthTraffic.currentDistance,21.5);assert(lengthTraffic.trafficWaiting);assert.equal(gate.count(fj1,1),0);
+  assert.equal(lengthTraffic.cars[0].worldPosition.x+3,24.5);
+  fj1.connections[1].trafficSignal=0;
+  const queued={};assert(!gate.move(queued,fj1,1,1));
+  lengthTraffic.lateUpdate(8.5);assert.equal(lengthTraffic.currentDistance,30);assert.equal(lengthTraffic.trafficReservations,2);
+  assert.equal(gate.count(fj1,1),1);assert.equal(gate.count(fj2,1),1);
+  lengthTraffic.lateUpdate(6.5);assert.equal(lengthTraffic.currentDistance,36.5);assert.equal(gate.count(fj1,1),1);
+  lengthTraffic.lateUpdate(.5);assert.equal(gate.count(fj1,1),0);assert(gate.move(queued,fj1,1,1));gate.release(queued);
+  const committedLengthPoses=lengthTraffic.cars.map(n=>n.worldPosition.clone());
+  lengthTraffic.lengthOverrides[0].length=7;lengthTraffic.lateUpdate(1);
+  assert(!lengthTraffic.isPlaying);assert.match(lengthTraffic.lastError,/consist changed/);
+  assert.equal(gate.count(fj2,1),1);assert.deepEqual(lengthTraffic.cars.map(n=>n.worldPosition),committedLengthPoses);
+  lengthTraffic.lengthOverrides[0].length=6;assert(lengthTraffic.play());lengthTraffic.lateUpdate(100);
+  assert.equal(lengthTraffic.currentDistance,57);assert(!lengthTraffic.isPlaying);assert.equal(gate.size,0);
+  lengthTraffic.onDisable();assert(lengthTraffic.seekRouteDistance(11));assert(lengthTraffic.play());
+  lengthTraffic.cars[1].fail=true;lengthTraffic.lateUpdate(100);
+  assert(!lengthTraffic.isPlaying);assert.equal(lengthTraffic.currentDistance,11);assert.equal(gate.size,0);
+  lengthTraffic.onDisable();assert(!lengthTraffic.seekRouteDistance(23));assert.match(lengthTraffic.lastError,/before the first junction/);
+  lengthTraffic.dynamicRouting=true;assert(!lengthTraffic.seekRouteDistance(11));lengthTraffic.onDisable();
   // Manual dynamic branch history. A branch may be changed while waiting,
   // but never after admission; wagons sample the committed prefix.
   const main=spline(0,10),left=spline(10,25),right=spline(35,10),end=spline(35,60);
@@ -846,7 +888,17 @@ try{
   cyc.onDisable();assert.equal(gate.size,0);assert.equal(cyc.trafficCompletedLaps,0);
   cyc.startDistance=1;cyc.onEnable();assert.match(cyc.lastError,/after the seam/);assert.equal(gate.size,0);
   cyc.startDistance=4;cyc.trafficTailClearance=16;cyc.onEnable();assert.match(cyc.lastError,/tail clearance/);assert.equal(gate.size,0);
-  cyc.trafficTailClearance=.5;cyc.legs[0].entryJunction=null;cyc.onEnable();assert.match(cyc.lastError,/active junction/);assert.equal(gate.size,0);
+  cyc.trafficTailClearance=.5;
+  cyc.useCarLengths=true;cyc.defaultCarLength=2;cyc.couplingGap=1;cyc.trafficStopGap=.5;cyc.startDistance=7;
+  cyc.onEnable();assert.equal(cyc.lastError,'');assert.equal(cyc.currentDistance,7);
+  join.connections[1].trafficSignal=1;cyc.lateUpdate(10);assert.equal(cyc.currentDistance,8.5);assert(cyc.trafficWaiting);
+  join.connections[1].trafficSignal=0;cyc.lateUpdate(9);assert.equal(cyc.currentDistance,17.5);assert.equal(gate.count(join,1),1);
+  seam.connections[1].trafficSignal=1;cyc.lateUpdate(5);assert.equal(cyc.currentDistance,18.5);assert.equal(gate.count(join,1),0);
+  seam.connections[1].trafficSignal=0;cyc.lateUpdate(2.5);assert.equal(cyc.currentDistance,1);assert.equal(cyc.trafficCompletedLaps,1);assert.equal(gate.count(seam,1),1);
+  cyc.lateUpdate(6.5);assert.equal(cyc.currentDistance,7.5);assert.equal(gate.count(seam,1),1);
+  cyc.lateUpdate(.25);assert.equal(gate.count(seam,1),0);cyc.onDisable();assert.equal(gate.size,0);
+  cyc.startDistance=6;cyc.onEnable();assert.match(cyc.lastError,/after the seam/);
+  cyc.useCarLengths=false;cyc.startDistance=4;cyc.trafficStopGap=.1;cyc.legs[0].entryJunction=null;cyc.onEnable();assert.match(cyc.lastError,/active junction/);assert.equal(gate.size,0);
  }finally{Module._load=original;}
  console.log('TRAIN CONTROLLER V2 PASS: world arc route math, reversed legs, fixed consist, loop fitting, cache, rollback and runtime-only placement.');
 }finally{fs.rmSync(dir,{recursive:true,force:true});}

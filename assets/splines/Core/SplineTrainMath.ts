@@ -139,6 +139,19 @@ export function compileTrainCouplerLayout(lengths:readonly number[],gap:number,a
     const spacing=Object.freeze({...compileTrainSpacing(gaps),openFront:front,openRear:rear});
     return Object.freeze({spacing,gaps:Object.freeze(gaps)});
 }
+/** Nominal world-arc occupancy only. A length layout reserves its outer
+ * body extents in addition to the configured junction margins. Uniform
+ * center-only traffic retains the previous semantics. */
+export interface TrainTrafficEnvelope {readonly tailOffset:number;readonly stopGap:number}
+export function trainTrafficEnvelope(carCount:number,centerSpacing:number,stopGap:number,layout:TrainSpacingLayout|null=null):TrainTrafficEnvelope{
+    if(!Number.isFinite(stopGap)||stopGap<.001||stopGap>1)throw Error('Invalid train traffic stop gap.');
+    if(!layout)return Object.freeze({tailOffset:trainTailOffset(carCount,centerSpacing),stopGap});
+    const rear=layout.openRear??0,front=layout.openFront??0;
+    if(!Number.isInteger(carCount)||carCount<1||carCount>MAX_TRAIN_CARS||layout.offsets.length!==carCount||
+       ![layout.tail,rear,front].every(v=>Number.isFinite(v)&&v>=0)||rear>2500||front>2500)
+        throw Error('Invalid train traffic envelope.');
+    return Object.freeze({tailOffset:layout.tail+rear,stopGap:stopGap+front});
+}
 export function normalizeSpacedTrainHead(route:TrainRouteMetric,head:number,layout:TrainSpacingLayout):number{
     if(!Number.isFinite(head)||Math.abs(head)>1e12)throw Error('Invalid train head distance.');
     const lower=layout.tail+(layout.openRear??0),upper=route.length-(layout.openFront??0);
