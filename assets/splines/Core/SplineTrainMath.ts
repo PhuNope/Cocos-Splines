@@ -175,6 +175,40 @@ export interface TrainWheelbaseSolution {
     readonly frontDistance:number;
     readonly measured:number;
 }
+/** Shared maximum search span; do not change independently of the solver. */
+function trainWheelbaseSearchSpan(route:TrainRouteMetric,target:number):number{
+    return Math.min(target*4,route.loop?route.length*.5:route.length);
+}
+/** Head-relative envelope of possible wheelbase SAMPLE coordinates over
+ * all legal fixed-spacing head positions. Rear offset is nonnegative.
+ * A zero target means center-only sampling. Open endpoint window shifts
+ * may consume a full search span on one side; loop windows stay symmetric.
+ * This is a deliberately loose arc-domain bound, NOT a mesh/physics
+ * footprint, a world-space error certificate, or a traffic admission rule. */
+export interface TrainWheelbaseSampleEnvelope {
+    readonly frontOffset:number;
+    readonly rearOffset:number;
+}
+export function trainWheelbaseSampleEnvelope(route:TrainRouteMetric,offsets:readonly number[],
+    targets:readonly number[]):TrainWheelbaseSampleEnvelope{
+    if(!route||typeof route.loop!=='boolean'||!Number.isFinite(route.length)||route.length<=0||route.length>1e9||
+       !Array.isArray(offsets)||!Array.isArray(targets)||offsets.length<1||offsets.length>MAX_TRAIN_CARS||
+       targets.length!==offsets.length||offsets[0]!==0)
+        throw Error('Invalid train wheelbase sample envelope.');
+    let frontOffset=0,rearOffset=0,previous=-1;
+    for(let i=0;i<offsets.length;i++){
+        const offset=offsets[i],target=targets[i];
+        if(!Number.isFinite(offset)||offset<0||offset<=previous||offset>route.length||
+           (route.loop&&offset===route.length)||!Number.isFinite(target)||target<0||target>10000||
+           (target!==0&&target<.01))
+            throw Error('Invalid train wheelbase sample envelope row.');
+        const reach=trainWheelbaseSearchSpan(route,target)*(route.loop ? .5 : 1);
+        frontOffset=Math.max(frontOffset,reach-offset);
+        rearOffset=Math.max(rearOffset,offset+reach);
+        previous=offset;
+    }
+    return Object.freeze({frontOffset,rearOffset});
+}
 /** Bounded local chord solve. For open routes slide the whole sampling
  * window inward at endpoints; for loops use unwrapped coordinates.
  * Search the first sampled crossing, never assume a global monotone curve.
@@ -187,7 +221,7 @@ export function solveTrainWheelbase(route:TrainRouteMetric,center:number,target:
        !Number.isFinite(target)||target<.01||target>10000||
        !Number.isFinite(route.length)||route.length<=0)
         throw Error('Invalid train wheelbase settings.');
-    const maximum=Math.min(target*4,route.loop?route.length*.5:route.length);
+    const maximum=trainWheelbaseSearchSpan(route,target);
     const tolerance=Math.max(1e-6,target*1e-6);
     let rearKey=NaN,frontKey=NaN,ax=0,ay=0,az=0,bx=0,by=0,bz=0;
     const evaluate=(span:number):TrainWheelbaseSolution=>{

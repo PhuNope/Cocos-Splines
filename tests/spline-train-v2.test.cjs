@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const root=path.resolve(__dirname,'..'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'spline-train-'));
 try{
  cp.execFileSync('tsc',['-p',root+'/tsconfig.runtime.json','--noEmit','false','--outDir',dir],{stdio:'pipe'});
- const {compileTrainRoute,locateTrainCars,normalizeTrainHead,advanceTrainHead,trainProgressAtDistance,trainHistoryDiscardCount,locateTrainDistance,trainChordAxes,solveTrainWheelbase,solveTrainCoupler,trainCouplerGapRange,advanceTrainSlackMotion,advanceTrainSlackPropagation,advanceTrainEndpointSlack,compileTrainCouplerBudget,compileTrainCouplerLayout,trainTrafficEnvelope,compileTrainSpacing,compileTrainLengthSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead}=require(dir+'/Core/SplineTrainMath.js');
+ const {compileTrainRoute,locateTrainCars,normalizeTrainHead,advanceTrainHead,trainProgressAtDistance,trainHistoryDiscardCount,locateTrainDistance,trainChordAxes,solveTrainWheelbase,trainWheelbaseSampleEnvelope,solveTrainCoupler,trainCouplerGapRange,advanceTrainSlackMotion,advanceTrainSlackPropagation,advanceTrainEndpointSlack,compileTrainCouplerBudget,compileTrainCouplerLayout,trainTrafficEnvelope,compileTrainSpacing,compileTrainLengthSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead}=require(dir+'/Core/SplineTrainMath.js');
  const arc=(length)=>[{progress:0,distance:0},{progress:.5,distance:length*.25},{progress:1,distance:length}];
  const leg=(length,backwards=false)=>({arc:arc(length),backwards});
  const route=compileTrainRoute([leg(10),leg(20,true)],false);
@@ -82,6 +82,33 @@ try{
  }
  const circular=compileTrainRoute([leg(20*Math.PI)],true);
  const onCircle=d=>p(10*Math.cos(d/10),0,10*Math.sin(d/10));
+ // Foundation only: the arc-domain envelope covers every successful
+ // wheelbase sample including open shifts, inner long cars and loop seam.
+ {
+  const sampleOffsets=[0,4,11],sampleTargets=[2,8,1];
+  const openSampleEnvelope=trainWheelbaseSampleEnvelope(route,sampleOffsets,sampleTargets);
+  assert.deepEqual(openSampleEnvelope,{frontOffset:26,rearOffset:34});
+  assert(Object.isFrozen(openSampleEnvelope));
+  assert.deepEqual(trainWheelbaseSampleEnvelope(loop,sampleOffsets,sampleTargets),{frontOffset:4,rearOffset:13});
+  assert.deepEqual(trainWheelbaseSampleEnvelope(route,[0,4,11],[0,0,0]),{frontOffset:0,rearOffset:11});
+  assert.deepEqual(trainWheelbaseSampleEnvelope(route,[0,4],[0,8]),{frontOffset:26,rearOffset:34});
+  assert.deepEqual(trainWheelbaseSampleEnvelope(route,[0,30],[0,0]),{frontOffset:0,rearOffset:30});
+  for(const [metric,sample,heads] of [[route,straight,[11,11.1,15,29,30]],[circular,onCircle,[0,.1,11,31,circular.length-.1]]]){
+   const env=trainWheelbaseSampleEnvelope(metric,sampleOffsets,sampleTargets);
+   for(const head of heads)for(let i=0;i<sampleOffsets.length;i++){
+    const unwrapped=head-sampleOffsets[i];
+    const center=metric.loop?locateTrainDistance(metric,unwrapped).routeDistance:unwrapped;
+    const shift=unwrapped-center,sol=solveTrainWheelbase(metric,center,sampleTargets[i],sample);
+    assert(sol);
+    assert(sol.rearDistance+shift>=head-env.rearOffset-1e-9);
+    assert(sol.frontDistance+shift<=head+env.frontOffset+1e-9);
+   }
+  }
+  for(const [offsets,targets] of [[[],[]],[[1],[2]],[[0,0],[2,2]],[[0,31],[1,1]],[[0],[.001]],[[0],[NaN]],[[0],[10001]],[[0,2],[1]],[[0],Array(1)]])
+   assert.throws(()=>trainWheelbaseSampleEnvelope(route,offsets,targets));
+  assert.throws(()=>trainWheelbaseSampleEnvelope(loop,[0,30],[1,1]));
+  assert.throws(()=>trainWheelbaseSampleEnvelope({...route,length:NaN},[0],[1]));
+ }
  for(const center of [0,1,31,20*Math.PI-1])for(const target of [.01,4,8,20]){
   const sol=solveTrainWheelbase(circular,center,target,onCircle);
   assert(sol);assert(Math.abs(sol.measured-target)<=Math.max(1e-6,target*1e-6));
@@ -928,12 +955,12 @@ try{
   cyc.lateUpdate(.25);assert.equal(gate.count(seam,1),0);cyc.onDisable();assert.equal(gate.size,0);
   cyc.startDistance=6;cyc.onEnable();assert.match(cyc.lastError,/after the seam/);
   cyc.useCarLengths=false;cyc.trafficStopGap=.5;
-  const headGap=Object.assign(new SplineTrainSpacingOverride(),{car:cyc.cars[0],spacing:4});
-  const midGap=Object.assign(new SplineTrainSpacingOverride(),{car:cyc.cars[1],spacing:3});
-  cyc.spacingOverrides=[headGap,midGap];cyc.startDistance=4;
+  const trafficLoopHeadGap=Object.assign(new SplineTrainSpacingOverride(),{car:cyc.cars[0],spacing:4});
+  const trafficLoopMidGap=Object.assign(new SplineTrainSpacingOverride(),{car:cyc.cars[1],spacing:3});
+  cyc.spacingOverrides=[trafficLoopHeadGap,trafficLoopMidGap];cyc.startDistance=4;
   cyc.onEnable();assert.match(cyc.lastError,/after the seam/);assert.equal(gate.size,0);
-  cyc.startDistance=5;headGap.spacing=16;cyc.onEnable();assert.match(cyc.lastError,/does not fit/);assert.equal(gate.size,0);
-  headGap.spacing=4;cyc.onEnable();assert.equal(cyc.lastError,'');assert.equal(cyc.currentDistance,5);
+  cyc.startDistance=5;trafficLoopHeadGap.spacing=16;cyc.onEnable();assert.match(cyc.lastError,/does not fit/);assert.equal(gate.size,0);
+  trafficLoopHeadGap.spacing=4;cyc.onEnable();assert.equal(cyc.lastError,'');assert.equal(cyc.currentDistance,5);
   assert.deepEqual(cyc.getCarLocations().map(p=>p.routeDistance),[5,2,0]);
   join.connections[1].trafficSignal=1;cyc.lateUpdate(10);assert.equal(cyc.currentDistance,9.5);assert(cyc.trafficWaiting);
   join.connections[1].trafficSignal=0;seam.connections[1].trafficSignal=1;
