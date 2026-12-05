@@ -6,7 +6,7 @@ import {createWorldFrameField} from '../Core/SplineWorldFrames';
 import {compileTrainRoute,locateTrainCars,locateTrainDistance,trainChordAxes,solveTrainWheelbase,solveTrainCoupler,trainCouplerGapRange,advanceTrainSlackMotion,advanceTrainSlackPropagation,reconcileTrainTrafficSlack,advanceTrainEndpointSlack,planTrainTrafficBrake,compileTrainCouplerBudget,compileTrainCouplerLayout,trainTrafficEnvelope,compileTrainAuthoredTrafficFootprint,compileTrainCoupledTrafficFootprint,normalizeTrainHead,advanceTrainHead,MAX_TRAIN_CARS,MAX_TRAIN_LEGS} from '../Core/SplineTrainMath';
 import type {TrainRouteMetric,TrainCarLocation,TrainSpacingLayout,TrainCouplerOffsets,TrainSlackMotion,TrainTrafficFootprintExtent,TrainAuthoredTrafficFootprint} from '../Core/SplineTrainMath';
 import {compileTrainSpacing,compileTrainLengthSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead} from '../Core/SplineTrainMath';
-import {trainTailOffset,trainHistoryDiscardCount} from '../Core/SplineTrainMath';
+import {trainTailOffset,trainHistoryDiscardCount,compileTrainDynamicBounds} from '../Core/SplineTrainMath';
 import {SplineJunction,JunctionExitDirection,JunctionTrafficSignal} from './SplineJunction';
 import {SplineTrainTrafficBinding} from '../Core/SplineTrainTrafficBinding';
 import type {TrainTrafficTransition} from '../Core/SplineTrainTrafficBinding';
@@ -106,9 +106,9 @@ export class SplineTrainController extends Component {
     @property({type:[Node],tooltip:'Locomotive followed by wagons. Assign independent Nodes; no competing transform writer.'})
     cars:Node[]=[];
     @property({min:.01,max:10000,tooltip:'Distance between car centers along world arc length.'}) centerSpacing=3;
-    @property({type:[SplineTrainSpacingOverride],tooltip:'Per-car center gaps. Unlisted cars use Center Spacing. Fixed routes, including fixed traffic.'})
+    @property({type:[SplineTrainSpacingOverride],tooltip:'Per-car center gaps. Unlisted cars use Center Spacing. Fixed or dynamic routes.'})
     spacingOverrides:SplineTrainSpacingOverride[]=[];
-    @property({type:CCBoolean,tooltip:'Derive center spacing from nominal car lengths and gap. Fixed routes, including fixed traffic.'})
+    @property({type:CCBoolean,tooltip:'Derive center spacing from nominal car lengths and gap. Fixed or dynamic routes.'})
     useCarLengths=false;
     @property({min:.01,max:5000,tooltip:'Nominal length of cars without a length override.'}) defaultCarLength=2;
     @property({min:0,max:5000,tooltip:'Extra world-arc gap between nominal car ends.'}) couplingGap=.5;
@@ -207,7 +207,7 @@ export class SplineTrainController extends Component {
     public get trafficWaiting():boolean{return this.traffic.waitingIndex>=0;}
     public get trafficReservations():number{return this.traffic.reservedCount;}
     public getCarLocations():TrainCarLocation[]{return this.locations.map(p=>({...p,routeDistance:p.routeDistance+this.historyOffset}));}
-    public get awaitingRouteChoice():boolean{return this.dynamicLegs.length>0&&!this.dynamicFinished&&!this.pendingLeg&&!!this.route&&this.head>=this.route.metric.length-this.trafficStopGap;}
+    public get awaitingRouteChoice():boolean{return this.dynamicLegs.length>0&&!this.dynamicFinished&&!this.pendingLeg&&!!this.route&&this.head>=this.route.metric.length-trainTrafficEnvelope(this.trafficCars.length,this.trafficSpacing,this.trafficStopMargin,this.trafficSpacingLayout).stopGap;}
     public getRouteHistory():TrainHistoryLeg[]{
         const config=this.dynamicLegs.length?this.dynamicLegs:this.legs;
         return (this.route?.legs??[]).map((l,i)=>({spline:l.spline,backwards:l.backwards,start:this.route!.metric.legs[i].start+this.historyOffset,end:this.route!.metric.legs[i].end+this.historyOffset,
@@ -317,7 +317,6 @@ export class SplineTrainController extends Component {
             throw Error('Invalid train spacing override count.');
         if(this.useCarLengths){
             if(this.spacingOverrides.length)throw Error('Train length mode cannot combine with Spacing Overrides.');
-            if(this.dynamicRouting)throw Error('Train length mode requires a fixed route; dynamic routing is unsupported.');
             const lengths=this.resolveCarLengths();
             if(this.constrainCouplers){
                 trainCouplerGapRange(this.couplingGap,this.couplerSlack);
@@ -326,7 +325,6 @@ export class SplineTrainController extends Component {
             return compileTrainLengthSpacing(lengths,this.couplingGap);
         }
         if(!this.spacingOverrides.length)return null;
-        if(this.dynamicRouting)throw Error('Train spacing overrides require a fixed route; dynamic routing is unsupported.');
         // Validate the legacy default even if every car has an override.
         trainTailOffset(this.cars.length,this.centerSpacing);
         const cars=new Set(this.cars),gaps=new Map<Node,number>();
@@ -539,8 +537,12 @@ export class SplineTrainController extends Component {
         this.validateDynamicConfig();
         const history=this.dynamicLegs,current=this.prepare(history),transitions=this.trafficTransitions(current,history,history.length);
         this.verifyTrafficLayout(current,transitions);
-        const next=advanceTrainHead(current.metric,this.head,this.speed,dt,this.cars.length,this.centerSpacing);
-        const limit=current.metric.length-this.trafficStopGap;
+        const spacing=this.resolveSpacingLayout();
+        const bounds=compileTrainDynamicBounds(current.metric,this.cars.length,this.centerSpacing,this.trafficStopGap,spacing,this.dynamicFinished);
+        const advance=(metric:TrainRouteMetric)=>spacing?advanceSpacedTrainHead(metric,this.head,this.speed,dt,spacing):
+            advanceTrainHead(metric,this.head,this.speed,dt,this.cars.length,this.centerSpacing);
+        const next=advance(current.metric);
+        const limit=bounds.pendingHeadMax;
         let configs=history,route=current,layout=transitions;
         let target=this.dynamicFinished?next.distance:Math.min(next.distance,limit);
         if(this.pendingLeg&&next.distance>=limit){
@@ -551,11 +553,12 @@ export class SplineTrainController extends Component {
             if(checked.spline!==pending.spline||checked.backwards!==pending.backwards)
                 throw Error('Pending dynamic train exit changed; choose again.');
             configs=[...history,pending];route=this.prepare(configs);layout=this.trafficTransitions(route,configs,history.length);
-            const extended=advanceTrainHead(route.metric,this.head,this.speed,dt,this.cars.length,this.centerSpacing);
+            const extended=advance(route.metric);
+            const extendedBounds=compileTrainDynamicBounds(route.metric,this.cars.length,this.centerSpacing,this.trafficStopGap,spacing);
             // One new decision per tick. Never overshoot an undecided endpoint.
-            target=Math.min(extended.distance,route.metric.length-this.trafficStopGap);
+            target=Math.min(extended.distance,extendedBounds.pendingHeadMax);
         }
-        const move=this.traffic.prepare(layout,this.head,target,trainTailOffset(this.cars.length,this.centerSpacing),this.trafficTailClearance,this.trafficStopGap);
+        const move=this.traffic.prepare(layout,this.head,target,bounds.tailOffset,this.trafficTailClearance,bounds.stopGap);
         try{
             const appended=configs!==history&&!move.blocked;
             this.place(appended?route:current,move.distance);move.commit();
@@ -571,7 +574,8 @@ export class SplineTrainController extends Component {
      * write. Keep absolute public distances while bounding the working set. */
     private compactDynamicHistory():void{
         const route=this.route!;
-        const count=trainHistoryDiscardCount(route.metric,this.head,trainTailOffset(this.cars.length,this.centerSpacing),this.trafficTailClearance);
+        const envelope=trainTrafficEnvelope(this.trafficCars.length,this.trafficSpacing,this.trafficStopMargin,this.trafficSpacingLayout);
+        const count=trainHistoryDiscardCount(route.metric,this.head,envelope.tailOffset,this.trafficTailClearance);
         if(!count)return;
         const offset=route.metric.legs[count].start;
         const legs=route.legs.slice(count),metric=compileTrainRoute(legs,false);
@@ -726,7 +730,8 @@ export class SplineTrainController extends Component {
                     normalizeTrainHead(route.metric,distance,this.cars.length,this.centerSpacing);
                 if(footprint&&!route.metric.loop)
                     head=Math.max(footprint.plan.initialHeadMin,Math.min(footprint.plan.openHeadMax!,head));
-                if(this.dynamicRouting&&head>route.metric.length-this.trafficStopGap)throw Error('Dynamic train must fit before initial endpoint stop margin.');
+                if(this.dynamicRouting&&head>compileTrainDynamicBounds(route.metric,this.cars.length,this.centerSpacing,this.trafficStopGap,spacing).pendingHeadMax)
+                    throw Error('Dynamic train must fit before initial endpoint stop margin.');
                 if(route.metric.loop&&(distance<envelope.tailOffset||distance>=route.metric.length))
                     throw Error('Train loop traffic must initialize with all cars after the seam.');
                 if(transitions.length&&head>transitions[0].distance-envelope.stopGap)

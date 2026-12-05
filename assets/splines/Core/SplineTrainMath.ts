@@ -152,6 +152,23 @@ export function trainTrafficEnvelope(carCount:number,centerSpacing:number,stopGa
         throw Error('Invalid train traffic envelope.');
     return Object.freeze({tailOffset:layout.tail+rear,stopGap:stopGap+front});
 }
+/** Open dynamic history uses the same nominal arc envelope at every
+ * undecided endpoint and after append/rebase. No rigid geometry inference.
+ * A finished route may fit the body but not the extra pending stop margin. */
+export interface TrainDynamicBounds extends TrainTrafficEnvelope {
+    readonly pendingHeadMax:number;
+    readonly finalHeadMax:number;
+}
+export function compileTrainDynamicBounds(route:TrainRouteMetric,carCount:number,centerSpacing:number,
+    stopGap:number,layout:TrainSpacingLayout|null=null,finished=false):TrainDynamicBounds{
+    if(!route||route.loop!==false||!Number.isFinite(route.length)||route.length<=0||route.length>1e9||
+       typeof finished!=='boolean')throw Error('Invalid dynamic train route bounds.');
+    const envelope=trainTrafficEnvelope(carCount,centerSpacing,stopGap,layout);
+    const pendingHeadMax=route.length-envelope.stopGap,finalHeadMax=route.length-(layout?.openFront??0);
+    if(finalHeadMax<envelope.tailOffset||(!finished&&pendingHeadMax<envelope.tailOffset))
+        throw Error('Dynamic train must fit before initial endpoint stop margin.');
+    return Object.freeze({...envelope,pendingHeadMax,finalHeadMax});
+}
 export function normalizeSpacedTrainHead(route:TrainRouteMetric,head:number,layout:TrainSpacingLayout):number{
     if(!Number.isFinite(head)||Math.abs(head)>1e12)throw Error('Invalid train head distance.');
     const lower=layout.tail+(layout.openRear??0),upper=route.length-(layout.openFront??0);

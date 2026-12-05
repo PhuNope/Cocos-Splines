@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const root=path.resolve(__dirname,'..'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'spline-train-'));
 try{
  cp.execFileSync('tsc',['-p',root+'/tsconfig.runtime.json','--noEmit','false','--outDir',dir],{stdio:'pipe'});
- const {compileTrainRoute,locateTrainCars,normalizeTrainHead,advanceTrainHead,trainProgressAtDistance,trainHistoryDiscardCount,locateTrainDistance,trainChordAxes,solveTrainWheelbase,trainWheelbaseSampleEnvelope,compileTrainAuthoredTrafficFootprint,compileTrainCoupledTrafficFootprint,solveTrainCoupler,trainCouplerGapRange,advanceTrainSlackMotion,advanceTrainSlackPropagation,reconcileTrainTrafficSlack,advanceTrainEndpointSlack,planTrainTrafficBrake,compileTrainCouplerBudget,compileTrainCouplerLayout,trainTrafficEnvelope,compileTrainSpacing,compileTrainLengthSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead}=require(dir+'/Core/SplineTrainMath.js');
+ const {compileTrainRoute,locateTrainCars,normalizeTrainHead,advanceTrainHead,trainProgressAtDistance,trainHistoryDiscardCount,locateTrainDistance,trainChordAxes,solveTrainWheelbase,trainWheelbaseSampleEnvelope,compileTrainAuthoredTrafficFootprint,compileTrainCoupledTrafficFootprint,compileTrainDynamicBounds,solveTrainCoupler,trainCouplerGapRange,advanceTrainSlackMotion,advanceTrainSlackPropagation,reconcileTrainTrafficSlack,advanceTrainEndpointSlack,planTrainTrafficBrake,compileTrainCouplerBudget,compileTrainCouplerLayout,trainTrafficEnvelope,compileTrainSpacing,compileTrainLengthSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead}=require(dir+'/Core/SplineTrainMath.js');
  const arc=(length)=>[{progress:0,distance:0},{progress:.5,distance:length*.25},{progress:1,distance:length}];
  const leg=(length,backwards=false)=>({arc:arc(length),backwards});
  const route=compileTrainRoute([leg(10),leg(20,true)],false);
@@ -277,6 +277,26 @@ try{
    assert(brake.capped&&!brake.stopped&&!brake.emergency);close(brake.distance,7.5);
    close(brake.speed,Math.sqrt(6));assert(brake.bias<0);
   }
+ }
+ // Open dynamic route limits share the same nominal envelope before
+ // append, at an undecided endpoint and after compacting history.
+ {
+  const metric=compileTrainRoute([leg(30),leg(6),leg(25)],false);
+  const lengths=compileTrainLengthSpacing([6,4,2],1),manual=compileTrainSpacing([4,4,7]);
+  assert.deepEqual(compileTrainDynamicBounds(metric,3,4,.5,lengths),{tailOffset:11,stopGap:3.5,pendingHeadMax:57.5,finalHeadMax:58});
+  assert.deepEqual(compileTrainDynamicBounds(metric,3,4,.5,manual),{tailOffset:11,stopGap:.5,pendingHeadMax:60.5,finalHeadMax:61});
+  assert.deepEqual(compileTrainDynamicBounds(metric,3,4,.5),{tailOffset:8,stopGap:.5,pendingHeadMax:60.5,finalHeadMax:61});
+  assert(Object.isFrozen(compileTrainDynamicBounds(metric,3,4,.5,lengths)));
+  const tight=compileTrainRoute([leg(14)],false);
+  assert.throws(()=>compileTrainDynamicBounds(tight,3,4,.5,lengths),/stop margin/);
+  assert.equal(compileTrainDynamicBounds(tight,3,4,.5,lengths,true).finalHeadMax,11);
+  assert.throws(()=>compileTrainDynamicBounds(compileTrainRoute([leg(13)],false),3,4,.5,lengths,true),/fit/);
+  assert.throws(()=>compileTrainDynamicBounds(compileTrainRoute([leg(30)],true),3,4,.5,lengths),/bounds/);
+  for(const bad of [0,NaN,Infinity])assert.throws(()=>compileTrainDynamicBounds(metric,3,4,bad,lengths));
+  assert.equal(trainHistoryDiscardCount(metric,41.5,11,.5),0);
+  assert.equal(trainHistoryDiscardCount(metric,41.75,11,.5),1);
+  assert.equal(trainHistoryDiscardCount(metric,47.5,11,.5),1);
+  assert.equal(trainHistoryDiscardCount(metric,47.75,11,.5),2);
  }
  // Sequential arc budgets reserve space for all downstream pairs and the uncoupled loop seam.
  const openBudget=compileTrainCouplerBudget(route,12,[4,4,4],1);
@@ -1487,6 +1507,44 @@ try{
   const queuedOther={};cj3.connections[1].trafficSignal=0;assert(!gate.move(queuedOther,cj3,1,1));
   compact.lateUpdate(.2);assert.equal(gate.count(cj3,1),1);assert.equal(gate.waiting(cj3,1),1);assert.equal(compact.getRouteHistory().length,3);
   compact.lateUpdate(100);assert.equal(compact.getRouteHistory().length,1);assert.equal(gate.size,0);assert(gate.move(queuedOther,cj3,1,1));gate.release(queuedOther);compact.onDestroy();
+  // Nominal lengths and manual spacing both survive dynamic appends,
+  // red/capacity waits, strict tail release and absolute history rebase.
+  for(const lengthMode of [true,false]){
+   const a=spline(0,30),b=spline(30,36),c=spline(36,61),j1=junction(a,b),j2=junction(b,c);
+   const train=new SplineTrainController();
+   train.legs=[{spline:a,backwards:false}];train.cars=[new Node(),new Node(),new Node()];
+   train.centerSpacing=4;train.useCarLengths=lengthMode;train.defaultCarLength=4;train.couplingGap=1;
+   const lengths=train.cars.map((car,i)=>Object.assign(new SplineTrainLengthOverride(),{car,length:[6,4,2][i]}));
+   const gap=Object.assign(new SplineTrainSpacingOverride(),{car:train.cars[2],spacing:7});
+   if(lengthMode)train.lengthOverrides=lengths;else train.spacingOverrides=[gap];
+   train.enableTraffic=true;train.dynamicRouting=true;train.speed=1;train.trafficStopGap=.5;train.trafficTailClearance=.5;
+   const front=lengthMode?3:0,stop=30-.5-front,second=36-.5-front;
+   const close=(a,b)=>assert(Math.abs(a-b)<1e-8,a+' != '+b);
+   assert(!train.seekRouteDistance(stop+.1));assert.match(train.lastError,/stop margin/);
+   assert(train.seekRouteDistance(0),train.lastError);assert.equal(train.currentDistance,11);assert(train.play());
+   train.lateUpdate(100);close(train.currentDistance,stop);assert(train.awaitingRouteChoice);
+   j1.connections[1].trafficSignal=1;assert(train.requestJunctionExit(j1,0,1),train.lastError);
+   train.lateUpdate(100);close(train.currentDistance,stop);assert(train.trafficWaiting);assert.equal(train.getRouteHistory().length,1);
+   j1.connections[1].trafficSignal=0;const waiter={};assert(!gate.move(waiter,j1,1,1));
+   train.lateUpdate(100);close(train.currentDistance,second);assert(train.awaitingRouteChoice);assert.equal(gate.count(j1,1),1);
+   assert(train.requestJunctionExit(j2,0,1));train.lateUpdate(41.5-second);
+   close(train.currentDistance,41.5);assert.equal(train.historyDiscardedLegs,0);assert.equal(train.trafficReservations,2);
+   const before=train.getCarLocations(),poses=train.cars.map(n=>n.worldPosition.clone());
+   if(lengthMode)lengths[1].length=5;else gap.spacing=6;
+   train.lateUpdate(.25);assert(!train.isPlaying);assert.match(train.lastError,/consist changed/);
+   assert.deepEqual(train.getCarLocations(),before);assert.deepEqual(train.cars.map(n=>n.worldPosition),poses);assert.equal(train.trafficReservations,2);
+   if(lengthMode)lengths[1].length=6;else gap.spacing=7;
+   assert(train.play());train.lateUpdate(.25);close(train.currentDistance,41.75);
+   assert.equal(train.historyStartDistance,30);assert.equal(train.historyDiscardedLegs,1);assert.equal(gate.count(j1,1),0);assert.equal(gate.count(j2,1),1);
+   assert(gate.move(waiter,j1,1,1));gate.release(waiter);
+   const expected=lengthMode?[41.75,35.75,31.75]:[41.75,37.75,30.75];
+   train.getCarLocations().forEach((p,i)=>close(p.routeDistance,expected[i]));
+   train.lateUpdate(5.75);close(train.currentDistance,47.5);assert.equal(gate.count(j2,1),1);
+   train.lateUpdate(.25);assert.equal(train.historyStartDistance,36);assert.equal(train.historyDiscardedLegs,2);assert.equal(gate.size,0);
+   train.lateUpdate(100);close(train.currentDistance,61-.5-front);assert(train.awaitingRouteChoice);
+   assert(train.finishDynamicRoute());train.lateUpdate(1);close(train.currentDistance,61-front);assert(!train.isPlaying);
+   train.onDisable();assert.equal(gate.size,0);assert.equal(gate.waitingCount,0);
+  }
   // Fixed loop: seam gate, wrap, tail retention and bounded repeated history.
   const la=spline(0,10),lb=spline(10,0),join=junction(la,lb),seam=junction(lb,la);
   const cyc=new SplineTrainController();cyc.legs=[{spline:la,backwards:false,entryJunction:seam,junctionEntryIndex:0,junctionExitIndex:1},{spline:lb,backwards:false,entryJunction:join,junctionEntryIndex:0,junctionExitIndex:1}];
