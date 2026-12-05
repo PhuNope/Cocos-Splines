@@ -60,3 +60,6 @@ Use `review-native-train.cjs init` and `review` with the NT01–NT16 manifest de
 
 ## Native train budget gate (5.1c9f7)
 See [TRAIN_PERFORMANCE.md](TRAIN_PERFORMANCE.md) for 48 explicit per-case cold seek/P95/P99 rules. Requires complete comparable raw matrix and high-resolution clock; no default thresholds, no pooled tails or cross-case averages. Native NOT RUN.
+
+## Native train acceptance pack (5.1c9f8)
+Use [TRAIN_ACCEPTANCE.md](TRAIN_ACCEPTANCE.md) to combine candidate functional observations and raw performance/budget evidence, including save/reopen, rollback, hierarchy, mode compatibility and cleanup. Native NOT RUN / NOT_CERTIFIED; reported readiness is not approval.

@@ -108,5 +108,48 @@ try{
  fs.writeFileSync(budgetFile,JSON.stringify(cap));
  assert.equal(cp.spawnSync(process.execPath,[gatePath,'check',manifest,budgetFile,path.join(dir,'over.json')]).status,1);
  assert.equal(cp.spawnSync(process.execPath,[gatePath,'init',path.join(dir,'empty-budget.json')]).status,0);
- console.log('NATIVE TRAIN REVIEW AND BUDGET PASS: synthetic matrix only; native execution NOT RUN.');
+ // Acceptance pack reuses the full synthetic raw matrix, never precomputed results.
+ const packPath=path.resolve(__dirname,'../docs/native-qa/review-native-train-acceptance.cjs'),pack=require(packPath);
+ const acceptance=pack.template();assert.equal(pack.CHECKS.length,12);
+ assert(acceptance.observations.every(x=>x.status==='NOT RUN'&&!x.notes&&x.evidence.length===0));
+ acceptance.candidateBuild=b;acceptance.operator='synthetic operator';acceptance.environment={...m.candidate.environment};
+ acceptance.performanceManifest='manifest.json';acceptance.budgets='budget.json';
+ fs.writeFileSync(budgetFile,JSON.stringify(policy));
+ const notRun=pack.reviewAcceptance(acceptance,dir);assert.equal(notRun.status,'INCOMPLETE_OR_INCONSISTENT');
+ assert.equal(notRun.totals.manualReportedPass,0);assert.equal(notRun.totals.budgetEvaluated,48);
+ for(const r of acceptance.observations){
+  r.status='PASS';r.notes='Synthetic test only '+r.id;r.evidence=[r.id+'.txt'];
+  fs.writeFileSync(path.join(dir,r.evidence[0]),'Synthetic unique observation '+r.id);
+ }
+ const ready=pack.reviewAcceptance(acceptance,dir);
+ assert.equal(ready.status,'REPORTED_READY_FOR_MANUAL_REVIEW');assert.equal(ready.nativeAcceptance,'NOT_CERTIFIED');assert.equal(ready.releaseApproval,'NOT_GRANTED');
+ assert.equal(ready.totals.manualReportedPass,12);assert.equal(ready.performance.inputs.length,96);
+ const wrong=structuredClone(acceptance);wrong.candidateBuild=a;wrong.environment.cpu='different';
+ const inconsistent=pack.reviewAcceptance(wrong,dir);
+ assert(inconsistent.issues.some(x=>x.includes('candidate build differs')));assert(inconsistent.issues.some(x=>x.includes('environment differs')));
+ const failed=structuredClone(acceptance);failed.observations[0].status='FAIL';
+ assert.equal(pack.reviewAcceptance(failed,dir).status,'INCOMPLETE_OR_INCONSISTENT');
+ const blocked=structuredClone(acceptance);blocked.observations[0].status='BLOCKED';blocked.observations[0].evidence=[];
+ assert(pack.reviewAcceptance(blocked,dir).issues.includes('install-and-import: BLOCKED'));
+ for(const mutate of [x=>x.observations.pop(),x=>x.observations[1]=x.observations[0],x=>x.observations[0].evidence=[],x=>x.observations[0].notes='',x=>x.observations[0].status='NOT RUN',x=>x.observations[0].evidence=['../unsafe.txt']]){
+  const invalid=structuredClone(acceptance);mutate(invalid);assert.throws(()=>pack.reviewAcceptance(invalid,dir));
+ }
+ const duplicated=structuredClone(acceptance);duplicated.observations[1].evidence=duplicated.observations[0].evidence;
+ assert.throws(()=>pack.reviewAcceptance(duplicated,dir),/path reused/);
+ const duplicateFile=path.join(dir,'duplicate.txt');fs.copyFileSync(path.join(dir,acceptance.observations[0].evidence[0]),duplicateFile);
+ duplicated.observations[1].evidence=['duplicate.txt'];
+ assert(pack.reviewAcceptance(duplicated,dir).issues.some(x=>x.includes('Duplicate acceptance input bytes')));
+ const reused=structuredClone(acceptance);fs.copyFileSync(path.join(dir,m.candidate.cases.NT01[0]),path.join(dir,'copied-report.log'));reused.observations[0].evidence=['copied-report.log'];
+ assert(pack.reviewAcceptance(reused,dir).issues.some(x=>x.includes('duplicates raw benchmark')));
+ fs.symlinkSync(path.join(dir,acceptance.observations[0].evidence[0]),path.join(dir,'alias.txt'));
+ reused.observations[0].evidence=['alias.txt'];assert.throws(()=>pack.reviewAcceptance(reused,dir),/symlink/);
+ fs.writeFileSync(budgetFile,JSON.stringify(cap));assert.equal(pack.reviewAcceptance(acceptance,dir).performance.status,'OVER_BUDGET');
+ fs.writeFileSync(budgetFile,JSON.stringify(policy));
+ const packManifest=path.join(dir,'acceptance.json'),packResult=path.join(dir,'acceptance-result.json');fs.writeFileSync(packManifest,JSON.stringify(acceptance));
+ assert.equal(cp.spawnSync(process.execPath,[packPath,'review',packManifest,packResult]).status,0);
+ assert.match(JSON.parse(fs.readFileSync(packResult)).manifestSha256,/^[a-f0-9]{64}$/);
+ assert.equal(cp.spawnSync(process.execPath,[packPath,'review',packManifest,packResult]).status,2);
+ fs.writeFileSync(packManifest,JSON.stringify(failed));assert.equal(cp.spawnSync(process.execPath,[packPath,'review',packManifest,path.join(dir,'failed-acceptance.json')]).status,1);
+ assert.equal(cp.spawnSync(process.execPath,[packPath,'init',path.join(dir,'blank-acceptance.json')]).status,0);
+ console.log('NATIVE TRAIN REVIEW, BUDGET AND ACCEPTANCE PASS: synthetic matrix only; native execution NOT RUN.');
 }finally{fs.rmSync(dir,{recursive:true,force:true});}

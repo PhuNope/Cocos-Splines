@@ -19,3 +19,6 @@ node docs/native-qa/gate-native-train.cjs check manifest.json budgets.json budge
 ```
 
 Fill all 48 selectors (NT01–NT16 × coldSeekMs/p95Ms/p99Ms) before evaluation. Each requires nonnegative `maxIncreaseAbsoluteMs` and `maxIncreasePercent`; optional nonnegative `maxCandidateMedianMs` is an extra cap. Null placeholders deliberately reject. Allowed regression is max(absolute, baseline median × percent/100); the candidate-minus-baseline median must not exceed it and must satisfy the optional cap. Cold seek is one measurement per repeat; tail medians are medians of per-run nearest-rank statistics, not pooled samples. No average across cases, no outlier removal. The gate re-reads the raw files via reviewer, requires full comparable matrix and performance.now (Date.now is observation-only), includes policy/manifest SHA256 and evidence digests. Exit 0 WITHIN_REPORTED_BUDGET, 1 OVER_BUDGET or NOT_COMPARABLE, 2 invalid input/output. Exclusive output creation. Thresholds are operator choices, not native measured defaults or release approval. Actual Creator evidence NOT RUN.
+
+## Combined native acceptance pack
+See [TRAIN_ACCEPTANCE.md](TRAIN_ACCEPTANCE.md). Re-run the raw performance matrix and budget policy together with independent functional observations; all outcomes remain operator-reported and require manual review.
