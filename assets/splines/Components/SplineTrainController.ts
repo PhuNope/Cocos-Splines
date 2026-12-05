@@ -3,8 +3,8 @@ import {EDITOR_NOT_IN_PREVIEW} from 'cc/env';
 import {SplineContainer} from '../Core/SplineContainer';
 import {headwayWorldArc} from '../Core/SplineHeadwayWorldArc';
 import {createWorldFrameField} from '../Core/SplineWorldFrames';
-import {compileTrainRoute,locateTrainCars,locateTrainDistance,trainChordAxes,solveTrainWheelbase,solveTrainCoupler,trainCouplerGapRange,advanceTrainSlackMotion,advanceTrainSlackPropagation,advanceTrainEndpointSlack,compileTrainCouplerBudget,compileTrainCouplerLayout,trainTrafficEnvelope,normalizeTrainHead,advanceTrainHead,MAX_TRAIN_CARS,MAX_TRAIN_LEGS} from '../Core/SplineTrainMath';
-import type {TrainRouteMetric,TrainCarLocation,TrainSpacingLayout,TrainCouplerOffsets,TrainSlackMotion} from '../Core/SplineTrainMath';
+import {compileTrainRoute,locateTrainCars,locateTrainDistance,trainChordAxes,solveTrainWheelbase,solveTrainCoupler,trainCouplerGapRange,advanceTrainSlackMotion,advanceTrainSlackPropagation,advanceTrainEndpointSlack,compileTrainCouplerBudget,compileTrainCouplerLayout,trainTrafficEnvelope,compileTrainAuthoredTrafficFootprint,normalizeTrainHead,advanceTrainHead,MAX_TRAIN_CARS,MAX_TRAIN_LEGS} from '../Core/SplineTrainMath';
+import type {TrainRouteMetric,TrainCarLocation,TrainSpacingLayout,TrainCouplerOffsets,TrainSlackMotion,TrainTrafficFootprintExtent,TrainAuthoredTrafficFootprint} from '../Core/SplineTrainMath';
 import {compileTrainSpacing,compileTrainLengthSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead} from '../Core/SplineTrainMath';
 import {trainTailOffset,trainHistoryDiscardCount} from '../Core/SplineTrainMath';
 import {SplineJunction,JunctionExitDirection,JunctionTrafficSignal} from './SplineJunction';
@@ -51,6 +51,17 @@ export class SplineTrainCouplerOffset {
     @property({type:Node,tooltip:'Car body from the Cars array.'}) car:Node|null=null;
     @property({min:0,max:5000,tooltip:'World distance from body midpoint toward its front.'}) front=1;
     @property({min:0,max:5000,tooltip:'World distance from body midpoint toward its rear.'}) rear=1;
+}
+/** Explicit per-car arc extensions, keyed by body Node. */
+@ccclass('Splines.SplineTrainTrafficFootprint')
+export class SplineTrainTrafficFootprint {
+    @property({type:Node,tooltip:'Car body from the Cars array.'}) car:Node|null=null;
+    @property({min:0,max:10000,tooltip:'Additional arc reach ahead of the car center.'}) front=0;
+    @property({min:0,max:10000,tooltip:'Additional arc reach behind the car center.'}) rear=0;
+}
+interface PreparedTrafficFootprint {
+    readonly plan:TrainAuthoredTrafficFootprint;
+    readonly rows:readonly TrainTrafficFootprintExtent[];
 }
 type FrameField=ReturnType<typeof createWorldFrameField>;
 interface PreparedLeg {spline:SplineContainer;backwards:boolean;arc:ReturnType<typeof headwayWorldArc>;field:FrameField}
@@ -119,8 +130,12 @@ export class SplineTrainController extends Component {
     @property({min:0,max:1,tooltip:'Maximum world gap between consecutive route leg endpoints.'}) maxJoinGap=.01;
     @property({min:0,max:180,tooltip:'Maximum travel tangent angle between route legs.'}) maxJoinAngle=30;
     @property({type:CCBoolean,tooltip:'Every join requires explicit junction links, including the first leg on fixed loops.'}) enableTraffic=false;
-    @property({min:.001,max:1,tooltip:'Stop margin ahead of junction. Length mode adds front extent; otherwise measured from head center.'}) trafficStopGap=.05;
-    @property({min:0,max:10000,tooltip:'Extra arc beyond tail center, or nominal rear extent in length mode, before releasing junction.'}) trafficTailClearance=.5;
+    @property({type:CCBoolean,tooltip:'Reserve explicit car arc extents. Fixed center-only traffic, without Use Car Lengths.'})
+    useAuthoredTrafficFootprint=false;
+    @property({type:[SplineTrainTrafficFootprint],tooltip:'One row per car when enabled. Front/Rear are arc distances, not mesh bounds.'})
+    trafficFootprints:SplineTrainTrafficFootprint[]=[];
+    @property({min:.001,max:1,tooltip:'Junction stop margin, plus front extent in Length or Authored Footprint mode.'}) trafficStopGap=.05;
+    @property({min:0,max:10000,tooltip:'Extra arc beyond the reserved rear extent before releasing a junction.'}) trafficTailClearance=.5;
     @property({type:CCBoolean,tooltip:'Manual endpoint junction branching; exactly one initial leg, open route and traffic required.'}) dynamicRouting=false;
     private dynamicLegs:SplineTrainLeg[]=[];
     private dynamicInitial:SplineTrainLeg|null=null;
@@ -134,6 +149,7 @@ export class SplineTrainController extends Component {
     private trafficCars:Node[]=[];
     private trafficSpacing=0;
     private trafficSpacingLayout:TrainSpacingLayout|null=null;
+    private committedFootprintRows:readonly TrainTrafficFootprintExtent[]|null=null;
     private trafficClearance=0;
     private trafficStopMargin=0;
     private completedLaps=0;
@@ -178,6 +194,8 @@ export class SplineTrainController extends Component {
            !Number.isFinite(this.maxJoinGap)||this.maxJoinGap<0||this.maxJoinGap>1||
            !Number.isFinite(this.maxJoinAngle)||this.maxJoinAngle<0||this.maxJoinAngle>180)
             throw Error('Invalid train route/car/continuity settings.');
+        if(this.useAuthoredTrafficFootprint&&(!this.enableTraffic||this.dynamicRouting||this.useCarLengths))
+            throw Error('Authored train footprint requires fixed center-only traffic without Use Car Lengths.');
         if(!Number.isFinite(this.orientationSpan)||this.orientationSpan<0||this.orientationSpan>10000)
             throw Error('Invalid train orientation span.');
         if(this.orientationSpan>0&&(this.enableTraffic||this.dynamicRouting))
@@ -322,12 +340,33 @@ export class SplineTrainController extends Component {
             }
         }
     }
-    private trafficTransitions(route:PreparedRoute,configs:ReadonlyArray<SplineTrainLeg>=this.legs,committedCount=0):TrainTrafficTransition[]{
+    private resolveTrafficFootprint(route:PreparedRoute,spacing:TrainSpacingLayout|null):PreparedTrafficFootprint|null{
+        if(!this.useAuthoredTrafficFootprint)return null;
+        if(!Array.isArray(this.trafficFootprints)||this.trafficFootprints.length!==this.cars.length)
+            throw Error('Authored train footprint requires one row per car.');
+        const cars=new Set(this.cars),byCar=new Map<Node,TrainTrafficFootprintExtent>();
+        for(const row of this.trafficFootprints){
+            if(!row?.car||!cars.has(row.car)||byCar.has(row.car)||
+               ![row.front,row.rear].every(v=>Number.isFinite(v)&&v>=0&&v<=10000))
+                throw Error('Invalid or duplicate train traffic footprint row.');
+            byCar.set(row.car,Object.freeze({front:row.front,rear:row.rear}));
+        }
+        const rows=Object.freeze(this.cars.map(car=>byCar.get(car)!));
+        const layout=spacing??compileTrainSpacing(this.cars.map(()=>this.centerSpacing));
+        // Preserve nominal loop seam fit separately from the authored bounds.
+        normalizeSpacedTrainHead(route.metric,0,layout);
+        const firstGate=route.metric.loop||route.legs.length>1?route.metric.legs[0].end:null;
+        const plan=compileTrainAuthoredTrafficFootprint(route.metric,layout.offsets,
+            this.cars.map(()=>0),rows,this.trafficStopGap,this.trafficTailClearance,firstGate);
+        return {plan,rows};
+    }
+    private trafficTransitions(route:PreparedRoute,configs:ReadonlyArray<SplineTrainLeg>=this.legs,committedCount=0,
+        footprint:PreparedTrafficFootprint|null=null):TrainTrafficTransition[]{
         if(route.metric.loop&&this.dynamicRouting)throw Error('Dynamic train traffic currently requires an open route.');
         if(!Number.isFinite(this.trafficStopGap)||this.trafficStopGap<.001||this.trafficStopGap>1||
            !Number.isFinite(this.trafficTailClearance)||this.trafficTailClearance<0||this.trafficTailClearance>10000)
             throw Error('Invalid train traffic clearances.');
-        const envelope=trainTrafficEnvelope(this.cars.length,this.centerSpacing,this.trafficStopGap,this.resolveSpacingLayout());
+        const envelope=footprint?.plan??trainTrafficEnvelope(this.cars.length,this.centerSpacing,this.trafficStopGap,this.resolveSpacingLayout());
         const transitions:TrainTrafficTransition[]=[];
         const count=route.legs.length,loop=route.metric.loop;
         if(loop&&route.metric.length<=envelope.tailOffset+this.trafficTailClearance+envelope.stopGap)
@@ -359,12 +398,15 @@ export class SplineTrainController extends Component {
         }
         return transitions;
     }
-    private verifyTrafficLayout(route:PreparedRoute,transitions:TrainTrafficTransition[]):void{
+    private verifyTrafficLayout(route:PreparedRoute,transitions:TrainTrafficTransition[],footprint:PreparedTrafficFootprint|null=null):void{
         const spacing=this.resolveSpacingLayout(),committed=this.trafficSpacingLayout;
         const sameSpacing=(!spacing&&!committed)||!!(spacing&&committed&&spacing.tail===committed.tail&&
             spacing.loopMinimum===committed.loopMinimum&&spacing.openFront===committed.openFront&&spacing.openRear===committed.openRear&&
             spacing.offsets.length===committed.offsets.length&&spacing.offsets.every((d,i)=>d===committed.offsets[i]));
-        if(route!==this.trafficRoute||!sameSpacing||(!spacing&&this.centerSpacing!==this.trafficSpacing)||
+        const rows=footprint?.rows??null,oldRows=this.committedFootprintRows;
+        const sameFootprint=(!rows&&!oldRows)||!!(rows&&oldRows&&rows.length===oldRows.length&&
+            rows.every((row,i)=>row.front===oldRows[i].front&&row.rear===oldRows[i].rear));
+        if(route!==this.trafficRoute||!sameSpacing||!sameFootprint||(!spacing&&this.centerSpacing!==this.trafficSpacing)||
            this.trafficTailClearance!==this.trafficClearance||this.trafficStopGap!==this.trafficStopMargin||this.cars.length!==this.trafficCars.length||
            this.cars.some((c,i)=>c!==this.trafficCars[i])||transitions.length!==this.trafficLayout.length||
            transitions.some((t,i)=>{const old=this.trafficLayout[i];return t.distance!==old.distance||t.junction!==old.junction||t.exitIndex!==old.exitIndex;}))
@@ -605,15 +647,22 @@ export class SplineTrainController extends Component {
             if(this.dynamicRouting)this.validateDynamicConfig();
             const route=this.prepare();
             if(this.enableTraffic){
-                const spacing=this.resolveSpacingLayout(),envelope=trainTrafficEnvelope(this.cars.length,this.centerSpacing,this.trafficStopGap,spacing);
-                const transitions=this.trafficTransitions(route),head=spacing?normalizeSpacedTrainHead(route.metric,distance,spacing):
+                const spacing=this.resolveSpacingLayout(),footprint=this.resolveTrafficFootprint(route,spacing);
+                const envelope=footprint?.plan??trainTrafficEnvelope(this.cars.length,this.centerSpacing,this.trafficStopGap,spacing);
+                const transitions=this.trafficTransitions(route,this.legs,0,footprint);
+                let head=spacing?normalizeSpacedTrainHead(route.metric,distance,spacing):
                     normalizeTrainHead(route.metric,distance,this.cars.length,this.centerSpacing);
+                if(footprint&&!route.metric.loop)
+                    head=Math.max(footprint.plan.initialHeadMin,Math.min(footprint.plan.openHeadMax!,head));
                 if(this.dynamicRouting&&head>route.metric.length-this.trafficStopGap)throw Error('Dynamic train must fit before initial endpoint stop margin.');
                 if(route.metric.loop&&(distance<envelope.tailOffset||distance>=route.metric.length))
                     throw Error('Train loop traffic must initialize with all cars after the seam.');
                 if(transitions.length&&head>transitions[0].distance-envelope.stopGap)
                     throw Error('Train traffic must initialize before the first junction.');
+                if(footprint&&head>footprint.plan.initialHeadMax)
+                    throw Error('Train traffic must initialize before the first junction.');
                 this.place(route,head);
+                this.committedFootprintRows=footprint?.rows??null;
                 this.trafficRoute=route;this.trafficLayout=transitions;this.trafficCars=this.cars.slice();this.trafficSpacing=this.centerSpacing;this.trafficSpacingLayout=spacing;this.trafficClearance=this.trafficTailClearance;this.trafficStopMargin=this.trafficStopGap;
                 if(this.dynamicRouting){
                     const first=new SplineTrainLeg();first.spline=this.legs[0].spline;first.backwards=this.legs[0].backwards;this.dynamicLegs=[first];this.dynamicInitial=first;
@@ -667,22 +716,24 @@ export class SplineTrainController extends Component {
             const next=spacing?advanceSpacedTrainHead(route.metric,this.head,this.speed,dt,spacing):advanceTrainHead(route.metric,this.head,this.speed,dt,this.cars.length,this.centerSpacing);
             if(!!this.trafficRoute!==this.enableTraffic)throw Error('Train traffic mode changed; disable and reinitialize safely.');
             if(this.enableTraffic){
-                const transitions=this.trafficTransitions(route);this.verifyTrafficLayout(route,transitions);
+                const footprint=this.resolveTrafficFootprint(route,spacing);
+                const transitions=this.trafficTransitions(route,this.legs,0,footprint);this.verifyTrafficLayout(route,transitions,footprint);
                 const period=route.metric.loop?route.metric.length:0;
-                const envelope=trainTrafficEnvelope(this.cars.length,this.centerSpacing,this.trafficStopGap,spacing);
+                const envelope=footprint?.plan??trainTrafficEnvelope(this.cars.length,this.centerSpacing,this.trafficStopGap,spacing);
                 // Bounded work: at most one occurrence of each exit per tick.
                 // Very large timesteps discard excess motion rather than skip gates.
-                const target=period>0?this.head+Math.min(this.speed*dt,period-envelope.stopGap):next.distance;
+                const target=period>0?this.head+Math.min(this.speed*dt,period-envelope.stopGap):
+                    Math.min(next.distance,footprint?.plan.openHeadMax??route.metric.length);
                 const move=this.traffic.prepare(transitions,this.head,target,envelope.tailOffset,this.trafficTailClearance,envelope.stopGap,period);
                 try{
                     this.place(route,move.distance);move.commit();
                     if(period>0&&move.distance>=period)this.completedLaps++;
                 }catch(error){move.rollback();throw error;}
-                if(!move.blocked&&next.arrived)this.pause();
+                if(!move.blocked&&(next.arrived||(footprint?.plan.openHeadMax!=null&&move.distance>=footprint.plan.openHeadMax)))this.pause();
             }else{this.place(route,next.distance);this.slackMotion={speed:0,bias:0};this.slackPropagation=null;if(next.arrived)this.pause();}
         }catch(error){this.error=String(error);this.pause();}
     }
-    private resetTraffic():void{this.slackMotion={speed:0,bias:0};this.slackPropagation=null;if(this.dynamicLegs.length){this.route=null;this.locations=[];this.head=0;}this.traffic.clear();this.trafficRoute=null;this.trafficLayout=[];this.trafficCars=[];this.trafficSpacingLayout=null;this.dynamicLegs=[];this.dynamicInitial=null;this.historyOffset=0;this.discardedLegs=0;this.pendingLeg=null;this.dynamicFinished=false;this.completedLaps=0;this.initialized=false;}
+    private resetTraffic():void{this.slackMotion={speed:0,bias:0};this.slackPropagation=null;if(this.dynamicLegs.length){this.route=null;this.locations=[];this.head=0;}this.traffic.clear();this.trafficRoute=null;this.trafficLayout=[];this.trafficCars=[];this.trafficSpacingLayout=null;this.committedFootprintRows=null;this.dynamicLegs=[];this.dynamicInitial=null;this.historyOffset=0;this.discardedLegs=0;this.pendingLeg=null;this.dynamicFinished=false;this.completedLaps=0;this.initialized=false;}
     onDisable():void{this.pause();this.resetTraffic();}
     onDestroy():void{this.pause();this.resetTraffic();this.route=null;this.locations=[];}
 }

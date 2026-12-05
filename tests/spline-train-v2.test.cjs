@@ -319,7 +319,7 @@ try{
   return original.call(this,name,parent,isMain);
  };
  try{
-  const {SplineTrainController,SplineTrainBogieBinding,SplineTrainOrientationOverride,SplineTrainSpacingOverride,SplineTrainLengthOverride,SplineTrainCouplerOffset}=require(dir+'/Components/SplineTrainController.js');
+  const {SplineTrainController,SplineTrainBogieBinding,SplineTrainOrientationOverride,SplineTrainSpacingOverride,SplineTrainLengthOverride,SplineTrainCouplerOffset,SplineTrainTrafficFootprint}=require(dir+'/Components/SplineTrainController.js');
   const spline=(start,end)=>({start,end,evaluateWorldPosition(p){positionReads++;return this.point?this.point(p):new Vec3(start+(end-start)*p);},arc:[{progress:0,distance:0},{progress:1,distance:Math.abs(end-start)}],count:2,node:new Node(),enabled:true});
   const a=spline(0,10),b=spline(30,10),train=new SplineTrainController();
   train.legs=[{spline:a,backwards:false},{spline:b,backwards:true}];train.cars=[new Node(),new Node(),new Node()];
@@ -884,13 +884,13 @@ try{
   assert(!manual.seekRouteDistance(25));assert.match(manual.lastError,/before the first junction/);
   manual.spacingOverrides=[mg,mg];assert(!manual.seekRouteDistance(0));manual.spacingOverrides=[mg];
   assert(manual.seekRouteDistance(0),manual.lastError);assert.equal(manual.currentDistance,11);
-  assert.deepEqual(manual.cars.map(n=>n.worldPosition.x),[11,7,0]);
+  manual.cars.forEach((n,i)=>near(n.worldPosition,new Vec3([11,7,0][i])));
   assert(manual.play());manual.lateUpdate(100);
   assert.equal(manual.currentDistance,24.5);assert(manual.trafficWaiting);assert.equal(gate.count(fj1,1),0);
   fj1.connections[1].trafficSignal=0;
   const mq={};assert(!gate.move(mq,fj1,1,1));
   manual.lateUpdate(5.5);assert.equal(manual.currentDistance,30);assert.equal(manual.trafficReservations,2);
-  assert.deepEqual(manual.cars.map(n=>n.worldPosition.x),[30,26,19]);
+  manual.cars.forEach((n,i)=>near(n.worldPosition,new Vec3([30,26,19][i])));
   manual.lateUpdate(6.5);assert.equal(gate.count(fj1,1),1);
   manual.lateUpdate(.5);assert.equal(gate.count(fj1,1),0);assert(gate.move(mq,fj1,1,1));gate.release(mq);
   const savedManual=manual.cars.map(n=>n.worldPosition.clone());
@@ -900,6 +900,49 @@ try{
   manual.onDisable();assert(manual.seekRouteDistance(0));assert(manual.play());manual.cars[1].fail=true;
   manual.lateUpdate(100);assert(!manual.isPlaying);assert.equal(manual.currentDistance,11);assert.equal(gate.size,0);
   manual.onDisable();manual.dynamicRouting=true;assert(!manual.seekRouteDistance(0));manual.onDisable();
+  // Authored center-only traffic: asymmetric interior extent dominates the
+  // front margin; rear extent delays strict release; all rows follow Nodes.
+  {
+   const authored=new SplineTrainController();
+   authored.legs=lengthTraffic.legs;authored.cars=[new Node(),new Node(),new Node()];
+   authored.enableTraffic=true;authored.useAuthoredTrafficFootprint=true;authored.speed=1;
+   authored.centerSpacing=4;authored.trafficStopGap=.5;authored.trafficTailClearance=.5;
+   authored.spacingOverrides=[Object.assign(new SplineTrainSpacingOverride(),{car:authored.cars[2],spacing:7})];
+   const rows=authored.cars.map((car,i)=>Object.assign(new SplineTrainTrafficFootprint(),{car,front:[2,7,0][i],rear:[1,1,2][i]}));
+   authored.trafficFootprints=rows.slice().reverse();
+   fj1.connections[1].trafficSignal=1;
+   assert(!authored.seekRouteDistance(22));assert.match(authored.lastError,/first junction/);
+   authored.trafficFootprints=[rows[0],rows[1],rows[1]];
+   assert(!authored.seekRouteDistance(0));assert.match(authored.lastError,/duplicate/);
+   authored.trafficFootprints=rows.slice(0,2);assert(!authored.seekRouteDistance(0));assert.match(authored.lastError,/one row/);
+   authored.trafficFootprints=rows.slice().reverse();
+   authored.useCarLengths=true;assert(!authored.seekRouteDistance(0));authored.useCarLengths=false;
+   authored.dynamicRouting=true;assert(!authored.seekRouteDistance(0));authored.dynamicRouting=false;
+   assert(authored.seekRouteDistance(0),authored.lastError);assert.equal(authored.currentDistance,13);
+   assert.deepEqual(authored.getCarLocations().map(p=>p.routeDistance),[13,9,2]);
+   assert(authored.play());authored.lateUpdate(100);
+   assert.equal(authored.currentDistance,21.5);assert(authored.trafficWaiting);assert.equal(gate.count(fj1,1),0);
+   fj1.connections[1].trafficSignal=0;
+   const queued={};assert(!gate.move(queued,fj1,1,1));
+   authored.lateUpdate(8.5);assert.equal(authored.currentDistance,30);assert.equal(authored.trafficReservations,2);
+   authored.lateUpdate(8.5);assert.equal(gate.count(fj1,1),1);
+   authored.lateUpdate(.5);assert.equal(gate.count(fj1,1),0);assert(gate.move(queued,fj1,1,1));gate.release(queued);
+   const before=authored.cars.map(n=>n.worldPosition.clone());
+   // Even a row edit that leaves the aggregate unchanged is rejected.
+   rows[0].front=1;authored.lateUpdate(1);assert(!authored.isPlaying);assert.match(authored.lastError,/consist changed/);
+   assert.equal(gate.count(fj2,1),1);assert.deepEqual(authored.cars.map(n=>n.worldPosition),before);
+   rows[0].front=2;assert(authored.play());
+   authored.useAuthoredTrafficFootprint=false;authored.lateUpdate(1);assert(!authored.isPlaying);assert.equal(gate.count(fj2,1),1);
+   authored.useAuthoredTrafficFootprint=true;assert(authored.play());authored.lateUpdate(100);
+   assert.equal(authored.currentDistance,57);assert(!authored.isPlaying);assert.equal(gate.size,0);
+   authored.onDisable();assert(authored.seekRouteDistance(0));assert(authored.play());
+   authored.cars[1].fail=true;authored.lateUpdate(100);assert(!authored.isPlaying);assert.equal(authored.currentDistance,13);assert.equal(gate.size,0);
+   authored.onDisable();
+   // Open single leg with no junction, inclusive endpoint clamp.
+   authored.legs=[{spline:fa,backwards:false}];assert(authored.seekRouteDistance(100),authored.lastError);assert.equal(authored.currentDistance,22);
+   authored.onDisable();rows[1].front=30;assert(!authored.seekRouteDistance(0));assert.match(authored.lastError,/does not fit/);
+   rows[1].front=7;authored.useAuthoredTrafficFootprint=false;assert(authored.seekRouteDistance(0));assert.equal(authored.currentDistance,11);authored.onDisable();
+  }
   // Manual dynamic branch history. A branch may be changed while waiting,
   // but never after admission; wagons sample the committed prefix.
   const main=spline(0,10),left=spline(10,25),right=spline(35,10),end=spline(35,60);
@@ -999,6 +1042,20 @@ try{
   assert.deepEqual(cyc.getCarLocations().map(p=>p.routeDistance),[1,18,16]);assert.equal(gate.count(seam,1),1);
   cyc.lateUpdate(4.5);assert.equal(gate.count(seam,1),1);cyc.lateUpdate(.25);assert.equal(gate.count(seam,1),0);
   cyc.onDisable();assert.equal(gate.size,0);cyc.spacingOverrides=[];
+  {
+   cyc.useAuthoredTrafficFootprint=true;cyc.startDistance=7;cyc.trafficStopGap=.5;
+   cyc.spacingOverrides=[Object.assign(new SplineTrainSpacingOverride(),{car:cyc.cars[1],spacing:3})];
+   const rows=cyc.cars.map((car,i)=>Object.assign(new SplineTrainTrafficFootprint(),{car,front:i===0?1:0,rear:i===2?2:0}));
+   cyc.trafficFootprints=rows;cyc.startDistance=6;cyc.onEnable();assert.match(cyc.lastError,/after the seam/);
+   cyc.startDistance=7;cyc.onEnable();assert.equal(cyc.lastError,'');assert.equal(cyc.currentDistance,7);
+   join.connections[1].trafficSignal=1;cyc.lateUpdate(10);assert.equal(cyc.currentDistance,8.5);
+   join.connections[1].trafficSignal=0;seam.connections[1].trafficSignal=1;
+   cyc.lateUpdate(10);assert.equal(cyc.currentDistance,18.5);assert.equal(gate.count(join,1),0);
+   seam.connections[1].trafficSignal=0;cyc.lateUpdate(2.5);assert.equal(cyc.currentDistance,1);
+   assert.equal(cyc.trafficCompletedLaps,1);assert.equal(gate.count(seam,1),1);
+   cyc.lateUpdate(6.5);assert.equal(gate.count(seam,1),1);cyc.lateUpdate(.25);assert.equal(gate.count(seam,1),0);
+   cyc.onDisable();assert.equal(gate.size,0);cyc.useAuthoredTrafficFootprint=false;cyc.spacingOverrides=[];
+  }
   cyc.startDistance=4;cyc.trafficStopGap=.1;cyc.legs[0].entryJunction=null;cyc.onEnable();assert.match(cyc.lastError,/active junction/);assert.equal(gate.size,0);
  }finally{Module._load=original;}
  console.log('TRAIN CONTROLLER V2 PASS: world arc route math, reversed legs, fixed consist, loop fitting, cache, rollback and runtime-only placement.');
