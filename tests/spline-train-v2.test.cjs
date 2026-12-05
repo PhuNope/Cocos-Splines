@@ -1285,6 +1285,59 @@ try{
    train.lateUpdate(100);assert.equal(train.currentDistance,231);assert.equal(train.dynamicSpeed,0);assert(!train.isPlaying);assert.equal(gate.size,0);
    train.onDisable();assert.equal(train.dynamicSpeed,0);assert.equal(train.dynamicSlackBias,0);
   }
+  // Opt-in traffic braking: predictive deceleration, observational
+  // capacity/FIFO lookahead, exact admission boundary, emergency and rollback.
+  {
+   const a=spline(0,100),b=spline(100,160),c=spline(160,240),j1=junction(a,b),j2=junction(b,c);
+   const train=new SplineTrainController();
+   train.legs=[{spline:a,backwards:false},{spline:b,backwards:false,entryJunction:j1,junctionEntryIndex:0,junctionExitIndex:1},{spline:c,backwards:false,entryJunction:j2,junctionEntryIndex:0,junctionExitIndex:1}];
+   train.cars=[new Node(),new Node(),new Node()];train.useCarLengths=true;train.defaultCarLength=4;
+   train.couplingGap=1;train.couplerSlack=.4;train.orientationSpan=2;train.rigidWheelbase=true;train.centerOnBogieChord=true;
+   train.constrainCouplers=true;train.dynamicCouplerSlack=true;train.propagateCouplerSlack=true;
+   train.enableTraffic=true;train.useAuthoredTrafficFootprint=true;train.autoBrakeForTraffic=true;
+   train.trafficFootprints=train.cars.map(car=>Object.assign(new SplineTrainTrafficFootprint(),{car,front:1,rear:1}));
+   train.trafficStopGap=.5;train.trafficTailClearance=.5;train.speed=4;
+   train.driveAcceleration=4;train.driveDeceleration=4;train.slackResponseTime=.3;
+   const close=(a,b)=>assert(Math.abs(a-b)<1e-8, String(a)+' != '+b);
+   const snapshot=()=>({head:train.currentDistance,speed:train.dynamicSpeed,bias:train.dynamicSlackBias,pairs:train.getCouplerSlackBiases(),poses:train.cars.map(n=>[n.worldPosition.clone(),n.worldRotation.clone()]),locations:train.getCarLocations()});
+   train.dynamicCouplerSlack=false;assert(!train.seekRouteDistance(85.5));assert.match(train.lastError,/Auto Brake For Traffic/);train.dynamicCouplerSlack=true;
+   j1.connections[1].trafficSignal=1;
+   assert(train.seekRouteDistance(85.5),train.lastError);assert(train.play());
+   for(const [dt,head,speed] of [[.5,86,2],[.5,87.5,4],[.25,88.5,4],[.5,90,2]]){
+    train.lateUpdate(dt);assert(train.isPlaying,train.lastError);close(train.currentDistance,head);close(train.dynamicSpeed,speed);
+    assert.equal(gate.waiting(j1,1),0);assert.equal(gate.count(j1,1),0);
+   }
+   train.lateUpdate(.5);close(train.currentDistance,90.5);assert.equal(train.dynamicSpeed,0);assert(train.trafficWaiting);assert(train.dynamicSlackBias<0);
+   const waiting=snapshot();train.lateUpdate(20);assert.deepEqual(snapshot(),waiting);
+   j1.connections[1].trafficSignal=0;const queued={};assert(!gate.move(queued,j1,1,1));
+   train.lateUpdate(.5);close(train.currentDistance,91);close(train.dynamicSpeed,2);assert.equal(gate.count(j1,1),1);
+   const admitted=snapshot();train.autoBrakeForTraffic=false;train.lateUpdate(.5);
+   assert(!train.isPlaying);assert.match(train.lastError,/consist changed/);assert.equal(gate.count(j1,1),1);
+   train.autoBrakeForTraffic=true;assert.deepEqual(snapshot(),admitted);assert(train.play());
+   train.cars[1].fail=true;train.lateUpdate(30);assert(!train.isPlaying);assert.deepEqual(snapshot(),admitted);
+   assert.equal(gate.count(j1,1),1);assert.equal(gate.count(j2,1),0);
+   assert(train.play());train.lateUpdate(10);assert.equal(gate.count(j1,1),0);assert(gate.move(queued,j1,1,1));gate.release(queued);
+   train.lateUpdate(100);close(train.currentDistance,231);assert.equal(train.dynamicSpeed,0);assert(!train.isPlaying);assert.equal(gate.size,0);
+   train.onDisable();
+   // Capacity forecast prevents late hard stop without joining a queue early.
+   const occupant={};assert(gate.move(occupant,j1,1,1));
+   assert(train.seekRouteDistance(85.5));assert(train.play());train.lateUpdate(1.75);
+   close(train.currentDistance,90);close(train.dynamicSpeed,2);assert.equal(gate.waiting(j1,1),0);
+   train.lateUpdate(.5);close(train.currentDistance,90.5);assert(train.trafficWaiting);assert.equal(train.dynamicSpeed,0);
+   gate.release(occupant);train.lateUpdate(.5);close(train.currentDistance,91);assert.equal(gate.count(j1,1),1);
+   train.onDisable();assert.equal(gate.size,0);
+   // Red switches too late for a smooth stop: emergency clamp at contact.
+   assert(train.seekRouteDistance(88));assert(train.play());train.lateUpdate(1);
+   close(train.currentDistance,90);close(train.dynamicSpeed,4);
+   j1.connections[1].trafficSignal=1;train.lateUpdate(1);
+   close(train.currentDistance,90.5);assert.equal(train.dynamicSpeed,0);assert(train.trafficWaiting);
+   train.onDisable();j1.connections[1].trafficSignal=0;assert.equal(gate.waitingCount,0);
+   // Open endpoint braking without any junction.
+   train.legs=[{spline:a,backwards:false}];assert(train.seekRouteDistance(86),train.lastError);assert(train.play());
+   train.lateUpdate(1.75);close(train.currentDistance,90.5);close(train.dynamicSpeed,2);
+   train.lateUpdate(.5);close(train.currentDistance,91);assert(!train.isPlaying);assert.equal(train.dynamicSpeed,0);
+   train.onDisable();
+  }
   // Manual dynamic branch history. A branch may be changed while waiting,
   // but never after admission; wagons sample the committed prefix.
   const main=spline(0,10),left=spline(10,25),right=spline(35,10),end=spline(35,60);

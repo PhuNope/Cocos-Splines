@@ -3,7 +3,7 @@ import {EDITOR_NOT_IN_PREVIEW} from 'cc/env';
 import {SplineContainer} from '../Core/SplineContainer';
 import {headwayWorldArc} from '../Core/SplineHeadwayWorldArc';
 import {createWorldFrameField} from '../Core/SplineWorldFrames';
-import {compileTrainRoute,locateTrainCars,locateTrainDistance,trainChordAxes,solveTrainWheelbase,solveTrainCoupler,trainCouplerGapRange,advanceTrainSlackMotion,advanceTrainSlackPropagation,reconcileTrainTrafficSlack,advanceTrainEndpointSlack,compileTrainCouplerBudget,compileTrainCouplerLayout,trainTrafficEnvelope,compileTrainAuthoredTrafficFootprint,compileTrainCoupledTrafficFootprint,normalizeTrainHead,advanceTrainHead,MAX_TRAIN_CARS,MAX_TRAIN_LEGS} from '../Core/SplineTrainMath';
+import {compileTrainRoute,locateTrainCars,locateTrainDistance,trainChordAxes,solveTrainWheelbase,solveTrainCoupler,trainCouplerGapRange,advanceTrainSlackMotion,advanceTrainSlackPropagation,reconcileTrainTrafficSlack,advanceTrainEndpointSlack,planTrainTrafficBrake,compileTrainCouplerBudget,compileTrainCouplerLayout,trainTrafficEnvelope,compileTrainAuthoredTrafficFootprint,compileTrainCoupledTrafficFootprint,normalizeTrainHead,advanceTrainHead,MAX_TRAIN_CARS,MAX_TRAIN_LEGS} from '../Core/SplineTrainMath';
 import type {TrainRouteMetric,TrainCarLocation,TrainSpacingLayout,TrainCouplerOffsets,TrainSlackMotion,TrainTrafficFootprintExtent,TrainAuthoredTrafficFootprint} from '../Core/SplineTrainMath';
 import {compileTrainSpacing,compileTrainLengthSpacing,normalizeSpacedTrainHead,locateSpacedTrainCars,advanceSpacedTrainHead} from '../Core/SplineTrainMath';
 import {trainTailOffset,trainHistoryDiscardCount} from '../Core/SplineTrainMath';
@@ -74,6 +74,7 @@ interface TrainTrafficCouplerSnapshot {
     readonly slack:number;
     readonly dynamic:boolean;
     readonly propagate:boolean;
+    readonly autoBrakeForTraffic:boolean;
 }
 interface PreparedTrafficFootprint {
     readonly plan:TrainAuthoredTrafficFootprint;
@@ -137,6 +138,8 @@ export class SplineTrainController extends Component {
     propagateCouplerSlack=false;
     @property({type:CCBoolean,tooltip:'Brake at the nominal open end. Dynamic Coupler Slack, non-traffic only.'})
     autoBrakeAtEnd=false;
+    @property({type:CCBoolean,tooltip:'Look ahead to denied junctions and the open end. Dynamic Coupler Slack with authored traffic.'})
+    autoBrakeForTraffic=false;
     @property({min:.01,max:10000,tooltip:'Acceleration toward Speed in world units per second squared.'})
     driveAcceleration=4;
     @property({min:.01,max:10000,tooltip:'Deceleration toward Speed in world units per second squared.'})
@@ -214,6 +217,8 @@ export class SplineTrainController extends Component {
         return this.enableTraffic&&this.useAuthoredTrafficFootprint&&this.rigidWheelbase&&!this.dynamicRouting;
     }
     private prepare(config:ReadonlyArray<SplineTrainLeg>=this.legs):PreparedRoute{
+        if(this.autoBrakeForTraffic&&(!this.authoredRigidTraffic||!this.dynamicCouplerSlack||!this.constrainCouplers))
+            throw Error('Auto Brake For Traffic requires fixed authored dynamic coupler traffic.');
         if(!Array.isArray(config)||config.length<1||config.length>MAX_TRAIN_LEGS||
            !Array.isArray(this.cars)||this.cars.length<1||this.cars.length>MAX_TRAIN_CARS||
            !Number.isFinite(this.maxJoinGap)||this.maxJoinGap<0||this.maxJoinGap>1||
@@ -395,7 +400,8 @@ export class SplineTrainController extends Component {
                 .map(a=>Object.freeze({front:a.front,rear:a.rear})));
             trainCouplerGapRange(this.couplingGap,this.couplerSlack);
             couplers=Object.freeze({lengths,anchors,gap:this.couplingGap,slack:this.couplerSlack,
-                dynamic:this.dynamicCouplerSlack,propagate:this.dynamicCouplerSlack&&this.propagateCouplerSlack});
+                dynamic:this.dynamicCouplerSlack,propagate:this.dynamicCouplerSlack&&this.propagateCouplerSlack,
+                autoBrakeForTraffic:this.autoBrakeForTraffic});
         }
         const plan=couplers?compileTrainCoupledTrafficFootprint(route.metric,couplers.lengths,couplers.gap,
             spans,rows,this.trafficStopGap,this.trafficTailClearance,firstGate,couplers.anchors):
@@ -468,6 +474,7 @@ export class SplineTrainController extends Component {
         const couplers=footprint?.couplers??null,oldCouplers=this.committedTrafficCouplers;
         const sameCouplers=(!couplers&&!oldCouplers)||!!(couplers&&oldCouplers&&couplers.gap===oldCouplers.gap&&
             couplers.slack===oldCouplers.slack&&couplers.dynamic===oldCouplers.dynamic&&couplers.propagate===oldCouplers.propagate&&
+            couplers.autoBrakeForTraffic===oldCouplers.autoBrakeForTraffic&&
             couplers.lengths.length===oldCouplers.lengths.length&&
             couplers.lengths.every((length,i)=>length===oldCouplers.lengths[i]&&
                 couplers.anchors[i].front===oldCouplers.anchors[i].front&&couplers.anchors[i].rear===oldCouplers.anchors[i].rear));
@@ -773,14 +780,31 @@ export class SplineTrainController extends Component {
                     this.verifyTrafficLayout(route,transitions,footprint);
                     const plan=footprint.plan,period=route.metric.loop?route.metric.length:0;
                     const downstream=propagation?.downstream??[];
-                    const free=advanceTrainSlackPropagation(this.slackMotion,downstream,this.speed,
+                    const blocked=this.autoBrakeForTraffic?this.traffic.firstBlockedStop(transitions,this.head,plan.stopGap,period):null;
+                    const stop=this.autoBrakeForTraffic?(period>0?(blocked?.stopDistance??null):
+                        Math.min(plan.openHeadMax!,blocked?.stopDistance??plan.openHeadMax!)):null;
+                    const remaining=stop===null?null:Math.max(0,stop-this.head);
+                    const cap=period>0?period-plan.stopGap:Math.max(0,plan.openHeadMax!-this.head);
+                    const propose=(travelCap:number)=>planTrainTrafficBrake(this.slackMotion,downstream,this.speed,
+                        this.driveAcceleration,this.driveDeceleration,this.slackResponseTime,dt,remaining,travelCap);
+                    const braking=this.autoBrakeForTraffic?propose(cap):null;
+                    const free=braking??advanceTrainSlackPropagation(this.slackMotion,downstream,this.speed,
                         this.driveAcceleration,this.driveDeceleration,this.slackResponseTime,dt);
-                    const target=period>0?this.head+Math.min(free.distance,period-plan.stopGap):
+                    // Use the exact stop coordinate when the profile arrives,
+                    // so roundoff cannot skip the gate's authoritative attempt.
+                    const target=braking?.stopped&&stop!==null?stop:period>0?this.head+Math.min(free.distance,cap):
                         Math.min(this.head+free.distance,plan.openHeadMax!);
                     const move=this.traffic.prepare(transitions,this.head,target,plan.tailOffset,this.trafficTailClearance,plan.stopGap,period);
                     const arrived=period===0&&!move.blocked&&move.distance>=plan.openHeadMax!;
                     try{
-                        const step=reconcileTrainTrafficSlack(this.slackMotion,downstream,this.speed,
+                        let step;
+                        if(braking){
+                            // Admission may shorten a predicted profile. Reuse
+                            // its moving prefix, never the free-drive inverse.
+                            const travel=move.distance-this.head;
+                            const prefix=move.distance<target?propose(Math.min(cap,travel)):braking;
+                            step={...prefix,speed:move.blocked||arrived?0:prefix.speed};
+                        }else step=reconcileTrainTrafficSlack(this.slackMotion,downstream,this.speed,
                             this.driveAcceleration,this.driveDeceleration,this.slackResponseTime,dt,move.distance-this.head,move.blocked||arrived);
                         this.place(route,move.distance,step.bias,step.downstream);
                         move.commit();
