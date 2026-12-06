@@ -53,6 +53,45 @@ export class SplineObjectBender extends Component {
     private failedSignature='';
     private _applied=false;
     private holdRestore=false;
+    /**
+     * Read-only rest binding inventory for authoring tools. Never calls capture,
+     * rebuild or restore, and never exposes generated meshes as source assets.
+     * Reject partial/stale captures rather than silently exporting a subset.
+     * References are live Cocos objects; only the returned rows are immutable.
+     */
+    public getRestMeshBindings():ReadonlyArray<Readonly<{renderer:MeshRenderer;sourceMesh:Mesh}>>{
+        if(!Number.isInteger(this.maxMeshes)||this.maxMeshes<1||this.maxMeshes>256)
+            throw Error('Object Bender rest inventory has an invalid mesh limit.');
+        const renderers:MeshRenderer[]=[],visited=new Set<import('cc').Node>();
+        const stack=[this.node];
+        while(stack.length){
+            const node=stack.pop()!;
+            if(!node.isValid||visited.has(node)||visited.size>=1024)
+                throw Error('Object Bender rest hierarchy is invalid or exceeds 1024 nodes.');
+            visited.add(node);
+            if(node!==this.node&&node.getComponent(SplineObjectBender))
+                throw Error('Object Bender rest hierarchy contains another Bender.');
+            const local=node.getComponents(MeshRenderer);
+            if(local.length>1)throw Error('Object Bender rest inventory requires at most one MeshRenderer per node.');
+            if(local.length){
+                if(!local[0].mesh||local[0].isValid===false||renderers.length>=this.maxMeshes)
+                    throw Error('Object Bender rest inventory contains a missing mesh or exceeds the mesh limit.');
+                renderers.push(local[0]);
+            }
+            for(let i=node.children.length-1;i>=0;i--){
+                if(stack.length+visited.size>=1024)
+                    throw Error('Object Bender rest hierarchy exceeds 1024 nodes.');
+                stack.push(node.children[i]);
+            }
+        }
+        if(!renderers.length)throw Error('Object Bender rest inventory contains no meshes.');
+        if(this.originals.length&&(this.originals.length!==renderers.length||
+            this.originals.some((item,i)=>item.renderer!==renderers[i]||item.renderer.mesh!==(item.generated??item.mesh))))
+            throw Error('Object Bender rest hierarchy changed or capture is partial; Restore before exporting.');
+        return Object.freeze(renderers.map((renderer,i)=>Object.freeze({
+            renderer,sourceMesh:this.originals.length?this.originals[i].mesh:renderer.mesh!
+        })));
+    }
     private descendants():MeshRenderer[]{
         const out:MeshRenderer[]=[];
         const visit=(n:import('cc').Node):void=>{

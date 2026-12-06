@@ -209,14 +209,25 @@ try {
   const renderer=new MeshRenderer();renderer.node=child;child.components.push(renderer);
   const sourceMesh=new Mesh({POSITION:new Float32Array([1,0,0,-1,0,0,-1,0,5,1,0,5]),TEXCOORD:new Float32Array([0,0,1,0,1,1,0,1])});
   renderer.mesh=sourceMesh;bender.spline={count:2,getRevision:()=>1,node:new Node('bender-spline'),evaluateWorldPosition:t=>new Vec3(10*t,0,0),evaluateRotation:()=>new Quat(),length:10};
+  const beforeBend=bender.getRestMeshBindings();
+  assert(Object.isFrozen(beforeBend)&&Object.isFrozen(beforeBend[0]));
+  assert.equal(beforeBend.length,1);assert.equal(beforeBend[0].sourceMesh,sourceMesh);assert.equal(renderer.mesh,sourceMesh);
   assert.doesNotThrow(()=>bender.rebuild());assert.notStrictEqual(renderer.mesh,sourceMesh);
+  const generatedRest=renderer.mesh,activeRest=bender.getRestMeshBindings();
+  assert.equal(activeRest[0].renderer,renderer);assert.equal(activeRest[0].sourceMesh,sourceMesh);
+  assert.notEqual(activeRest,beforeBend);assert.equal(renderer.mesh,generatedRest);assert(!generatedRest.destroyed);
+  renderer.mesh=sourceMesh;assert.throws(()=>bender.getRestMeshBindings(),/hierarchy changed/);renderer.mesh=generatedRest;
   assert(renderer.mesh.geometry.indices.length===6);
   // Three children referencing the SAME source mesh remain separate renderer meshes.
   const child2=new Node('capsule-2'),child3=new Node('capsule-3');child2.setParent(bender.node);child3.setParent(bender.node);
   const r2=new MeshRenderer(),r3=new MeshRenderer();r2.node=child2;r3.node=child3;r2.mesh=sourceMesh;r3.mesh=sourceMesh;
   child2.components.push(r2);child3.components.push(r3);
+  assert.throws(()=>bender.getRestMeshBindings(),/hierarchy changed/);
   bender.restore();bender.rebuild();
-  assert.notStrictEqual(renderer.mesh,r2.mesh);assert.notStrictEqual(r2.mesh,r3.mesh);
+  assert.notStrictEqual(renderer.mesh,r2.mesh);
+  const restRows=bender.getRestMeshBindings();
+  assert.deepEqual(restRows.map(r=>r.renderer),[renderer,r2,r3]);
+  assert(restRows.every(r=>r.sourceMesh===sourceMesh));assert.notStrictEqual(r2.mesh,r3.mesh);
   const positionsKeep=[renderer.mesh,r2.mesh,r3.mesh].map(x=>x.geometry.positions);
   assert.deepEqual(positionsKeep[0],positionsKeep[1],'Coincident source meshes overlap in KeepHierarchy mode');
   const {BenderLayout}=require(path.join(tmp,'Components','SplineObjectBender.js'));
@@ -225,6 +236,11 @@ try {
   assert.notDeepEqual(positionsSequential[0],positionsSequential[1],'Sequential mode must lay out overlapping parts');
   assert.notDeepEqual(positionsSequential[1],positionsSequential[2]);
   bender.restore();assert.strictEqual(renderer.mesh,sourceMesh);assert.strictEqual(r2.mesh,sourceMesh);assert.strictEqual(r3.mesh,sourceMesh);
+  assert.deepEqual(bender.getRestMeshBindings().map(r=>r.sourceMesh),[sourceMesh,sourceMesh,sourceMesh]);
+  bender.maxMeshes=2;assert.throws(()=>bender.getRestMeshBindings(),/mesh limit/);bender.maxMeshes=64;
+  r3.mesh=null;assert.throws(()=>bender.getRestMeshBindings(),/missing mesh/);r3.mesh=sourceMesh;
+  child3.components.push(new SplineObjectBender());assert.throws(()=>bender.getRestMeshBindings(),/another Bender/);child3.components.pop();
+  assert.equal(renderer.mesh,sourceMesh);assert.equal(r2.mesh,sourceMesh);assert.equal(r3.mesh,sourceMesh);
 
   const {SplineJunctionMesh}=require(path.join(tmp,'Components','SplineJunctionMesh.js'));
   const patchNode=new Node('patch');const patchRenderer=new MeshRenderer();patchRenderer.node=patchNode;patchNode.components.push(patchRenderer);
