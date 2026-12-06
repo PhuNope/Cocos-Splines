@@ -1845,7 +1845,7 @@ try{
     assert(Math.abs(dist(binding.front.worldPosition,binding.rear.worldPosition)-4)<1e-5);
    };
    train.useAuthoredTrafficFootprint=false;assert(!train.seekRouteDistance(0));train.useAuthoredTrafficFootprint=true;
-   train.dynamicCouplerSlack=true;assert(!train.seekRouteDistance(0));assert.match(train.lastError,/dynamic routing/);train.dynamicCouplerSlack=false;
+   train.dynamicCouplerSlack=true;train.autoBrakeForTraffic=true;assert(!train.seekRouteDistance(0));assert.match(train.lastError,/Auto Brake For Traffic/);train.autoBrakeForTraffic=false;train.dynamicCouplerSlack=false;
    assert(!train.seekRouteDistance(64));assert.match(train.lastError,/stop margin/);
    assert(train.seekRouteDistance(0),train.lastError);assert.equal(train.currentDistance,32);assert(train.play());check();
    train.lateUpdate(100);assert.equal(train.currentDistance,63.5);assert(train.awaitingRouteChoice);
@@ -1887,7 +1887,9 @@ try{
    const check=()=>{
     const [a,b]=train.cars,pa=a.worldPosition,pb=b.worldPosition,va=a.worldRotation.axes.z,vb=b.worldRotation.axes.z;
     const measured=dist({x:pa.x-va.x,y:pa.y-va.y,z:pa.z-va.z},{x:pb.x+vb.x,y:pb.y+vb.y,z:pb.z+vb.z});
-    assert(measured>=1-slack-1e-6&&measured<=1+slack+1e-6);
+    // Exact root tolerance is 1e-5; nonzero static slack must stay in the configured interval.
+    const tolerance=slack===0?1e-5+1e-10:1e-9;
+    assert(measured>=1-slack-tolerance&&measured<=1+slack+tolerance, 'coupler gap '+measured);
    };
    assert(train.seekRouteDistance(0),train.lastError);close(train.currentDistance,11);assert(train.play());check();
    train.lateUpdate(100);close(train.currentDistance,period/2-5.5);assert(train.awaitingRouteChoice);
@@ -1897,6 +1899,58 @@ try{
    close(train.currentDistance,period+period/2-5.5);close(train.historyStartDistance,period);check();
    assert(train.finishDynamicRoute());train.lateUpdate(100);close(train.currentDistance,period+period/2-5);assert(!train.isPlaying);check();
    train.onDisable();assert.equal(gate.size,0);assert.equal(gate.waitingCount,0);
+  }
+  // Dynamic slack with dynamic routing: hard stop at the undecided
+  // endpoint, frozen FIFO wait, one branch per tick, rollback and rebase.
+  for(const propagate of [false,true]){
+   const a=spline(0,100),b=spline(100,130),c=spline(130,220),j1=junction(a,b),j2=junction(b,c);
+   const train=new SplineTrainController();
+   train.legs=[{spline:a,backwards:false}];train.cars=[new Node(),new Node(),new Node()];
+   train.enableTraffic=true;train.dynamicRouting=true;train.useAuthoredTrafficFootprint=true;
+   train.useCarLengths=true;train.defaultCarLength=4;train.couplingGap=1;train.couplerSlack=.4;
+   train.rigidWheelbase=true;train.centerOnBogieChord=true;train.constrainCouplers=true;train.orientationSpan=2;
+   train.dynamicCouplerSlack=true;train.propagateCouplerSlack=propagate;
+   train.trafficFootprints=train.cars.map(car=>Object.assign(new SplineTrainTrafficFootprint(),{car,front:1,rear:1}));
+   const binding=new SplineTrainBogieBinding();binding.car=train.cars[1];binding.front=new Node();binding.rear=new Node();
+   binding.front.parent=binding.rear.parent=binding.car;train.bogieBindings=[binding];
+   train.trafficStopGap=.5;train.trafficTailClearance=.5;train.speed=4;
+   train.driveAcceleration=4;train.driveDeceleration=6;train.slackResponseTime=.3;
+   const close=(a,b)=>assert(Math.abs(a-b)<1e-8,a+' != '+b);
+   const snapshot=()=>({head:train.currentDistance,history:train.getRouteHistory(),locations:train.getCarLocations(),
+    speed:train.dynamicSpeed,bias:train.dynamicSlackBias,pairs:train.getCouplerSlackBiases(),
+    poses:[...train.cars,binding.front,binding.rear].map(n=>[n.worldPosition.clone(),n.worldRotation.clone()])});
+   assert(train.seekRouteDistance(89.5),train.lastError);assert(train.play());assert.equal(train.dynamicSpeed,0);
+   train.lateUpdate(.5);close(train.currentDistance,90);close(train.dynamicSpeed,2);assert(!train.awaitingRouteChoice);
+   const moving=snapshot(),expected=reconcileTrainTrafficSlack({speed:moving.speed,bias:moving.bias},propagate?moving.pairs.slice(1):[],4,4,6,.3,.5,.5,true);
+   train.lateUpdate(.5);close(train.currentDistance,90.5);assert(train.awaitingRouteChoice);assert.equal(train.dynamicSpeed,0);
+   close(train.dynamicSlackBias,expected.bias);
+   if(propagate)train.getCouplerSlackBiases().slice(1).forEach((v,i)=>close(v,expected.downstream[i]));
+   const stopped=snapshot();train.lateUpdate(20);assert.deepEqual(snapshot(),stopped);assert.equal(gate.waitingCount,0);
+   j1.connections[1].trafficSignal=1;assert(train.requestJunctionExit(j1,0,1),train.lastError);
+   train.lateUpdate(20);assert.deepEqual(snapshot(),stopped);assert(train.trafficWaiting);assert.equal(gate.waiting(j1,1),1);
+   j1.connections[1].trafficSignal=0;const queued={};assert(!gate.move(queued,j1,1,1));
+   train.lateUpdate(.5);close(train.currentDistance,91);close(train.dynamicSpeed,2);
+   assert.equal(gate.count(j1,1),1);assert.equal(train.getRouteHistory().length,2);
+   const admitted=snapshot();
+   train.dynamicCouplerSlack=false;train.lateUpdate(.5);assert(!train.isPlaying);assert.match(train.lastError,/consist changed/);
+   train.dynamicCouplerSlack=true;assert.deepEqual(snapshot(),admitted);
+   train.propagateCouplerSlack=!propagate;assert(train.play());train.lateUpdate(.5);assert(!train.isPlaying);assert.match(train.lastError,/consist changed/);
+   train.propagateCouplerSlack=propagate;assert.deepEqual(snapshot(),admitted);assert.equal(gate.count(j1,1),1);
+   assert(train.play());train.lateUpdate(100);close(train.currentDistance,120.5);assert.equal(train.dynamicSpeed,0);
+   assert(train.awaitingRouteChoice);assert.equal(gate.count(j1,1),1);
+   assert(train.requestJunctionExit(j2,0,1));const prior=snapshot();
+   binding.rear.fail=true;train.lateUpdate(3);assert(!train.isPlaying);assert.deepEqual(snapshot(),prior);
+   assert.equal(gate.count(j1,1),1);assert.equal(gate.count(j2,1),0);
+   assert(train.play());train.lateUpdate(2.75);close(train.currentDistance,129.5);close(train.dynamicSpeed,4);
+   assert.equal(train.trafficReservations,2);assert.equal(train.historyDiscardedLegs,0);
+   train.lateUpdate(.0625);close(train.currentDistance,129.75);assert.equal(train.historyStartDistance,100);
+   assert.equal(gate.count(j1,1),0);assert.equal(gate.count(j2,1),1);close(train.dynamicSpeed,4);
+   assert(gate.move(queued,j1,1,1));gate.release(queued);
+   train.lateUpdate(100);close(train.currentDistance,210.5);assert.equal(train.dynamicSpeed,0);assert(train.awaitingRouteChoice);
+   assert.equal(train.historyStartDistance,130);assert.equal(gate.size,0);
+   assert(train.finishDynamicRoute());train.lateUpdate(100);close(train.currentDistance,211);
+   assert(!train.isPlaying);assert.equal(train.dynamicSpeed,0);
+   train.onDisable();assert.equal(train.dynamicSlackBias,0);assert.equal(gate.waitingCount,0);
   }
   // Fixed loop: seam gate, wrap, tail retention and bounded repeated history.
   const la=spline(0,10),lb=spline(10,0),join=junction(la,lb),seam=junction(lb,la);

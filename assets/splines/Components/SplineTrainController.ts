@@ -218,7 +218,7 @@ export class SplineTrainController extends Component {
         return this.enableTraffic&&this.useAuthoredTrafficFootprint&&this.rigidWheelbase;
     }
     private prepare(config:ReadonlyArray<SplineTrainLeg>=this.legs):PreparedRoute{
-        if(this.autoBrakeForTraffic&&(!this.authoredRigidTraffic||!this.dynamicCouplerSlack||!this.constrainCouplers))
+        if(this.autoBrakeForTraffic&&(this.dynamicRouting||!this.authoredRigidTraffic||!this.dynamicCouplerSlack||!this.constrainCouplers))
             throw Error('Auto Brake For Traffic requires fixed authored dynamic coupler traffic.');
         if(!Array.isArray(config)||config.length<1||config.length>MAX_TRAIN_LEGS||
            !Array.isArray(this.cars)||this.cars.length<1||this.cars.length>MAX_TRAIN_CARS||
@@ -238,7 +238,6 @@ export class SplineTrainController extends Component {
             !finite(this.rotationOffset)||this.rotationOffset.x!==0||this.rotationOffset.y!==0||this.rotationOffset.z!==0))
             throw Error('Train coupler constraint requires lengths, rigid wheelbase, positive gap, zero body offset and at most 16 cars; traffic and dynamic routing require authored footprint.');
         if(this.dynamicCouplerSlack){
-            if(this.dynamicRouting)throw Error('Dynamic coupler slack is unsupported with dynamic routing.');
             if(this.enableTraffic&&this.autoBrakeAtEnd)throw Error('Automatic endpoint braking is unsupported in dynamic coupler traffic.');
             if(!this.constrainCouplers||this.couplerSlack<=0)throw Error('Train dynamic slack requires Constrain Couplers and positive Coupler Slack.');
             advanceTrainSlackMotion(this.slackMotion,this.speed,this.driveAcceleration,this.driveDeceleration,this.slackResponseTime,0);
@@ -568,13 +567,23 @@ export class SplineTrainController extends Component {
         const footprint=this.resolveTrafficFootprint(current,spacing),transitions=this.trafficTransitions(current,history,history.length,footprint);
         this.verifyTrafficLayout(current,transitions,footprint);
         const bounds=this.dynamicBounds(current,spacing,this.dynamicFinished,footprint);
-        const advance=(metric:TrainRouteMetric)=>spacing?advanceSpacedTrainHead(metric,this.head,this.speed,dt,spacing):
-            advanceTrainHead(metric,this.head,this.speed,dt,this.cars.length,this.centerSpacing);
+        const dynamic=this.dynamicCouplerSlack;
+        const propagation=dynamic&&this.propagateCouplerSlack?this.slackPropagation:null;
+        if(dynamic&&(!spacing||(this.propagateCouplerSlack&&(!propagation||
+           propagation.cars.length!==this.cars.length||propagation.cars.some((car,i)=>car!==this.cars[i])))))
+            throw Error('Train slack propagation requires seek or restart after enabling or changing Cars.');
+        const downstream=propagation?.downstream??[];
+        const free=dynamic?advanceTrainSlackPropagation(this.slackMotion,downstream,this.speed,
+            this.driveAcceleration,this.driveDeceleration,this.slackResponseTime,dt):null;
+        const advance=(metric:TrainRouteMetric)=>free?this.head+free.distance:
+            (spacing?advanceSpacedTrainHead(metric,this.head,this.speed,dt,spacing):
+                advanceTrainHead(metric,this.head,this.speed,dt,this.cars.length,this.centerSpacing)).distance;
         const next=advance(current.metric);
         const limit=bounds.pendingHeadMax;
         let configs=history,route=current,layout=transitions;
-        let target=Math.min(next.distance,this.dynamicFinished?bounds.finalHeadMax:limit);
-        if(this.pendingLeg&&next.distance>=limit){
+        let endpoint=this.dynamicFinished?bounds.finalHeadMax:limit;
+        let target=Math.min(next,endpoint);
+        if(this.pendingLeg&&next>=limit){
             const pending=this.pendingLeg;
             // Validate the requested exit again, but never silently choose a
             // different branch if its direction or link changed while waiting.
@@ -587,12 +596,24 @@ export class SplineTrainController extends Component {
             const extended=advance(route.metric);
             const extendedBounds=this.dynamicBounds(route,spacing,false,proposed);
             // One new decision per tick. Never overshoot an undecided endpoint.
-            target=Math.min(extended.distance,extendedBounds.pendingHeadMax);
+            endpoint=extendedBounds.pendingHeadMax;
+            target=Math.min(extended,endpoint);
         }
         const move=this.traffic.prepare(layout,this.head,target,bounds.tailOffset,this.trafficTailClearance,bounds.stopGap);
         try{
             const appended=configs!==history&&!move.blocked;
-            this.place(appended?route:current,move.distance);move.commit();
+            // Hard stop at a denied gate, an undecided endpoint (including
+            // the one-new-branch-per-tick limit), or the declared destination.
+            // Reconcile only the admitted moving prefix; waiting at rest
+            // freezes bias and discards the unused timestep.
+            const step=free?reconcileTrainTrafficSlack(this.slackMotion,downstream,this.speed,
+                this.driveAcceleration,this.driveDeceleration,this.slackResponseTime,dt,
+                move.distance-this.head,move.blocked||move.distance>=endpoint):null;
+            this.place(appended?route:current,move.distance,step?.bias,step?.downstream);move.commit();
+            if(step){
+                this.slackMotion={speed:step.speed,bias:step.bias};
+                this.slackPropagation=propagation?{cars:propagation.cars,downstream:step.downstream}:null;
+            }
             if(appended){
                 this.dynamicLegs=configs;this.trafficRoute=route;this.trafficLayout=layout;this.pendingLeg=null;
             }
