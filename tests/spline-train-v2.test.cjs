@@ -2030,6 +2030,134 @@ try{
    train.lateUpdate(100);close(train.currentDistance,91);assert(!train.isPlaying);assert.equal(train.dynamicSpeed,0);
    train.onDisable();j1.connections[1].trafficSignal=0;assert.equal(gate.size,0);
   }
+  // Dynamic braking stress: switching a queued branch cancels exactly
+  // that wait, while repeated/invalid requests preserve the existing FIFO.
+  {
+   const a=spline(0,100),b=spline(100,180),c=spline(100,200),j=junction(a,b);
+   j.connections.push({...j.connections[1],spline:c});
+   const make=()=>{
+    const train=new SplineTrainController();
+    train.legs=[{spline:a,backwards:false}];train.cars=[new Node(),new Node(),new Node()];
+    train.enableTraffic=true;train.dynamicRouting=true;train.useAuthoredTrafficFootprint=true;
+    train.useCarLengths=true;train.defaultCarLength=4;train.couplingGap=1;train.couplerSlack=.4;
+    train.rigidWheelbase=true;train.centerOnBogieChord=true;train.constrainCouplers=true;train.orientationSpan=2;
+    train.dynamicCouplerSlack=true;train.propagateCouplerSlack=true;train.autoBrakeForTraffic=true;
+    train.trafficFootprints=train.cars.map(car=>Object.assign(new SplineTrainTrafficFootprint(),{car,front:1,rear:1}));
+    train.trafficStopGap=.5;train.trafficTailClearance=.5;train.speed=4;
+    train.driveAcceleration=4;train.driveDeceleration=4;train.slackResponseTime=.3;
+    assert(train.seekRouteDistance(85.5),train.lastError);assert(train.play());return train;
+   };
+   const close=(a,b)=>assert(Math.abs(a-b)<1e-7,a+' != '+b);
+   const tick=(train,dt)=>{train.lateUpdate(dt);assert(train.isPlaying,train.lastError);};
+   j.connections[1].trafficSignal=1;j.connections[2].trafficSignal=2;
+   const first=make(),second=make();
+   assert(first.requestJunctionExit(j,0,1));assert(second.requestJunctionExit(j,0,1));
+   tick(first,100);tick(second,100);
+   for(const train of [first,second]){
+    close(train.currentDistance,90.5);assert.equal(train.dynamicSpeed,0);
+    assert(train.trafficWaiting);assert.equal(train.getRouteHistory().length,1);
+   }
+   assert.equal(gate.waiting(j,1),2);assert.equal(gate.size,0);
+   assert(first.requestJunctionExit(j,0,1));assert(!first.requestJunctionExit(j,0,0));
+   assert.equal(gate.waiting(j,1),2);
+   assert(second.requestJunctionExit(j,0,2));assert.equal(gate.waiting(j,1),1);
+   assert(!second.trafficWaiting);assert.equal(gate.waiting(j,2),0);
+   const peer={};assert(!gate.move(peer,j,1,1,false));
+   tick(second,100);assert(second.trafficWaiting);assert.equal(gate.waiting(j,2),1);
+   // Pausing releases only the queue entry, not other trains' slots.
+   second.pause();assert.equal(gate.waiting(j,2),0);assert.equal(gate.waiting(j,1),2);
+   assert(second.play());tick(second,100);assert.equal(gate.waiting(j,2),1);
+   j.connections[1].trafficSignal=0;j.connections[2].trafficSignal=0;
+   assert(!gate.move(peer,j,1,1)); // repeated request did not lose first's priority
+   tick(second,.5);close(second.currentDistance,91);assert.equal(gate.count(j,2),1);
+   assert.equal(second.getRouteHistory()[1].spline,c);assert.equal(gate.waiting(j,1),2);
+   tick(first,.5);close(first.currentDistance,91);assert.equal(gate.count(j,1),1);
+   assert.equal(first.getRouteHistory()[1].spline,b);assert.equal(gate.size,2);
+   tick(first,1e6);close(first.currentDistance,170.5);assert(first.awaitingRouteChoice);assert.equal(gate.count(j,1),0);
+   assert(gate.move(peer,j,1,1));gate.release(peer);
+   tick(second,1e6);close(second.currentDistance,190.5);assert(second.awaitingRouteChoice);assert.equal(gate.size,0);
+   for(const train of [first,second]){
+    assert.equal(train.historyStartDistance,100);assert.equal(train.getRouteHistory().length,1);
+    assert.equal(train.dynamicSpeed,0);assert(train.finishDynamicRoute());
+    train.lateUpdate(100);assert(!train.isPlaying);assert.equal(train.dynamicSpeed,0);train.onDisable();
+   }
+   assert.equal(gate.waitingCount,0);assert.equal(gate.size,0);
+  }
+  // Repeated curved dynamic history, two independent consists, alternating
+  // FIFO arrival order and mixed timesteps. Each selected half-circle is
+  // long enough for the committed envelope to clear the prior gate.
+  {
+   const a=circleLeg(0,period/2),b=circleLeg(period,period/2),j1=junction(a,b,true),j2=junction(b,a);
+   j2.connections[0].getProgress=()=>0;
+   const make=propagate=>{
+    const train=new SplineTrainController();
+    train.legs=[{spline:a,backwards:false}];train.cars=[new Node(),new Node()];
+    train.enableTraffic=true;train.dynamicRouting=true;train.useAuthoredTrafficFootprint=true;
+    train.useCarLengths=true;train.defaultCarLength=2;train.couplingGap=1;train.couplerSlack=.2;
+    train.rigidWheelbase=true;train.centerOnBogieChord=true;train.constrainCouplers=true;train.orientationSpan=1;
+    train.dynamicCouplerSlack=true;train.propagateCouplerSlack=propagate;train.autoBrakeForTraffic=true;
+    train.trafficFootprints=train.cars.map(car=>Object.assign(new SplineTrainTrafficFootprint(),{car,front:1,rear:1}));
+    train.trafficStopGap=.5;train.trafficTailClearance=.5;train.speed=4;
+    train.driveAcceleration=4;train.driveDeceleration=6;train.slackResponseTime=.3;
+    assert(train.seekRouteDistance(11),train.lastError);assert(train.play());return train;
+   };
+   const first=make(false),second=make(true),half=period/2;
+   const close=(a,b)=>assert(Math.abs(a-b)<2e-7,a+' != '+b);
+   const tick=(train,dt)=>{
+    const before=train.currentDistance,previousOrigin=train.historyStartDistance,previousEnd=train.routeLength;
+    train.lateUpdate(dt);assert(train.isPlaying,train.lastError);
+    const history=train.getRouteHistory(),locations=train.getCarLocations();
+    assert(train.currentDistance>=before-1e-8&&train.historyStartDistance>=previousOrigin-1e-8);
+    assert(train.routeLength>=previousEnd-1e-8&&train.routeLength<=previousEnd+half+1e-7);
+    assert(history.length>=1&&history.length<=2);close(history[0].start,train.historyStartDistance);
+    close(history[history.length-1].end,train.routeLength);
+    assert(history[0].entryJunction===null);
+    assert(train.currentDistance<=train.routeLength-5.5+1e-7);
+    assert(train.dynamicSpeed>=0&&train.dynamicSpeed<=4+1e-8);
+    assert(train.getCouplerSlackBiases().every(v=>Number.isFinite(v)&&Math.abs(v)<=1));
+    for(const p of locations){
+     assert(p.legIndex>=0&&p.legIndex<history.length);
+     assert(p.routeDistance>=history[p.legIndex].start-1e-7&&p.routeDistance<=history[p.legIndex].end+1e-7);
+    }
+    close(locations[0].routeDistance,train.currentDistance);
+    const [a,b]=train.cars,pa=a.worldPosition,pb=b.worldPosition,va=a.worldRotation.axes.z,vb=b.worldRotation.axes.z;
+    const gap=dist({x:pa.x-va.x,y:pa.y-va.y,z:pa.z-va.z},{x:pb.x+vb.x,y:pb.y+vb.y,z:pb.z+vb.z});
+    assert(gap>=.8-1e-8&&gap<=1.2+1e-8);
+    assert(gate.count(j1,1)<=1&&gate.count(j2,1)<=1);
+    assert.equal(gate.size,first.trafficReservations+second.trafficReservations);
+    assert.equal(gate.waitingCount,Number(first.trafficWaiting)+Number(second.trafficWaiting));
+   };
+   tick(first,100);tick(second,100);
+   for(let round=0;round<32;round++){
+    const j=round%2?j2:j1,leader=round%2?second:first,follower=round%2?first:second;
+    const origin=round*half,margin=(round+1)*half-5.5,nextMargin=(round+2)*half-5.5;
+    j.connections[1].trafficSignal=round%3===0?2:1;
+    for(const train of [leader,follower]){
+     assert(train.awaitingRouteChoice);close(train.currentDistance,margin);
+     assert(train.requestJunctionExit(j,0,1),train.lastError);tick(train,100);
+     assert(train.trafficWaiting);assert.equal(train.dynamicSpeed,0);close(train.currentDistance,margin);
+    }
+    assert.equal(gate.waiting(j,1),2);assert.equal(gate.size,0);
+    j.connections[1].trafficSignal=0;
+    tick(follower,.125);assert(follower.trafficWaiting);close(follower.currentDistance,margin);
+    tick(leader,.5);assert(!leader.trafficWaiting);close(leader.currentDistance,margin+.5);
+    assert.equal(gate.count(j,1),1);close(leader.dynamicSpeed,2);
+    tick(follower,100);assert(follower.trafficWaiting);close(follower.currentDistance,margin);
+    for(const dt of [.016,.125,.5,1,10000])tick(leader,dt);
+    close(leader.currentDistance,nextMargin);close(leader.historyStartDistance,origin+half);
+    assert.equal(leader.historyDiscardedLegs,round+1);assert.equal(gate.count(j,1),0);
+    tick(follower,.5);assert(!follower.trafficWaiting);assert.equal(gate.count(j,1),1);
+    tick(follower,1e6);close(follower.currentDistance,nextMargin);close(follower.historyStartDistance,origin+half);
+    assert.equal(follower.historyDiscardedLegs,round+1);assert.equal(gate.size,0);assert.equal(gate.waitingCount,0);
+   }
+   for(const train of [first,second]){
+    assert(train.awaitingRouteChoice);assert.equal(train.getRouteHistory().length,1);
+    close(train.historyStartDistance,32*half);assert(train.finishDynamicRoute());
+    train.lateUpdate(100);assert(!train.isPlaying,train.lastError);close(train.currentDistance,33*half-5);
+    assert.equal(train.dynamicSpeed,0);train.onDestroy();
+   }
+   assert.equal(gate.size,0);assert.equal(gate.waitingCount,0);
+  }
   // Fixed loop: seam gate, wrap, tail retention and bounded repeated history.
   const la=spline(0,10),lb=spline(10,0),join=junction(la,lb),seam=junction(lb,la);
   const cyc=new SplineTrainController();cyc.legs=[{spline:la,backwards:false,entryJunction:seam,junctionEntryIndex:0,junctionExitIndex:1},{spline:lb,backwards:false,entryJunction:join,junctionEntryIndex:0,junctionExitIndex:1}];
