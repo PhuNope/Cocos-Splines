@@ -128,3 +128,7 @@ From repository root, run `node docs/native-qa/rotating-qa-acceptance.cjs templa
 ### Physical Traffic foundation (3.6d1a)
 
 Pure SplineTrafficMotion proposal uses world units/sec and units/sec², a stationary stop boundary for one tick, and analytic acceleration/cruise/braking. Reconcile only an already-authorized world-distance prefix. Emergency clamps explicitly violate requested deceleration when necessary; no contact force/rigidbody response. No live follower mode yet. Native NOT RUN. Future integration must map real world arc distance and reconcile signal/headway/proximity admission transactionally, reset motion on lifecycle changes and preserve legacy behavior.
+
+### Stop lookahead (3.6d1b)
+
+Compile a sampled centerline world arc for the current geometry revision and call forecastTrafficStop with explicitly resolved exits, selected headway lanes and a traversal boundary. Querying must not enqueue or reserve slots, fire events, advance RoundRobin or mutate telemetry. Span travel never wraps implicitly. Closed-track headway may forecast beyond the seam. World arc is sampled, not exact; offset paths, moving geometry and actual Proximity admission require subsequent integration. Native NOT RUN.

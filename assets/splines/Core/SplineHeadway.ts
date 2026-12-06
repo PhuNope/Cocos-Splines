@@ -221,6 +221,15 @@ export class SplineHeadwayRegistry {
         this.lastBins=stats.bins;if(stats.indexed)this.indexedQueries++;
         return result;
     }
+    /** Speculative lookahead: no registration, queue or telemetry mutation.
+     * Uses the same indexed nearest-leader search as limit(). */
+    public peek(owner:object,track:object,progress:number,direction:TravelDirection,
+        arc:readonly WorldArcSample[],closed:boolean,minGap:number,laneId=0):HeadwayPlan{
+        const bucket=this.partitions.get(track)?.get(laneId);
+        return planHeadwayInternal(owner,track,progress,progress,direction,
+            bucket?.entries??EMPTY_HEADWAY_BUCKET,arc,closed,minGap,0,laneId,
+            this.registrationOrder,bucket?.bins);
+    }
     /** Read-only admission against registered center positions in both directions. */
     public laneClear(owner:object,track:object,progress:number,arc:readonly WorldArcSample[],
         closed:boolean,laneId:number,gap:number):boolean{
