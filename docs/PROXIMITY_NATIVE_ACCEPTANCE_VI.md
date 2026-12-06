@@ -108,3 +108,7 @@ Automatic pivot accepts Box/CapsuleCollider under Target through at most 16 stab
 ### Rotating triangle mesh surface (3.6c4a)
 
 Explicit registry API accepts an immutable WORLD triangle BVH, bounded pivot/angular vector and velocity. Query with rotatingNarrowphase; temporal samples reuse the same BVH by inverse rigid transform. Budget exhaustion and ambiguous intervals conservatively block. Mesh is a double-sided surface, not volume occupancy. Native SplineAnimate automatic mesh pivot is not yet enabled. Native NOT RUN; no guarantee of arbitrary animated meshes or physics response.
+
+### Automatic mesh motion witness (3.6c4b)
+
+Enable Use Collider Bounds, Use Mesh Collider, Predict Agents and Predict Rotating Narrowphase. Select a saved readable non-convex MeshCollider on Target or a stable descendant. Confirm source hash and Target-relative affine transform are stable while the world BVH follows pose; asset replacement, hash revision, center/relative transform edit, convex or unreadable mesh rejects pivot until a valid stable sample. Verify pause clears motion. A mesh hash is an engine revision proxy; unreported in-place edits and deforming geometry are not supported. Native NOT RUN. Current implementation rebuilds the WORLD BVH when registration pose changes; temporal queries reuse that BVH.

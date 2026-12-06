@@ -100,7 +100,17 @@ try{
  const frozenMesh=buildProximityTriangleMesh(vertices,[0,1,2]),shapeMesh={kind:'mesh',mesh:frozenMesh};
  const oldRoot=frozenMesh.root,oldJSON=JSON.stringify(frozenMesh);
  const hitMesh=run(p(0,3),p(0,3),.2,shapeMesh,motion);
- assert.notEqual(hitMesh.status,'clear');assert(hitMesh.lower>.85&&hitMesh.lower<=1);
+ // Independently rotate the triangle and evaluate static contact, rather
+ // than assuming the face centre determines the first edge contact.
+ let firstMeshSample=null;
+ for(let j=0;j<=4000;j++){
+   const f=j/4000,angle=Math.PI/2*f,c=Math.cos(angle),s=Math.sin(angle);
+   const moved=vertices.map(v=>p(v.x*c-v.y*s,v.x*s+v.y*c,v.z));
+   if(sphereMeshContact(p(0,3),buildProximityTriangleMesh(moved,[0,1,2]),.2)){firstMeshSample=f;break;}
+ }
+ assert(firstMeshSample!==null);
+ block(hitMesh,firstMeshSample,1e-8);
+ assert(hitMesh.lower>firstMeshSample-.003,JSON.stringify({hitMesh,firstMeshSample}));
  assert.equal(run(p(),p(),.2,shapeMesh,motion).status,'clear');
  assert.equal(run(p(0,3),p(0,3),.2,shapeMesh,{...motion,angularVelocity:p(0,0,-Math.PI/2)}).status,'clear');
  const meshMetrics={triangleTests:0,visitedNodes:0};

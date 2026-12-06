@@ -36,7 +36,7 @@ export interface SplineBoundaryEvent {
 export interface SplineRouteArrivalEvent extends SplineBoundaryEvent {
     stopped:boolean;
 }
-interface RotatingColliderWitness {collider:Collider;chain:Node[];values:number[]}
+interface RotatingColliderWitness {collider:Collider;chain:Node[];values:number[];meshAsset?:Mesh;meshHash?:number}
 export enum AnimateMethod { Time=0, Speed=1 }
 export enum LoopMode { Once=0, Loop=1, PingPong=2 }
 export enum Easing { Linear=0, EaseInOut=1, EaseIn=2, EaseOut=3, SmootherStep=4 }
@@ -164,7 +164,7 @@ export class SplineAnimate extends Component {
     proximityPredictAcceleration=false;
     @property({tooltip:'Advanced preview, off by default.'})
     proximityPredictRotationEnvelope=false;
-    @property({tooltip:'Opt-in rotating OBB/capsule prediction; requires stable Target collider pose.'})
+    @property({tooltip:'Opt-in rotating OBB/capsule/mesh prediction; requires stable Target-relative collider geometry.'})
     proximityPredictRotatingNarrowphase=false;
     private _rotationMotionTarget:Node|null=null;
     private _rotationMotionPose:number[]|null=null;
@@ -723,7 +723,7 @@ export class SplineAnimate extends Component {
             const tx=2*(y*c-z*b),ty=2*(z*a-x*c),tz=2*(x*b-y*a);
             return [a+w*tx+y*tz-z*ty,b+w*ty+z*tx-x*tz,c+w*tz+x*ty-y*tx];
         };
-        let values:number[];
+        let values:number[],meshAsset:Mesh|undefined,meshHash:number|undefined;
         if(state.obb&&collider instanceof BoxCollider){
             const b=state.obb;
             values=[1,...local(b.center,true),b.half.x,b.half.y,b.half.z,
@@ -731,9 +731,24 @@ export class SplineAnimate extends Component {
         }else if(state.capsule&&collider instanceof CapsuleCollider){
             const c=state.capsule;
             values=[2,...local(c.a,true),...local(c.b,true),c.radius];
+        }else if(state.mesh&&collider instanceof MeshCollider&&this.proximityUseMeshCollider){
+            const asset=collider.mesh,m=collider.node.worldMatrix,c=collider.center;
+            const cache=this._meshColliderCache;
+            if(!asset||!asset.allowDataAccess||asset.isValid===false||collider.convex||!m||!c||
+                !Number.isFinite(asset.hash)||!cache||cache.asset!==asset||cache.geometry!==state.mesh)
+                return null;
+            // A world BVH changes with pose; the source revision and the
+            // full collider-to-Target affine transform must not. Comparing
+            // AABB extents instead would reject legitimate rigid rotations.
+            meshAsset=asset;meshHash=asset.hash;
+            values=[3,c.x,c.y,c.z,state.mesh.triangleCount,
+                ...local({x:m.m12,y:m.m13,z:m.m14},true),
+                ...local({x:m.m00,y:m.m01,z:m.m02},false),
+                ...local({x:m.m04,y:m.m05,z:m.m06},false),
+                ...local({x:m.m08,y:m.m09,z:m.m10},false)];
         }else return null;
         values.push(...localValues);
-        return values.every(Number.isFinite)?{collider,chain,values}:null;
+        return values.every(Number.isFinite)?{collider,chain,values,meshAsset,meshHash}:null;
     }
     private normalizedMotionQuaternion(q:{x:number;y:number;z:number;w:number}):number[]|null{
         const values=[q.x,q.y,q.z,q.w],n=Math.hypot(...values);
@@ -753,7 +768,7 @@ export class SplineAnimate extends Component {
             Math.abs(v-b[i])<=1e-5);
     }
     private sameColliderWitness(a:RotatingColliderWitness|null,b:RotatingColliderWitness|null):boolean{
-        return !!a&&!!b&&a.collider===b.collider&&a.chain.length===b.chain.length&&
+        return !!a&&!!b&&a.collider===b.collider&&a.meshAsset===b.meshAsset&&a.meshHash===b.meshHash&&a.chain.length===b.chain.length&&
             a.chain.every((node,i)=>node===b.chain[i])&&this.sameRotationWitness(a.values,b.values);
     }
     private resetRotationMotionContext():void{

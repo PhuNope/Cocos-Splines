@@ -1006,6 +1006,63 @@ try {
     assert.equal(splineProximityRegistry.get(rotating).rotationPivot,undefined);
     rotating.onDisable();assert.equal(splineProximityRegistry.get(rotating),null);
 
+    // Real adapter with rigid offset triangle mesh and changing world
+    // matrix. No proximityBounds override: source/hash/cache are exercised.
+    const meshRotator=headFollower(.2);meshRotator.enableHeadway=false;
+    meshRotator.enableProximityAvoidance=true;meshRotator.proximityPredictAgents=true;
+    meshRotator.proximityPredictRotatingNarrowphase=true;meshRotator.proximityPredictAcceleration=true;
+    meshRotator.proximityUseColliderBounds=true;meshRotator.proximityUseMeshCollider=true;
+    const movingMeshCollider=new MeshCollider();movingMeshCollider.node=meshRotator.target;
+    meshRotator.proximityCollider=movingMeshCollider;
+    const triangleMesh=()=>({allowDataAccess:true,hash:71,struct:{primitives:[{primitiveMode:4}]},
+      readAttribute:()=>new Float32Array([2,-1,-1,2,1,-1,2,0,1]),
+      readAttributeFormat:()=>({name:'RGB32F'}),readIndices:()=>new Uint16Array([0,1,2])});
+    movingMeshCollider.mesh=triangleMesh();
+    let meshAngle=0,meshScale=1,meshEdit=()=>{};
+    const originalMeshApply=meshRotator.apply.bind(meshRotator);
+    meshRotator.apply=function(...args){
+      originalMeshApply(...args);meshAngle+=.05;meshEdit();
+      const p=this.target.worldPosition,c=Math.cos(meshAngle),s=Math.sin(meshAngle);
+      this.target.worldRotation=new Quat(0,0,Math.sin(meshAngle/2),Math.cos(meshAngle/2));
+      movingMeshCollider.node.worldMatrix={m00:c*meshScale,m01:s*meshScale,m02:0,m04:-s,m05:c,m06:0,
+        m08:0,m09:0,m10:1,m12:p.x,m13:p.y,m14:p.z};
+      const offset=movingMeshCollider.center;
+      const x=(2+offset.x)*meshScale,y=offset.y;
+      movingMeshCollider.worldBounds={center:new Vec3(p.x+x*c-y*s,p.y+x*s+y*c,p.z+offset.z),
+        halfExtents:new Vec3(Math.abs(s),Math.abs(c),1)};
+    };
+    meshRotator.setCurrentSpline(road,.2);meshRotator.update(.1);
+    let ms=splineProximityRegistry.get(meshRotator);
+    assert(ms.mesh&&ms.rotationPivot&&ms.angularVelocity.z>0);
+    near(ms.rotationPivot.x,meshRotator.target.worldPosition.x);
+    near(splineProximityRegistry.getMaximumTelemetry().pivotOffset,2);
+    const originalMovingGeometry=ms.mesh;
+    meshRotator.update(.1);ms=splineProximityRegistry.get(meshRotator);
+    assert(ms.rotationPivot);assert.notStrictEqual(ms.mesh,originalMovingGeometry);
+    meshEdit=()=>{movingMeshCollider.mesh.hash++;};
+    meshRotator.update(.1);assert.equal(splineProximityRegistry.get(meshRotator).rotationPivot,undefined);
+    meshEdit=()=>{};meshRotator.update(.1);assert(splineProximityRegistry.get(meshRotator).rotationPivot);
+    meshEdit=()=>{movingMeshCollider.mesh=triangleMesh();};
+    meshRotator.update(.1);assert.equal(splineProximityRegistry.get(meshRotator).rotationPivot,undefined);
+    meshEdit=()=>{};meshRotator.update(.1);assert(splineProximityRegistry.get(meshRotator).rotationPivot);
+    meshEdit=()=>{meshScale=1.2;};
+    meshRotator.update(.1);assert.equal(splineProximityRegistry.get(meshRotator).rotationPivot,undefined);
+    meshEdit=()=>{};meshRotator.update(.1);assert(splineProximityRegistry.get(meshRotator).rotationPivot);
+    meshEdit=()=>{movingMeshCollider.center.x=.2;};
+    meshRotator.update(.1);assert.equal(splineProximityRegistry.get(meshRotator).rotationPivot,undefined);
+    meshEdit=()=>{};meshRotator.update(.1);assert(splineProximityRegistry.get(meshRotator).rotationPivot);
+    movingMeshCollider.mesh.hash++;meshRotator.update(.1);
+    assert.equal(splineProximityRegistry.get(meshRotator).acceleration,undefined);
+    assert(splineProximityRegistry.get(meshRotator).rotationPivot);
+    movingMeshCollider.convex=true;meshRotator.update(.1);
+    assert(!splineProximityRegistry.get(meshRotator).mesh);assert.equal(splineProximityRegistry.get(meshRotator).rotationPivot,undefined);
+    movingMeshCollider.convex=false;movingMeshCollider.mesh.allowDataAccess=false;meshRotator.update(.1);
+    assert.equal(splineProximityRegistry.get(meshRotator).rotationPivot,undefined);
+    movingMeshCollider.mesh.allowDataAccess=true;meshRotator.update(.1);
+    assert(splineProximityRegistry.get(meshRotator).rotationPivot);
+    meshRotator.pause();assert.equal(splineProximityRegistry.get(meshRotator).rotationPivot,undefined);
+    meshRotator.onDisable();assert.equal(splineProximityRegistry.get(meshRotator),null);
+
     // Collider.worldBounds radius is conservative and off-center aware.
     const boundsFollower=headFollower(.3);
     boundsFollower.enableHeadway=false;boundsFollower.enableProximityAvoidance=true;
