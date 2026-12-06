@@ -36,6 +36,20 @@ try {
  assert.equal(fs.readFileSync(dynamicPath,'utf8'),customDynamic);
  assert.equal(fs.readFileSync(dynamicPath+'.meta','utf8'),'{"uuid":"dynamic-project-owned"}');
  require('./dynamic-train-example-v2.test.cjs');
+ for(const file of ['NoiseRendererExample.ts','NoiseRendererExample.md']){
+  const rel='Noise/'+file;
+  assert(EXAMPLE_FILES.some(([target,source])=>target===rel&&source==='examples/installable/'+rel));
+  assert.deepEqual(fs.readFileSync(path.join(first.folder,rel)),fs.readFileSync(path.join(root,'examples/installable',rel)));
+ }
+ const noiseExample=path.join(first.folder,'Noise/NoiseRendererExample.ts');
+ const editedNoise=fs.readFileSync(noiseExample,'utf8')+'\n// project-owned noise edit\n';
+ fs.writeFileSync(noiseExample,editedNoise);fs.writeFileSync(noiseExample+'.meta','{"uuid":"noise-project-owned"}');
+ assert.equal(installSplineExamples({projectPath:project,extensionRoot:root}).updated,0);
+ assert.equal(fs.readFileSync(noiseExample,'utf8'),editedNoise);
+ assert.equal(fs.readFileSync(noiseExample+'.meta','utf8'),'{"uuid":"noise-project-owned"}');
+ assert(JSON.parse(fs.readFileSync(path.join(root,'tests/tsconfig.docs-examples.json'),'utf8')).include.includes('../examples/installable/Noise/NoiseRendererExample.ts'));
+ assert(fs.readFileSync(path.join(first.folder,'Noise/NoiseRendererExample.md'),'utf8').includes('NR01–NR10 (NOT RUN)'));
+ require('./noise-renderer-example-v2.test.cjs');
  assert(fs.readFileSync(path.join(first.folder,'Route/RouteControllerSetup.ts'),'utf8').includes('SplineRouteController'));
  assert(fs.readFileSync(path.join(first.folder,'Group/GroupControllerSetup.ts'),'utf8').includes('SplineGroupController'));
  assert(fs.readFileSync(path.join(first.folder,'Speed/SpeedProfileSetup.ts'),'utf8').includes('SplineSpeedProfile'));

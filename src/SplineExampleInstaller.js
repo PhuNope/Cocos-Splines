@@ -61,6 +61,8 @@ const FILES=Object.freeze([
  ['Train/TrainControllerSetup.ts','examples/installable/Train/TrainControllerSetup.ts'],
  ['Train/DynamicTrainExample.ts','examples/installable/Train/DynamicTrainExample.ts'],
  ['Train/DynamicTrainExample.md','examples/installable/Train/DynamicTrainExample.md'],
+ ['Noise/NoiseRendererExample.ts','examples/installable/Noise/NoiseRendererExample.ts'],
+ ['Noise/NoiseRendererExample.md','examples/installable/Noise/NoiseRendererExample.md'],
  ['Route/RouteControllerSetup.ts','examples/installable/Route/RouteControllerSetup.ts'],
  ['Group/GroupControllerSetup.ts','examples/installable/Group/GroupControllerSetup.ts'],
  ['Speed/SpeedProfileSetup.ts','examples/installable/Speed/SpeedProfileSetup.ts'],
