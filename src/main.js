@@ -2341,6 +2341,7 @@ const methods={
         try{
             const remapped=require('./SplineJsonInterop').remapPortableAuthoringAssets(parseSplineAuthoringGroupJSON(input),mappingText);
             const data=remapped.model,stats=groupAuthoringStats(data);
+            if(data.version>=28)throw Error('Authoring group V28 Scene import is not enabled yet. No Scene changes were made.');
             await ensureClasses();
             const types=new Set();
             const collect=n=>{for(const c of n.components||[])types.add(c.type);n.children.forEach(collect);};
