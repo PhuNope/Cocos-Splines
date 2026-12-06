@@ -766,6 +766,52 @@ try {
       unreachable.followRouteTo(isolated,.5,true);unreachable.update(1);
       assert(!unreachable.isPlaying&&unreachable.physicalMotionError.includes('unreachable'));
       near(unreachable.currentProgress,0);unreachable.onDisable();
+      // Replan from an already reached marker. Alternate exits share the
+      // exact entry but have independent FIFO state.
+      const alt={...dst,node:new Node('physical-replan-alt'),
+        evaluateWorldPosition:p=>new Vec3(5+p*10,0,0)};
+      alt.node.worldMatrix=src.node.worldMatrix;
+      const altLink=new SplineJunctionLink();altLink.spline=alt;altLink.progress=0;
+      altLink.maxFollowers=1;altLink.trafficSignal=PhysicalSignal.Red;
+      gate.connections=[from,to,altLink];
+      gate.setTrafficSignal(1,PhysicalSignal.Red);
+      let replansReached=0;gate.onReach=[()=>replansReached++];
+      const replan=make();replan.followRouteTo(dst,.8,true);
+      replan.update(5);assert(replan.isWaitingForTraffic);
+      assert.equal(splineTrafficGate.waiting(gate,1),1);
+      // Identical explicit programming keeps the existing FIFO request.
+      replan.followRouteTo(dst,.8,true);assert.equal(splineTrafficGate.waiting(gate,1),1);
+      replan.followRouteTo(alt,.4,true);
+      assert(replan.isWaitingForTraffic);assert.equal(splineTrafficGate.waiting(gate,1),0);
+      assert.equal(splineTrafficGate.waiting(gate,2),0);
+      replan.update(1);assert(replan.isWaitingForTraffic);
+      assert.equal(splineTrafficGate.waiting(gate,2),1);assert.equal(replansReached,1);
+      gate.setTrafficSignal(2,PhysicalSignal.Green);
+      replan.update(1);assert.equal(replan.currentSpline,alt);near(replan.currentPhysicalSpeed,0);
+      assert.equal(splineTrafficGate.count(gate,1),0);assert.equal(splineTrafficGate.count(gate,2),1);
+      replan.update(5);near(replan.currentProgress,.4);assert(replan.routeArrived);replan.onDisable();
+      // Direct serialized destination edit is re-resolved on the next tick.
+      const edited=make();edited.followRouteTo(dst,.8,true);edited.update(5);
+      assert.equal(splineTrafficGate.waiting(gate,1),1);
+      edited.routeDestination=alt;edited.routeDestinationProgress=.6;
+      edited.update(1);assert.equal(edited.currentSpline,alt);
+      assert.equal(splineTrafficGate.waiting(gate,1),0);edited.onDisable();
+      // A new goal on the source beyond the marker abandons the queue,
+      // resumes from rest and does not repeat Reach at the old marker.
+      const forward=make();forward.followRouteTo(dst,.8,true);forward.update(5);
+      const priorReaches=replansReached;forward.followRouteTo(src,.8,true);
+      forward.update(1);assert(!forward.isWaitingForTraffic);near(forward.currentProgress,.5);
+      forward.update(5);near(forward.currentProgress,.8);assert(forward.routeArrived);
+      assert.equal(replansReached,priorReaches);forward.onDisable();
+      const here=make();here.followRouteTo(dst,.8,true);here.update(5);
+      here.followRouteTo(src,.5,true);here.update(1);here.update(1);
+      assert(here.routeArrived&&!here.isPlaying);near(here.currentProgress,.5);here.onDisable();
+      // Invalid route edits release the stale queue but leave the pose intact.
+      const invalid=make();invalid.followRouteTo(dst,.8,true);invalid.update(5);
+      invalid.routeDestination=isolated;invalid.update(1);
+      assert(!invalid.isPlaying&&invalid.physicalMotionError.includes('unreachable'));
+      assert.equal(splineTrafficGate.waiting(gate,1),0);near(invalid.currentProgress,.5);invalid.onDisable();
+      gate.connections=[from,to];gate.onReach=[];gate.setTrafficSignal(1,PhysicalSignal.Green);
       const bad=make();dst.evaluateWorldPosition=p=>new Vec3(6+p*10,0,0);dstRevision++;
       bad.update(1);assert(!bad.isPlaying&&bad.physicalMotionError.includes('coincident'));near(bad.currentProgress,0);
       assert.equal(splineTrafficGate.count(gate,1),0);bad.onDisable();gate.onDisable();

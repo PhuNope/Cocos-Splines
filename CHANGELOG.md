@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added reached-entry Physical ShortestRoute replanning with explicit stale FIFO cancellation, same-entry alternate exits, unchanged-goal queue retention, forward/current goal release and fail-closed invalid routes. No rolling carry on a changed exit or repeated Reach; native acceptance pending.
+
 - Added opt-in rolling Physical ShortestRoute: route-goal-limited destination braking, zero carry at an entry goal, current-leg arrival precedence and callback route-change carry guards. Reuses bounded physical time carry; offline regressions added, native acceptance pending.
 
 - Added installable Play-only Runtime LOD/Chunk Probe: deterministic ribbon, independent chunk/collider configurations, observer-driven LOD transitions, same-level rebuild, geometry/count and ownership diagnostics, synchronous timings. Native measurement pending.

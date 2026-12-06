@@ -227,7 +227,7 @@ export class SplineAnimate extends Component {
     private _headwayBlocked=false;
     private _proximityBlocked=false;
     private _trafficWait:{junction:SplineJunction;entryIndex:number;exitIndex:number;
-        link:SplineJunctionLink;source:SplineContainer;progress:number;direction:Direction;laneTransfer?:boolean}|null=null;
+        link:SplineJunctionLink;source:SplineContainer;progress:number;direction:Direction;laneTransfer?:boolean;physicalRoute?:boolean}|null=null;
     private elapsed=0;
     private playing=false;
     private trackStartPending=false;
@@ -691,9 +691,19 @@ export class SplineAnimate extends Component {
     }
     /** Activate runtime shortest-route junction choice without changing existing modes by default. */
     public followRouteTo(destination:SplineContainer,progress=1,stopOnArrival=this.stopOnRouteArrival):void{
-        this.cancelTrafficWait();
+        const nextProgress=clamp01(progress);
+        // Keep the reached physical marker as a replan anchor. Explicit
+        // destination changes relinquish the old queue immediately, even
+        // when paused; the occupied exit is deliberately not released.
+        if(this.enablePhysicalMotion&&this.junctionMode===JunctionMode.ShortestRoute&&this._trafficWait?.physicalRoute){
+            if(this.routeDestination!==destination||this.routeDestinationProgress!==nextProgress||
+                this.stopOnRouteArrival!==stopOnArrival){
+                splineTrafficGate.cancelWait(this);
+                this.resetPhysicalMotion();
+            }
+        }else this.cancelTrafficWait();
         this.routeDestination=destination;
-        this.routeDestinationProgress=clamp01(progress);
+        this.routeDestinationProgress=nextProgress;
         this.stopOnRouteArrival=stopOnArrival;
         this.junctionMode=JunctionMode.ShortestRoute;
         this._arrivalDelivered=null;
@@ -1123,7 +1133,10 @@ export class SplineAnimate extends Component {
         }
         if(this.enablePhysicalMotion){
             const error=this.physicalConfigurationError(spline);
-            if(error){this.pause();this.physicalError=error;return;}
+            if(error){
+                if(this._trafficWait)splineTrafficGate.cancelWait(this);
+                this.pause();this.physicalError=error;return;
+            }
         }else if(this.physicalContext||this.physicalSpeed!==0||this.physicalError)this.resetPhysicalMotion();
         if(this.trackStartPending){
             this.trackStartPending=false;
@@ -1375,8 +1388,8 @@ export class SplineAnimate extends Component {
         }
         return clearance;
     }
-    /** At an actual reached marker only. A wait retains the original exit
-     * identity; neither forecast nor retries advance a routing cursor. */
+    /** At an actual reached marker only. ShortestRoute may reselect an exit
+     * at that same entry; neither forecast nor retries advance a routing cursor. */
     /** Permit only roundoff-sized excess at the braking boundary; clamp
      * that excess to the exact safe speed instead of discarding the carry. */
     private physicalSafeCarry(speed:number,clearance:number):number{
@@ -1389,12 +1402,35 @@ export class SplineAnimate extends Component {
         if(!wait)return;
         if(wait.source!==spline||wait.direction!==this._travelDirection||this.currentProgress!==wait.progress)
             throw Error('Physical Motion wait context changed; seek or restart.');
-        const stop:PhysicalJunctionStop={junction:wait.junction,entryIndex:wait.entryIndex,
-            exitIndex:wait.exitIndex,link:wait.link,progress:wait.progress};
-        const destination=this.physicalExit(stop,spline,wait.direction);
         const target=this.target||this.node,actual=target.worldPosition,expected=spline.evaluateWorldPosition(wait.progress);
         const error=Math.hypot(actual.x-expected.x,actual.y-expected.y,actual.z-expected.z);
         if(!Number.isFinite(error)||error>1e-5)throw Error('Physical Motion wait Target is off the centerline.');
+        if(this.junctionMode===JunctionMode.ShortestRoute&&wait.physicalRoute){
+            const entry=wait.junction.connections[wait.entryIndex];
+            if(!wait.junction.enabled||!SplineJunction.active.has(wait.junction)||
+                entry?.spline!==spline||entry.getProgress()!==wait.progress)
+                throw Error('Physical ShortestRoute wait entry changed; seek or restart.');
+            const goal=this.pendingRouteArrival(spline);
+            const selected=goal===wait.progress?null:
+                this.physicalShortestJunction(spline,wait.progress,wait.direction);
+            if(!selected||wait.direction*(selected.progress-wait.progress)>0){
+                // Continue from rest on the next tick, or deliver the exact
+                // goal there. No new Reach event or reservation at this marker.
+                this.cancelTrafficWait();this.resetPhysicalMotion();return;
+            }
+            if(selected.junction!==wait.junction||selected.entryIndex!==wait.entryIndex||
+                selected.progress!==wait.progress)
+                throw Error('Physical ShortestRoute replan requires the same reached entry; seek or restart.');
+            if(selected.exitIndex!==wait.exitIndex||selected.link!==wait.link){
+                splineTrafficGate.cancelWait(this);
+                wait.exitIndex=selected.exitIndex;wait.link=selected.link;
+                // A changed exit never inherits the previous rolling carry.
+                arrivalSpeed=0;this.resetPhysicalMotion();
+            }
+        }
+        const stop:PhysicalJunctionStop={junction:wait.junction,entryIndex:wait.entryIndex,
+            exitIndex:wait.exitIndex,link:wait.link,progress:wait.progress};
+        const destination=this.physicalExit(stop,spline,wait.direction);
         const clearance=arrivalSpeed>0?this.physicalRollingClearance(stop,spline,wait.direction,destination):0;
         const carry=this.physicalSafeCarry(arrivalSpeed,clearance);
         const emergency=this.physicalEmergency||(arrivalSpeed>1e-7&&carry===0);
@@ -1588,7 +1624,8 @@ export class SplineAnimate extends Component {
                 const arrivalSpeed=this.physicalSpeed;
                 this.physicalSpeed=0;
                 this._trafficWait={junction:junction.junction,entryIndex:junction.entryIndex,exitIndex:junction.exitIndex,
-                    link:junction.link,source:spline,progress:final,direction:dir};
+                    link:junction.link,source:spline,progress:final,direction:dir,
+                    physicalRoute:junctionMode===JunctionMode.ShortestRoute};
                 this._requestedExit=-1;
                 junction.junction.reaches(this,junction.entryIndex,dir);
                 this._requestedExit=-1;
