@@ -99,7 +99,7 @@ declare module 'cc' {
     export class JsonAsset {uuid:string;name:string;json:unknown;}
     export class Prefab {uuid:string;data:Node|null;}
     export function instantiate(p:Prefab):Node;
-    export class Mesh {uuid:string;hash:number;data:Uint8Array;allowDataAccess:boolean;
+    export class Mesh {readonly isValid:boolean;uuid:string;hash:number;data:Uint8Array;allowDataAccess:boolean;
         minPosition:Vec3;maxPosition:Vec3;
         struct:{primitives:any[];vertexBundles?:any[]};readAttribute(i:number,attr:string):Float32Array|Uint16Array|Int16Array|Uint32Array|Int32Array|null;
         readIndices(i:number):Uint16Array|Uint32Array|null;
