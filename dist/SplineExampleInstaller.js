@@ -75,6 +75,8 @@ const FILES=Object.freeze([
  ['Topology/AdaptiveResample/WorldCornerXY.json','examples/installable/Topology/AdaptiveResample/WorldCornerXY.json'],
  ['Topology/AdaptiveResample/AdaptiveResampleSetup.md','examples/installable/Topology/AdaptiveResample/AdaptiveResampleSetup.md'],
  ['Traffic/LaneChangerSetup.ts','examples/installable/Traffic/LaneChangerSetup.ts'],
+ ['Traffic/RotatingProximityExample.ts','examples/installable/Traffic/RotatingProximityExample.ts'],
+ ['Traffic/RotatingProximitySetup.md','examples/installable/Traffic/RotatingProximitySetup.md'],
  ['Events/EventTrackSetup.ts','examples/installable/Events/EventTrackSetup.ts'],
  ['Population/PoolLifecycleSetup.ts','examples/installable/Population/PoolLifecycleSetup.ts'],
  ['Population/BatchControllerSetup.md','examples/installable/Population/BatchControllerSetup.md'],

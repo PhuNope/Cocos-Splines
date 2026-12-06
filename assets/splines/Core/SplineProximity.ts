@@ -12,6 +12,14 @@ import {relativePredictionSegment,relativeAcceleratedPredictionSegment,validPred
 import {buildProximityTriangleMesh,sweptSphereMeshEntry,type ProximityTriangleMesh} from './SplineProximityMesh';
 import {sweptSphereAabbEntry,validProximityAabb,sweptSphereObbEntry,validProximityObb,copyProximityObb,type ProximityAabb,type ProximityObb,sweptSphereCapsuleEntry,validProximityCapsule,copyProximityCapsule,type ProximityCapsule} from './SplineProximityShapes';
 export interface ProximityPoint {x:number;y:number;z:number}
+/** Per-query or cumulative actual rotating work; candidates are owners,
+ * all other counters describe segment dispatches or interval visits. */
+export interface RotatingProximityCounters {
+    candidates:number;segments:number;clear:number;contact:number;
+    uncertain:number;budgetExhausted:number;fallback:number;intervals:number;
+}
+const emptyRotating=():RotatingProximityCounters=>({candidates:0,segments:0,clear:0,contact:0,
+    uncertain:0,budgetExhausted:0,fallback:0,intervals:0});
 export interface ProximityTelemetry {
     occupants:number;spatialCells:number;queries:number;fallbackQueries:number;
     lastCandidates:number;lastSegmentTests:number;lastSamplePoints:number;
@@ -21,6 +29,7 @@ export interface ProximityTelemetry {
     lastBvhNodes:number;totalBvhNodes:number;
     lastPredictedCandidates:number;lastPredictionSeconds:number;
     lastAcceleratedCandidates:number;lastRotationEnvelopeCandidates:number;
+    lastRotating?:RotatingProximityCounters;totalRotating?:RotatingProximityCounters;
 }
 export interface ProximityOccupant {
     position:ProximityPoint;radius:number;
@@ -83,7 +92,7 @@ export function planSplineProximity(
     own:object,points:(fraction:number)=>ProximityPoint,
     occupants:ReadonlyMap<object,ProximityOccupant>,
     radius:number,safetyGap:number,samples=16,
-    metrics?:{segmentTests:number;triangleTests?:number;bvhNodes?:number},
+    metrics?:{segmentTests:number;triangleTests?:number;bvhNodes?:number;rotating?:RotatingProximityCounters},
     predictionSeconds=0,
     options:PredictionOptions={},
 ):ProximityPlan{
@@ -117,6 +126,8 @@ export function planSplineProximity(
         const useEnvelope=predictionSeconds>0&&(options.rotationEnvelope===true||options.rotatingNarrowphase===true)&&
             validPredictionAngularSpeed(other.angularSpeed)&&other.angularSpeed>1e-4&&
             !!(other.bounds||other.obb||other.capsule||other.mesh);
+        const rotationMetrics=metrics?.rotating;
+        if(shape&&pivot&&rotationMetrics)rotationMetrics.candidates++;
         let previous=start;
         for(let j=1;j<=samples;j++){
             const point=sampled[j],t0=(j-1)/samples,t1=j/samples;
@@ -140,24 +151,33 @@ export function planSplineProximity(
             if(shape&&pivot){
                 // Motion is evaluated against the original registered pose,
                 // not restarted from zero angle on every polyline segment.
+                if(rotationMetrics)rotationMetrics.segments++;
                 try{
                     const result=sweepRotatingProximity(previous,point,radius+safetyGap,shape,{
                         pivot,velocity:other.velocity!,angularVelocity:other.angularVelocity!,
                         acceleration:useAcceleration?other.acceleration:undefined,seconds:predictionSeconds,
                     },{fromFraction:t0,toFraction:t1,maxIntervals:256,maxMeshWork:8192,meshMetrics});
+                    if(rotationMetrics){
+                        rotationMetrics[result.status]++;rotationMetrics.intervals+=result.intervals;
+                        if(result.status==='uncertain'&&result.reason==='budget')rotationMetrics.budgetExhausted++;
+                    }
                     entry=result.status==='clear'?null:result.lower;
                 }catch{
                     // Unsupported numeric domain: use the pivot-centred
                     // enclosing sphere, never silently omit this obstacle.
+                    if(rotationMetrics)rotationMetrics.fallback++;
                     entry=segmentEntry(from,to,pivot,threshold+offset);
                 }
-            }else entry=useSphere?
+            }else{
+                if(rotationMetrics&&options.rotatingNarrowphase===true&&(rotating||useEnvelope))rotationMetrics.fallback++;
+                entry=useSphere?
                 segmentEntry(from,to,pivot??other.position,threshold+offset):other.mesh?
                 sweptSphereMeshEntry(from,to,other.mesh,sweepRadius,meshMetrics):other.capsule?
                 sweptSphereCapsuleEntry(from,to,other.capsule,sweepRadius):other.obb?
                 sweptSphereObbEntry(from,to,other.obb,sweepRadius):other.bounds?
                 sweptSphereAabbEntry(from,to,other.bounds,sweepRadius):
                 segmentEntry(from,to,other.position,threshold);
+            }
             if(meshMetrics&&metrics){
                 if(metrics.triangleTests!==undefined)metrics.triangleTests+=meshMetrics.triangleTests;
                 if(metrics.bvhNodes!==undefined)metrics.bvhNodes+=meshMetrics.visitedNodes;
@@ -197,6 +217,8 @@ export class SplineProximityRegistry {
     }
     private _lastAcceleratedCandidates=0;
     private _lastRotationEnvelopeCandidates=0;
+    private _lastRotating=emptyRotating();
+    private _totalRotating=emptyRotating();
     private _profileClock:(()=>number)|null=null;
     private _profileSession:SplineProximityProfileSession|null=null;
     private _lastPredictedCandidates=0;
@@ -245,6 +267,7 @@ export class SplineProximityRegistry {
             lastPredictionSeconds:this._lastPredictionSeconds,
             lastAcceleratedCandidates:this._lastAcceleratedCandidates,
             lastRotationEnvelopeCandidates:this._lastRotationEnvelopeCandidates,
+            lastRotating:{...this._lastRotating},totalRotating:{...this._totalRotating},
             totalSegmentTests:this._totalSegmentTests};
     }
     public set(owner:object,position:ProximityPoint,radius:number,bounds?:ProximityAabb):void{
@@ -441,7 +464,7 @@ export class SplineProximityRegistry {
                 if(state)selected.set(id,state);
             }
         }
-        const metrics={segmentTests:0,triangleTests:0,bvhNodes:0};
+        const metrics={segmentTests:0,triangleTests:0,bvhNodes:0,rotating:emptyRotating()};
         let predictedCandidates=0,acceleratedCandidates=0,rotationCandidates=0;
         if(predictionSeconds>0)for(const state of selected.values()){
             if(predictionMagnitude(state.velocity)>0)predictedCandidates++;
@@ -464,6 +487,9 @@ export class SplineProximityRegistry {
         this._lastPredictionSeconds=predictionSeconds;
         this._lastAcceleratedCandidates=acceleratedCandidates;
         this._lastRotationEnvelopeCandidates=rotationCandidates;
+        this._lastRotating=metrics.rotating;
+        for(const key of Object.keys(this._totalRotating) as (keyof RotatingProximityCounters)[])
+            this._totalRotating[key]+=metrics.rotating[key];
         this._lastSegmentTests=metrics.segmentTests;
         this._lastTriangleTests=metrics.triangleTests;
         this._totalTriangleTests+=metrics.triangleTests;
@@ -488,6 +514,7 @@ export class SplineProximityRegistry {
         this.radii.clear();this.speeds.clear();this.accelerations.clear();this.pivotOffsets.clear();
         this._lastPredictedCandidates=0;this._lastPredictionSeconds=0;
         this._lastAcceleratedCandidates=0;this._lastRotationEnvelopeCandidates=0;
+        this._lastRotating=emptyRotating();this._totalRotating=emptyRotating();
         this._queries=0;this._fallbackQueries=0;this._totalCandidates=0;
         this._totalSegmentTests=0;this._totalTriangleTests=0;this._lastTriangleTests=0;
         this._lastBvhNodes=0;this._totalBvhNodes=0;this._lastCandidates=0;

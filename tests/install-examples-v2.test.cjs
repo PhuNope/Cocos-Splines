@@ -54,6 +54,12 @@ try {
  assert(fs.readFileSync(path.join(first.folder,'Group/GroupControllerSetup.ts'),'utf8').includes('SplineGroupController'));
  assert(fs.readFileSync(path.join(first.folder,'Speed/SpeedProfileSetup.ts'),'utf8').includes('SplineSpeedProfile'));
  assert(fs.readFileSync(path.join(first.folder,'Traffic/LaneChangerSetup.ts'),'utf8').includes('SplineLaneChanger'));
+ for(const name of ['RotatingProximityExample.ts','RotatingProximitySetup.md']){
+   const rel='Traffic/'+name;
+   assert(EXAMPLE_FILES.some(([target,source])=>target===rel&&source==='examples/installable/'+rel));
+   assert.deepEqual(fs.readFileSync(path.join(first.folder,rel)),fs.readFileSync(path.join(root,'examples/installable',rel)));
+ }
+ assert(fs.readFileSync(path.join(first.folder,'Traffic/RotatingProximitySetup.md'),'utf8').includes('RC01–RC08 (NOT RUN)'));
  assert(fs.readFileSync(path.join(first.folder,'Events/EventTrackSetup.ts'),'utf8').includes('SplineEventTrack'));
  assert(fs.readFileSync(path.join(first.folder,'Population/PoolLifecycleSetup.ts'),'utf8').includes('onSplinePoolAcquire'));
  assert(fs.readFileSync(path.join(first.folder,'Population/BatchControllerSetup.md'),'utf8').includes('SplinePopulationBatchController'));

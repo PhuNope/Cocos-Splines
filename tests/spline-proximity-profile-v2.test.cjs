@@ -56,6 +56,19 @@ try {
  sum=session.summary();
  assert(sum.totalBvhNodes>=1);
  assert(sum.totalTriangleTests>=1);
+ // Rotation profiling aggregates the rolling window, not global totals.
+ session.reset();
+ reg.setObb(blocker,{center:p(),half:p(2,.1,.1),axes:[p(1),p(0,1),p(0,0,1)]});
+ reg.setVelocity(blocker,p(0));reg.setAngularVelocity(blocker,p(0,0,1),p(0));
+ reg.limit(follower,()=>p(0),.2,0,16,1,{rotatingNarrowphase:true});
+ session.record(.1,reg.getTelemetry());
+ assert.equal(session.summary().rotating.contact,1);
+ reg.limit(follower,()=>p(0),.2,0);
+ session.record(.2,reg.getTelemetry());session.record(.3,reg.getTelemetry());
+ assert.equal(session.summary().rotating.contact,0);
+ const oldTelemetry={...reg.getTelemetry()};delete oldTelemetry.lastRotating;
+ session.record(.4,oldTelemetry);assert.equal(session.summary().rotating.segments,0);
+ assert.throws(()=>session.record(.1,{...reg.getTelemetry(),lastRotating:{...reg.getTelemetry().lastRotating,segments:-1}}),/rotating/);
  reg.clear();
  assert.equal(reg.getTelemetry().lastBvhNodes,0);
  assert.equal(reg.getTelemetry().totalBvhNodes,0);

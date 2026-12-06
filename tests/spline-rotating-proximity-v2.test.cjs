@@ -150,5 +150,23 @@ try{
  registry.setVelocity(owner,p());registry.setAngularVelocity(owner,p(1),p());registry.remove(owner);
  assert.equal(registry.getMaximumTelemetry().pivotOffsetIndex.entries,0);
  registry.clear();
+ registry.setObb(owner,box.box);registry.setVelocity(owner,p());
+ registry.setAngularVelocity(owner,motion.angularVelocity,p());
+ registry.limit(query,()=>p(),.2,0,16,1,opt);
+ let counts=registry.getTelemetry().lastRotating;
+ assert.equal(counts.candidates,1);assert.equal(counts.contact,1);assert.equal(counts.segments,1);
+ counts.contact=99;assert.equal(registry.getTelemetry().lastRotating.contact,1);
+ registry.limit(query,()=>p(0,4),.2,0,16,1,opt);
+ counts=registry.getTelemetry().lastRotating;
+ assert.equal(counts.candidates,1);assert.equal(counts.clear,16);assert.equal(counts.segments,16);
+ registry.setAngularVelocity(owner,motion.angularVelocity); // no explicit pivot
+ registry.limit(query,()=>p(0,2),.2,0,16,1,opt);
+ counts=registry.getTelemetry().lastRotating;
+ assert.equal(counts.candidates,0);assert.equal(counts.segments,0);assert.equal(counts.fallback,1);
+ registry.limit(query,()=>p(0,2),.2,0,16,1,{rotationEnvelope:true});
+ assert(Object.values(registry.getTelemetry().lastRotating).every(x=>x===0));
+ assert.equal(registry.getTelemetry().totalRotating.contact,1);
+ assert.equal(registry.getTelemetry().totalRotating.fallback,1);
+ registry.clear();assert(Object.values(registry.getTelemetry().totalRotating).every(x=>x===0));
  console.log('ROTATING PROXIMITY PASS: OBB/capsule, remote pivot, acceleration, grazing, budget and seeded overlap oracle.');
 }finally{fs.rmSync(out,{recursive:true,force:true});}

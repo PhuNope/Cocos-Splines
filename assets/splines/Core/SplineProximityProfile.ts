@@ -3,7 +3,7 @@
  * measurement is desired. No hot-path timers, global hooks or allocations are
  * installed merely by importing this module.
  */
-import type {ProximityTelemetry} from './SplineProximity';
+import type {ProximityTelemetry,RotatingProximityCounters} from './SplineProximity';
 
 export interface ProximityProfileLatency {
     minMs:number;meanMs:number;p50Ms:number;p95Ms:number;maxMs:number;
@@ -23,13 +23,15 @@ export interface ProximityProfileSummary {
     predictionSamples:number;
     totalPredictedCandidates:number;
     maxVisitedCells:number;
+    rotating:RotatingProximityCounters;
 }
 interface Reading {
     elapsedMs:number;occupants:number;candidates:number;segments:number;
     triangles:number;nodes:number;fallback:boolean;predicted:number;
-    predictionSeconds:number;visitedCells:number;
+    predictionSeconds:number;visitedCells:number;rotating:RotatingProximityCounters;
 }
 const valid=(n:number)=>Number.isFinite(n)&&n>=0;
+const emptyRotating=():RotatingProximityCounters=>({candidates:0,segments:0,clear:0,contact:0,uncertain:0,budgetExhausted:0,fallback:0,intervals:0});
 const percentile=(sorted:readonly number[],quantile:number):number=>
     sorted.length?sorted[Math.min(sorted.length-1,Math.ceil(quantile*sorted.length)-1)]:0;
 const average=(values:readonly number[]):number=>
@@ -50,12 +52,17 @@ export class SplineProximityProfileSession {
              telemetry.lastBvhNodes,telemetry.lastPredictedCandidates,
              telemetry.lastPredictionSeconds,telemetry.lastVisitedCells].every(valid))
             throw Error('Invalid proximity profiling sample.');
+        const rotating=emptyRotating();
+        if(telemetry.lastRotating)for(const key of Object.keys(rotating) as (keyof RotatingProximityCounters)[]){
+            const n=telemetry.lastRotating[key];if(!Number.isSafeInteger(n)||n<0)throw Error('Invalid rotating profiling sample.');
+            rotating[key]=n;
+        }
         const sample:Reading={elapsedMs,occupants:telemetry.occupants,
             candidates:telemetry.lastCandidates,segments:telemetry.lastSegmentTests,
             triangles:telemetry.lastTriangleTests,nodes:telemetry.lastBvhNodes,
             fallback:telemetry.lastFallback,predicted:telemetry.lastPredictedCandidates,
             predictionSeconds:telemetry.lastPredictionSeconds,
-            visitedCells:telemetry.lastVisitedCells};
+            visitedCells:telemetry.lastVisitedCells,rotating};
         if(this.readings.length<this.capacity)this.readings.push(sample);
         else this.readings[this.next]=sample;
         this.next=(this.next+1)%this.capacity;
@@ -70,7 +77,10 @@ export class SplineProximityProfileSession {
         const eligible=samples.reduce((sum,r)=>sum+Math.max(0,r.occupants-1),0);
         const examined=samples.reduce((sum,r)=>sum+Math.min(r.candidates,
             Math.max(0,r.occupants-1)),0);
-        return {samples:samples.length,capacity:this.capacity,
+        const rotating=emptyRotating();
+        for(const sample of samples)for(const key of Object.keys(rotating) as (keyof RotatingProximityCounters)[])
+            rotating[key]+=sample.rotating[key];
+        return {samples:samples.length,capacity:this.capacity,rotating,
             latency:{minMs:times[0]??0,meanMs:average(times),
                 p50Ms:percentile(times,.5),p95Ms:percentile(times,.95),
                 maxMs:times[times.length-1]??0},

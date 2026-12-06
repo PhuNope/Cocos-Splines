@@ -256,3 +256,5 @@ See [Performance/PopulationBenchmarkSetup.md](Performance/PopulationBenchmarkSet
 **Noise renderer comparison:** Install Examples → Noise/NoiseRendererExample.ts. Add CocosSplinesNoiseRendererExampleV2 to an empty identity-transform Node and Play. Five paired rows compare baseline gray and authored Noise Layers cyan (Road, Extrude, Mesh Deform, Object Bender, Geometry Graph). Closed Loop, Crop Range and Physical Repeat are pre-Play options. See Noise/NoiseRendererExample.md (NR01–NR10, native NOT RUN). No Gallery update required.
 
 **Portable Object Bender V28:** [ObjectBender/PortableBenderV28Setup.md](ObjectBender/PortableBenderV28Setup.md) and PortableBenderV28.json provide a persistent Edit Mode authoring fixture with nested nodes and shared saved assets. Map placeholder UUIDs to actual Mesh/Material assets before import. Native OB01–OB09 NOT RUN.
+
+**Rotating Proximity:** Traffic/RotatingProximityExample.ts runs an isolated envelope/OBB/mesh comparison; Traffic/RotatingProximitySetup.md describes the separate visual native scene and RC01–RC08 acceptance checklist.

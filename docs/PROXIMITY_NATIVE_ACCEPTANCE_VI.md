@@ -112,3 +112,7 @@ Explicit registry API accepts an immutable WORLD triangle BVH, bounded pivot/ang
 ### Automatic mesh motion witness (3.6c4b)
 
 Enable Use Collider Bounds, Use Mesh Collider, Predict Agents and Predict Rotating Narrowphase. Select a saved readable non-convex MeshCollider on Target or a stable descendant. Confirm source hash and Target-relative affine transform are stable while the world BVH follows pose; asset replacement, hash revision, center/relative transform edit, convex or unreadable mesh rejects pivot until a valid stable sample. Verify pause clears motion. A mesh hash is an engine revision proxy; unreported in-place edits and deforming geometry are not supported. Native NOT RUN. Current implementation rebuilds the WORLD BVH when registration pose changes; temporal queries reuse that BVH.
+
+### Rotating telemetry and examples (3.6c5)
+
+Use Install Examples / Traffic/RotatingProximitySetup.md and RotatingProximityExample.ts. Last/total rotating counters separate actual candidate owners, dispatched segment results, uncertainty, budget exhaustion and envelope fallback. Profiler aggregates the current rolling window. Native visual scene RC01–RC08 NOT RUN. Isolated comparison does not certify native physics or rendering.
