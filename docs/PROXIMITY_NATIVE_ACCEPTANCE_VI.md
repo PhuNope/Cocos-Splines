@@ -124,3 +124,7 @@ Default maxima per query: 1024 rotating dispatches, 4096 temporal intervals, 655
 ### RC01–RC08 evidence review (3.6c6b)
 
 From repository root, run `node docs/native-qa/rotating-qa-acceptance.cjs template > rotating-manifest.json`. Fill full preview build SHA and environment. For each case add actual observations and relative evidence paths; RC01 PASS also requires comparisonLog pointing to the isolated example Console output. `node docs/native-qa/rotating-qa-acceptance.cjs review rotating-manifest.json` validates required fields, comparison fractions/counters, file limits and SHA-256. Exit 2 = incomplete/inconsistent; exit 0 = ready for manual review only; exit 1 = malformed input. Never mark unexecuted cases PASS. Native RC01–RC08 NOT RUN here. The review cannot authenticate Creator runs or verify visual evidence. Use `npm run profile:proximity` for headless structural benchmark separately.
+
+### Physical Traffic foundation (3.6d1a)
+
+Pure SplineTrafficMotion proposal uses world units/sec and units/sec², a stationary stop boundary for one tick, and analytic acceleration/cruise/braking. Reconcile only an already-authorized world-distance prefix. Emergency clamps explicitly violate requested deceleration when necessary; no contact force/rigidbody response. No live follower mode yet. Native NOT RUN. Future integration must map real world arc distance and reconcile signal/headway/proximity admission transactionally, reset motion on lifecycle changes and preserve legacy behavior.
