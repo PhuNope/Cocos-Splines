@@ -446,7 +446,8 @@ try{
    deform.mode=1;deform.repeatLayout=1;deform.tileLength=2;
    deform.rebuild();assert(renderer.mesh,'legacy deformation builds');
    const legacy=renderer.mesh.data,noise=roadNode.getComponent(SplineNoise),layer=noise.layers[0];
-   noise.enabled=true;layer.amplitude=new Vec3(.6,.2,.1);layer.frequency=3;layer.fadeEnds=0;
+   // Pure transverse noise guarantees a nondecreasing chord sum on this straight path.
+   noise.enabled=true;layer.amplitude=new Vec3(.6,.2,0);layer.frequency=3;layer.fadeEnds=0;
    deform.useNoiseLayers=true;deform.rebuild();
    const field=displaceNoiseWorldFrames(createWorldFrameField(source,.25,.75,96).frames,captureNoiseField(noise),false,false);
    const arc=createSampledWorldArc(field),saved=JSON.stringify(field);
@@ -493,6 +494,75 @@ try{
    assert.equal(JSON.stringify(src),inputSnapshot);
    assert.throws(()=>createSampledWorldArc([field[0],{...field[1],position:field[0].position}]),/Invalid sampled World arc/);
    deform.onDestroy();assert.equal(renderer.mesh,null);
+  }
+  // Object Bender uses the same selected-range displaced arc for every
+  // child; captured root-local geometry, source assets, material and
+  // child transforms remain untouched. Rebuild is all-or-nothing.
+  {
+   const {SplineObjectBender}=require(path.join(out,'Components','SplineObjectBender.js'));
+   const {SplineNoise,SplineNoiseLayer}=require(path.join(out,'Components','SplineNoise.js'));
+   const {captureNoiseField}=require(path.join(out,'Core','SplineNoiseMath.js'));
+   const {createNoiseSampledWorldArc}=require(path.join(out,'Core','SplineWorldFrames.js'));
+   const {bendHierarchyPositions,layoutSequentialMeshParts}=require(path.join(out,'Core','SplineHierarchyBendMath.js'));
+   const close=(a,b)=>assert(Math.abs(a-b)<1e-7,a+' != '+b);
+   const rootNode=new Node();rootNode.isValid=true;rootNode.children=[];
+   const positions=[-.25,0,0,.25,0,0,-.25,0,2,.25,0,2],uvs=[0,0,1,0,0,1,1,1],indices=[0,2,1,1,2,3];
+   const input={allowDataAccess:true,struct:{primitives:[{}]},readAttribute(_i,k){return k==='position'?new Float32Array(positions):k==='uv'?new Float32Array(uvs):null;},
+    readAttributeFormat(_i,k){return {name:k==='uv'?'RG32F':'RGB32F'};},readIndices(){return new Uint16Array(indices);}};
+   const children=[0,3].map(z=>{const node=new Node();node.isValid=true;node.children=[];node.parent=rootNode;node.worldMatrix.m14=z;
+    const renderer=new MeshRenderer();renderer.node=node;renderer.mesh=input;renderer.shared=new Material();
+    node.components.push(renderer);rootNode.children.push(node);return renderer;});
+   const material=children.map(x=>x.shared),matrices=children.map(x=>JSON.stringify(x.node.worldMatrix));
+   const bender=new SplineObjectBender();bender.node=rootNode;rootNode.components.push(bender);
+   const noise=new SplineNoise();noise.node=rootNode;noise.enabled=true;rootNode.components.push(noise);
+   const l=new SplineNoiseLayer();l.amplitude=new Vec3(.6,.2,.1);l.frequency=3;l.fadeEnds=0;noise.layers=[l];
+   bender.spline=source;bender.startProgress=.25;bender.endProgress=.75;bender.rebuildOnChange=true;
+   const inv=Mat4.invert;
+   Mat4.invert=(o,a)=>Object.assign(o,{m12:-a.m12,m13:-a.m13,m14:-a.m14});
+   try{
+    bender.rebuild();const legacy=children.map(x=>x.mesh.data);
+    bender.useNoiseLayers=true;bender.rebuild();
+    const arc=createNoiseSampledWorldArc(source,.25,.75,captureNoiseField(noise));assert(arc);
+    const originalParts=children.map((x,i)=>positions.map((v,k)=>k%3===2?v+3*i:v));
+    const compare=(parts)=>{
+     const axis=bender.axis,axisValues=parts.flatMap(part=>part.filter((_,i)=>i%3===axis)),min=Math.min(...axisValues),max=Math.max(...axisValues);
+     children.forEach((child,i)=>{
+      const frame=u=>{const f=arc.atFraction(u);return {position:{...f.position,z:f.position.z-3*i},right:f.right,up:f.up};};
+      const expected=bendHierarchyPositions(parts[i],frame,{axis,min,max,start:0,end:1,widthScale:1,heightScale:1});
+      child.mesh.data.positions.forEach((v,k)=>close(v,expected[k]));
+      assert.deepEqual(child.mesh.data.uvs,uvs);assert(child.mesh.data.normals.every(Number.isFinite));assert(child.mesh.data.tangents.every(Number.isFinite));
+      assert.equal(child.shared,material[i]);assert.equal(JSON.stringify(child.node.worldMatrix),matrices[i]);
+     });
+    };
+    compare(originalParts);assert.notDeepEqual(children[0].mesh.data.positions,legacy[0].positions);
+    bender.layout=1;bender.partGap=1;bender.rebuild();compare(layoutSequentialMeshParts(originalParts,2,1));
+    bender.layout=0;bender.rebuild();compare(originalParts);
+    const before=children.map(x=>x.mesh),gizmos=bender.getMeshGizmoSamples();
+    noise.showGizmos=true;noise.gizmoSamples=8;bender.update();assert.deepEqual(children.map(x=>x.mesh),before);
+    l.frequency=0;assert.throws(()=>bender.rebuild());bender.update();bender.update();
+    assert.deepEqual(children.map(x=>x.mesh),before);assert.equal(bender.getMeshGizmoSamples(),gizmos);
+    l.frequency=3;l.seed++;
+    const create=cc.utils.createMesh,staged=[];
+    try{
+     cc.utils.createMesh=data=>{if(staged.length)throw Error('second mesh allocation failure');const mesh=create(data);staged.push(mesh);return mesh;};
+     assert.throws(()=>bender.rebuild(),/second mesh allocation failure/);
+     assert(staged[0].destroyed);assert.deepEqual(children.map(x=>x.mesh),before);assert.equal(bender.getMeshGizmoSamples(),gizmos);
+    }finally{cc.utils.createMesh=create;}
+    const second=children[1];let bound=second.mesh,fail=true;
+    Object.defineProperty(second,'mesh',{configurable:true,get(){return bound;},set(v){if(fail){fail=false;throw Error('second mesh bind failure');}bound=v;}});
+    try{assert.throws(()=>bender.rebuild(),/second mesh bind failure/);assert.deepEqual(children.map(x=>x.mesh),before);assert(before.every(x=>!x.destroyed));assert.equal(bender.getMeshGizmoSamples(),gizmos);}
+    finally{delete second.mesh;second.mesh=bound;}
+    bender.update();assert(before.every(x=>x.destroyed));
+    noise.enabled=false;bender.update();assert.deepEqual(children.map(x=>x.mesh.data),legacy);
+    noise.enabled=true;l.amplitude=new Vec3();bender.rebuild();assert.deepEqual(children.map(x=>x.mesh.data),legacy);
+    l.amplitude=new Vec3(.3,.2,0);bender.rebuild();const final=children.map(x=>x.mesh);
+    bender.restore();assert(children.every(x=>x.mesh===input));assert(final.every(x=>x.destroyed));assert.equal(bender.getMeshGizmoSamples().length,0);
+    bender.update();assert(children.every(x=>x.mesh===input),'Explicit Restore holds preview');
+    rootNode.components=rootNode.components.filter(x=>x!==noise);
+    assert.throws(()=>bender.rebuild(),/Bender Node/);assert(children.every(x=>x.mesh===input));
+    rootNode.components.push(noise);bender.rebuild();bender.onDisable();assert(children.every(x=>x.mesh===input));
+    assert.deepEqual(positions,[-.25,0,0,.25,0,0,-.25,0,2,.25,0,2]);
+   }finally{Mat4.invert=inv;bender.restore();}
   }
   // Runtime Road samples width only once per ring, with a single batch.
   road.spline=source;road.samplesPerCurve=16;road.width=2;

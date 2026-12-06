@@ -1,9 +1,9 @@
 import { _decorator, CCBoolean, Component, MeshRenderer, Mesh, Material, Vec3, Mat4, Color, gfx, utils, Enum } from 'cc';
 import { EDITOR_NOT_IN_PREVIEW } from 'cc/env';
 import { SplineContainer } from '../Core/SplineContainer';
-import { createWorldFrameField, displaceNoiseWorldFrames, createSampledWorldArc } from '../Core/SplineWorldFrames';
+import { createWorldFrameField, createNoiseSampledWorldArc } from '../Core/SplineWorldFrames';
 import { SplineNoise } from './SplineNoise';
-import { captureNoiseField, hasNoiseDisplacement, NoiseField } from '../Core/SplineNoiseMath';
+import { captureNoiseField, NoiseField } from '../Core/SplineNoiseMath';
 import { SplinePositionMode, toNormalizedRange } from '../Core/SplinePosition';
 Enum(SplinePositionMode);
 import { deformMesh, MeshGeometry, Frame, MeshAxis, UVMode } from '../Core/SplineMeshDeformMath';
@@ -172,12 +172,7 @@ export class SplineMeshDeform extends Component {
             const segmentCount=Number.isFinite(source.segmentCount)?source.segmentCount:4;
             // Sample the selected source range at bounded resolution. Keep
             // the original normalized source progress in every noise sample.
-            const noiseSteps=Math.min(2048,Math.max(192,segmentCount*48));
-            const candidate=noise&&hasNoiseDisplacement(noise)?createWorldFrameField(source,start,end,
-                Math.max(3,Math.ceil(noiseSteps*(end-start)))).frames:null;
-            const displaced=candidate&&noise?displaceNoiseWorldFrames(candidate,noise,source.closed,
-                source.closed&&start===0&&end===1):null;
-            const arc=displaced&&displaced!==candidate?createSampledWorldArc(displaced):null;
+            const arc=createNoiseSampledWorldArc(source,start,end,noise);
             // Preserve the old full-path field and exact position evaluator
             // when the noise stack has no effective sampled displacement.
             const frameField=arc?null:createWorldFrameField(source,0,1,

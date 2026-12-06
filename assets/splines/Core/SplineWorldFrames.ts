@@ -135,3 +135,17 @@ export function createSampledWorldArc(frames:StableFrame[]):{length:number;atFra
     };
     return {length,atFraction};
 }
+
+/** Shared opt-in selected-range noise arc for mesh deformation consumers.
+ * Null means use the legacy exact source evaluator and distance contract. */
+export function createNoiseSampledWorldArc(source:SplineContainer,begin:number,end:number,
+    field:NoiseField|null):ReturnType<typeof createSampledWorldArc>|null{
+    if(!field||!hasNoiseDisplacement(field))return null;
+    if(!Number.isFinite(begin)||!Number.isFinite(end)||begin<0||end>1||end<=begin)
+        throw Error('Invalid Spline Noise range.');
+    const segmentCount=Number.isFinite(source.segmentCount)?source.segmentCount:4;
+    const steps=Math.min(MAX_WORLD_FRAME_STEPS,Math.max(192,segmentCount*48));
+    const frames=createWorldFrameField(source,begin,end,Math.max(3,Math.ceil(steps*(end-begin)))).frames;
+    const displaced=displaceNoiseWorldFrames(frames,field,source.closed,source.closed&&begin===0&&end===1);
+    return displaced===frames?null:createSampledWorldArc(displaced);
+}
