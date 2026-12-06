@@ -63,6 +63,8 @@ const FILES=Object.freeze([
  ['Train/DynamicTrainExample.md','examples/installable/Train/DynamicTrainExample.md'],
  ['Noise/NoiseRendererExample.ts','examples/installable/Noise/NoiseRendererExample.ts'],
  ['Noise/NoiseRendererExample.md','examples/installable/Noise/NoiseRendererExample.md'],
+ ['ObjectBender/PortableBenderV28.json','examples/installable/ObjectBender/PortableBenderV28.json'],
+ ['ObjectBender/PortableBenderV28Setup.md','examples/installable/ObjectBender/PortableBenderV28Setup.md'],
  ['Route/RouteControllerSetup.ts','examples/installable/Route/RouteControllerSetup.ts'],
  ['Group/GroupControllerSetup.ts','examples/installable/Group/GroupControllerSetup.ts'],
  ['Speed/SpeedProfileSetup.ts','examples/installable/Speed/SpeedProfileSetup.ts'],

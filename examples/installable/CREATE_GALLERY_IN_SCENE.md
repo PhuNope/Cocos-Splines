@@ -18,3 +18,5 @@ If the component has not compiled yet, Install Examples will keep all already in
 **Safety:** The action only modifies the currently open Scene after explicit invocation. One Editor snapshot on success. If component creation fails, it attempts to remove only its newly created node in the same Scene. The installer never overwrites user-edited assets or their .meta UUIDs.
 
 Reinstalling Examples upgrades only the unmodified, byte-identical older Gallery script while retaining its .meta UUID. Customized Gallery scripts are preserved; merge the new enum/method manually if you edited yours. Do not delete a script referenced by saved Scenes. See README.md.
+
+**Separate Edit Mode example:** ObjectBender/PortableBenderV28Setup.md uses the V28 authoring JSON Inspector and saved project assets. It is not a Play-mode Gallery enum because runtime-generated meshes have no saved portable UUID.

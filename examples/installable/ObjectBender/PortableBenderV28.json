@@ -1,0 +1,388 @@
+{
+  "format": "cocos-splines/authoring-group",
+  "version": 28,
+  "space": "parent-local",
+  "roots": [
+    {
+      "name": "Portable Bender Track",
+      "kind": "spline",
+      "authoring": {
+        "format": "cocos-splines/authoring",
+        "version": 1,
+        "space": "container-local",
+        "dimension": 0,
+        "closed": false,
+        "reversed": false,
+        "samplesPerCurve": 48,
+        "localTransform": {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "knots": [
+          {
+            "localTransform": {
+              "position": [
+                0,
+                0,
+                0
+              ],
+              "rotation": [
+                0,
+                0,
+                0,
+                1
+              ],
+              "scale": [
+                1,
+                1,
+                1
+              ]
+            },
+            "mode": 4,
+            "tension": 0.3333333333333333,
+            "tangentsInKnotSpace": false,
+            "tangentIn": [
+              0,
+              0,
+              0
+            ],
+            "tangentOut": [
+              0,
+              0,
+              3
+            ],
+            "editTangentHandles": false,
+            "handleIn": null,
+            "handleOut": null,
+            "resolved": {
+              "position": [
+                0,
+                0,
+                0
+              ],
+              "tangentIn": [
+                0,
+                0,
+                0
+              ],
+              "tangentOut": [
+                0,
+                0,
+                3
+              ]
+            }
+          },
+          {
+            "localTransform": {
+              "position": [
+                5,
+                1,
+                8
+              ],
+              "rotation": [
+                0,
+                0,
+                0,
+                1
+              ],
+              "scale": [
+                1,
+                1,
+                1
+              ]
+            },
+            "mode": 4,
+            "tension": 0.3333333333333333,
+            "tangentsInKnotSpace": false,
+            "tangentIn": [
+              -2,
+              0,
+              -2
+            ],
+            "tangentOut": [
+              2,
+              0,
+              2
+            ],
+            "editTangentHandles": false,
+            "handleIn": null,
+            "handleOut": null,
+            "resolved": {
+              "position": [
+                5,
+                1,
+                8
+              ],
+              "tangentIn": [
+                -2,
+                0,
+                -2
+              ],
+              "tangentOut": [
+                2,
+                0,
+                2
+              ]
+            }
+          },
+          {
+            "localTransform": {
+              "position": [
+                12,
+                2,
+                12
+              ],
+              "rotation": [
+                0,
+                0,
+                0,
+                1
+              ],
+              "scale": [
+                1,
+                1,
+                1
+              ]
+            },
+            "mode": 4,
+            "tension": 0.3333333333333333,
+            "tangentsInKnotSpace": false,
+            "tangentIn": [
+              -3,
+              0,
+              0
+            ],
+            "tangentOut": [
+              0,
+              0,
+              0
+            ],
+            "editTangentHandles": false,
+            "handleIn": null,
+            "handleOut": null,
+            "resolved": {
+              "position": [
+                12,
+                2,
+                12
+              ],
+              "tangentIn": [
+                -3,
+                0,
+                0
+              ],
+              "tangentOut": [
+                0,
+                0,
+                0
+              ]
+            }
+          }
+        ]
+      },
+      "children": [
+        {
+          "name": "Portable Bender Model",
+          "kind": "group",
+          "localTransform": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1,
+              1,
+              1
+            ]
+          },
+          "children": [],
+          "components": [
+            {
+              "type": "Splines.SplineObjectBender",
+              "enabled": true,
+              "settings": {
+                "useNoiseLayers": false,
+                "layout": 0,
+                "partGap": 0,
+                "axis": 2,
+                "rangeMode": 0,
+                "startProgress": 0,
+                "endProgress": 1,
+                "startDistance": 0,
+                "endDistance": 10,
+                "widthScale": 1,
+                "heightScale": 1,
+                "maxMeshes": 64,
+                "previewInEditor": false,
+                "rebuildOnChange": false,
+                "showMeshGizmos": true,
+                "gizmoEdgeLimit": 360
+              },
+              "benderHierarchy": {
+                "version": 1,
+                "nodes": [
+                  {
+                    "parentIndex": null,
+                    "name": "Portable Bender Model",
+                    "localTransform": {
+                      "position": [
+                        0,
+                        0,
+                        0
+                      ],
+                      "rotation": [
+                        0,
+                        0,
+                        0,
+                        1
+                      ],
+                      "scale": [
+                        1,
+                        1,
+                        1
+                      ]
+                    },
+                    "active": true,
+                    "renderer": null
+                  },
+                  {
+                    "parentIndex": 0,
+                    "name": "Branch",
+                    "localTransform": {
+                      "position": [
+                        0,
+                        0,
+                        0
+                      ],
+                      "rotation": [
+                        0,
+                        0,
+                        0,
+                        1
+                      ],
+                      "scale": [
+                        1,
+                        1,
+                        1
+                      ]
+                    },
+                    "active": true,
+                    "renderer": null
+                  },
+                  {
+                    "parentIndex": 1,
+                    "name": "Part",
+                    "localTransform": {
+                      "position": [
+                        0,
+                        0,
+                        0
+                      ],
+                      "rotation": [
+                        0,
+                        0,
+                        0,
+                        1
+                      ],
+                      "scale": [
+                        1,
+                        1,
+                        1
+                      ]
+                    },
+                    "active": true,
+                    "renderer": {
+                      "enabled": true,
+                      "meshUuid": "11111111-1111-4111-8111-111111111128",
+                      "materialUuid": "22222222-2222-4222-8222-222222222228"
+                    }
+                  },
+                  {
+                    "parentIndex": 0,
+                    "name": "Part",
+                    "localTransform": {
+                      "position": [
+                        0,
+                        0,
+                        2
+                      ],
+                      "rotation": [
+                        0,
+                        0,
+                        0,
+                        1
+                      ],
+                      "scale": [
+                        1,
+                        1,
+                        1
+                      ]
+                    },
+                    "active": true,
+                    "renderer": {
+                      "enabled": true,
+                      "meshUuid": "11111111-1111-4111-8111-111111111128",
+                      "materialUuid": "22222222-2222-4222-8222-222222222228"
+                    }
+                  },
+                  {
+                    "parentIndex": 0,
+                    "name": "Inactive Part",
+                    "localTransform": {
+                      "position": [
+                        0,
+                        0,
+                        4
+                      ],
+                      "rotation": [
+                        0,
+                        0,
+                        0,
+                        1
+                      ],
+                      "scale": [
+                        1,
+                        1,
+                        1
+                      ]
+                    },
+                    "active": false,
+                    "renderer": {
+                      "enabled": false,
+                      "meshUuid": "11111111-1111-4111-8111-111111111128",
+                      "materialUuid": "22222222-2222-4222-8222-222222222228"
+                    }
+                  }
+                ]
+              },
+              "arrays": {},
+              "splineIndex": 0
+            }
+          ]
+        }
+      ],
+      "components": []
+    }
+  ]
+}
