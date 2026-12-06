@@ -91,6 +91,7 @@ try {
     assert.equal(target.worldPosition.x,5);assert.equal(animate.duration,4);
     animate.method=AnimateMethod.Speed;animate.speed=5;animate.restart();animate.update(.5);assert.equal(target.worldPosition.x,5);assert.equal(animate.speed,5);
     lease.releaseFollowerController(animate,owner);animate.restart();animate.update(.5);assert.equal(target.worldPosition.x,2.5);
+    {
     // World physical motion is independent of local normalized progress
     // and the legacy playback rate. An open nonuniform world arc is used.
     const physical=new SplineAnimate();physical.node=new Node('physical');physical.target=new Node('physical-target');
@@ -111,13 +112,14 @@ try {
     let ends=0;physical.onEndReached=[()=>ends++];physical.update(10);
     pn(physical.target.worldPosition.x,20);pn(physical.currentPhysicalSpeed,0);assert.equal(ends,1);assert(!physical.isPlaying);
     physical.update(1);assert.equal(ends,1);
-    physical.restart();physical.enableHeadway=true;physical.update(1);
+    physical.restart();physical.enableProximityAvoidance=true;physical.update(1);
     assert(!physical.isPlaying&&physical.physicalMotionError.includes('integration'));pn(physical.currentProgress,0);
-    physical.enableHeadway=false;physical.play();physical.target.worldPosition=new Vec3(50,0,0);physical.update(1);
+    physical.enableProximityAvoidance=false;physical.play();physical.target.worldPosition=new Vec3(50,0,0);physical.update(1);
     assert(!physical.isPlaying&&physical.physicalMotionError.includes('centerline'));
     physical.restart();physical.update(1);pn(physical.currentPhysicalSpeed,2);
     physical.enablePhysicalMotion=false;physical.update(.5);pn(physical.currentPhysicalSpeed,0);
     assert.equal(physical.physicalMotionError,'');physical.onDisable();
+    }
 
     // Opt-in speed curve, capped combined rate and time-average ramp.
     const {SplineSpeedProfile}=require(path.join(out,'Components','SplineSpeedProfile.js'));
@@ -590,6 +592,46 @@ try {
        if(direction===-1)f.setCurrentSpline(road,progress,-1);
        return f;
     };
+    // Physical headway treats registered positions as stationary during
+    // each proposal. Legacy brake range must not scale the analytic ramp.
+    {
+      const leader=headFollower(.8);leader.pause();
+      const follower=headFollower(0);follower.enablePhysicalMotion=true;
+      follower.method=AnimateMethod.Speed;follower.speed=6;follower.headwayBrakeDistance=100;
+      follower.physicalAcceleration=2;follower.physicalDeceleration=4;
+      follower.update(1);near(follower.target.worldPosition.x,1);near(follower.currentPhysicalSpeed,2);
+      follower.update(1);assert(follower.currentPhysicalSpeed>2&&follower.currentProgress<.6);
+      follower.update(5);near(follower.target.worldPosition.x,6);near(follower.currentPhysicalSpeed,0);
+      assert(follower.isPlaying&&follower.isHeadwayBlocked&&!follower.physicalEmergencyStop);
+      follower.update(.5);near(follower.currentProgress,.6);
+      assert.equal(follower.node.events.filter(e=>e.name==='spline-headway-blocked').length,1);
+      leader.seek(1);follower.update(.5);near(follower.target.worldPosition.x,6.25);near(follower.currentPhysicalSpeed,1);
+      assert(!follower.isHeadwayBlocked);
+      assert.equal(follower.node.events.filter(e=>e.name==='spline-headway-cleared').length,1);
+      // A suddenly closer leader forces an explicit emergency clamp.
+      follower.update(.5);leader.seek(.91);follower.update(1);
+      assert(follower.currentProgress<=.71+1e-8);
+      assert(follower.isHeadwayBlocked&&follower.physicalEmergencyStop);
+      follower.pause();assert(!follower.physicalEmergencyStop);
+      leader.onDisable();follower.onDisable();
+      const backLeader=headFollower(.2,-1),backFollower=headFollower(.8,-1);backLeader.pause();
+      backFollower.method=AnimateMethod.Speed;backFollower.enablePhysicalMotion=true;backFollower.speed=5;
+      backFollower.update(5);near(backFollower.currentProgress,.4);near(backFollower.currentPhysicalSpeed,0);
+      assert(backFollower.isPlaying&&backFollower.isHeadwayBlocked);
+      backLeader.onDisable();backFollower.onDisable();
+      // A marker callback can tighten the leader gap mid-tick. The final
+      // pose must obey the new bound rather than the original proposal.
+      const callbackLeader=headFollower(.9);callbackLeader.pause();
+      const callbackFollower=headFollower(0);callbackFollower.method=AnimateMethod.Speed;
+      callbackFollower.enablePhysicalMotion=true;callbackFollower.speed=6;
+      const marker=new SplineTrigger();marker.node=new Node('physical-headway-marker');
+      marker.spline=road;marker.progress=.2;marker.onEnable();
+      marker.fire=()=>callbackLeader.seek(.45);
+      callbackFollower.update(5);near(callbackFollower.currentProgress,.25);
+      assert(callbackFollower.isHeadwayBlocked&&callbackFollower.physicalEmergencyStop);
+      marker.onDisable();callbackLeader.onDisable();callbackFollower.onDisable();
+      assert.equal(splineHeadwayRegistry.size,0);
+    }
     const leader=headFollower(.6);
     const following=headFollower(.2);
     assert.equal(splineHeadwayRegistry.size,2);

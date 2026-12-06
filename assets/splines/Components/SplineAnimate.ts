@@ -13,7 +13,7 @@ import {followerControllerRate,revokePooledFollowerControllers} from '../Core/Sp
 import {splineHeadwayRegistry} from '../Core/SplineHeadway';
 import {headwayWorldArc} from '../Core/SplineHeadwayWorldArc';
 import {compileTrafficWorldArc,trafficArcSpan,type TrafficWorldArc} from '../Core/SplineTrafficLookahead';
-import {planTrafficMotion} from '../Core/SplineTrafficMotion';
+import {planTrafficMotion,reconcileTrafficMotion} from '../Core/SplineTrafficMotion';
 import type {WorldArcSample} from '../Core/SplineWorldArcLength';
 import {laneLateralOffset,laneChangeOffset,buildLaneSweepSampler,type LaneSweepLeg} from '../Core/SplineLaneLayout';
 import {splineProximityRegistry} from '../Core/SplineProximity';
@@ -74,14 +74,16 @@ export class SplineAnimate extends Component {
     @property({min:.001,max:1000,tooltip:'Maximum world braking in units per second squared.'})
     physicalDeceleration=4;
     private physicalSpeed=0;
+    private physicalEmergency=false;
     private physicalError='';
     private physicalEpoch=0;
     private physicalContext:{spline:SplineContainer;target:Node;parent:Node|null;sourceArc:readonly WorldArcSample[];
         arc:TrafficWorldArc;progress:number;direction:Direction}|null=null;
     public get currentPhysicalSpeed():number{return this.enablePhysicalMotion?this.physicalSpeed:0;}
     public get physicalMotionError():string{return this.physicalError;}
+    public get physicalEmergencyStop():boolean{return this.enablePhysicalMotion&&this.physicalEmergency;}
     private resetPhysicalMotion():void{
-        this.physicalSpeed=0;this.physicalError='';this.physicalContext=null;this.physicalEpoch++;
+        this.physicalSpeed=0;this.physicalEmergency=false;this.physicalError='';this.physicalContext=null;this.physicalEpoch++;
     }
     @property({type:Enum(AnimateMethod)}) method:AnimateMethod=AnimateMethod.Time;
     @property({min:0.001,tooltip:'Seconds to complete one traversal when Method = Time.'}) duration=4;
@@ -1212,10 +1214,13 @@ export class SplineAnimate extends Component {
         const target=this.target||this.node;
         if(this.method!==AnimateMethod.Speed||this.loopMode!==LoopMode.Once||this.easing!==Easing.Linear||spline.closed)
             return 'Physical Motion requires Speed, Once, Linear and an open spline.';
-        if(this.junctionMode!==JunctionMode.Off||this.enableTrafficCapacity||this.enableHeadway||
+        if(this.junctionMode!==JunctionMode.Off||this.enableTrafficCapacity||
             this.enableProximityAvoidance||this.enableLanePlacement||this.enableLaneChange||
             this.laneTransition||this._junctionOffsetBlend||this.isWaitingForTraffic||this.trafficReservation)
             return 'Physical Motion traffic, routing and lane integration are not enabled yet.';
+        if(this.enableHeadway&&(!Number.isFinite(this.headwayWorldGap)||this.headwayWorldGap<0||
+            !Number.isInteger(this.currentLaneId)||this.currentLaneId<0||this.currentLaneId>31))
+            return 'Invalid Physical Motion headway settings.';
         if(this.modifiers||(this.speedProfile&&this.speedProfile.enabled!==false)||
             [this.splineOffset,this.worldOffset].some(v=>v.x!==0||v.y!==0||v.z!==0))
             return 'Physical Motion requires a centerline without offsets, modifiers or Speed Profile.';
@@ -1242,19 +1247,29 @@ export class SplineAnimate extends Component {
             const same=old?.spline===spline&&old.target===target&&old.parent===parent&&
                 old.sourceArc===sourceArc&&old.progress===from&&old.direction===dir;
             const arc=old?.sourceArc===sourceArc?old.arc:compileTrafficWorldArc(sourceArc);
-            const start=spline.evaluateWorldPosition(from),actual=target.worldPosition;
-            if(Math.hypot(start.x-actual.x,start.y-actual.y,start.z-actual.z)>1e-5)
-                throw Error('Physical Motion Target is off the centerline; seek or restart to resynchronize.');
-            const span=trafficArcSpan(arc,from,dir);
-            const plan=planTrafficMotion({speed:same?this.physicalSpeed:0,
-                targetSpeed:Math.min(1000,this.speed*followerControllerRate(this)),
-                acceleration:this.physicalAcceleration,deceleration:this.physicalDeceleration,
-                seconds:Math.min(10,dt),stopDistance:span.availableDistance});
-            const next=plan.stoppedAtBoundary||span.availableDistance===0?
+            const onCenterline=(p:number)=>{
+                const expected=spline.evaluateWorldPosition(p),actual=target.worldPosition;
+                const error=Math.hypot(expected.x-actual.x,expected.y-actual.y,expected.z-actual.z);
+                return Number.isFinite(error)&&error<=1e-5;
+            };
+            if(!onCenterline(from))throw Error('Physical Motion Target is off the centerline; seek or restart to resynchronize.');
+            const span=trafficArcSpan(arc,from,dir),headway=this.enableHeadway,lane=this.currentLaneId,gap=this.headwayWorldGap;
+            const peek=(p:number)=>headway?splineHeadwayRegistry.peek(this,spline,p,dir,sourceArc,false,gap,lane):null;
+            const initial=peek(from),stopDistance=Math.min(span.availableDistance,initial?.availableWorldDistance??Infinity);
+            const targetSpeed=Math.min(1000,this.speed*followerControllerRate(this)),acceleration=this.physicalAcceleration,
+                deceleration=this.physicalDeceleration;
+            const plan=planTrafficMotion({speed:same?this.physicalSpeed:0,targetSpeed,acceleration,deceleration,
+                seconds:Math.min(10,dt),stopDistance});
+            // A headway stop is NOT the spline endpoint. Preserve the exact
+            // endpoint only when it was the actual planned stop boundary.
+            const next=(plan.stoppedAtBoundary&&stopDistance===span.availableDistance)||span.availableDistance===0?
                 span.boundary:span.progressAtTravel(plan.distance);
             const valid=()=>this.playing&&this.enablePhysicalMotion&&this.physicalEpoch===epoch&&
                 this.source()===spline&&(this.target||this.node)===target&&target.parent===parent&&
-                this._travelDirection===dir&&!this.physicalConfigurationError(spline)&&headwayWorldArc(spline)===sourceArc;
+                this._travelDirection===dir&&this.enableHeadway===headway&&(!headway||(this.currentLaneId===lane&&this.headwayWorldGap===gap))&&
+                this.physicalAcceleration===acceleration&&this.physicalDeceleration===deceleration&&
+                Math.min(1000,this.speed*followerControllerRate(this))===targetSpeed&&
+                !this.physicalConfigurationError(spline)&&headwayWorldArc(spline)===sourceArc;
             const materialize=(p:number)=>{
                 this._raw=this.rawAtProgress(p,spline);this.elapsed=this._raw*this.getDuration();
                 this.apply(this._raw);this.syncSpatialTraffic();
@@ -1262,8 +1277,23 @@ export class SplineAnimate extends Component {
             // No route switch in this mode. Deliver ordinary markers in
             // travel order, materializing each crossing before callbacks.
             // Re-entrant seek/pause/restart/config edits discard the suffix.
+            // A callback can move a registered leader after the initial
+            // forecast. Recheck every prefix against the current registry,
+            // without applying the legacy soft-brake multiplier a second time.
+            const admit=(desired:number):number=>{
+                const current=this.currentProgress,leg=trafficArcSpan(arc,current,dir,desired);
+                const available=peek(current)?.availableWorldDistance;
+                return available!==undefined&&available!==null&&available<leg.availableDistance?
+                    leg.progressAtTravel(available):desired;
+            };
+            let final=next,interrupted=false;
             for(const hit of this.crossings(spline,from,next,dir)){
-                if(!valid()){this.resetPhysicalMotion();return;}
+                // Legacy crossing tolerance may include a marker just beyond
+                // our exact admitted prefix. Never materialize that marker.
+                if(dir*(hit.progress-next)>0||dir*(hit.progress-this.currentProgress)<0)continue;
+                if(!valid()||!onCenterline(this.currentProgress)){this.resetPhysicalMotion();return;}
+                const allowed=admit(hit.progress);
+                if(allowed!==hit.progress){final=allowed;interrupted=true;break;}
                 materialize(hit.progress);
                 const raw=this._raw,e=hit.payload;
                 if(!valid()){this.resetPhysicalMotion();return;}
@@ -1272,15 +1302,29 @@ export class SplineAnimate extends Component {
                 else if(e.junction&&e.entry!==undefined){
                     this._requestedExit=-1;e.junction.reaches(this,e.entry,dir);this._requestedExit=-1;
                 }
-                if(!valid()||this._raw!==raw){this.resetPhysicalMotion();return;}
+                if(!valid()||this._raw!==raw||!onCenterline(this.currentProgress)){this.resetPhysicalMotion();return;}
             }
-            if(!valid()){this.resetPhysicalMotion();return;}
-            materialize(next);
-            if(!valid()||this.currentProgress!==next){this.resetPhysicalMotion();return;}
+            if(!valid()||!onCenterline(this.currentProgress)){this.resetPhysicalMotion();return;}
+            const allowed=admit(final);
+            if(allowed!==final){final=allowed;interrupted=true;}
+            materialize(final);
+            if(!valid()||this.currentProgress!==final||!onCenterline(final)){this.resetPhysicalMotion();return;}
+            const actualDistance=Math.min(plan.distance,span.distanceTo(final));
+            const committed=interrupted?reconcileTrafficMotion(plan,actualDistance):null;
             this.physicalError='';
-            this.physicalSpeed=plan.endSpeed;
-            this.physicalContext={spline,target,parent,sourceArc,arc,progress:next,direction:dir};
-            if(next===span.boundary){
+            this.physicalSpeed=committed?0:plan.endSpeed;
+            this.physicalEmergency=committed?committed.emergencyStop||committed.endSpeed>1e-7:plan.emergencyStop;
+            this.physicalContext={spline,target,parent,sourceArc,arc,progress:final,direction:dir};
+            const remaining=peek(final);
+            if(remaining){
+                // A leader may already overlap due to its own movement or a
+                // teleport. Hold; this is not a penetration-resolution solver.
+                const blocked=remaining.availableWorldDistance!==null&&remaining.availableWorldDistance<=1e-8;
+                if(blocked&&this.physicalSpeed>1e-7){this.physicalSpeed=0;this.physicalEmergency=true;}
+                this.headwayStatus(blocked,spline,remaining.leader,remaining.nearestWorldGap);
+            }
+            if(!valid())return;
+            if(final===span.boundary){
                 // Complete once; a callback may explicitly restart playback.
                 this.playing=false;this.resetPhysicalMotion();this.reachedBoundary(dir);
             }
