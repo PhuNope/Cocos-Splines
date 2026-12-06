@@ -31,7 +31,7 @@ interface Reading {
     predictionSeconds:number;visitedCells:number;rotating:RotatingProximityCounters;
 }
 const valid=(n:number)=>Number.isFinite(n)&&n>=0;
-const emptyRotating=():RotatingProximityCounters=>({candidates:0,segments:0,clear:0,contact:0,uncertain:0,budgetExhausted:0,fallback:0,intervals:0});
+const emptyRotating=():RotatingProximityCounters=>({candidates:0,segments:0,clear:0,contact:0,uncertain:0,budgetExhausted:0,fallback:0,intervals:0,queryBudgetFallback:0,meshWork:0});
 const percentile=(sorted:readonly number[],quantile:number):number=>
     sorted.length?sorted[Math.min(sorted.length-1,Math.ceil(quantile*sorted.length)-1)]:0;
 const average=(values:readonly number[]):number=>
@@ -54,7 +54,8 @@ export class SplineProximityProfileSession {
             throw Error('Invalid proximity profiling sample.');
         const rotating=emptyRotating();
         if(telemetry.lastRotating)for(const key of Object.keys(rotating) as (keyof RotatingProximityCounters)[]){
-            const n=telemetry.lastRotating[key];if(!Number.isSafeInteger(n)||n<0)throw Error('Invalid rotating profiling sample.');
+            const n=telemetry.lastRotating[key]??((key==='queryBudgetFallback'||key==='meshWork')?0:NaN);
+            if(!Number.isSafeInteger(n)||n<0)throw Error('Invalid rotating profiling sample.');
             rotating[key]=n;
         }
         const sample:Reading={elapsedMs,occupants:telemetry.occupants,

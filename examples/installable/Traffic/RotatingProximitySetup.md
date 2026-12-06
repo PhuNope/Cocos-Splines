@@ -24,3 +24,7 @@ Read splineProximityRegistry.getTelemetry().lastRotating / totalRotating. candid
 | RC08 | Repeat with profiler, record counts, frame time and visible behavior on target devices. |
 
 Native Creator rendering, physics backend, and frame performance remain unverified. Surface mesh is not closed-volume occupancy. Motion is an estimate; unsupported geometry and independent child motion use legacy fallback, not a guaranteed orbit bound.
+
+## Shared query limits
+
+Per query, rotating narrowphase is capped at 1024 dispatches, 4096 temporal intervals and 65536 BVH node/triangle considerations. Script callers can lower these with rotatingBudget. queryBudgetFallback counts envelope dispatches caused by shared limits; meshWork counts actual or conservatively charged BVH considerations. The envelope can block earlier, especially in dense scenes; candidate order can affect that conservative result. This does not cap total registry work or certify native frame time.

@@ -168,5 +168,44 @@ try{
  assert.equal(registry.getTelemetry().totalRotating.contact,1);
  assert.equal(registry.getTelemetry().totalRotating.fallback,1);
  registry.clear();assert(Object.values(registry.getTelemetry().totalRotating).every(x=>x===0));
+ // Shared limits apply across owners AND segments, including calls without
+ // telemetry. Fallback is a conservative envelope, not an omitted obstacle.
+ const {MAX_ROTATING_QUERY_DISPATCHES,MAX_ROTATING_QUERY_INTERVALS,MAX_ROTATING_QUERY_MESH_WORK}=require(path.join(out,'Core/SplineProximityPrediction.js'));
+ const small={rotatingNarrowphase:true,rotatingBudget:{dispatches:2,intervals:8,meshWork:8}};
+ registry.setObb(owner,box.box);registry.setVelocity(owner,p());registry.setAngularVelocity(owner,p(0,0,-Math.PI/2),p());
+ const awayPath=()=>p(2,2);
+ assert(!registry.limit(query,awayPath,.1,0,16,1,opt).limited);
+ const constrained=registry.limit(query,awayPath,.1,0,16,1,small);
+ counts=registry.getTelemetry().lastRotating;
+ assert(constrained.limited&&counts.queryBudgetFallback>0&&counts.segments<=2&&counts.intervals<=8);
+ const direct=planSplineProximity(query,awayPath,new Map([[owner,registry.get(owner)]]),.1,0,16,undefined,1,small);
+ assert.deepEqual(constrained,direct);
+ // Zero budget must still allow envelope-clear segments, and find a
+ // later owner that intersects even after prior owners used the budget.
+ registry.clear();const blockers=new Map();
+ for(let i=0;i<80;i++){
+   const id={i};registry.setObb(id,box.box);registry.setVelocity(id,p());
+   registry.setAngularVelocity(id,p(0,0,-Math.PI/2),p());blockers.set(id,registry.get(id));
+ }
+ registry.limit(query,awayPath,.1,0,64,1,opt);
+ counts=registry.getTelemetry().lastRotating;
+ assert(counts.queryBudgetFallback>0&&counts.segments<=MAX_ROTATING_QUERY_DISPATCHES&&counts.intervals<=MAX_ROTATING_QUERY_INTERVALS);
+ assert(counts.meshWork<=MAX_ROTATING_QUERY_MESH_WORK);
+ const zero={rotatingNarrowphase:true,rotatingBudget:{dispatches:0}};
+ assert(registry.limit(query,awayPath,.1,0,16,1,zero).stopped);
+ assert.equal(registry.getTelemetry().lastRotating.segments,0);
+ const clear=planSplineProximity(query,()=>p(100),blockers,.1,0,16,undefined,1,zero);
+ assert(!clear.limited);
+ for(const bad of [{dispatches:-1},{intervals:4097},{meshWork:1.5},null])
+   assert.throws(()=>registry.limit(query,awayPath,.1,0,16,1,{...opt,rotatingBudget:bad}),/budget/);
+ registry.clear();
+ // Mesh shared work includes node visits AND culled leaf triangles.
+ registry.setMesh(owner,[p(3,-1,-1),p(3,1,-1),p(3,0,1)],[0,1,2]);
+ registry.setVelocity(owner,p());registry.setAngularVelocity(owner,motion.angularVelocity,p());
+ const meshSmall={...opt,rotatingBudget:{meshWork:1}};
+ const meshBound=registry.limit(query,()=>p(0,3),.2,0,16,1,meshSmall);
+ counts=registry.getTelemetry().lastRotating;
+ assert(meshBound.limited);assert(counts.meshWork<=1);assert(counts.budgetExhausted+counts.queryBudgetFallback>0);
+ registry.clear();
  console.log('ROTATING PROXIMITY PASS: OBB/capsule, remote pivot, acceleration, grazing, budget and seeded overlap oracle.');
 }finally{fs.rmSync(out,{recursive:true,force:true});}

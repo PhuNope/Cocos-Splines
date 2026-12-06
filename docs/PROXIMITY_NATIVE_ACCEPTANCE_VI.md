@@ -116,3 +116,7 @@ Enable Use Collider Bounds, Use Mesh Collider, Predict Agents and Predict Rotati
 ### Rotating telemetry and examples (3.6c5)
 
 Use Install Examples / Traffic/RotatingProximitySetup.md and RotatingProximityExample.ts. Last/total rotating counters separate actual candidate owners, dispatched segment results, uncertainty, budget exhaustion and envelope fallback. Profiler aggregates the current rolling window. Native visual scene RC01–RC08 NOT RUN. Isolated comparison does not certify native physics or rendering.
+
+### Shared rotating query budget (3.6c6a)
+
+Default maxima per query: 1024 rotating dispatches, 4096 temporal intervals, 65536 BVH node/triangle considerations. Lower them with PredictionOptions.rotatingBudget {dispatches,intervals,meshWork}; zero forces envelope fallback for that resource. Remaining owners are still checked; budget exhaustion does not grant clearance. Numerical exceptions conservatively charge reserved work. Counters queryBudgetFallback and meshWork distinguish shared budget fallback and actual/charged BVH work. Candidate order can change conservative limits under exhaustion. Run npm profile proximity via existing package script and inspect rotating_256_obb_agents / rotating_mesh_2049_triangles; latency is observational, not a native FPS guarantee. RC01–RC08 remain NOT RUN.

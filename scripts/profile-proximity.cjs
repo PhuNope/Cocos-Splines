@@ -15,13 +15,13 @@ try {
  const {SplineProximityProfileSession}=
      require(path.join(tmp,'Core/SplineProximityProfile.js'));
  const travel=t=>p(t*10),report={};
- function measure(name,registry,seconds,iterations=64){
+ function measure(name,registry,seconds,iterations=64,options={},pathSampler=travel){
      const sample=new SplineProximityProfileSession(256),owner={};
      let last;
-     for(let i=0;i<8;i++)registry.limit(owner,travel,.5,0,16,seconds);
+     for(let i=0;i<8;i++)registry.limit(owner,pathSampler,.5,0,16,seconds,options);
      for(let i=0;i<iterations;i++){
          const start=performance.now();
-         last=registry.limit(owner,travel,.5,0,16,seconds);
+         last=registry.limit(owner,pathSampler,.5,0,16,seconds,options);
          sample.record(performance.now()-start,registry.getTelemetry());
      }
      report[name]={...sample.summary(),limited:last.limited,
@@ -81,6 +81,26 @@ try {
  assert(r.result.limited&&r.telemetry.lastFallback===true);
  assert(r.stats.fallbackSamples===12);
 
+ // Rotating query complexity: crowded OBB and dense immutable mesh.
+ const rotating=new SplineProximityRegistry(),axes=[p(1),p(0,1),p(0,0,1)];
+ for(let i=0;i<256;i++){
+     const owner={i},center=p(0);
+     rotating.setObb(owner,{center,half:p(3,.1,.1),axes});
+     rotating.setVelocity(owner,p(0));
+     rotating.setAngularVelocity(owner,p(0,0,-Math.PI/2),center);
+ }
+ const rotatingOptions={rotatingNarrowphase:true};
+ r=measure('rotating_256_obb_agents',rotating,1,24,rotatingOptions,()=>p(2,2));
+ assert(r.telemetry.lastRotating.queryBudgetFallback>0);
+ assert(r.telemetry.lastRotating.segments<=1024&&r.telemetry.lastRotating.intervals<=4096);
+ assert(r.result.limited,'Budget fallback must not bypass the enclosing sphere');
+ const rotatingMesh=new SplineProximityRegistry(),meshOwner={};
+ rotatingMesh.setMesh(meshOwner,vertices,indices);
+ rotatingMesh.setVelocity(meshOwner,p(0));rotatingMesh.setAngularVelocity(meshOwner,p(0,0,Math.PI/2),p(0));
+ r=measure('rotating_mesh_2049_triangles',rotatingMesh,1,24,rotatingOptions,()=>p(0,5));
+ assert(r.telemetry.lastRotating.meshWork>0&&r.telemetry.lastRotating.meshWork<=65536);
+ assert(r.telemetry.lastRotating.intervals<=4096&&r.telemetry.lastRotating.segments<=1024);
+ assert(r.telemetry.lastBvhNodes>0);
  const result={schema:'cocos-splines/proximity-profile/v1',
      environment:'node-headless-not-native-cocos',
      generatedAt:new Date().toISOString(),

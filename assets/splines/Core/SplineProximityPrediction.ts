@@ -40,13 +40,25 @@ export function relativePredictionSegment(
 /** Max measured constant acceleration used for bounded relative prediction. */
 export const MAX_PREDICTION_ACCELERATION=80; // WORLD units / sec²
 export const MAX_PREDICTION_ANGULAR_SPEED=30; // radians / sec
+/** Hard per-query rotating narrowphase maxima; callers may lower these
+ * for a constrained device but may not increase them. Legacy sweeps are
+ * not covered by this budget. */
+export const MAX_ROTATING_QUERY_DISPATCHES=1024;
+export const MAX_ROTATING_QUERY_INTERVALS=4096;
+export const MAX_ROTATING_QUERY_MESH_WORK=65536;
+export interface RotatingQueryBudget {
+    readonly dispatches?:number;
+    readonly intervals?:number;
+    readonly meshWork?:number;
+}
 export interface PredictionOptions {
     readonly acceleration?:boolean;
     /** Replace rotating non-spherical narrowphase with its circumscribed sphere.
      * Conservative over the assumed translated center, NOT exact rotation. */
     readonly rotationEnvelope?:boolean;
-    /** Opt-in bounded rotating OBB/capsule query; unsupported shapes use an envelope. */
+    /** Opt-in bounded rotating OBB/capsule/mesh query; unsupported shapes use an envelope. */
     readonly rotatingNarrowphase?:boolean;
+    readonly rotatingBudget?:RotatingQueryBudget;
 }
 export interface PredictionQuaternion {x:number;y:number;z:number;w:number}
 export function validPredictionAcceleration(a:PredictionPoint|null|undefined):

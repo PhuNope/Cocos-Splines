@@ -8,7 +8,7 @@ import {SplineSpatialHash3D} from './SplineSpatialHash3D';
 import {sweepRotatingProximity,type RotatingProximityShape} from './SplineRotatingProximity';
 import {SplineOwnerMaximum} from './SplineOwnerMaximum';
 import {SplineProximityProfileSession,type ProximityProfileSummary} from './SplineProximityProfile';
-import {relativePredictionSegment,relativeAcceleratedPredictionSegment,validPredictionVelocity,validPredictionAcceleration,validPredictionAngularSpeed,validPredictionAngularVelocity,validPredictionSeconds,predictionMagnitude,type PredictionPoint,type PredictionOptions} from './SplineProximityPrediction';
+import {MAX_ROTATING_QUERY_DISPATCHES,MAX_ROTATING_QUERY_INTERVALS,MAX_ROTATING_QUERY_MESH_WORK,relativePredictionSegment,relativeAcceleratedPredictionSegment,validPredictionVelocity,validPredictionAcceleration,validPredictionAngularSpeed,validPredictionAngularVelocity,validPredictionSeconds,predictionMagnitude,type PredictionPoint,type PredictionOptions} from './SplineProximityPrediction';
 import {buildProximityTriangleMesh,sweptSphereMeshEntry,type ProximityTriangleMesh} from './SplineProximityMesh';
 import {sweptSphereAabbEntry,validProximityAabb,sweptSphereObbEntry,validProximityObb,copyProximityObb,type ProximityAabb,type ProximityObb,sweptSphereCapsuleEntry,validProximityCapsule,copyProximityCapsule,type ProximityCapsule} from './SplineProximityShapes';
 export interface ProximityPoint {x:number;y:number;z:number}
@@ -17,9 +17,11 @@ export interface ProximityPoint {x:number;y:number;z:number}
 export interface RotatingProximityCounters {
     candidates:number;segments:number;clear:number;contact:number;
     uncertain:number;budgetExhausted:number;fallback:number;intervals:number;
+    /** Subset of fallback due to shared query limits; meshWork includes culled items. */
+    queryBudgetFallback:number;meshWork:number;
 }
 const emptyRotating=():RotatingProximityCounters=>({candidates:0,segments:0,clear:0,contact:0,
-    uncertain:0,budgetExhausted:0,fallback:0,intervals:0});
+    uncertain:0,budgetExhausted:0,fallback:0,intervals:0,queryBudgetFallback:0,meshWork:0});
 export interface ProximityTelemetry {
     occupants:number;spatialCells:number;queries:number;fallbackQueries:number;
     lastCandidates:number;lastSegmentTests:number;lastSamplePoints:number;
@@ -101,6 +103,17 @@ export function planSplineProximity(
        !Number.isInteger(samples)||samples<2||samples>64||
        !validPredictionSeconds(predictionSeconds)||!options||typeof options!=='object')
         throw Error('Invalid spline proximity sweep.');
+    const boundedBudget=(n:number|undefined,max:number)=>{
+        if(n===undefined)return max;
+        if(!Number.isInteger(n)||n<0||n>max)throw Error('Invalid rotating query budget.');
+        return n;
+    };
+    const settings=options.rotatingBudget;
+    if(settings!==undefined&&(!settings||typeof settings!=='object'||Array.isArray(settings)))
+        throw Error('Invalid rotating query budget.');
+    let dispatchRemaining=boundedBudget(settings?.dispatches,MAX_ROTATING_QUERY_DISPATCHES),
+        intervalRemaining=boundedBudget(settings?.intervals,MAX_ROTATING_QUERY_INTERVALS),
+        meshRemaining=boundedBudget(settings?.meshWork,MAX_ROTATING_QUERY_MESH_WORK);
     const sampled:ProximityPoint[]=[];
     for(let i=0;i<=samples;i++){
         const value=points(i/samples);
@@ -149,24 +162,46 @@ export function planSplineProximity(
             const meshMetrics=other.mesh&&(!useSphere||shape?.kind==='mesh')?{triangleTests:0,visitedNodes:0}:undefined;
             let entry:number|null;
             if(shape&&pivot){
-                // Motion is evaluated against the original registered pose,
-                // not restarted from zero angle on every polyline segment.
+                // After the shared budget is exhausted, use the entire
+                // pivot-centred envelope for this segment. Do not skip
+                // later owners, even if earlier owners consumed the budget.
+                if(dispatchRemaining===0||intervalRemaining===0||
+                   (shape.kind==='mesh'&&meshRemaining===0)){
+                    if(rotationMetrics){rotationMetrics.fallback++;rotationMetrics.queryBudgetFallback++;}
+                    entry=segmentEntry(from,to,pivot,threshold+offset);
+                }else{
+                const intervalCap=Math.min(256,intervalRemaining),
+                    meshCap=shape.kind==='mesh'?Math.min(8192,meshRemaining):1;
+                dispatchRemaining--;
+                const work={work:0};
                 if(rotationMetrics)rotationMetrics.segments++;
                 try{
                     const result=sweepRotatingProximity(previous,point,radius+safetyGap,shape,{
                         pivot,velocity:other.velocity!,angularVelocity:other.angularVelocity!,
                         acceleration:useAcceleration?other.acceleration:undefined,seconds:predictionSeconds,
-                    },{fromFraction:t0,toFraction:t1,maxIntervals:256,maxMeshWork:8192,meshMetrics});
+                    },{fromFraction:t0,toFraction:t1,maxIntervals:intervalCap,maxMeshWork:meshCap,meshMetrics,meshWorkMetrics:work});
+                    intervalRemaining-=result.intervals;
+                    if(shape.kind==='mesh')meshRemaining-=work.work;
                     if(rotationMetrics){
                         rotationMetrics[result.status]++;rotationMetrics.intervals+=result.intervals;
+                        rotationMetrics.meshWork+=work.work;
                         if(result.status==='uncertain'&&result.reason==='budget')rotationMetrics.budgetExhausted++;
                     }
                     entry=result.status==='clear'?null:result.lower;
                 }catch{
                     // Unsupported numeric domain: use the pivot-centred
                     // enclosing sphere, never silently omit this obstacle.
-                    if(rotationMetrics)rotationMetrics.fallback++;
+                    // An exceptional query may have performed work before
+                    // throwing. Charge the entire reserved cap, not zero.
+                    intervalRemaining-=intervalCap;
+                    if(shape.kind==='mesh')meshRemaining-=meshCap;
+                    if(rotationMetrics){
+                        rotationMetrics.fallback++;
+                        rotationMetrics.intervals+=intervalCap;
+                        if(shape.kind==='mesh')rotationMetrics.meshWork+=meshCap;
+                    }
                     entry=segmentEntry(from,to,pivot,threshold+offset);
+                }
                 }
             }else{
                 if(rotationMetrics&&options.rotatingNarrowphase===true&&(rotating||useEnvelope))rotationMetrics.fallback++;

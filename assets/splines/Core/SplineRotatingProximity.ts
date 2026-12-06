@@ -24,6 +24,8 @@ export interface RotatingProximityOptions {
     /** Shared node + triangle consideration budget for rotating mesh. */
     maxMeshWork?:number;
     meshMetrics?:ProximityMeshSweepMetrics;
+    /** Actual node + triangle considerations (including culled triangles). */
+    meshWorkMetrics?:{work:number};
     /** Absolute time window in the full motion horizon; returned fractions are local. */
     fromFraction?:number;
     toFraction?:number;
@@ -118,6 +120,7 @@ export function sweepRotatingProximity(
         const budget={remaining:maxMeshWork,triangleTests:0,visitedNodes:0};
         const query=(t:number,r:number)=>boundedSphereMeshContact(add(localAt(t),motion.pivot),mesh!,r,budget);
         const finish=(result:RotatingProximityResult)=>{
+            if(options.meshWorkMetrics)options.meshWorkMetrics.work+=maxMeshWork-budget.remaining;
             if(options.meshMetrics){
                 options.meshMetrics.triangleTests+=budget.triangleTests;
                 options.meshMetrics.visitedNodes+=budget.visitedNodes;
