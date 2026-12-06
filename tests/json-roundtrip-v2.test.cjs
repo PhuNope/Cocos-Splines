@@ -969,7 +969,8 @@ graphComp.graphAsset={kind:'cc.JsonAsset',uuid:'a6666666-6666-4666-8666-66666666
 const shared26=captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,26);
 assert(find26(shared26,'Graph').components[0].sharedGraph.useAsset);
 graphNode.components.pop();assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,26),/same-Node/);graphNode.components.push(graphNoise26);
-graphComp.graphAsset=oldShared26;graphComp.useGraphAsset=false;graphComp.graphJson=oldGraph26;
+graphComp.graphAsset=oldShared26;graphComp.useGraphAsset=false;graphComp.graphJson=JSON.stringify(noiseGraph26);
+assert.equal(serializeSplineAuthoringGroupJSON(captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,26)),groupV26Text);
 // V27: a saved single-submesh Mesh source, explicit material, opt-in field.
 const deformType='Splines.SplineMeshDeform';
 const deformAsset27={...meshInput,allowDataAccess:true,struct:{primitives:[{}]},readAttribute(){return new Float32Array(9);},readIndices(){return new Uint16Array([0,1,2]);}};
@@ -1006,7 +1007,7 @@ assert.throws(()=>restorePortableDeformMesh(freshNode27,meshInput.uuid,deformAss
 root.children.pop();
 assert.equal(serializeSplineAuthoringGroupJSON(captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,26)),groupV26Text);
 roadNode.components.pop();tubeNode.components.pop();graphNode.components.pop();root.children.splice(0,3);
-roadComp.useNoiseLayers=false;tubeComp.useNoiseLayers=false;
+roadComp.useNoiseLayers=false;tubeComp.useNoiseLayers=false;graphComp.graphJson=oldGraph26;
 assert.equal(serializeSplineAuthoringGroupJSON(captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,25)),groupV25Text);
 terrainNode22.components.pop();parentBranch17.children.pop();populationComp.surfaceColliders=priorSurface25;populationComp.obstacleColliders=priorObstacles25;
 assert.equal(serializeSplineAuthoringGroupJSON(captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,24)),groupV24Text);
