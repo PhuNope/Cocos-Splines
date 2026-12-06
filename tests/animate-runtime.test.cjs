@@ -949,6 +949,44 @@ try {
     assert.equal(splineProximityRegistry.get(advanced).angularVelocity,undefined);
     advanced.onDisable();
     assert.equal(splineProximityRegistry.get(advanced),null);
+    // Automatic pivot publisher: isolate native collider readback using a
+    // rigid world OBB witness derived from the mock Target pose.
+    const rotating=headFollower(.2);rotating.enableHeadway=false;
+    rotating.enableProximityAvoidance=true;rotating.proximityPredictAgents=true;
+    assert.equal(rotating.proximityPredictRotatingNarrowphase,false);
+    rotating.proximityPredictRotatingNarrowphase=true;
+    rotating.proximityUseColliderBounds=true;rotating.proximityUseBoxObb=true;
+    const directBox=new BoxCollider();directBox.node=rotating.target;rotating.proximityCollider=directBox;
+    let half=1,angle=0;
+    const originalApply=rotating.apply.bind(rotating);
+    rotating.apply=function(...args){originalApply(...args);angle+=.1;this.target.worldRotation=new Quat(0,0,Math.sin(angle/2),Math.cos(angle/2));};
+    rotating.proximityBounds=function(){
+      const p=this.target.worldPosition,q=this.target.worldRotation,c=1-2*q.z*q.z,s=2*q.w*q.z;
+      return {radius:3,valid:true,obb:{center:new Vec3(p.x+2*c,p.y+2*s,p.z),half:new Vec3(half,.2,.2),
+        axes:[new Vec3(c,s,0),new Vec3(-s,c,0),new Vec3(0,0,1)]}};
+    };
+    rotating.setCurrentSpline(road,.2);rotating.update(.2);
+    let state=splineProximityRegistry.get(rotating);
+    assert(state.rotationPivot);near(state.rotationPivot.x,rotating.target.worldPosition.x);
+    assert(state.angularVelocity.z>0);near(state.angularVelocity.x,0);
+    near(splineProximityRegistry.getMaximumTelemetry().pivotOffset,2);
+    rotating.pause();assert.equal(splineProximityRegistry.get(rotating).rotationPivot,undefined);
+    rotating.play();rotating.update(.1);assert(splineProximityRegistry.get(rotating).rotationPivot);
+    // An authored shape edit during the observed frame invalidates the
+    // rigid witness rather than publishing stale exact-shape motion.
+    const rigidApply=rotating.apply;
+    rotating.apply=function(...args){rigidApply.apply(this,args);half=1.25;};
+    rotating.update(.1);assert.equal(splineProximityRegistry.get(rotating).rotationPivot,undefined);
+    rotating.apply=rigidApply;
+    directBox.node=new Node('child-collider');directBox.node.parent=rotating.target;
+    rotating.update(.1);assert.equal(splineProximityRegistry.get(rotating).rotationPivot,undefined);
+    directBox.node=rotating.target;rotating.update(.1);assert(splineProximityRegistry.get(rotating).rotationPivot);
+    rotating.seek(.4);assert.equal(splineProximityRegistry.get(rotating).rotationPivot,undefined);
+    rotating.update(.1);assert(splineProximityRegistry.get(rotating).rotationPivot);
+    rotating.proximityPredictRotatingNarrowphase=false;rotating.update(.1);
+    assert.equal(splineProximityRegistry.get(rotating).rotationPivot,undefined);
+    rotating.onDisable();assert.equal(splineProximityRegistry.get(rotating),null);
+
     // Collider.worldBounds radius is conservative and off-center aware.
     const boundsFollower=headFollower(.3);
     boundsFollower.enableHeadway=false;boundsFollower.enableProximityAvoidance=true;

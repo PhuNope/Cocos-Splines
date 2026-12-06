@@ -96,3 +96,7 @@ The current rotation-envelope toggle additionally publishes a WORLD rad/s vector
 ### Explicit pivot-aware Registry (3.6c3a)
 
 Script API: register shape, publish current pivot linear velocity (and optional acceleration), then `setAngularVelocity(owner, worldAngularVector, currentWorldPivot)`. Query `limit(..., horizon, {rotatingNarrowphase:true})`. Re-registering a shape invalidates the pivot; publish it again against the same pose. Without explicit pivot the legacy centre-based envelope remains a fallback, not a remote-orbit guarantee. Supported OBB/capsule queries use absolute time across polyline segments; uncertain intervals block at their lower fraction. Meshes and other unsupported shapes with valid pivot use a conservative pivot sphere. Native automatic pivot capture and UI are not enabled yet; no physics or native performance certification.
+
+### Automatic Target pivot (3.6c3b1)
+
+Enable Proximity Avoidance, Predict Agents and Predict Rotating Narrowphase on participating followers. On the obstacle, use a direct Target BoxCollider/OBB or CapsuleCollider with readable valid world shape. A stable local-shape witness permits publication of its Target world pivot; inspect registry angularVelocity/rotationPivot after each frame. Exercise offset local center, rotation sign, pause, seek, runtime toggle and changed target/shape. Child colliders and unsupported/ambiguous motion retain centre-envelope fallback, not certified remote-pivot motion. Native NOT RUN; no physics response or performance claim.
