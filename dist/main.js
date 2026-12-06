@@ -3,6 +3,7 @@ const NAME='cocos-splines';
 const {parseSvg,parseSvgPaths,exportSvg}=require('./SplineSvgConverter');
 const {parseSplineJSON,serializeSplineJSON,parseSplineAuthoringJSON,serializeSplineAuthoringJSON,assertAuthoringParity,AUTHORING_GROUP_FORMAT,GROUP_WRAPPER,identityTransform,parseSplineAuthoringGroupJSON,serializeSplineAuthoringGroupJSON,groupAuthoringStats,assertAuthoringGroupParity,portableComponentFields}=require('./SplineJsonInterop');
 const {installSplineExamples}=require('./SplineExampleInstaller');
+const {stagePortableBenderHierarchy}=require('./SplineBenderAuthoringStaging');
 const path=require('node:path');
 const {formatTextureInspection}=require('./SplineLodTextureInspection');
 const {makeReport,writeNewHealthReport}=require('./SplineLodHealthReport');
@@ -2361,6 +2362,15 @@ const methods={
                 guard();
                 const id=await makeNode(p,n.name);
                 nodeRoots.push(id);
+                const bender=n.components?.find(c=>c.type==='Splines.SplineObjectBender');
+                if(bender){
+                    await stagePortableBenderHierarchy(id,created,bender.benderHierarchy,{
+                        request:(...args)=>Editor.Message.request(...args),invokeScene,guard});
+                    // Fail closed until owner/spline/Noise restoration and
+                    // final activation/readback are integrated. Wrapper cleanup
+                    // is owned by the enclosing import transaction.
+                    throw Error('V28 Bender owner restoration is not enabled yet.');
+                }
                 if(n.kind==='spline'){
                     await writeAuthoringSpline(id,n.authoring,guard);splineRoots.push(id);
                 }else await writeAuthoringTransform(id,n.localTransform);
