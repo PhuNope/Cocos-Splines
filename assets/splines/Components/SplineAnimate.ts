@@ -1224,12 +1224,12 @@ export class SplineAnimate extends Component {
             return 'Physical Motion requires Speed, Once, Linear and an open spline.';
         const shortest=this.junctionMode===JunctionMode.ShortestRoute;
         const routed=(this.junctionMode===JunctionMode.FirstOther||shortest)&&this.enableTrafficCapacity;
-        if(shortest&&(!this.routeDestination||!this.stopOnRouteArrival||this.physicalRollingJunctions||
+        if(shortest&&(!this.routeDestination||!this.stopOnRouteArrival||
             !Number.isFinite(this.routeDestinationProgress)||this.routeDestinationProgress<0||this.routeDestinationProgress>1||
             this.routeDestination.closed||this.routeDestination.enabled===false||this.routeDestination.node?.isValid===false||
             !Number.isFinite(this.routeTransferPenalty)||this.routeTransferPenalty<0||
             !Number.isFinite(this.routeMaxWorldGap)||this.routeMaxWorldGap<0))
-            return 'Physical ShortestRoute requires a valid open destination, Stop On Route Arrival and rolling disabled.';
+            return 'Physical ShortestRoute requires a valid open destination and Stop On Route Arrival.';
         if((!routed&&(this.junctionMode!==JunctionMode.Off||this.enableTrafficCapacity||
             this.isWaitingForTraffic||this.trafficReservation))||
             this.enableProximityAvoidance||this.enableLanePlacement||this.enableLaneChange||
@@ -1285,7 +1285,7 @@ export class SplineAnimate extends Component {
         return null;
     }
     /** FirstOther is deterministic and does not advance RoundRobin or
-     * call On Reach. All ShortestRoute transfers stop in this slice. */
+     * call On Reach. ShortestRoute resolves the selected route without gate mutation. */
     private physicalNextJunction(spline:SplineContainer,from:number,dir:Direction):PhysicalJunctionStop|null{
         if(this.junctionMode===JunctionMode.ShortestRoute)return this.physicalShortestJunction(spline,from,dir);
         if(this.junctionMode!==JunctionMode.FirstOther)return null;
@@ -1349,8 +1349,13 @@ export class SplineAnimate extends Component {
         const srcArc=compileTrafficWorldArc(headwayWorldArc(source));
         const dstSamples=headwayWorldArc(destination.spline),dstArc=compileTrafficWorldArc(dstSamples);
         const incoming=trafficArcSpan(srcArc,stop.progress,dir===1?-1:1);
+        const goal=this.pendingRouteArrival(destination.spline);
+        // A destination at the entry itself has no safe rolling distance.
+        if(goal===destination.progress)return 0;
         const upcoming=this.physicalNextJunction(destination.spline,destination.progress,destination.direction);
-        const outgoing=trafficArcSpan(dstArc,destination.progress,destination.direction,upcoming?.progress);
+        const arrival=goal!==null&&destination.direction*(goal-destination.progress)>=0&&
+            (!upcoming||destination.direction*(goal-upcoming.progress)<=0)?goal:null;
+        const outgoing=trafficArcSpan(dstArc,destination.progress,destination.direction,arrival??upcoming?.progress);
         if(incoming.availableDistance<1e-6||outgoing.availableDistance<1e-6)return 0;
         const a=source.evaluateWorldPosition(stop.progress),
             b=source.evaluateWorldPosition(incoming.progressAtTravel(Math.min(.01,incoming.availableDistance))),
@@ -1405,8 +1410,13 @@ export class SplineAnimate extends Component {
         if(!this.admitTraffic(wait.junction,{index:wait.exitIndex,link:wait.link}))return;
         this.cancelTrafficWait();this.resetPhysicalMotion();
         const epoch=this.physicalEpoch,parent=target.parent,sourceArc=headwayWorldArc(destination.spline);
-        const context=[this.speed,this.physicalAcceleration,this.physicalDeceleration,this.physicalRollingJunctions,
-            this.enableHeadway,this.headwayWorldGap,this.currentLaneId,this.trafficPriority,followerControllerRate(this)];
+        // Route changes during Switch callbacks discard the old carry even
+        // if the new route is valid and shares this destination spline.
+        const carrySettings=()=>[this.speed,this.physicalAcceleration,this.physicalDeceleration,this.physicalRollingJunctions,
+            this.enableHeadway,this.headwayWorldGap,this.currentLaneId,this.trafficPriority,followerControllerRate(this),
+            this.junctionMode,this.enableTrafficCapacity,this.routeDestination,this.routeDestinationProgress,
+            this.stopOnRouteArrival,this.routeTransferPenalty,this.routeCostSpace,this.routeMaxWorldGap];
+        const context=carrySettings();
         this.commitJunctionSwitch(wait.junction,wait.entryIndex,{index:wait.exitIndex,link:wait.link},
             wait.direction,spline,wait.progress,true);
         // Callbacks may seek, pause, replace the target or edit the destination.
@@ -1416,8 +1426,7 @@ export class SplineAnimate extends Component {
             this._travelDirection===destination.direction&&(this.target||this.node)===target&&
             target.parent===parent&&!this.physicalConfigurationError(destination.spline)&&
             headwayWorldArc(destination.spline)===sourceArc&&
-            context.every((v,i)=>v===[this.speed,this.physicalAcceleration,this.physicalDeceleration,this.physicalRollingJunctions,
-                this.enableHeadway,this.headwayWorldGap,this.currentLaneId,this.trafficPriority,followerControllerRate(this)][i])){
+            context.every((v,i)=>v===carrySettings()[i])){
             const pos=destination.spline.evaluateWorldPosition(destination.progress),now=target.worldPosition;
             if(Math.hypot(pos.x-now.x,pos.y-now.y,pos.z-now.z)<=1e-5){
                 // Recheck after Switch/entry callbacks. A changed admission
@@ -1482,8 +1491,9 @@ export class SplineAnimate extends Component {
             }
             const junction=this.physicalNextJunction(spline,from,dir);
             const destination=junction?this.physicalExit(junction,spline,dir):null;
-            const rollingClearance=junction&&destination?this.physicalRollingClearance(junction,spline,dir,destination):0;
             const arrival=goal!==null&&dir*(goal-from)>=0&&(!junction||dir*(goal-junction.progress)<=0)?goal:null;
+            // A goal on the current leg wins over a junction forecast.
+            const rollingClearance=arrival===null&&junction&&destination?this.physicalRollingClearance(junction,spline,dir,destination):0;
             const span=trafficArcSpan(arc,from,dir,arrival??junction?.progress),headway=this.enableHeadway,lane=this.currentLaneId,gap=this.headwayWorldGap;
             const peek=(p:number)=>headway?splineHeadwayRegistry.peek(this,spline,p,dir,sourceArc,false,gap,lane):null;
             const initial=peek(from),stopDistance=Math.min(1e7,span.availableDistance+rollingClearance,initial?.availableWorldDistance??Infinity);

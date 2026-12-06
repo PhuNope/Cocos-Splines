@@ -156,3 +156,7 @@ Successful positive-speed rolling FirstOther transfers now consume only the actu
 ### Physical ShortestRoute (3.6d2a2b2a)
 
 Use Physical Motion, Enable Traffic Capacity, ShortestRoute, valid open Route Destination, Stop On Route Arrival ON and Physical Rolling Junctions OFF. Route solver filters noncoincident transfers (max gap 1e-5 or stricter authored limit). Follower stops at each selected switch and at the exact route goal, including an interior progress or initial pose. Verify red/green, no early reservation, one arrival, unreachable destination and route change while waiting (pause/replan required). No congestion reroute or rolling ShortestRoute yet. Native NOT RUN.
+
+### Physical Rolling ShortestRoute (3.6d2a2b2b)
+
+Enable Physical Rolling Junctions with the preceding ShortestRoute settings. Aligned, admitted transfers may preserve speed and unused time, but destination lookahead must stop at the route goal (including mid-spline) or next selected junction, whichever is first. A goal at the destination entry has zero rolling clearance. Test an interior goal, a goal at the entry, late Red during Reach, a Switch callback changing the destination, and arrival once. A changed callback route discards old carry; a changed selected wait exit remains fail-closed. Existing one-leg sampled chord/braking limits and 16-leg / 10-second update cap apply. Native NOT RUN; no moving-leader prediction, congestion reroute, physical contact response or multiplayer guarantee.

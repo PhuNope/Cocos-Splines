@@ -723,6 +723,39 @@ try {
       routed.update(5);near(routed.target.worldPosition.x,8);near(routed.currentPhysicalSpeed,0);
       assert(!routed.isPlaying&&routed.routeArrived);assert.equal(arrived,1);
       routed.update(1);assert.equal(arrived,1);routed.onDisable();
+      // Rolling ShortestRoute uses the actual interior destination as its
+      // braking boundary, not the end of the destination spline.
+      const routeRolling=make();routeRolling.followRouteTo(dst,.3,true);
+      routeRolling.physicalRollingJunctions=true;
+      let rollingArrivals=0;routeRolling.onRouteArrived=[e=>{rollingArrivals++;near(e.progress,.3);}];
+      routeRolling.update(2.4);
+      assert.equal(routeRolling.currentSpline,dst);
+      assert(routeRolling.target.worldPosition.x>5&&routeRolling.target.worldPosition.x<8);
+      assert(routeRolling.currentPhysicalSpeed>0&&!routeRolling.physicalEmergencyStop,
+        JSON.stringify({speed:routeRolling.currentPhysicalSpeed,error:routeRolling.physicalMotionError}));
+      routeRolling.update(5);near(routeRolling.currentProgress,.3);near(routeRolling.currentPhysicalSpeed,0);
+      assert(routeRolling.routeArrived&&!routeRolling.isPlaying);assert.equal(rollingArrivals,1);
+      routeRolling.update(1);assert.equal(rollingArrivals,1);routeRolling.onDisable();
+      // A goal at the destination entry cannot carry through the seam.
+      const entryGoal=make();entryGoal.followRouteTo(dst,0,true);entryGoal.physicalRollingJunctions=true;
+      entryGoal.update(5);assert.equal(entryGoal.currentSpline,dst);near(entryGoal.currentPhysicalSpeed,0);
+      entryGoal.update(.1);assert(entryGoal.routeArrived&&!entryGoal.isPlaying);entryGoal.onDisable();
+      // A late signal denial must discard the positive-speed suffix.
+      const routeLate=make();routeLate.followRouteTo(dst,.8,true);routeLate.physicalRollingJunctions=true;
+      gate.onReach=[()=>gate.setTrafficSignal(1,PhysicalSignal.Red)];
+      routeLate.update(3);assert(routeLate.isWaitingForTraffic&&routeLate.physicalEmergencyStop);
+      near(routeLate.target.worldPosition.x,5);near(routeLate.currentPhysicalSpeed,0);
+      gate.onReach=[];gate.setTrafficSignal(1,PhysicalSignal.Green);
+      routeLate.update(.1);assert.equal(routeLate.currentSpline,dst);near(routeLate.currentPhysicalSpeed,0);
+      routeLate.onDisable();
+      // Switch callback can program a different route goal; never publish
+      // the old route's carried speed or replay its unused time.
+      const routeEdit=make();routeEdit.followRouteTo(dst,.8,true);routeEdit.physicalRollingJunctions=true;
+      gate.onSwitch=[()=>routeEdit.followRouteTo(dst,.05,true)];
+      routeEdit.update(3);assert.equal(routeEdit.currentSpline,dst);
+      near(routeEdit.target.worldPosition.x,5);near(routeEdit.currentPhysicalSpeed,0);
+      routeEdit.update(5);near(routeEdit.currentProgress,.05);assert(routeEdit.routeArrived);
+      routeEdit.onDisable();gate.onSwitch=[e=>near(e.target.worldPosition.x,5)];
       const direct=make();direct.followRouteTo(src,.3,true);
       direct.update(5);near(direct.currentProgress,.3);near(direct.currentPhysicalSpeed,0);
       assert(direct.routeArrived&&!direct.isPlaying);direct.onDisable();

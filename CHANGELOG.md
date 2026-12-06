@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added opt-in rolling Physical ShortestRoute: route-goal-limited destination braking, zero carry at an entry goal, current-leg arrival precedence and callback route-change carry guards. Reuses bounded physical time carry; offline regressions added, native acceptance pending.
+
 - Added installable Play-only Runtime LOD/Chunk Probe: deterministic ribbon, independent chunk/collider configurations, observer-driven LOD transitions, same-level rebuild, geometry/count and ownership diagnostics, synchronous timings. Native measurement pending.
 
 - Added offline native geometry rebuild review with raw-sample timing and cache validation, ordered geometry count parity, build SHA/environment matching, bounded hashed evidence and explicit per-mode P95/P99 budgets. Native measurements pending.
