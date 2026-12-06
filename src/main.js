@@ -217,7 +217,7 @@ async function preflightPortablePrefabAssets(model,guard){
     const invalid=refs.find(ref=>ref.status!=='ok');
     if(invalid)throw Error('Required '+invalid.label+' asset missing or wrong type: '+invalid.uuid);
 }
-async function writePortableComponents(id,components,guard,wrapper){
+async function writePortableComponents(id,components,guard,wrapper,version){
     for(const c of components){
         guard();
         const r=await Editor.Message.request('scene','create-component',{uuid:id,component:c.type});
@@ -226,7 +226,7 @@ async function writePortableComponents(id,components,guard,wrapper){
         const matches=(dump?.__comps__||[]).map((component,index)=>({component,index})).filter(x=>x.component.type===c.type);
         if(matches.length!==1)throw Error('Cannot locate unique '+c.type+' component.');
         const {component,index}=matches[0],values=component.value||{};
-        for(const {key,dumpType} of portableComponentFields(c.type)){
+        for(const {key,dumpType} of portableComponentFields(c.type,version)){
             if(!Object.hasOwn(values,key))throw Error('Missing portable property '+c.type+'.'+key);
             await property(id,index,key,c.settings[key],values[key]?.type||dumpType,false);
         }
@@ -2261,7 +2261,7 @@ const methods={
     },
     async exportSplineAuthoringGroupJSON(includeComponents=false){
         try{
-            if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–25.');
+            if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–26.');
             const ids=selected().slice();
             const r=await invokeScene('querySplineAuthoringGroup',ids,includeComponents);
             if(!r?.ok)throw Error(r?.error||'Cannot capture authoring group.');
@@ -2363,7 +2363,7 @@ const methods={
                 if(n.kind==='spline'){
                     await writeAuthoringSpline(id,n.authoring,guard);splineRoots.push(id);
                 }else await writeAuthoringTransform(id,n.localTransform);
-                await writePortableComponents(id,n.components||[],guard,created);
+                await writePortableComponents(id,n.components||[],guard,created,data.version);
                 if(data.version>=4)for(const c of n.components){
                     if(c.splineIndex!==null)pendingReferences.push({id,type:c.type,index:c.splineIndex});
                     if(c.type==='cc.TerrainCollider')pendingTerrainColliderAssets.push({id,uuid:c.terrainUuid});

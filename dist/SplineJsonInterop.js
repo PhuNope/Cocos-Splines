@@ -876,12 +876,19 @@ function restorePortableSplineReference(node,target,type,classOf,binding){
     if(owner[field]!==source)throw Error('Portable reference binding readback failed.');
     return true;
 }
-function portableComponentFields(type){
+function portableFieldSpec(type,version){
     if(!Object.hasOwn(PORTABLE_COMPONENTS,type))throw Error('Unsupported portable component type.');
-    return Object.entries(PORTABLE_COMPONENTS[type].fields).map(([key,[dumpType]])=>({key,dumpType:dumpType==='Color'?'cc.Color':dumpType==='Vector3'?'cc.Vec3':dumpType}));
+    const fields=PORTABLE_COMPONENTS[type].fields;
+    return version>=26&&(type===ROAD||type===EXTRUDE)?{...fields,useNoiseLayers:['Boolean']}:fields;
+}
+function usesPortableNoiseGraph(text){
+    return parseGraph(text).graph.nodes.some(n=>n.type==='noise'&&n.noiseMode===1);
+}
+function portableComponentFields(type,version=25){
+    return Object.entries(portableFieldSpec(type,version)).map(([key,[dumpType]])=>({key,dumpType:dumpType==='Color'?'cc.Color':dumpType==='Vector3'?'cc.Vec3':dumpType}));
 }
 function parsePortableComponents(list,version=2){
-    if(![2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25].includes(version))throw Error('Unsupported portable record version.');
+    if(![2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26].includes(version))throw Error('Unsupported portable record version.');
     if(!Array.isArray(list)||list.length>(version>=11?12:version>=10?11:version>=8?10:version>=7?8:version>=6?7:version>=5?6:4))throw Error('Too many portable components per Node.');
     const seen=new Set();
     return list.map(c=>{
@@ -889,7 +896,7 @@ function parsePortableComponents(list,version=2){
         if(typeof c.type!=='string'||!Object.hasOwn(PORTABLE_COMPONENTS,c.type)||seen.has(c.type)||
            typeof c.enabled!=='boolean'||version<(PORTABLE_COMPONENTS[c.type].minVersion||2))throw Error('Invalid or duplicate portable component.');
         seen.add(c.type);
-        const spec=PORTABLE_COMPONENTS[c.type].fields;
+        const spec=portableFieldSpec(c.type,version);
         exactKeys(c.settings,Object.keys(spec),'portable component settings');
         const settings={};
         for(const [key,[kind,min,max]] of Object.entries(spec)){
@@ -922,6 +929,7 @@ function parsePortableComponents(list,version=2){
         if(hasSplineSlots(c.type)){
             for(const key of ['splineBIndex','splineCIndex'])if(c[key]!==null&&(!Number.isInteger(c[key])||c[key]<0||c[key]>=32))throw Error('Invalid portable Graph spline slot.');
             const activeText=activePortableGraphText(c.type,settings,sharedGraph);
+            if(c.type===GRAPH&&version<26&&usesPortableNoiseGraph(activeText))throw Error('Component Layers Noise Path requires authoring group V26.');
             const slots=c.type===GRAPH?validatePortableGraph(settings,graphInputUuids,activeText):validatePortablePopulation(settings,prefabUuids,activeText,obstacleIndices.length,surfaceIndices,terrainIndices,materialIndices,occupancyPeerIndices);
             if(slots.includes(1)&&c.splineBIndex===null||slots.includes(2)&&c.splineCIndex===null)throw Error('Missing portable Graph spline slot.');
         }
@@ -939,9 +947,13 @@ function capturePortableComponents(node,classOf,version=2,splineIndexOf,junction
     const list=[];
     for(const component of node.components||[]){
         const type=classOf(component);
+        if(version>=26&&['Splines.SplineMeshDeform','Splines.SplineObjectBender'].includes(type)&&component.useNoiseLayers===true)
+            throw Error('Portable Noise Layers for Mesh Deform and Object Bender require a future schema.');
         if(portableCollider(type)||type===TERRAIN||type===MATERIAL_SOURCE||!Object.hasOwn(PORTABLE_COMPONENTS,type))continue; // Collider records are captured only for referenced dedicated nodes.
         const spec=PORTABLE_COMPONENTS[type];
         if(version<(spec.minVersion||2))continue;
+        if(version<26&&(type===ROAD||type===EXTRUDE)&&component.useNoiseLayers===true)
+            throw Error('Renderer Noise Layers requires authoring group V26.');
         let splineIndex=null;
         if(component.spline!==null&&component.spline!==undefined){
             if(version<4||typeof splineIndexOf!=='function')
@@ -1033,7 +1045,7 @@ function capturePortableComponents(node,classOf,version=2,splineIndexOf,junction
         for(const field of spec.empty)if(!(version>=9&&type===TRAFFIC&&field==='conflictRoadSources')&&!(version>=12&&type===POPULATION&&field==='prefabs')&&!(version>=18&&type===POPULATION&&field==='obstacleColliders')&&!(version>=20&&type===POPULATION&&field==='surfaceColliders')&&!(version>=22&&type===POPULATION&&field==='graphTerrainNodes')&&!(version>=23&&type===POPULATION&&field==='graphMaterialNodes')&&!(version>=24&&type===POPULATION&&field==='occupancyPeerNodes')&&!Object.hasOwn(arraySpecs,field)&&(!Array.isArray(component[field])||component[field].length))
             throw Error(type+'.'+field+' must be empty for scalar-only portable export.');
         const settings={},arrays={};
-        for(const [key,[kind]] of Object.entries(spec.fields)){
+        for(const [key,[kind]] of Object.entries(portableFieldSpec(type,version))){
             const v=component[key];
             settings[key]=kind==='Color'?portableColor({r:v?.r,g:v?.g,b:v?.b,a:v?.a}):kind==='Vector3'?{x:v?.x,y:v?.y,z:v?.z}:v;
         }
@@ -1058,7 +1070,7 @@ function capturePortableComponents(node,classOf,version=2,splineIndexOf,junction
     }
     return parsePortableComponents(list,version);
 }
-function comparePortableComponents(a,b,label){
+function comparePortableComponents(a,b,label,version){
     if(a.length!==b.length)throw Error('Portable component readback mismatch: '+label);
     a.forEach((c,i)=>{
         const d=b[i];
@@ -1074,7 +1086,7 @@ function comparePortableComponents(a,b,label){
         if(c.materialUuids&&(!d.materialUuids||c.materialUuids.length!==d.materialUuids.length||c.materialUuids.some((v,k)=>v!==d.materialUuids[k])))throw Error('Portable Material slot readback mismatch: '+label);
         if(c.prefabUuids&&(!d.prefabUuids||c.prefabUuids.length!==d.prefabUuids.length||c.prefabUuids.some((v,k)=>v!==d.prefabUuids[k])))throw Error('Portable Prefab slot readback mismatch: '+label);
         if(c.roadIndices&&(c.roadIndices.length!==d.roadIndices.length||c.roadIndices.some((v,k)=>v!==d.roadIndices[k])))throw Error('Portable Road source readback mismatch: '+label);
-        for(const [key,[kind]] of Object.entries(PORTABLE_COMPONENTS[c.type].fields)){
+        for(const [key,[kind]] of Object.entries(portableFieldSpec(c.type,version))){
             const x=c.settings[key],y=d.settings[key];
             if(kind==='Color'?['r','g','b','a'].some(k=>x[k]!==y[k]):kind==='Vector3'?['x','y','z'].some(k=>Math.abs(x[k]-y[k])>2e-6+2e-7*Math.max(Math.abs(x[k]),Math.abs(y[k]))):kind==='Float'?Math.abs(x-y)>2e-6+2e-7*Math.max(Math.abs(x),Math.abs(y)):x!==y)
                 throw Error('Portable component readback mismatch: '+label+'.'+key);
@@ -1138,8 +1150,8 @@ function validatePortableTraffic(c,linkCount){
 }
 function parseAuthoringGroupModel(model){
     exactKeys(model,['format','version','space','roots'],'authoring group');
-    if(model.format!==AUTHORING_GROUP_FORMAT||![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25].includes(model.version)||model.space!=='parent-local')
-        throw Error('Expected cocos-splines/authoring-group v1–v25 in parent-local space.');
+    if(model.format!==AUTHORING_GROUP_FORMAT||![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26].includes(model.version)||model.space!=='parent-local')
+        throw Error('Expected cocos-splines/authoring-group v1–v26 in parent-local space.');
     if(!Array.isArray(model.roots)||!model.roots.length||model.roots.length>MAX_GROUP_NODES)
         throw Error('Authoring group requires nonempty roots.');
     const portable=model.version>=2;
@@ -1179,6 +1191,8 @@ function parseAuthoringGroupModel(model){
         const localNoise=components.find(c=>c.type===NOISE);
         if(localNoise)noiseRecords.push(localNoise);
         for(const c of renderers){
+            const requiresNoise=c.type===GRAPH?usesPortableNoiseGraph(activePortableGraphText(c.type,c.settings,c.sharedGraph)):c.settings.useNoiseLayers===true;
+            if(requiresNoise&&(model.version<26||!localNoise))throw Error('Portable renderer Noise Layers requires V26 and a same-Node Spline Noise Layers component.');
             if(c.type===GRAPH){
                 const slots=validatePortableGraph(c.settings,c.graphInputUuids,activePortableGraphText(c.type,c.settings,c.sharedGraph));
                 if(slots.includes(0)&&c.splineIndex===null&&!isSpline)throw Error('Portable Graph requires an internal slot A spline.');
@@ -1372,7 +1386,7 @@ function groupAuthoringStats(model){
     checked.roots.forEach(walk);return {nodes,splines,knots,...(checked.version>=2?{components}:{})};
 }
 function captureSplineAuthoringGroup(ids,resolve,classOf,includeComponents=false){
-    if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–25.');
+    if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–26.');
     const version=typeof includeComponents==='number'?includeComponents:includeComponents?2:1;
     if(!Array.isArray(ids)||!ids.length||ids.length>MAX_GROUP_NODES||
        new Set(ids).size!==ids.length||!ids.every(id=>typeof id==='string'&&id))
@@ -1629,7 +1643,7 @@ function assertAuthoringGroupParity(expected,actual){
             throw Error('Authoring group readback mismatch: '+label);
         if(x.kind==='spline')assertAuthoringParity(x.authoring,y.authoring);
         else compareAuthoringValue(x.localTransform,y.localTransform,label+'.localTransform');
-        if(a.version>=2)comparePortableComponents(x.components,y.components,label+'.components');
+        if(a.version>=2)comparePortableComponents(x.components,y.components,label+'.components',a.version);
         x.children.forEach((child,i)=>compare(child,y.children[i],label+'.children.'+i));
     };
     if(a.roots.length!==b.roots.length)throw Error('Authoring group readback mismatch: root count');
