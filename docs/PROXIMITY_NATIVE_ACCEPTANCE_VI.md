@@ -84,3 +84,7 @@ Collect at least three comparable runs each with 100 / 500 / 1,000 agents, befor
 - Native Undo/Redo, Prefab overrides and physical collision resolution are **not** certified by these headless tests. Multiplayer server authority and acceleration/rotation-aware prediction remain separate roadmap items.
 
 Capture screenshots, CI URL, performance JSON, backend settings and scene/package revision with each acceptance report. Do not create tags or Releases until the owner explicitly approves.
+
+### Rotating narrowphase foundation (3.6c1)
+
+Pure offline query supports known world angular velocity about a world pivot, linear translation and optional constant acceleration, sphere against rigid OBB/capsule. `clear` means all intervals were pruned by a Lipschitz distance bound with numerical padding, `contact` has a sampled overlap witness, and `uncertain` requires conservative blocking at its lower fraction. Fractions refer to one linear query segment. This is not formal floating-point certification, a general rotating triangle mesh solver, physics response or a connected Creator feature yet. Native NOT RUN. Future registry integration must include remote-pivot orbital broadphase, motion reset lifecycle, opt-in controls and native validation before replacing the existing envelope.
