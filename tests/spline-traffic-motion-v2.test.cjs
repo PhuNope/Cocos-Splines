@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('nod
 const root=path.resolve(__dirname,'..'),out=fs.mkdtempSync(path.join(os.tmpdir(),'spl-traffic-motion-'));
 try{
  cp.execFileSync('tsc',['-p',path.join(root,'tsconfig.runtime.json'),'--noEmit','false','--outDir',out],{stdio:'pipe'});
- const {planTrafficMotion:plan,reconcileTrafficMotion:reconcile}=require(path.join(out,'Core/SplineTrafficMotion.js'));
+ const {planTrafficMotion:plan,reconcileTrafficMotion:reconcile,sampleTrafficMotionPrefix:sample}=require(path.join(out,'Core/SplineTrafficMotion.js'));
  const base={speed:0,targetSpeed:10,acceleration:2,deceleration:4,seconds:1,stopDistance:null};
  const run=o=>plan({...base,...o});
  const near=(a,b,tol=1e-8)=>assert(Math.abs(a-b)<=tol,JSON.stringify({a,b,tol}));
@@ -17,6 +17,9 @@ try{
  r=run({targetSpeed:0});near(r.distance,0);near(r.endSpeed,0);
  r=run({speed:4,targetSpeed:0,seconds:2});near(r.distance,2);near(r.endSpeed,0);
  r=run({seconds:2});const prefix=reconcile(r,1);near(prefix.movingSeconds,1);near(prefix.endSpeed,0);assert(prefix.truncated&&prefix.emergencyStop);
+ const rolling=sample(r,1);near(rolling.speed,2);near(rolling.seconds,1);
+ near(sample(r,0).speed,0);near(sample(r,r.distance).speed,r.endSpeed);
+ assert.throws(()=>sample(r,r.distance+1),/Invalid/);
  assert.equal(reconcile(r,r.distance).truncated,false);assert.throws(()=>reconcile(r,r.distance+1),/Invalid/);
  // Constant stationary boundary: partitioned planning agrees with one
  // analytic proposal (including target saturation and the braking switch).

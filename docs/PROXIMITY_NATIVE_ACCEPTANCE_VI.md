@@ -144,3 +144,7 @@ With the initial Physical Motion open centerline settings, Enable Headway is now
 ### Physical Junction FirstOther (3.6d2a1)
 
 Use two open centerline splines with coincident junction link world positions, Speed/Once/Linear, Physical Motion, FirstOther and Enable Traffic Capacity. All selected transfers stop at the marker even if Green; only then reach/queue/admit, and destination resumes from rest on a later tick. Test Red/Yellow, FIFO/priority, occupied capacity, two followers, destination headway and geometry edits. Existing slot lifetime follows legacy gate semantics. Noncoincident exits pause with physicalMotionError. No rolling transition, other routing modes or native transaction guarantee. Native NOT RUN.
+
+### Rolling FirstOther (3.6d2a2a)
+
+Physical Rolling Junctions defaults OFF. Enable only for coincident aligned open centerlines; admission preview checks signal/capacity/FIFO, destination headway and available braking distance to the next stop. A short directional chord comparison (dot >= 0.9999) approximates tangent compatibility. Sharp turns stop. At marker, use actual admission and revalidate carry after callbacks. Late denial can cause emergency stop. At most one transfer per update; unused time is discarded. Verify preserved speed, red during Reach, short destination, reverse and sharp corner. Native NOT RUN; no multi-junction time preservation or other routing modes yet.

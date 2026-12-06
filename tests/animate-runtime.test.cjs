@@ -667,6 +667,29 @@ try {
       first.update(1);near(first.target.worldPosition.x,6);near(first.currentPhysicalSpeed,2);
       first.onDisable();second.update(1);assert.equal(second.currentSpline,dst);near(second.currentPhysicalSpeed,0);
       assert.equal(switches,2);assert.equal(reaches,2);second.onDisable();
+      // Default mode remains stopped. Rolling is separate opt-in.
+      const rolling=make();assert.equal(rolling.physicalRollingJunctions,false);
+      rolling.physicalRollingJunctions=true;rolling.update(3);
+      assert.equal(rolling.currentSpline,dst);near(rolling.target.worldPosition.x,5);
+      near(rolling.currentPhysicalSpeed,Math.sqrt(20));assert(!rolling.physicalEmergencyStop);
+      rolling.update(.25);assert(rolling.target.worldPosition.x>6);
+      rolling.onDisable();
+      const late=make();late.physicalRollingJunctions=true;
+      gate.onReach=[()=>gate.setTrafficSignal(1,PhysicalSignal.Red)];
+      late.update(3);assert(late.isWaitingForTraffic);near(late.currentPhysicalSpeed,0);
+      assert(late.physicalEmergencyStop);gate.setTrafficSignal(1,PhysicalSignal.Green);
+      late.update(.1);assert.equal(late.currentSpline,dst);near(late.currentPhysicalSpeed,0);late.onDisable();
+      gate.onReach=[];
+      // Corner: a coincident but perpendicular exit must stop.
+      dst.evaluateWorldPosition=p=>new Vec3(5,p*10,0);
+      const corner=make();corner.physicalRollingJunctions=true;corner.update(5);
+      assert.equal(corner.currentSpline,dst);near(corner.currentPhysicalSpeed,0);corner.onDisable();
+      dst.evaluateWorldPosition=p=>new Vec3(5+p*10,0,0);
+      // A short destination must already be included in braking lookahead.
+      const short=make();short.physicalRollingJunctions=true;
+      dst.evaluateWorldPosition=p=>new Vec3(5+p,0,0);short.update(5);
+      assert.equal(short.currentSpline,dst);assert(short.currentPhysicalSpeed>0&&short.currentPhysicalSpeed<=Math.sqrt(8)+1e-7);
+      short.update(1);near(short.target.worldPosition.x,6);near(short.currentPhysicalSpeed,0);short.onDisable();
       const bad=make();dst.evaluateWorldPosition=p=>new Vec3(6+p*10,0,0);
       bad.update(1);assert(!bad.isPlaying&&bad.physicalMotionError.includes('coincident'));near(bad.currentProgress,0);
       assert.equal(splineTrafficGate.count(gate,1),0);bad.onDisable();gate.onDisable();

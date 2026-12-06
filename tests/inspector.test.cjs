@@ -42,7 +42,7 @@ traffic.update.call({$:signalRows},{value:{conflictUseRoadWidths:{value:true},
   conflictRoadSources:{value:[]},conflictVerticalTolerance:{value:.75}}});
 assert.equal(signalRows.r_conflictRoadSources.hidden,true);
 assert.equal(signalRows.r_conflictRoadHalfWidths.hidden,false);
-for(const f of ['spline','target','modifiers','method','duration','speed','loopMode','easing','enablePhysicalMotion','physicalAcceleration','physicalDeceleration','alignToSpline','upMode','upReference','forwardAxis','rotationOffset','orient2D','orient2DAngleOffset','playOnStart','startProgress','startPositionMode','startDistance','worldOffset','splineOffset','constantSpeedWithOffset','junctionOffsetBlendDistance','routeDestination','routeDestinationProgress','routeTransferPenalty','routeMaxWorldGap','routeCostSpace','stopOnRouteArrival','onRouteArrived','enableTrafficCapacity','trafficPriority','rerouteAroundTraffic','enableHeadway','headwayLaneId','headwayWorldGap','headwayBrakeDistance','enableLanePlacement','laneCount','laneWidth','enableLaneChange','enableProximityAvoidance','proximityRadius','proximityUseColliderBounds','proximityUseBoxObb','proximityUseCapsule','proximityUseMeshCollider','proximityCollider','proximitySafetyGap','proximitySweepSamples','proximityPredictAgents','proximityPredictionHorizon','proximityPredictAcceleration','proximityPredictRotationEnvelope','proximityPredictRotatingNarrowphase','previewInEditor','previewProgress','previewPositionMode','previewDistance','junctionMode','onBeginningReached','onEndReached']){
+for(const f of ['spline','target','modifiers','method','duration','speed','loopMode','easing','enablePhysicalMotion','physicalAcceleration','physicalDeceleration','physicalRollingJunctions','alignToSpline','upMode','upReference','forwardAxis','rotationOffset','orient2D','orient2DAngleOffset','playOnStart','startProgress','startPositionMode','startDistance','worldOffset','splineOffset','constantSpeedWithOffset','junctionOffsetBlendDistance','routeDestination','routeDestinationProgress','routeTransferPenalty','routeMaxWorldGap','routeCostSpace','stopOnRouteArrival','onRouteArrived','enableTrafficCapacity','trafficPriority','rerouteAroundTraffic','enableHeadway','headwayLaneId','headwayWorldGap','headwayBrakeDistance','enableLanePlacement','laneCount','laneWidth','enableLaneChange','enableProximityAvoidance','proximityRadius','proximityUseColliderBounds','proximityUseBoxObb','proximityUseCapsule','proximityUseMeshCollider','proximityCollider','proximitySafetyGap','proximitySweepSamples','proximityPredictAgents','proximityPredictionHorizon','proximityPredictAcceleration','proximityPredictRotationEnvelope','proximityPredictRotatingNarrowphase','previewInEditor','previewProgress','previewPositionMode','previewDistance','junctionMode','onBeginningReached','onEndReached']){
  assert(animate.template.includes('spl-field-'+f),`Missing stable animate ui-prop: ${f}`);
 }
 for(const f of ['closed','reversed','samplesPerCurve','dimension','showGizmos','showGizmosAlways','gizmoSteps','gizmoColor'])assert(container.template.includes('spl-field-'+f));
@@ -59,11 +59,14 @@ const panel={$:selectors,_previewState:'false|undefined'};
 const dump={value:{duration:{value:3,type:'Number'},spline:{value:null,type:'cc.Object'},previewInEditor:{value:false},previewProgress:{value:0.2}}};
 animate.update.call(panel,dump);
 assert(rendered.includes(dump.value.duration));assert(rendered.includes(dump.value.spline));
-assert.equal(animate.template.match(/<ui-prop /g)?.length,65);
+assert.equal(animate.template.match(/<ui-prop /g)?.length,66);
 assert.equal(selectors.r_physicalAcceleration.hidden,true);
 animate.update.call(panel,{value:{enablePhysicalMotion:{value:true},physicalAcceleration:{value:2},physicalDeceleration:{value:4}}});
 assert.equal(selectors.r_physicalAcceleration.hidden,false);
 assert.equal(selectors.r_physicalDeceleration.hidden,false);
+assert.equal(selectors.r_physicalRollingJunctions.hidden,true);
+animate.update.call(panel,{value:{enablePhysicalMotion:{value:true},junctionMode:{value:1},enableTrafficCapacity:{value:true},physicalRollingJunctions:{value:false}}});
+assert.equal(selectors.r_physicalRollingJunctions.hidden,false);
 const routePanel={$:Object.fromEntries(Object.keys(animate.$).map(k=>[k,{hidden:false,render(){}}]))};
 animate.update.call(routePanel,{value:{junctionMode:{value:4},routeDestination:{value:null},stopOnRouteArrival:{value:false},routeCostSpace:{value:0},onRouteArrived:{value:[]},enableTrafficCapacity:{value:true},trafficPriority:{value:0},rerouteAroundTraffic:{value:false}}});
 assert.equal(routePanel.$.r_routeDestination.hidden,false);

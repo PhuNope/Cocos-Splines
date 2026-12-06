@@ -90,6 +90,24 @@ export function planTrafficMotion(input:TrafficMotionInput):TrafficMotionPlan{
     return Object.freeze({distance:Math.min(travel,input.stopDistance??Infinity),endSpeed:v,
         movingSeconds:used,stoppedAtBoundary:stopped,emergencyStop:emergency,segments:Object.freeze(segments)});
 }
+/** Sample a planned prefix WITHOUT an emergency stop. Useful at an
+ * admitted continuous junction; this grants no permission to move. */
+export function sampleTrafficMotionPrefix(plan:TrafficMotionPlan,distance:number):{
+    readonly distance:number;readonly speed:number;readonly seconds:number
+}{
+    if(!plan||!Number.isFinite(distance)||distance<0||distance>plan.distance)
+        throw Error('Invalid traffic motion prefix.');
+    if(distance===plan.distance)return Object.freeze({distance,speed:plan.endSpeed,seconds:plan.movingSeconds});
+    let left=distance,seconds=0;
+    for(const segment of plan.segments){
+        if(left<=segment.distance){
+            const t=Math.min(segment.seconds,timeAt(segment.startSpeed,segment.acceleration,left));
+            return Object.freeze({distance,speed:Math.max(0,segment.startSpeed+segment.acceleration*t),seconds:seconds+t});
+        }
+        seconds+=segment.seconds;left-=segment.distance;
+    }
+    throw Error('Invalid traffic motion segment coverage.');
+}
 /** Reconcile an externally admitted prefix (headway, proximity, signal or
  * endpoint). A denied suffix is not replayed later; stop at the accepted
  * distance, including an explicit emergency discontinuity if still moving.
