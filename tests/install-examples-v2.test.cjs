@@ -22,6 +22,20 @@ try {
      assert(!fs.existsSync(target+'.meta'), 'No extension UUIDs should be copied');
  }
  assert(fs.readFileSync(path.join(first.folder,'Train/TrainControllerSetup.ts'),'utf8').includes('SplineTrainController'));
+ for(const file of ['DynamicTrainExample.ts','DynamicTrainExample.md']){
+  const rel='Train/'+file;
+  assert(EXAMPLE_FILES.some(([target,source])=>target===rel&&source==='examples/installable/'+rel));
+  assert.deepEqual(fs.readFileSync(path.join(first.folder,rel)),fs.readFileSync(path.join(root,'examples/installable',rel)));
+ }
+ assert(JSON.parse(fs.readFileSync(path.join(root,'tests/tsconfig.docs-examples.json'),'utf8')).include.includes('../examples/installable/Train/DynamicTrainExample.ts'));
+ assert(fs.readFileSync(path.join(first.folder,'Train/DynamicTrainExample.md'),'utf8').includes('DT01–DT08 (NOT RUN)'));
+ const dynamicPath=path.join(first.folder,'Train/DynamicTrainExample.ts');
+ const customDynamic=fs.readFileSync(dynamicPath,'utf8')+'\n// project-owned edit\n';
+ fs.writeFileSync(dynamicPath,customDynamic);fs.writeFileSync(dynamicPath+'.meta','{"uuid":"dynamic-project-owned"}');
+ assert.equal(installSplineExamples({projectPath:project,extensionRoot:root}).updated,0);
+ assert.equal(fs.readFileSync(dynamicPath,'utf8'),customDynamic);
+ assert.equal(fs.readFileSync(dynamicPath+'.meta','utf8'),'{"uuid":"dynamic-project-owned"}');
+ require('./dynamic-train-example-v2.test.cjs');
  assert(fs.readFileSync(path.join(first.folder,'Route/RouteControllerSetup.ts'),'utf8').includes('SplineRouteController'));
  assert(fs.readFileSync(path.join(first.folder,'Group/GroupControllerSetup.ts'),'utf8').includes('SplineGroupController'));
  assert(fs.readFileSync(path.join(first.folder,'Speed/SpeedProfileSetup.ts'),'utf8').includes('SplineSpeedProfile'));

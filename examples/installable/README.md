@@ -250,3 +250,5 @@ For asymmetric PBR texture import QA, choose Texture Reference / Texture Alterna
 
 ### Population benchmark fixture
 See [Performance/PopulationBenchmarkSetup.md](Performance/PopulationBenchmarkSetup.md). Install Examples copies the probe, its math helper and `PopulationBenchmarkEmpty.prefab`. Separate from the visual gallery; use a disposable empty Scene. Native import and execution are NOT RUN.
+
+**Dynamic coupled train demo:** Install Examples → Train/DynamicTrainExample.ts. Add CocosSplinesDynamicTrainExampleV2 to an empty identity-transform Node and Play. Generates three cars with bogies, two selectable exits, predictive braking, FIFO wait and finish; switch the blocked exit to green alternative (default) or open the original red exit. No Gallery update or asset overwrite needed. See Train/DynamicTrainExample.md (DT01–DT08, native NOT RUN).

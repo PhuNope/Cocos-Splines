@@ -59,6 +59,8 @@ const FILES=Object.freeze([
  ['Train/TrainSingleSpline.ts','docs/examples/TrainSingleSpline.ts'],
  ['Train/TrainRouteConsist.ts','docs/examples/TrainRouteConsist.ts'],
  ['Train/TrainControllerSetup.ts','examples/installable/Train/TrainControllerSetup.ts'],
+ ['Train/DynamicTrainExample.ts','examples/installable/Train/DynamicTrainExample.ts'],
+ ['Train/DynamicTrainExample.md','examples/installable/Train/DynamicTrainExample.md'],
  ['Route/RouteControllerSetup.ts','examples/installable/Route/RouteControllerSetup.ts'],
  ['Group/GroupControllerSetup.ts','examples/installable/Group/GroupControllerSetup.ts'],
  ['Speed/SpeedProfileSetup.ts','examples/installable/Speed/SpeedProfileSetup.ts'],
