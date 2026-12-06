@@ -760,6 +760,7 @@ async function collectAssetPackage(input,{project,request,guard=()=>{}}){
     let total=0;
     const modelResources=new Map();
     const addWarning=s=>{if(warnings.size<512)warnings.add(s);};
+    if(model.version>=28)addWarning('Authoring group V28 packages source assets only; Object Bender Scene hierarchy restoration and native mesh/material parity are not yet certified.');
     const fetch=async(method,uuid)=>{guard();const value=await request('asset-db',method,uuid);guard();return value;};
     for(let cursor=0;cursor<queue.length;cursor++){
         const {uuid,from}=queue[cursor];

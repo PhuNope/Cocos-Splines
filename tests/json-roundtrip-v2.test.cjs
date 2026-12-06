@@ -1011,15 +1011,25 @@ benderPart28.position.x=2;benderRoot28.children.push(benderPart28);
 const benderRenderer28={kind:'cc.MeshRenderer',node:benderPart28,enabled:false,mesh:{generated:true},sharedMaterials:[materialA]};
 benderPart28.components.push(benderRenderer28);
 const bender28={kind:benderType28,node:benderRoot28,enabled:true,spline:mainSpline,useNoiseLayers:true,layout:1,partGap:.25,axis:2,rangeMode:0,startProgress:0,endProgress:1,startDistance:0,endDistance:10,widthScale:1,heightScale:1,maxMeshes:64,previewInEditor:false,rebuildOnChange:false,showMeshGizmos:true,gizmoEdgeLimit:360,getRestMeshBindings:()=>[{renderer:benderRenderer28,sourceMesh:deformAsset27}]};
+// Two Bender-only renderers share an additional imported Mesh and Material.
+const onlyMesh28={...deformAsset27,uuid:'e8888888-8888-4888-8888-888888888888@a1b2c'};
+const onlyMaterial28={kind:'cc.Material',uuid:'e9999999-9999-4999-8999-999999999999'};
+const originalBindings28=bender28.getRestMeshBindings();
+for(let i=0;i<2;i++){
+ const node={...asTransform(nodeTransform),name:'Bender-only Part '+i,parent:benderRoot28,active:true,children:[],components:[]};
+ const renderer={kind:'cc.MeshRenderer',node,enabled:true,mesh:{generated:true},sharedMaterials:[onlyMaterial28]};
+ node.components.push(renderer);benderRoot28.children.push(node);originalBindings28.push({renderer,sourceMesh:onlyMesh28});
+}
+bender28.getRestMeshBindings=()=>originalBindings28;
 benderRoot28.components.push(bender28,field26());groupNode.children.push(benderRoot28);
 assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,27),/future schema/);
 const groupV28=captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,28),groupV28Text=serializeSplineAuthoringGroupJSON(groupV28);
 const node28=find26(groupV28,'Bender V28'),record28=node28.components[0];
 assert.equal(record28.type,benderType28);assert.equal(record28.splineIndex,0);assert.equal(record28.settings.layout,1);assert.equal(record28.settings.useNoiseLayers,true);
-assert.deepEqual(node28.children,[]);assert.equal(record28.benderHierarchy.nodes.length,2);assert.equal(record28.benderHierarchy.nodes[1].renderer.meshUuid,meshInput.uuid);
+assert.deepEqual(node28.children,[]);assert.equal(record28.benderHierarchy.nodes.length,4);assert.equal(record28.benderHierarchy.nodes[1].renderer.meshUuid,meshInput.uuid);
 assert.equal(record28.benderHierarchy.nodes[1].renderer.materialUuid,materialA.uuid);assert.equal(record28.benderHierarchy.nodes[1].active,false);
 assert(assertAuthoringGroupParity(groupV28,JSON.parse(groupV28Text)));
-assert.equal(groupAuthoringStats(groupV28).nodes,groupAuthoringStats(groupV27).nodes+2);
+assert.equal(groupAuthoringStats(groupV28).nodes,groupAuthoringStats(groupV27).nodes+4);
 for(const edit of [
  (n,c)=>c.splineIndex=null,(n,c)=>c.splineIndex=31,(n,c)=>c.settings.maxMeshes=0,(n,c)=>c.settings.endProgress=0,
  (n,c)=>n.components.pop(),(n,c)=>c.benderHierarchy.nodes[0].name='Mismatch',
@@ -1028,10 +1038,21 @@ for(const edit of [
 ]){const bad=JSON.parse(groupV28Text),n=find26(bad,'Bender V28');edit(n,n.components[0]);assert.throws(()=>parseSplineAuthoringGroupJSON(JSON.stringify(bad)));}
 const changed28=JSON.parse(groupV28Text);find26(changed28,'Bender V28').components[0].benderHierarchy.nodes[1].active=true;
 assert.throws(()=>assertAuthoringGroupParity(groupV28,changed28),/Bender hierarchy readback mismatch/);
+const refs28=collectPortableAssetReferences(groupV28);
+assert.equal(refs28.length,collectPortableAssetReferences(groupV27).length+2);
+assert.deepEqual(refs28.filter(r=>r.uuid===onlyMesh28.uuid),[{uuid:onlyMesh28.uuid,type:'cc.Mesh',label:'Object Bender Source Mesh'}]);
+assert.deepEqual(refs28.filter(r=>r.uuid===onlyMaterial28.uuid),[{uuid:onlyMaterial28.uuid,type:'cc.Material',label:'Object Bender Material'}]);
+const mappedOnlyMesh28='eaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa@b1c2',mappedOnlyMaterial28='ebbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const mapping28=createPortableAssetMapping(groupV28);mapping28.entries.find(e=>e.sourceUuid===meshInput.uuid).targetUuid=mappedUuid27;
+mapping28.entries.find(e=>e.sourceUuid===onlyMesh28.uuid).targetUuid=mappedOnlyMesh28;
+mapping28.entries.find(e=>e.sourceUuid===onlyMaterial28.uuid).targetUuid=mappedOnlyMaterial28;
 const mapped28=remapPortableAuthoringAssets(groupV28,JSON.stringify(mapping28)).model;
 assert.equal(find26(mapped28,'Bender V28').components[0].benderHierarchy.nodes[1].renderer.meshUuid,mappedUuid27);
 assert.equal(record28.benderHierarchy.nodes[1].renderer.meshUuid,meshInput.uuid);
+assert(find26(mapped28,'Bender V28').components[0].benderHierarchy.nodes.slice(2).every(n=>n.renderer.meshUuid===mappedOnlyMesh28&&n.renderer.materialUuid===mappedOnlyMaterial28));
+assert(record28.benderHierarchy.nodes.slice(2).every(n=>n.renderer.meshUuid===onlyMesh28.uuid&&n.renderer.materialUuid===onlyMaterial28.uuid));
+const merged28=createPortableAssetMapping(groupV28);merged28.entries.find(e=>e.sourceUuid===onlyMesh28.uuid).targetUuid=meshInput.uuid;
+assert.throws(()=>remapPortableAuthoringAssets(groupV28,JSON.stringify(merged28)),/merge distinct/);
 bender28.spline={...mainSpline};assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,28),/outside/);bender28.spline=mainSpline;
 groupNode.children.pop();
 assert.equal(serializeSplineAuthoringGroupJSON(captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,27)),groupV27Text);
@@ -1063,6 +1084,7 @@ assert.equal(serializeSplineAuthoringGroupJSON(captureSplineAuthoringGroup(['G']
 root.children.shift();
 const commands=[];let selected=['source'],next=0,removed=0,snapshots=0;
 let failWrite=false,failSnapshot=false,failRefresh=false,failAuthorReadback=false,failGroupReadback=false,failPortableReadback=false,failTypedRestore=false,failReferenceRestore=false,failJunctionRestore=false,failTrafficRestore=false,failRoadSources=false,failGraphRebuild=false,failPrefabAsset=false,failPrefabRestore=false,failMaterialAsset=false,failMaterialRestore=false,failGraphInputAsset=false,failGraphInputRestore=false,failSharedAsset=false,failSharedRestore=false,failMappedAsset=false,mappedReadback=false;
+let benderAssetFailure28='';
 const portableByNode=new Map();
 global.Editor={
  Selection:{getSelected:()=>selected,clear(){selected=[];},select(_kind,id){selected=[id];}},
@@ -1073,6 +1095,9 @@ global.Editor={
      if(payload===sharedGeometry.uuid||payload===sharedPopulation.uuid)return failSharedAsset?null:{uuid:payload,type:'cc.JsonAsset'};
      if(payload===densityMesh23.uuid)return failGraphInputAsset?null:{uuid:payload,type:'cc.Mesh'};
      if(payload===terrainAsset22.uuid)return failGraphInputAsset?null:{uuid:payload,type:'cc.TerrainAsset'};
+     if(payload===onlyMesh28.uuid||payload===mappedOnlyMesh28)return benderAssetFailure28==='missing'?null:{uuid:payload,type:'cc.Mesh'};
+     if(payload===onlyMaterial28.uuid||payload===mappedOnlyMaterial28)return {uuid:payload,type:benderAssetFailure28==='wrong-type'?'cc.Prefab':'cc.Material'};
+     if(payload===mappedUuid27)return {uuid:payload,type:'cc.Mesh'};
      if(payload===meshInput.uuid||payload===profileInput.uuid)return failGraphInputAsset?null:{uuid:payload,type:payload===meshInput.uuid?'cc.Mesh':'cc.JsonAsset'};
      if([materialA.uuid,materialB.uuid].includes(payload))return {uuid:payload,type:failMaterialAsset?'cc.Prefab':'cc.Material'};
      return failPrefabAsset?null:{uuid:payload,type:'cc.Prefab'};
@@ -1538,7 +1563,19 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
   selected=['source'];failGraphRebuild=true;result=await methods.importSplineAuthoringGroupJSON(groupV27Text);assert.equal(result.ok,false);assert.equal(removed,removed27+2);assert.equal(snapshots,shots27+1);failGraphRebuild=false;
   selected=['source'];const before28=next,shots28=snapshots;
   result=await methods.importSplineAuthoringGroupJSON(groupV28Text);assert.equal(result.ok,false);assert.match(result.error,/V28 Scene import/);assert.equal(next,before28);assert.equal(snapshots,shots28);
-  await require('./authoring-asset-package-integration.cjs')([groupText,groupV2Text,groupV3Text,groupV4Text,groupV5Text,groupV6Text,groupV7Text,groupV8Text,groupV9Text,groupV10Text,groupV11Text,groupV12Text,groupV13Text,groupV14Text,groupV15Text,groupV16Text,groupV17Text,groupV18Text,groupV19Text,groupV20Text,groupV21Text,groupV22Text,groupV23Text,groupV24Text,groupV25Text,groupV26Text,groupV27Text]);
+  result=await methods.inspectSplineAuthoringGroupAssets(groupV28Text);assert(result.ok,result.error);assert.equal(result.ready,true);
+  assert(result.assets.some(a=>a.uuid===onlyMesh28.uuid&&a.type==='cc.Mesh'&&a.status==='ok'));
+  assert(result.assets.some(a=>a.uuid===onlyMaterial28.uuid&&a.type==='cc.Material'&&a.status==='ok'));
+  for(const failure of ['missing','wrong-type']){
+    benderAssetFailure28=failure;result=await methods.inspectSplineAuthoringGroupAssets(groupV28Text);
+    assert(result.ok,result.error);assert.equal(result.ready,false);
+    assert(result.assets.some(a=>a.uuid===(failure==='missing'?onlyMesh28.uuid:onlyMaterial28.uuid)&&a.status===failure));
+  }
+  benderAssetFailure28='';result=await methods.inspectSplineAuthoringGroupAssets(groupV28Text,JSON.stringify(mapping28));
+  assert(result.ok,result.error);assert.equal(result.ready,true);assert.equal(result.changed,3);
+  assert(result.assets.some(a=>a.uuid===mappedOnlyMesh28));assert(result.assets.some(a=>a.uuid===mappedOnlyMaterial28));
+  assert.equal(next,before28);assert.equal(snapshots,shots28);
+  await require('./authoring-asset-package-integration.cjs')([groupText,groupV2Text,groupV3Text,groupV4Text,groupV5Text,groupV6Text,groupV7Text,groupV8Text,groupV9Text,groupV10Text,groupV11Text,groupV12Text,groupV13Text,groupV14Text,groupV15Text,groupV16Text,groupV17Text,groupV18Text,groupV19Text,groupV20Text,groupV21Text,groupV22Text,groupV23Text,groupV24Text,groupV25Text,groupV26Text,groupV27Text,groupV28Text]);
   const cfg=require('../package.json').contributions.messages;
   assert.deepEqual(cfg['inspect-spline-authoring-group-assets'].methods,['inspectSplineAuthoringGroupAssets']);
   assert.deepEqual(cfg['import-spline-authoring-group-json'].methods,['importSplineAuthoringGroupJSON']);

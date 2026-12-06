@@ -1497,6 +1497,8 @@ function collectPortableAssetReferences(model){
             n.children.forEach(walk);
         };
         model.roots.forEach(walk);
+        if([...refs.values()].filter(r=>r.type==='cc.Material').length>128)throw Error('Authoring group exceeds 128 distinct Material assets including Bender.');
+        if(refs.size>512)throw Error('Authoring group exceeds 512 distinct portable assets.');
     }
     return [...refs.values()];
 }

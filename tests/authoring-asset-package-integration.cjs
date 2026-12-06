@@ -4,7 +4,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const interop=require('../src/SplineJsonInterop'),pkg=require('../src/SplineAuthoringAssetPackage');
 module.exports=async function verifyAuthoringPackageMatrix(fixtures){
-    assert.equal(fixtures.length,27);
+    assert.equal(fixtures.length,28);
     const models=fixtures.map((json,i)=>{
         const model=interop.parseSplineAuthoringGroupJSON(json);assert.equal(model.version,i+1);
         assert.equal(interop.serializeSplineAuthoringGroupJSON(model),json);
@@ -47,12 +47,31 @@ module.exports=async function verifyAuthoringPackageMatrix(fixtures){
         for(let i=0;i<models.length;i++){
             const version=i+1,json=fixtures[i],refs=refsByVersion[i];
             if(!refs.length){await assert.rejects(()=>pkg.collectAssetPackage(json,{project:source,request:sourceRequest}),/no portable asset references/);continue;}
+            const benderOnly=version===28?refs.filter(r=>!refsByVersion[26].some(old=>old.uuid===r.uuid)):[];
+            if(version===28){
+                assert.deepEqual(benderOnly.map(r=>r.type).sort(),['cc.Material','cc.Mesh']);
+                for(const ref of benderOnly)for(const failure of [null,{uuid:ref.uuid,type:'cc.Prefab'}]){
+                    const request=(ch,method,id)=>method==='query-asset-info'&&id===ref.uuid?Promise.resolve(failure):sourceRequest(ch,method,id);
+                    await assert.rejects(()=>pkg.collectAssetPackage(json,{project:source,request}),/Required asset missing or wrong type/);
+                }
+            }
             const plan=await pkg.collectAssetPackage(json,{project:source,request:sourceRequest});
+            if(version===28)assert(plan.manifest.warnings.some(w=>w.includes('V28 packages source assets only')));
             assert.equal(plan.manifest.groupVersion,version);assert.equal(plan.manifest.required,refs.length);assert.equal(plan.manifest.complete,false);
             assert.deepEqual(plan.manifest.entries.filter(e=>e.required).map(e=>[e.uuid,e.type]).sort(),refs.map(e=>[e.uuid,e.type]).sort());
             const folder=path.join(root,'v'+version+'.spline-package'),manifest=path.join(folder,'manifest.json');
             pkg.writeAssetPackage(folder,plan,{project:source});
             const checked=pkg.readVerifiedAssetPackage(manifest);
+            if(version===28){
+                const original=fs.readFileSync(manifest);
+                for(const ref of benderOnly){
+                    const omitted=JSON.parse(original);omitted.entries=omitted.entries.filter(e=>e.uuid!==ref.uuid);
+                    fs.writeFileSync(manifest,JSON.stringify(omitted));assert.throws(()=>pkg.readVerifiedAssetPackage(manifest),/Required asset absent/);
+                    const wrong=JSON.parse(original);wrong.entries.find(e=>e.uuid===ref.uuid).type='cc.Prefab';
+                    fs.writeFileSync(manifest,JSON.stringify(wrong));assert.throws(()=>pkg.readVerifiedAssetPackage(manifest),/Invalid package asset entry/);
+                }
+                fs.writeFileSync(manifest,original);
+            }
             assert(interop.assertAuthoringGroupParity(models[i],checked.model));
             const expected=interop.createPortableAssetMapping(models[i]);
             assert.deepEqual(JSON.parse(fs.readFileSync(path.join(folder,'asset-mapping.json'),'utf8')),expected);
@@ -107,6 +126,14 @@ module.exports=async function verifyAuthoringPackageMatrix(fixtures){
             }
             const reused=await pkg.installVerifiedAssetPackage(manifest,installed.plan,opts);
             assert.equal(reused.installed,0);assert.equal(reused.reused,checked.files.size);
+            if(version===28){
+                for(const ref of benderOnly){
+                    const wrongRequest=(ch,method,id)=>method==='query-asset-info'&&id===ref.uuid?Promise.resolve({uuid:id,type:'cc.Prefab'}):destRequest(ch,method,id);
+                    const blocked=await pkg.planAssetPackageImport(checked,{project:dest,request:wrongRequest});
+                    assert.equal(blocked.canPrepareInstall,false);
+                    assert(blocked.items.some(item=>item.reasons.some(reason=>reason.includes('wrong UUID or type')&&reason.includes(ref.uuid))));
+                }
+            }
             if(version===25){
                 // Source bytes match; importer-mutated metadata remains a conflict.
                 const t=[...checked.files.values()].find(f=>f.path.endsWith('.terrain'));
@@ -133,6 +160,6 @@ module.exports=async function verifyAuthoringPackageMatrix(fixtures){
                 assert.deepEqual(fs.readdirSync(destAssets).sort(),[path.basename(t.path),path.basename(t.path)+'.meta'].sort());
             }
         }
-        console.log('AUTHORING PACKAGE MATRIX PASS: V1–V27 parser parity, typed direct assets, package export/verify/install/reuse and Terrain metadata conflict; AssetDB mock only.');
+        console.log('AUTHORING PACKAGE MATRIX PASS: V1–V28 parser parity, typed direct assets, package export/verify/install/reuse and Terrain metadata conflict; AssetDB mock only.');
     }finally{fs.rmSync(root,{recursive:true,force:true});}
 };

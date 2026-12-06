@@ -84,3 +84,7 @@ Compare `metadataDiagnostic.referenceReview.slotReview` for swapped reference va
 ### Recovery inventory (AP08)
 
 Simulate interrupted refresh, metadata rewrite and raw-sidecar registration. Save `packageDiagnostic.recovery` separately from any pre-rollback plan, check each touched source/meta pair against actual on-disk hashes, and verify pre-existing files are not included. Confirm incomplete rollback and refresh-required flags; report is read-only and never a recovery authorization. Back up files and replan after manual resolution. Native NOT RUN.
+
+### Object Bender V28 source package (AP02/AP07/AP08)
+
+Use a dedicated Bender root with nested MeshRenderers, a shared source mesh and another imported subasset, explicit shared materials, and optional Noise Layers. Verify that direct entries list original Mesh and Material UUIDs exactly once, including assets shared with Mesh Deform. Compare source/meta hashes and typed AssetDB identities after install/reuse in a fresh project. Missing or wrong-type Bender-only references must block package export; incorrect destination identities must block install. V28 Scene import remains intentionally disabled until staged hierarchy restoration is implemented. Native geometry, material appearance, prefab and lifecycle acceptance NOT RUN; package coverage remains partial.
