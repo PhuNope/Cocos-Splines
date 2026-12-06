@@ -5,6 +5,7 @@
  * NOT a rigid-body collision solver or a multiplayer authoritative system.
  */
 import {SplineSpatialHash3D} from './SplineSpatialHash3D';
+import {sweepRotatingProximity,type RotatingProximityShape} from './SplineRotatingProximity';
 import {SplineOwnerMaximum} from './SplineOwnerMaximum';
 import {SplineProximityProfileSession,type ProximityProfileSummary} from './SplineProximityProfile';
 import {relativePredictionSegment,relativeAcceleratedPredictionSegment,validPredictionVelocity,validPredictionAcceleration,validPredictionAngularSpeed,validPredictionAngularVelocity,validPredictionSeconds,predictionMagnitude,type PredictionPoint,type PredictionOptions} from './SplineProximityPrediction';
@@ -39,6 +40,8 @@ export interface ProximityOccupant {
     angularSpeed?:number;
     /** Directional WORLD rotation estimate; scalar-only publishers omit it. */
     angularVelocity?:PredictionPoint;
+    /** Explicit current WORLD pivot; velocity/acceleration describe this pivot. */
+    rotationPivot?:PredictionPoint;
 }
 export interface ProximityPlan {
     fraction:number;
@@ -53,6 +56,12 @@ const validPoint=(p:ProximityPoint)=>!!p&&finite(p.x)&&finite(p.y)&&finite(p.z);
 const d2=(a:ProximityPoint,b:ProximityPoint)=>{
     const x=a.x-b.x,y=a.y-b.y,z=a.z-b.z;return x*x+y*y+z*z;
 };
+const validPivot=(p:PredictionPoint|null|undefined):p is PredictionPoint=>
+    !!p&&[p.x,p.y,p.z].every(v=>finite(v)&&Math.abs(v)<=1e5);
+function pivotOffset(state:ProximityOccupant):number{
+    return validPivot(state.rotationPivot)?Math.hypot(state.position.x-state.rotationPivot.x,
+        state.position.y-state.rotationPivot.y,state.position.z-state.rotationPivot.z):0;
+}
 function segmentEntry(a:ProximityPoint,b:ProximityPoint,center:ProximityPoint,radius:number):number|null{
     const ux=b.x-a.x,uy=b.y-a.y,uz=b.z-a.z;
     const dx=a.x-center.x,dy=a.y-center.y,dz=a.z-center.z;
@@ -99,7 +108,13 @@ export function planSplineProximity(
         const hasVelocity=predictionSeconds>0&&validPredictionVelocity(other.velocity);
         const useAcceleration=hasVelocity&&options.acceleration===true&&
             validPredictionAcceleration(other.acceleration);
-        const useEnvelope=predictionSeconds>0&&options.rotationEnvelope===true&&
+        const rotating=hasVelocity&&options.rotatingNarrowphase===true&&
+            validPredictionAngularVelocity(other.angularVelocity)&&predictionMagnitude(other.angularVelocity)>0&&validPivot(other.rotationPivot);
+        const pivot=rotating?other.rotationPivot!:null;
+        const offset=pivot?pivotOffset(other):0;
+        const shape:RotatingProximityShape|null=rotating?(other.obb?{kind:'obb',box:other.obb}:
+            other.capsule?{kind:'capsule',capsule:other.capsule}:null):null;
+        const useEnvelope=predictionSeconds>0&&(options.rotationEnvelope===true||options.rotatingNarrowphase===true)&&
             validPredictionAngularSpeed(other.angularSpeed)&&other.angularSpeed>1e-4&&
             !!(other.bounds||other.obb||other.capsule||other.mesh);
         let previous=start;
@@ -119,10 +134,25 @@ export function planSplineProximity(
             const sweepRadius=radius+safetyGap+(accelerated?.maxChordError??0);
             const threshold=sweepRadius+other.radius;
             if(metrics)metrics.segmentTests++;
-            const useSphere=useEnvelope||sweepRadius>200;
+            const useSphere=rotating||useEnvelope||sweepRadius>200;
             const meshMetrics=!useSphere&&other.mesh?{triangleTests:0,visitedNodes:0}:undefined;
-            const entry=useSphere?
-                segmentEntry(from,to,other.position,threshold):other.mesh?
+            let entry:number|null;
+            if(shape&&pivot){
+                // Motion is evaluated against the original registered pose,
+                // not restarted from zero angle on every polyline segment.
+                try{
+                    const result=sweepRotatingProximity(previous,point,radius+safetyGap,shape,{
+                        pivot,velocity:other.velocity!,angularVelocity:other.angularVelocity!,
+                        acceleration:useAcceleration?other.acceleration:undefined,seconds:predictionSeconds,
+                    },{fromFraction:t0,toFraction:t1,maxIntervals:256});
+                    entry=result.status==='clear'?null:result.lower;
+                }catch{
+                    // Unsupported numeric domain: use the pivot-centred
+                    // enclosing sphere, never silently omit this obstacle.
+                    entry=segmentEntry(from,to,pivot,threshold+offset);
+                }
+            }else entry=useSphere?
+                segmentEntry(from,to,pivot??other.position,threshold+offset):other.mesh?
                 sweptSphereMeshEntry(from,to,other.mesh,sweepRadius,meshMetrics):other.capsule?
                 sweptSphereCapsuleEntry(from,to,other.capsule,sweepRadius):other.obb?
                 sweptSphereObbEntry(from,to,other.obb,sweepRadius):other.bounds?
@@ -157,11 +187,13 @@ export class SplineProximityRegistry {
     private readonly radii=new SplineOwnerMaximum();
     private readonly speeds=new SplineOwnerMaximum();
     private readonly accelerations=new SplineOwnerMaximum();
+    private readonly pivotOffsets=new SplineOwnerMaximum();
     /** Exact broadphase margins and bounded index complexity telemetry. */
     public getMaximumTelemetry(){
         return {radius:this.radii.maximum,speed:this.speeds.maximum,acceleration:this.accelerations.maximum,
             radiusIndex:this.radii.getTelemetry(),speedIndex:this.speeds.getTelemetry(),
-            accelerationIndex:this.accelerations.getTelemetry()};
+            accelerationIndex:this.accelerations.getTelemetry(),pivotOffset:this.pivotOffsets.maximum,
+            pivotOffsetIndex:this.pivotOffsets.getTelemetry()};
     }
     private _lastAcceleratedCandidates=0;
     private _lastRotationEnvelopeCandidates=0;
@@ -228,6 +260,9 @@ export class SplineProximityRegistry {
             ...(previous?.angularVelocity?{angularVelocity:{...previous.angularVelocity}}:{})});
         this.index.set(owner,position);
         this.radii.set(owner,radius);
+        // A shape refresh may have moved its pivot independently. Require
+        // explicit republication against the current pose before exact mode.
+        this.pivotOffsets.remove(owner);
     }
     /** Register an explicit world OBB. Its circumscribed sphere is computed
      * internally to keep the center-based broadphase conservative.
@@ -286,6 +321,8 @@ export class SplineProximityRegistry {
         delete occupant.acceleration;
         delete occupant.angularSpeed;
         delete occupant.angularVelocity;
+        delete occupant.rotationPivot;
+        this.pivotOffsets.remove(owner);
         this.speeds.set(owner,predictionMagnitude(velocity));
         this.accelerations.remove(owner);
         return true;
@@ -308,16 +345,22 @@ export class SplineProximityRegistry {
         if(!state?.velocity)return false;
         state.angularSpeed=angularSpeed;
         delete state.angularVelocity;
+        delete state.rotationPivot;
+        this.pivotOffsets.remove(owner);
         return true;
     }
     /** Publish direction and matching scalar speed for the current velocity frame. */
-    public setAngularVelocity(owner:object,angularVelocity:PredictionPoint):boolean{
-        if(!ownValid(owner)||!validPredictionAngularVelocity(angularVelocity))
-            throw Error('Invalid proximity angular velocity.');
+    public setAngularVelocity(owner:object,angularVelocity:PredictionPoint,pivot?:PredictionPoint):boolean{
+        if(!ownValid(owner)||!validPredictionAngularVelocity(angularVelocity)||pivot!==undefined&&!validPivot(pivot))
+            throw Error('Invalid proximity angular velocity or pivot.');
         const state=this.occupants.get(owner);
         if(!state?.velocity)return false;
+        const offset=pivot?Math.hypot(state.position.x-pivot.x,state.position.y-pivot.y,state.position.z-pivot.z):0;
+        if(!finite(offset)||offset>1e5)throw Error('Invalid proximity pivot offset.');
         state.angularVelocity={...angularVelocity};
         state.angularSpeed=predictionMagnitude(angularVelocity);
+        if(pivot)state.rotationPivot={...pivot};else delete state.rotationPivot;
+        this.pivotOffsets.set(owner,state.angularSpeed>0?offset:0);
         return true;
     }
     /** Clear all inferred motion when prediction is disabled, paused or teleported. */
@@ -328,6 +371,8 @@ export class SplineProximityRegistry {
         delete occupant.acceleration;
         delete occupant.angularSpeed;
         delete occupant.angularVelocity;
+        delete occupant.rotationPivot;
+        this.pivotOffsets.remove(owner);
         this.speeds.remove(owner);this.accelerations.remove(owner);
     }
     public remove(owner:object):void{
@@ -335,7 +380,7 @@ export class SplineProximityRegistry {
         if(!previous)return;
         this.occupants.delete(owner);
         this.index.remove(owner);
-        this.radii.remove(owner);this.speeds.remove(owner);this.accelerations.remove(owner);
+        this.radii.remove(owner);this.speeds.remove(owner);this.accelerations.remove(owner);this.pivotOffsets.remove(owner);
     }
     public get(owner:object):ProximityOccupant|null{
         const value=this.occupants.get(owner);
@@ -347,7 +392,8 @@ export class SplineProximityRegistry {
             ...(value.velocity?{velocity:{...value.velocity}}:{}),
             ...(value.acceleration?{acceleration:{...value.acceleration}}:{}),
             ...(value.angularSpeed!==undefined?{angularSpeed:value.angularSpeed}:{}),
-            ...(value.angularVelocity?{angularVelocity:{...value.angularVelocity}}:{})}:null;
+            ...(value.angularVelocity?{angularVelocity:{...value.angularVelocity}}:{}),
+            ...(value.rotationPivot?{rotationPivot:{...value.rotationPivot}}:{})}:null;
     }
     public get size():number{return this.occupants.size;}
     public limit(owner:object,points:(fraction:number)=>ProximityPoint,
@@ -375,7 +421,9 @@ export class SplineProximityRegistry {
         const margin=radius+safetyGap+this.radii.maximum+
             this.speeds.maximum*predictionSeconds+
             (options.acceleration===true?
-                .5*this.accelerations.maximum*predictionSeconds*predictionSeconds:0);
+                .5*this.accelerations.maximum*predictionSeconds*predictionSeconds:0)+
+            // The current shape center may travel a full orbit diameter.
+            (options.rotatingNarrowphase===true&&predictionSeconds>0?2*this.pivotOffsets.maximum:0);
         const lower={x:min.x-margin,y:min.y-margin,z:min.z-margin};
         const upper={x:max.x+margin,y:max.y+margin,z:max.z+margin};
         const safe=[...Object.values(lower),...Object.values(upper)].every(Number.isFinite);
@@ -437,7 +485,7 @@ export class SplineProximityRegistry {
     }
     public clear():void{
         this.occupants.clear();this.index.clear();
-        this.radii.clear();this.speeds.clear();this.accelerations.clear();
+        this.radii.clear();this.speeds.clear();this.accelerations.clear();this.pivotOffsets.clear();
         this._lastPredictedCandidates=0;this._lastPredictionSeconds=0;
         this._lastAcceleratedCandidates=0;this._lastRotationEnvelopeCandidates=0;
         this._queries=0;this._fallbackQueries=0;this._totalCandidates=0;

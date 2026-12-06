@@ -19,6 +19,9 @@ export interface RotatingProximityMotion {
 export interface RotatingProximityOptions {
     fractionTolerance?:number;
     maxIntervals?:number;
+    /** Absolute time window in the full motion horizon; returned fractions are local. */
+    fromFraction?:number;
+    toFraction?:number;
 }
 export type RotatingProximityResult =
     {status:'clear';intervals:number} |
@@ -47,10 +50,12 @@ export function sweepRotatingProximity(
     motion:RotatingProximityMotion,options:RotatingProximityOptions={},
 ):RotatingProximityResult {
     const tolerance=options.fractionTolerance??1e-4,maxIntervals=options.maxIntervals??4096;
+    const from=options.fromFraction??0,to=options.toFraction??1;
     if(!bounded(start)||!bounded(end)||!Number.isFinite(radius)||radius<=0||radius>200||
         !motion||!bounded(motion.pivot)||!validPredictionVelocity(motion.velocity)||
         !bounded(motion.angularVelocity)||norm(motion.angularVelocity)>MAX_PREDICTION_ANGULAR_SPEED||
         !validPredictionSeconds(motion.seconds)||motion.acceleration!==undefined&&!validPredictionAcceleration(motion.acceleration)||
+        !Number.isFinite(from)||!Number.isFinite(to)||from<0||to>1||from>to||
         !Number.isFinite(tolerance)||tolerance<1e-6||tolerance>0.1||
         !Number.isInteger(maxIntervals)||maxIntervals<1||maxIntervals>65536)
         throw Error('Invalid rotating proximity motion or search budget.');
@@ -74,9 +79,11 @@ export function sweepRotatingProximity(
             return Math.max(0,norm(sub(ap,mul(ab,u)))-c.radius);
         };
     }else throw Error('Invalid rotating proximity shape.');
-    const dt=motion.seconds,acc=motion.acceleration??ZERO,omega=norm(motion.angularVelocity),
+    const startTime=motion.seconds*from,dt=motion.seconds*(to-from),
+        acc=motion.acceleration??ZERO,omega=norm(motion.angularVelocity),
         axis=omega>0?mul(motion.angularVelocity,1/omega):ZERO;
-    const relativeStart=sub(start,motion.pivot),linear=sub(sub(end,start),mul(motion.velocity,dt)),
+    const relativeStart=sub(sub(sub(start,motion.pivot),mul(motion.velocity,startTime)),mul(acc,.5*startTime*startTime)),
+        linear=sub(sub(end,start),mul(add(motion.velocity,mul(acc,startTime)),dt)),
         quadratic=mul(acc,-.5*dt*dt);
     // Lipschitz constant per normalized fraction, including remote-pivot orbit.
     const speed=norm(linear)+2*norm(quadratic)+omega*dt*orbit;
@@ -85,8 +92,8 @@ export function sweepRotatingProximity(
     const padding=1e-7*(1+norm(relativeStart)+norm(linear)+norm(quadratic)+orbit+radius);
     const gap=(t:number)=>{
         const p=add(add(relativeStart,mul(linear,t)),mul(quadratic,t*t));
-        if(omega===0||dt===0)return distance(p)-radius;
-        const angle=-omega*dt*t,c=Math.cos(angle),s=Math.sin(angle);
+        if(omega===0||motion.seconds===0)return distance(p)-radius;
+        const angle=-omega*(startTime+dt*t),c=Math.cos(angle),s=Math.sin(angle);
         const local=add(add(mul(p,c),mul(cross(axis,p),s)),mul(axis,dot(axis,p)*(1-c)));
         return distance(local)-radius;
     };

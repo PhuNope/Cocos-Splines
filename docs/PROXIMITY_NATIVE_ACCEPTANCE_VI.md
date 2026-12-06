@@ -92,3 +92,7 @@ Pure offline query supports known world angular velocity about a world pivot, li
 ### Directional angular velocity (3.6c2)
 
 The current rotation-envelope toggle additionally publishes a WORLD rad/s vector from the shortest observed quaternion delta. Check clockwise/counterclockwise and nonidentity starting orientation, q/-q equivalence, tiny turns, invalid samples and pause/seek/spline-switch/disable resets. Near 180-degree ambiguity retains only the legacy scalar if valid. Observation intervals can alias rotations over pi; the directional estimate is not physical angular velocity authority. No pivot tracking or rotating narrowphase registry dispatch in this phase. Native NOT RUN.
+
+### Explicit pivot-aware Registry (3.6c3a)
+
+Script API: register shape, publish current pivot linear velocity (and optional acceleration), then `setAngularVelocity(owner, worldAngularVector, currentWorldPivot)`. Query `limit(..., horizon, {rotatingNarrowphase:true})`. Re-registering a shape invalidates the pivot; publish it again against the same pose. Without explicit pivot the legacy centre-based envelope remains a fallback, not a remote-orbit guarantee. Supported OBB/capsule queries use absolute time across polyline segments; uncertain intervals block at their lower fraction. Meshes and other unsupported shapes with valid pivot use a conservative pivot sphere. Native automatic pivot capture and UI are not enabled yet; no physics or native performance certification.

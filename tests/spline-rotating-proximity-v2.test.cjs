@@ -53,5 +53,56 @@ try{
  for(const invalid of [{...motion,angularVelocity:p(31)},{...motion,seconds:2},{...motion,pivot:p(Infinity)},{...motion,acceleration:p(81)}])
    assert.throws(()=>run(p(),p(),.2,box,invalid),/Invalid/);
  assert.throws(()=>run(p(),p(),.2,box,motion,{maxIntervals:0}),/Invalid/);
+ // A later polyline segment starts from the absolute motion time,
+ // including both angular phase and pivot acceleration.
+ const later=run(p(0,2),p(0,2),.2,box,motion,{fromFraction:.5,toFraction:1});
+ block(later,(time-.5)*2);assert(Math.abs(later.lower-(time-.5)*2)<.001);
+ const laterAccel=run(p(1),p(1),.2,{kind:'capsule',capsule:{a:p(),b:p(),radius:.2}},accelerated,{fromFraction:.25,toFraction:.75});
+ assert.notEqual(laterAccel.status,'clear');assert(Math.abs(laterAccel.lower-(expected-.25)*2)<.001);
+ assert.throws(()=>run(p(),p(),.2,box,motion,{fromFraction:.8,toFraction:.2}),/Invalid/);
+ const {SplineProximityRegistry,planSplineProximity}=require(path.join(out,'Core/SplineProximity.js'));
+ const registry=new SplineProximityRegistry(),owner={},query={},opt={rotatingNarrowphase:true};
+ registry.setObb(owner,box.box);registry.setVelocity(owner,p());
+ registry.setAngularVelocity(owner,motion.angularVelocity,p());
+ for(const samples of [2,16,64]){
+   const plan=registry.limit(query,()=>p(0,2),.2,0,samples,1,opt);
+   assert(plan.limited&&plan.fraction<=time&&plan.fraction>time-.002);
+   assert(registry.limit(query,()=>p(0,2),.2,0,samples,1,{rotationEnvelope:true}).stopped);
+   assert(!registry.limit(query,()=>p(0,2),.2,0,samples,1).limited);
+ }
+ registry.setAngularVelocity(owner,p(0,0,-Math.PI/2),p());
+ assert(!registry.limit(query,()=>p(2,2),.1,0,16,1,opt).limited);
+ // Offset collider begins outside the ordinary center-based broadphase.
+ const remote={a:p(20),b:p(20),radius:.2},pivot=p();
+ registry.setCapsule(owner,remote);registry.setVelocity(owner,p());
+ registry.setAngularVelocity(owner,p(0,0,Math.PI),pivot);pivot.x=999;
+ assert.equal(registry.get(owner).rotationPivot.x,0);
+ registry.get(owner).rotationPivot.x=999;
+ assert.equal(registry.get(owner).rotationPivot.x,0);
+ assert.equal(registry.getMaximumTelemetry().pivotOffset,20);
+ const point=()=>p(-20);
+ assert(!registry.limit(query,point,.2,0,16,1).limited);
+ const remotePlan=registry.limit(query,point,.2,0,16,1,opt);
+ const oracle=planSplineProximity(query,point,new Map([[owner,registry.get(owner)]]),.2,0,16,undefined,1,opt);
+ assert.deepEqual(remotePlan,oracle);assert(remotePlan.limited&&remotePlan.fraction>.98);
+ assert(registry.getTelemetry().lastCandidates===1);
+ // Explicit pivot with a mesh/unsupported shape falls back to a
+ // pivot-centred envelope, not the old shape-centred sphere.
+ registry.setMesh(owner,[p(20,-1,-1),p(20,1,-1),p(20,0,1)],[0,1,2]);
+ registry.setVelocity(owner,p());registry.setAngularVelocity(owner,p(0,0,Math.PI),p());
+ assert(registry.limit(query,point,.2,0,16,1,opt).stopped);
+ registry.setCapsule(owner,remote);assert.equal(registry.get(owner).rotationPivot,undefined);
+ assert.equal(registry.getMaximumTelemetry().pivotOffset,0);
+ registry.setAngularVelocity(owner,p(0,0,Math.PI),p());
+ assert.throws(()=>registry.setAngularVelocity(owner,p(1),p(Infinity)),/Invalid/);
+ assert.equal(registry.getMaximumTelemetry().pivotOffset,20);
+ registry.setAngularSpeed(owner,1);assert.equal(registry.get(owner).rotationPivot,undefined);
+ registry.setAngularVelocity(owner,p(1),p());registry.setVelocity(owner,p());
+ assert.equal(registry.getMaximumTelemetry().pivotOffset,0);
+ registry.setAngularVelocity(owner,p(1),p());registry.clearVelocity(owner);
+ assert.equal(registry.get(owner).rotationPivot,undefined);
+ registry.setVelocity(owner,p());registry.setAngularVelocity(owner,p(1),p());registry.remove(owner);
+ assert.equal(registry.getMaximumTelemetry().pivotOffsetIndex.entries,0);
+ registry.clear();
  console.log('ROTATING PROXIMITY PASS: OBB/capsule, remote pivot, acceleration, grazing, budget and seeded overlap oracle.');
 }finally{fs.rmSync(out,{recursive:true,force:true});}

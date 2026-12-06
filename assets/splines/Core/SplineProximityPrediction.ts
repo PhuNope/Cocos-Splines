@@ -45,6 +45,8 @@ export interface PredictionOptions {
     /** Replace rotating non-spherical narrowphase with its circumscribed sphere.
      * Conservative over the assumed translated center, NOT exact rotation. */
     readonly rotationEnvelope?:boolean;
+    /** Opt-in bounded rotating OBB/capsule query; unsupported shapes use an envelope. */
+    readonly rotatingNarrowphase?:boolean;
 }
 export interface PredictionQuaternion {x:number;y:number;z:number;w:number}
 export function validPredictionAcceleration(a:PredictionPoint|null|undefined):
