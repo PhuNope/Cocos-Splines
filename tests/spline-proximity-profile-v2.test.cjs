@@ -9,7 +9,7 @@ try {
  const {SplineProximityRegistry}=require(path.join(tmp,'Core/SplineProximity.js'));
  const {SplineProximityProfileSession}=require(
      path.join(tmp,'Core/SplineProximityProfile.js'));
- const reg=new SplineProximityRegistry(),p=(x,y=0,z=0)=>({x,y,z});
+ const reg=new SplineProximityRegistry(),p=(x=0,y=0,z=0)=>({x,y,z});
  const follower={},blocker={};
  reg.set(blocker,p(5),.5);
  reg.limit(follower,t=>p(t*10),.5,0);

@@ -28,3 +28,7 @@ Native Creator rendering, physics backend, and frame performance remain unverifi
 ## Shared query limits
 
 Per query, rotating narrowphase is capped at 1024 dispatches, 4096 temporal intervals and 65536 BVH node/triangle considerations. Script callers can lower these with rotatingBudget. queryBudgetFallback counts envelope dispatches caused by shared limits; meshWork counts actual or conservatively charged BVH considerations. The envelope can block earlier, especially in dense scenes; candidate order can affect that conservative result. This does not cap total registry work or certify native frame time.
+
+## Evidence handoff
+
+In the source repository use `node docs/native-qa/rotating-qa-acceptance.cjs template > rotating-manifest.json` and fill build SHA, environment and RC01–RC08 observations. Add the isolated example Console JSON as RC01 comparisonLog and evidence. Run `node docs/native-qa/rotating-qa-acceptance.cjs review rotating-manifest.json`. Ready for manual review is not native certification. All unexecuted cases remain NOT RUN.
