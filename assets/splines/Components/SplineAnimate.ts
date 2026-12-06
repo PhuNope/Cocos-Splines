@@ -36,6 +36,7 @@ export interface SplineBoundaryEvent {
 export interface SplineRouteArrivalEvent extends SplineBoundaryEvent {
     stopped:boolean;
 }
+interface RotatingColliderWitness {collider:Collider;chain:Node[];values:number[]}
 export enum AnimateMethod { Time=0, Speed=1 }
 export enum LoopMode { Once=0, Loop=1, PingPong=2 }
 export enum Easing { Linear=0, EaseInOut=1, EaseIn=2, EaseOut=3, SmootherStep=4 }
@@ -167,6 +168,8 @@ export class SplineAnimate extends Component {
     proximityPredictRotatingNarrowphase=false;
     private _rotationMotionTarget:Node|null=null;
     private _rotationMotionPose:number[]|null=null;
+    private _rotationMotionParent:Node|null=null;
+    private _rotationMotionWitness:RotatingColliderWitness|null=null;
     @property({min:0,tooltip:'Minimum separation along the shared spline CENTERLINE in WORLD units.'})
     headwayWorldGap=2;
     @property({min:0,tooltip:'Optional soft slowdown range in WORLD units above the minimum headway gap. 0 = hard clamp only.'})
@@ -694,14 +697,23 @@ export class SplineAnimate extends Component {
         this._routeArrivedCallbacks.emit(payload);
         this.node.emit('spline-route-arrived',payload);
     }
-    /** Compare rigid local shape witnesses, not the changing world AABB.
-     * Initially support colliders directly on Target only. Child animation,
-     * unsupported shapes and non-rigid edits cannot certify a pivot sample.
-     */
-    private rotatingColliderWitness(target:Node):{collider:Collider;values:number[]}|null{
+    /** Match rigid Target-relative shape and descendant local transforms. */
+    private rotatingColliderWitness(target:Node):RotatingColliderWitness|null{
         if(!this.proximityUseColliderBounds)return null;
         const collider=this.proximityCollider||target.getComponent(Collider);
-        if(!collider||collider.node!==target||!collider.enabled||target.isValid===false)return null;
+        if(!collider||!collider.node||!collider.enabled||collider.isValid===false||target.isValid===false)return null;
+        const chain:Node[]=[],localValues:number[]=[];
+        let node:Node|null=collider.node;
+        while(node&&node!==target){
+            if(chain.length>=16||chain.includes(node)||node.isValid===false||node.activeInHierarchy===false)return null;
+            const p=node.position,q=node.rotation,s=node.scale;
+            if(!p||!q||!s)return null;
+            const rotation=this.normalizedMotionQuaternion(q);
+            if(!rotation)return null;
+            localValues.push(p.x,p.y,p.z,...rotation,s.x,s.y,s.z);
+            chain.push(node);node=node.parent;
+        }
+        if(node!==target||!localValues.every(Number.isFinite))return null;
         const state=splineProximityRegistry.get(this),p=target.worldPosition,q=target.worldRotation;
         const n=Math.hypot(q.x,q.y,q.z,q.w);
         if(!state||!Number.isFinite(n)||n<1e-12||![p.x,p.y,p.z].every(Number.isFinite))return null;
@@ -720,16 +732,33 @@ export class SplineAnimate extends Component {
             const c=state.capsule;
             values=[2,...local(c.a,true),...local(c.b,true),c.radius];
         }else return null;
-        return values.every(Number.isFinite)?{collider,values}:null;
+        values.push(...localValues);
+        return values.every(Number.isFinite)?{collider,chain,values}:null;
+    }
+    private normalizedMotionQuaternion(q:{x:number;y:number;z:number;w:number}):number[]|null{
+        const values=[q.x,q.y,q.z,q.w],n=Math.hypot(...values);
+        if(!Number.isFinite(n)||n<1e-12)return null;
+        let index=0;
+        for(let i=1;i<4;i++)if(Math.abs(values[i])>Math.abs(values[index]))index=i;
+        const sign=values[index]<0?-1:1;
+        return values.map(v=>v/n*sign);
     }
     private rotatingPose(target:Node):number[]{
-        const p=target.worldPosition,q=target.worldRotation,n=Math.hypot(q.x,q.y,q.z,q.w);
-        const sign=q.w<0?-1:1;
-        return [p.x,p.y,p.z,q.x/n*sign,q.y/n*sign,q.z/n*sign,q.w/n*sign];
+        const p=target.worldPosition,q=this.normalizedMotionQuaternion(target.worldRotation);
+        return [p.x,p.y,p.z,...(q??[NaN,NaN,NaN,NaN])];
     }
     private sameRotationWitness(a:readonly number[],b:readonly number[]):boolean{
+        // Absolute tolerance avoids accepting large teleports at large coordinates.
         return a.length===b.length&&a.every((v,i)=>Number.isFinite(v)&&Number.isFinite(b[i])&&
-            Math.abs(v-b[i])<=1e-6*Math.max(1,Math.abs(v),Math.abs(b[i])));
+            Math.abs(v-b[i])<=1e-5);
+    }
+    private sameColliderWitness(a:RotatingColliderWitness|null,b:RotatingColliderWitness|null):boolean{
+        return !!a&&!!b&&a.collider===b.collider&&a.chain.length===b.chain.length&&
+            a.chain.every((node,i)=>node===b.chain[i])&&this.sameRotationWitness(a.values,b.values);
+    }
+    private resetRotationMotionContext():void{
+        this._rotationMotionTarget=null;this._rotationMotionPose=null;
+        this._rotationMotionParent=null;this._rotationMotionWitness=null;
     }
     /** Paused opted-in followers remain physical obstacles. Runtime-only. */
     private syncSpatialTraffic():void{
@@ -770,7 +799,7 @@ export class SplineAnimate extends Component {
         }
     }
     private clearSpatialTraffic():void{
-        this._rotationMotionTarget=null;this._rotationMotionPose=null;
+        this.resetRotationMotionContext();
         this._meshColliderCache=null;
         splineHeadwayRegistry.remove(this);
         splineProximityRegistry.remove(this);
@@ -1060,9 +1089,11 @@ export class SplineAnimate extends Component {
         const witness=rotating?this.rotatingColliderWitness(target):null;
         const pose=rotating?this.rotatingPose(target):null;
         if(rotating&&this._rotationMotionPose&&
-           (this._rotationMotionTarget!==target||!this.sameRotationWitness(this._rotationMotionPose,pose!)))
+           (this._rotationMotionTarget!==target||this._rotationMotionParent!==parent||
+            !this.sameRotationWitness(this._rotationMotionPose,pose!)||
+            !this.sameColliderWitness(this._rotationMotionWitness,witness)))
             splineProximityRegistry.clearVelocity(this);
-        this._rotationMotionTarget=null;this._rotationMotionPose=null;
+        this.resetRotationMotionContext();
         const previousVelocity=splineProximityRegistry.get(this)?.velocity;
         const beforeRotation=target.worldRotation;
         const startRotation={x:beforeRotation.x,y:beforeRotation.y,
@@ -1114,7 +1145,7 @@ export class SplineAnimate extends Component {
                 const angularVelocity=measuredPredictionAngularVelocity(startRotation,target.worldRotation,dt);
                 if(angularVelocity!==null){
                     const stable=rotating&&this.proximityPredictRotatingNarrowphase&&witness&&finalWitness&&
-                        witness.collider===finalWitness.collider&&this.sameRotationWitness(witness.values,finalWitness.values)&&
+                        this.sameColliderWitness(witness,finalWitness)&&
                         [now.x,now.y,now.z].every(v=>Number.isFinite(v)&&Math.abs(v)<=1e5);
                     if(stable){
                         const state=splineProximityRegistry.get(this);
@@ -1131,6 +1162,7 @@ export class SplineAnimate extends Component {
             }
             if(rotating&&this.proximityPredictRotatingNarrowphase){
                 this._rotationMotionTarget=target;this._rotationMotionPose=this.rotatingPose(target);
+                this._rotationMotionParent=target.parent;this._rotationMotionWitness=finalWitness;
             }
         }else splineProximityRegistry.clearVelocity(this);
     }

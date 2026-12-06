@@ -978,8 +978,27 @@ try {
     rotating.apply=function(...args){rigidApply.apply(this,args);half=1.25;};
     rotating.update(.1);assert.equal(splineProximityRegistry.get(rotating).rotationPivot,undefined);
     rotating.apply=rigidApply;
-    directBox.node=new Node('child-collider');directBox.node.parent=rotating.target;
+    // Stable descendant chain and independent local motion.
+    const child=new Node('child-collider'),branch=new Node('child-branch');
+    for(const n of [child,branch]){n.position=new Vec3(1,0,0);n.rotation=new Quat();n.scale=new Vec3(1,1,1);}
+    branch.parent=rotating.target;child.parent=branch;directBox.node=child;
+    rotating.update(.1);assert(splineProximityRegistry.get(rotating).rotationPivot);
+    near(splineProximityRegistry.getMaximumTelemetry().pivotOffset,2);
+    child.rotation=new Quat(0,0,0,-1);rotating.update(.1);
+    assert(splineProximityRegistry.get(rotating).rotationPivot,'q/-q preserves relative pose');
+    rotating.apply=function(...args){rigidApply.apply(this,args);child.position.x+=.1;};
     rotating.update(.1);assert.equal(splineProximityRegistry.get(rotating).rotationPivot,undefined);
+    rotating.apply=rigidApply;rotating.update(.1);assert(splineProximityRegistry.get(rotating).rotationPivot);
+    rotating.apply=function(...args){rigidApply.apply(this,args);child.parent=rotating.target;};
+    rotating.update(.1);assert.equal(splineProximityRegistry.get(rotating).rotationPivot,undefined);
+    rotating.apply=rigidApply;child.parent=branch;rotating.update(.1);
+    assert(splineProximityRegistry.get(rotating).rotationPivot);
+    rotating.proximityPredictAcceleration=true;
+    branch.position.x+=.2;rotating.update(.1);
+    assert.equal(splineProximityRegistry.get(rotating).acceleration,undefined,'Edited hierarchy invalidates previous motion history');
+    assert(splineProximityRegistry.get(rotating).rotationPivot);
+    branch.parent=child;rotating.update(.1);assert.equal(splineProximityRegistry.get(rotating).rotationPivot,undefined);
+    branch.parent=new Node('foreign');rotating.update(.1);assert.equal(splineProximityRegistry.get(rotating).rotationPivot,undefined);
     directBox.node=rotating.target;rotating.update(.1);assert(splineProximityRegistry.get(rotating).rotationPivot);
     rotating.seek(.4);assert.equal(splineProximityRegistry.get(rotating).rotationPivot,undefined);
     rotating.update(.1);assert(splineProximityRegistry.get(rotating).rotationPivot);

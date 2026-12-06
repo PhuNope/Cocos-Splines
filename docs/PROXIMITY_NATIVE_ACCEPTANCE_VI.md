@@ -100,3 +100,7 @@ Script API: register shape, publish current pivot linear velocity (and optional 
 ### Automatic Target pivot (3.6c3b1)
 
 Enable Proximity Avoidance, Predict Agents and Predict Rotating Narrowphase on participating followers. On the obstacle, use a direct Target BoxCollider/OBB or CapsuleCollider with readable valid world shape. A stable local-shape witness permits publication of its Target world pivot; inspect registry angularVelocity/rotationPivot after each frame. Exercise offset local center, rotation sign, pause, seek, runtime toggle and changed target/shape. Child colliders and unsupported/ambiguous motion retain centre-envelope fallback, not certified remote-pivot motion. Native NOT RUN; no physics response or performance claim.
+
+### Fixed descendant collider witness (3.6c3b2)
+
+Automatic pivot accepts Box/CapsuleCollider under Target through at most 16 stable local-transform nodes. Explicitly select the collider. Check nested offsets, q/-q, independent child TRS, reparent and external edits. Only matching ancestry and target-relative shape publish a pivot. Changed context resets prior acceleration history; independent movement retains legacy fallback, not a certified remote-pivot orbit. Native NOT RUN.
