@@ -28,7 +28,7 @@ const style=`
 `;
 const configs={
   populationBatch:{title:'Spline Population Batch Controller',groups:[{title:'Batch members',fields:['controllers','runOnStart']}]},
-  noise:{title:'Spline Noise Layers',groups:[{title:'Source & seed',fields:['spline','seed']},{title:'Noise layers',fields:['layers']}]},
+  noise:{title:'Spline Noise Layers',groups:[{title:'Source & seed',fields:['spline','seed']},{title:'Noise layers',fields:['layers']},{title:'Scene gizmos (selected)',fields:['showGizmos','gizmoSamples','showSourceGizmos','showDisplacementGizmos']}]},
   modifiers:{title:'Spline Modifiers',groups:[{title:'Keyed spline modifiers',fields:['spline','interpolation','keys']},{title:'Scene gizmos (selected)',fields:['showGizmos','gizmoSamples','showOffsetGizmos','showWidthGizmos','gizmoBaseWidth','showKeyGizmos','showFrameGizmos']}]},
   geometryGraph:{title:'Procedural Geometry Graph · V1/V2',
     
@@ -280,6 +280,7 @@ function makeInspector(type){
         if((type==='positioner')&&field==='progress'&&Number(v('positionMode'))===1)return false;
         if((type==='positioner')&&field==='distance'&&Number(v('positionMode'))!==1)return false;
         if(type==='projector'&&['alignToSpline','splineOffset'].includes(field)&&!v('snapToSpline'))return false;
+        if(type==='noise'&&['gizmoSamples','showSourceGizmos','showDisplacementGizmos'].includes(field)&&v('showGizmos')===false)return false;
         if(type==='modifiers'){
             if(['gizmoSamples','showOffsetGizmos','showWidthGizmos','gizmoBaseWidth','showKeyGizmos','showFrameGizmos'].includes(field)&&v('showGizmos')===false)return false;
             if(field==='gizmoBaseWidth'&&v('showWidthGizmos')===false)return false;

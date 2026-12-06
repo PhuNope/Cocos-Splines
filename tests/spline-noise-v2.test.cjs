@@ -38,9 +38,10 @@ try {
   clone(){return new Vec3(this.x,this.y,this.z);}
   set(x,y,z){return x&&typeof x==='object'?this.set(x.x,x.y,x.z):Object.assign(this,{x,y,z});}
   static add(o,a,b){return o.set(a.x+b.x,a.y+b.y,a.z+b.z);}
-  static transformQuat(o,a){return o.set(a);}
+  static transformQuat(o,a,q){const x=a.x,y=a.y,z=a.z;return q?.quarterTurn?o.set(z,y,-x):o.set(x,y,z);}
  }
- class Quat{static multiply(o){return o;}static fromEuler(o){return o;}}
+ class Quat{static multiply(o,a,b){o.quarterTurn=!!a?.quarterTurn!==!!b?.quarterTurn;return o;}static fromEuler(o){return o;}}
+ class Color{constructor(r,g,b,a){Object.assign(this,{r,g,b,a});}}
  class Node{
   constructor(name='node'){this.name=name;this.uuid=name;this.children=[];this.parent=null;
     this.isValid=true;this.scale=new Vec3(1,1,1);this.worldRotation=new Quat();this.worldPosition=new Vec3();}
@@ -54,7 +55,7 @@ try {
  }
  class Component{constructor(){this.node=new Node();this.enabled=true;}}
  const made=[],cc={_decorator:{ccclass:()=>cl=>cl,property:()=>{},menu:()=>cl=>cl,executeInEditMode:()=>cl=>cl},
-    Component,Node,Vec3,Quat,Prefab:class{},Enum:x=>x,
+    Component,Node,Vec3,Quat,Color,CCBoolean:'boolean',Prefab:class{},Enum:x=>x,
     instantiate:()=>{const n=new Node('inst-'+made.length);made.push(n);return n;}};
  const original=Module._load;
  Module._load=function(name,parent,isMain){
@@ -95,6 +96,57 @@ try {
   controller.noise=null;controller.respawn();
   assert.deepEqual(made.slice(-3).map(n=>n.worldPosition.x),[0,5,10],'Legacy unchanged');
   assert.equal(spline.getRevision(),123,'Spline geometry never mutated');
+  // Selected-only preview uses exactly the ordinary population frame.
+  const oldGizmos=globalThis.Gizmos3D,oldWarn=console.warn;
+  try{
+   const calls=[],warnings=[];let rgb;
+   console.warn=(...args)=>warnings.push(args);
+   globalThis.Gizmos3D={beginColor:(_owner,c)=>rgb=[c.r,c.g,c.b],
+    drawLine:(_owner,a,b)=>calls.push({rgb,a:{...a},b:{...b}})};
+   const draw=()=>noise.onDrawGizmosSelected();
+   const guide=()=>calls.filter(x=>x.rgb[0]===55);
+   const originalRevision=noise.getRevision(),originalNodes=made.length;
+   assert.equal(noise.showGizmos,false);draw();assert.equal(calls.length,0);
+   noise.showGizmos=true;noise.gizmoSamples=8;assert.equal(noise.getRevision(),originalRevision);
+   draw();assert.equal(guide().length,8);assert.equal(calls.filter(x=>x.rgb[0]===145).length,8);
+   for(let i=0;i<8;i++){
+    const d=noise.sample(i/8),point=guide()[i].a;
+    close(point.x,10*i/8+d.x);close(point.y,d.y);close(point.z,d.z);
+   }
+   // Parent/world rotation is applied to offsets, not to their world
+   // centerline. Compare the actual ordinary population with preview.
+   spline.node.worldRotation.quarterTurn=true;calls.length=0;draw();
+   controller.noise=noise;controller.respawn();
+   for(let i=0;i<3;i++){
+    const expected=i===2?guide()[7].b:guide()[i*4].a;
+    const actual=made[made.length-3+i].worldPosition;
+    close(expected.x,actual.x);close(expected.y,actual.y);close(expected.z,actual.z);
+   }
+   assert.equal(made.length,originalNodes+3);spline.node.worldRotation.quarterTurn=false;
+   // Source transform changes must be reflected even with same revision.
+   const evaluate=spline.evaluateWorldPosition;
+   spline.evaluateWorldPosition=p=>new Vec3(10*p,7,0);
+   calls.length=0;draw();close(guide()[0].a.y,7+noise.sample(0).y);
+   spline.evaluateWorldPosition=evaluate;
+   noise.showSourceGizmos=false;noise.showDisplacementGizmos=false;noise.gizmoSamples=9999;
+   calls.length=0;draw();assert.equal(calls.length,128);assert.equal(guide().length,128);
+   noise.gizmoSamples=NaN;calls.length=0;draw();assert.equal(calls.length,64);
+   noise.gizmoSamples=8;noise.showSourceGizmos=true;noise.showDisplacementGizmos=true;
+   const savedClosed=spline.closed;spline.closed=true;
+   spline.evaluateWorldPosition=p=>new Vec3(Math.cos(p*2*Math.PI),0,Math.sin(p*2*Math.PI));
+   calls.length=0;draw();
+   for(const axis of ['x','y','z'])close(guide()[0].a[axis],guide()[7].b[axis]);
+   spline.closed=savedClosed;spline.evaluateWorldPosition=evaluate;
+   l.fadeEnds=.2;calls.length=0;draw();assert.deepEqual(guide()[0].a,{x:0,y:0,z:0});
+   assert.deepEqual(guide()[7].b,{x:10,y:0,z:0});l.fadeEnds=0;
+   l.frequency=0;calls.length=0;draw();draw();assert.equal(calls.length,0);assert.equal(warnings.length,1);
+   l.frequency=3;draw();assert.equal(guide().length,8);
+   calls.length=0;spline.evaluateWorldPosition=p=>new Vec3(p===1?Infinity:10*p,0,0);
+   draw();assert.equal(calls.length,0);assert.equal(warnings.length,2);spline.evaluateWorldPosition=evaluate;
+   noise.enabled=false;draw();assert.equal(calls.length,0);noise.enabled=true;
+   noise.showGizmos=false;assert.equal(spline.getRevision(),123);
+  }finally{globalThis.Gizmos3D=oldGizmos;console.warn=oldWarn;}
+  controller.noise=null;controller.respawn();
   const prior=controller.spawnedRoot.children.slice();
   controller.noise=noise;l.frequency=0;
   assert.throws(()=>controller.respawn(),'Invalid noise must fail before clear()');
@@ -108,7 +160,7 @@ try {
  assert.equal(pkg.contributions.inspector.section.node['Splines.SplineNoise'],
    './dist/contributions/inspector/Noise.js');
  const noiseInspector=require(root+'/dist/contributions/inspector/Noise.js');
- for(const s of ['spl-field-spline','spl-field-seed','spl-field-layers'])
+ for(const s of ['spl-field-spline','spl-field-seed','spl-field-layers','spl-field-showGizmos','spl-field-gizmoSamples','spl-field-showSourceGizmos','spl-field-showDisplacementGizmos'])
   assert(noiseInspector.template.includes(s),'Missing noise property '+s);
  assert(require(root+'/dist/contributions/inspector/Container.js').template.includes('spl-create-noise'));
  assert(require(root+'/dist/contributions/inspector/ObjectController.js').template.includes('spl-field-noise'));

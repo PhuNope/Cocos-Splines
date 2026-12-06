@@ -22,12 +22,12 @@ assert.match(knotDrawer,/editorWorldEuler/);
 assert.match(knotDrawer,/editorGroupWorldPosition/);
 assert.match(knotDrawer,/selectedGroup\(\)/);
 assert.match(knotDrawer,/phase==='cancel'/);
-for(const name of ['SplineContainerGizmos','SplineKnotGizmos']){
+for(const name of ['SplineContainerGizmos','SplineKnotGizmos','SplineNoiseGizmos']){
     const base='assets/splines/Editor/'+name+'.ts';
     assert(read(base).length>300);
     assert.match(JSON.parse(read(base+'.meta')).uuid,/^[a-f\d-]{36}$/);
 }
-for(const name of ['SplineRoad','SplineExtrude','SplineMeshDeform','SplineObjectBender','SplineJunctionMesh','SplineModifiers','SplineSpeedProfile','SplineLaneChanger','SplineEventTrack']){
+for(const name of ['SplineRoad','SplineExtrude','SplineMeshDeform','SplineObjectBender','SplineJunctionMesh','SplineModifiers','SplineSpeedProfile','SplineLaneChanger','SplineEventTrack','SplineNoise']){
     const file=read('assets/splines/Components/'+name+'.ts');
     assert.match(file,/@registerGizmos\(/);
     assert.doesNotMatch(file,/onDrawGizmos(?:Selected)?\s*\(/);

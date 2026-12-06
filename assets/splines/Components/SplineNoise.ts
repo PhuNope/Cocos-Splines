@@ -1,4 +1,6 @@
-import { _decorator, Component, Vec3 } from 'cc';
+import { _decorator, CCBoolean, Component, Vec3 } from 'cc';
+import {registerGizmos} from 'db://cocos-gizmos/RegisterGizmos';
+import {SplineNoiseGizmos} from '../Editor/SplineNoiseGizmos';
 import { SplineContainer } from '../Core/SplineContainer';
 import { NoiseLayerConfig, sampleNoiseLayers } from '../Core/SplineNoiseMath';
 const {ccclass,property,menu,executeInEditMode}=_decorator;
@@ -25,6 +27,7 @@ export class SplineNoiseLayer implements NoiseLayerConfig {
  * Consumers explicitly opt in, initially SplineObjectController.
  */
 @ccclass('Splines.SplineNoise')
+@registerGizmos(SplineNoiseGizmos)
 @menu('Splines/Spline Noise Layers')
 @executeInEditMode(true)
 export class SplineNoise extends Component {
@@ -33,6 +36,10 @@ export class SplineNoise extends Component {
     @property({tooltip:'Global integer noise seed, repeatable after save/reload.'}) seed=12345;
     @property({type:[SplineNoiseLayer],tooltip:'Add up to 16 layers. Empty layers = no change.'})
     layers:SplineNoiseLayer[]=[];
+    @property({type:CCBoolean,tooltip:'Show selected-only noise preview without changing the spline.'}) showGizmos=false;
+    @property({min:8,max:128,step:1,tooltip:'Normalized arc preview segments. High-frequency noise may be undersampled.'}) gizmoSamples=64;
+    @property({type:CCBoolean,tooltip:'Draw the original spline centerline in gray.'}) showSourceGizmos=true;
+    @property({type:CCBoolean,tooltip:'Draw sampled source-to-noise displacement vectors in amber.'}) showDisplacementGizmos=true;
 
     public getSpline():SplineContainer|null {
         return this.spline||this.node.getComponent(SplineContainer)||

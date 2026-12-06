@@ -109,3 +109,7 @@ Phase 3.8d2c adds opt-in candidate index labels (World XY line glyphs, not billb
 Phase 3.8d2d adds fresh candidate lookup/temporary revision-bound highlight, bounded marker/label budgets, no Scene writes. Label settings remain native component properties only; existing portable authoring schemas are unchanged to preserve compatibility after CI 47074982009 failure. Native acceptance pending.
 
 Phase 3.8d2e adds Population/Diagnostics installable geometry, Graph, reference CSV and PD01–PD10 checklist. Headless graph checks use analytic positions and mock obstacles/peers; native rendering, selection, physics and persistence remain NOT RUN. Candidate Inspection CI 47075960202 PASS.
+
+## Roadmap reconciliation after Train 5.3f1
+
+Train fixed/dynamic rigid, coupler, bogie, slack and braking stress regressions and installable example are implemented; CI 47618658124 PASS, DT01–DT08 native NOT RUN. Earlier density/material masks, population batch and graph, continuous proof, texture baking and placement CSV/index labels have subsequent implementation entries; the older scope bullets are historical, not proof that those capabilities are absent. Do not close native gates or infer exact rotating geometry/animated footprint/server authority from these entries. Noise preview (3.8a2) now has an opt-in selected-only drawer, pending its new CI and native verification. Remaining feature expansion must be distinguished from evidence collection and explicit release-scope approval.
