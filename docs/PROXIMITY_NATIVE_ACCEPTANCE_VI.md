@@ -152,3 +152,7 @@ Physical Rolling Junctions defaults OFF. Enable only for coincident aligned open
 ### Rolling time preservation (3.6d2a2b1)
 
 Successful positive-speed rolling FirstOther transfers now consume only the actual analytic prefix time; continue on the destination in the same update. At most 16 leg proposals and 10 seconds per update, remaining time is discarded at the cap or on a stop, wait, emergency, callback invalidation or zero-time seam. Nonrolling behavior unchanged. Verify one large tick versus partitioned elapsed time, short destination, callback pause and recursive update. Geometry edits must update native revision for cached world arc invalidation. Native NOT RUN; no guarantee of identical multi-junction partition results or moving-leader simulation.
+
+### Physical ShortestRoute (3.6d2a2b2a)
+
+Use Physical Motion, Enable Traffic Capacity, ShortestRoute, valid open Route Destination, Stop On Route Arrival ON and Physical Rolling Junctions OFF. Route solver filters noncoincident transfers (max gap 1e-5 or stricter authored limit). Follower stops at each selected switch and at the exact route goal, including an interior progress or initial pose. Verify red/green, no early reservation, one arrival, unreachable destination and route change while waiting (pause/replan required). No congestion reroute or rolling ShortestRoute yet. Native NOT RUN.

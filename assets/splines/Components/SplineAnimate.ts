@@ -1222,7 +1222,14 @@ export class SplineAnimate extends Component {
         const target=this.target||this.node;
         if(this.method!==AnimateMethod.Speed||this.loopMode!==LoopMode.Once||this.easing!==Easing.Linear||spline.closed)
             return 'Physical Motion requires Speed, Once, Linear and an open spline.';
-        const routed=this.junctionMode===JunctionMode.FirstOther&&this.enableTrafficCapacity;
+        const shortest=this.junctionMode===JunctionMode.ShortestRoute;
+        const routed=(this.junctionMode===JunctionMode.FirstOther||shortest)&&this.enableTrafficCapacity;
+        if(shortest&&(!this.routeDestination||!this.stopOnRouteArrival||this.physicalRollingJunctions||
+            !Number.isFinite(this.routeDestinationProgress)||this.routeDestinationProgress<0||this.routeDestinationProgress>1||
+            this.routeDestination.closed||this.routeDestination.enabled===false||this.routeDestination.node?.isValid===false||
+            !Number.isFinite(this.routeTransferPenalty)||this.routeTransferPenalty<0||
+            !Number.isFinite(this.routeMaxWorldGap)||this.routeMaxWorldGap<0))
+            return 'Physical ShortestRoute requires a valid open destination, Stop On Route Arrival and rolling disabled.';
         if((!routed&&(this.junctionMode!==JunctionMode.Off||this.enableTrafficCapacity||
             this.isWaitingForTraffic||this.trafficReservation))||
             this.enableProximityAvoidance||this.enableLanePlacement||this.enableLaneChange||
@@ -1249,9 +1256,38 @@ export class SplineAnimate extends Component {
             return 'Invalid Physical Motion speed or acceleration.';
         return '';
     }
+    /** Read-only ShortestRoute resolves the first actual switch from the
+     * current direction and anchor. Never choose a speculative exit via
+     * On Reach or mutate admission state while forecasting. */
+    private physicalShortestJunction(spline:SplineContainer,from:number,dir:Direction):PhysicalJunctionStop|null{
+        const route=planSplineRoute(spline,from,this.routeDestination!,this.routeDestinationProgress,{
+            startDirection:dir,transferPenalty:this.routeTransferPenalty,
+            costSpace:this.routeCostSpace===RouteCostSpace.World?'world':'local',
+            maxWorldGap:this.routeMaxWorldGap>0?Math.min(1e-5,this.routeMaxWorldGap):1e-5,
+        });
+        if(!route)throw Error('Physical ShortestRoute destination is unreachable.');
+        const id=spline.node.uuid;
+        for(const step of route.steps){
+            if(step.kind==='travel'){
+                if(step.splineId!==id||step.direction!==dir||dir*(step.toProgress-step.fromProgress)<0)
+                    throw Error('Unsupported Physical ShortestRoute travel leg.');
+                continue;
+            }
+            const junction=route.junctions.get(step.junctionId);
+            const entry=junction?.connections[step.entryIndex],link=junction?.connections[step.exitIndex];
+            if(!junction||!entry||!link||entry.spline!==spline||step.fromSplineId!==id||
+                !link.spline||dir*(entry.getProgress()-from)<0)
+                throw Error('Invalid Physical ShortestRoute first transfer.');
+            return {junction,entryIndex:step.entryIndex,exitIndex:step.exitIndex,link,progress:entry.getProgress()};
+        }
+        if(spline!==this.routeDestination||dir*(this.routeDestinationProgress-from)<0)
+            throw Error('Physical ShortestRoute has no reachable forward arrival.');
+        return null;
+    }
     /** FirstOther is deterministic and does not advance RoundRobin or
-     * call On Reach. All transfers stop at the marker in this initial slice. */
+     * call On Reach. All ShortestRoute transfers stop in this slice. */
     private physicalNextJunction(spline:SplineContainer,from:number,dir:Direction):PhysicalJunctionStop|null{
+        if(this.junctionMode===JunctionMode.ShortestRoute)return this.physicalShortestJunction(spline,from,dir);
         if(this.junctionMode!==JunctionMode.FirstOther)return null;
         let best:PhysicalJunctionStop|null=null;
         let scanned=0;
@@ -1280,7 +1316,11 @@ export class SplineAnimate extends Component {
         spline:SplineContainer;progress:number;direction:Direction
     }{
         const {junction,entryIndex,exitIndex,link,progress}=stop;
-        const entry=junction.connections[entryIndex],exit=junction.pick(entryIndex,'first');
+        const entry=junction.connections[entryIndex];
+        const selected=this.junctionMode===JunctionMode.ShortestRoute?
+            this.physicalShortestJunction(spline,progress,dir):null;
+        const exit=this.junctionMode===JunctionMode.ShortestRoute?
+            (this.samePhysicalJunction(stop,selected)?{index:exitIndex,link}:null):junction.pick(entryIndex,'first');
         if(!junction.enabled||!SplineJunction.active.has(junction)||entry?.spline!==spline||
             entry.getProgress()!==progress||exit?.index!==exitIndex||exit.link!==link||!link.spline)
             throw Error('Physical Motion junction changed; seek or restart to replan.');
@@ -1429,10 +1469,22 @@ export class SplineAnimate extends Component {
             if(!onCenterline(from))throw Error('Physical Motion Target is off the centerline; seek or restart to resynchronize.');
             const junctionMode=this.junctionMode,capacity=this.enableTrafficCapacity,priority=this.trafficPriority,
                 rolling=this.physicalRollingJunctions;
+            const routeSettings=[this.routeDestination,this.routeDestinationProgress,this.stopOnRouteArrival,
+                this.routeTransferPenalty,this.routeCostSpace,this.routeMaxWorldGap];
+            const sameRoute=()=>routeSettings.every((v,i)=>v===[this.routeDestination,this.routeDestinationProgress,
+                this.stopOnRouteArrival,this.routeTransferPenalty,this.routeCostSpace,this.routeMaxWorldGap][i]);
+            if(junctionMode===JunctionMode.ShortestRoute&&this.routeArrived){
+                this.playing=false;this.resetPhysicalMotion();return;
+            }
+            const goal=this.pendingRouteArrival(spline);
+            if(goal!==null&&goal===from){
+                this.resetPhysicalMotion();this.notifyRouteArrival(spline,goal,dir);return;
+            }
             const junction=this.physicalNextJunction(spline,from,dir);
             const destination=junction?this.physicalExit(junction,spline,dir):null;
             const rollingClearance=junction&&destination?this.physicalRollingClearance(junction,spline,dir,destination):0;
-            const span=trafficArcSpan(arc,from,dir,junction?.progress),headway=this.enableHeadway,lane=this.currentLaneId,gap=this.headwayWorldGap;
+            const arrival=goal!==null&&dir*(goal-from)>=0&&(!junction||dir*(goal-junction.progress)<=0)?goal:null;
+            const span=trafficArcSpan(arc,from,dir,arrival??junction?.progress),headway=this.enableHeadway,lane=this.currentLaneId,gap=this.headwayWorldGap;
             const peek=(p:number)=>headway?splineHeadwayRegistry.peek(this,spline,p,dir,sourceArc,false,gap,lane):null;
             const initial=peek(from),stopDistance=Math.min(1e7,span.availableDistance+rollingClearance,initial?.availableWorldDistance??Infinity);
             const targetSpeed=Math.min(1000,this.speed*followerControllerRate(this)),acceleration=this.physicalAcceleration,
@@ -1446,7 +1498,7 @@ export class SplineAnimate extends Component {
             const valid=()=>this.playing&&this.enablePhysicalMotion&&this.physicalEpoch===epoch&&
                 this.source()===spline&&(this.target||this.node)===target&&target.parent===parent&&
                 this._travelDirection===dir&&this.junctionMode===junctionMode&&this.enableTrafficCapacity===capacity&&this.trafficPriority===priority&&this.physicalRollingJunctions===rolling&&
-                this.samePhysicalJunction(junction,this.physicalNextJunction(spline,from,dir))&&this.enableHeadway===headway&&(!headway||(this.currentLaneId===lane&&this.headwayWorldGap===gap))&&
+                sameRoute()&&this.samePhysicalJunction(junction,this.physicalNextJunction(spline,from,dir))&&this.enableHeadway===headway&&(!headway||(this.currentLaneId===lane&&this.headwayWorldGap===gap))&&
                 this.physicalAcceleration===acceleration&&this.physicalDeceleration===deceleration&&
                 Math.min(1000,this.speed*followerControllerRate(this))===targetSpeed&&
                 !this.physicalConfigurationError(spline)&&headwayWorldArc(spline)===sourceArc;
@@ -1508,6 +1560,18 @@ export class SplineAnimate extends Component {
                 this.headwayStatus(blocked,spline,remaining.leader,remaining.nearestWorldGap);
             }
             if(!valid()||this.currentProgress!==final||!onCenterline(final)){this.resetPhysicalMotion();return;}
+            if(arrival!==null&&final===arrival){
+                // Route arrival wins over a coincident junction. Deliver
+                // the boundary event as well only for a true spline endpoint.
+                this.resetPhysicalMotion();
+                if(final===(dir===1?1:0)){
+                    this.playing=false;this.reachedBoundary(dir);
+                    if(this.physicalEpoch!==epoch+1||!sameRoute()||this.source()!==spline||
+                        this.currentProgress!==final)return;
+                }
+                this.notifyRouteArrival(spline,arrival,dir);
+                return;
+            }
             if(junction&&final===junction.progress){
                 // Revalidate the destination immediately before any gate
                 // mutation. Reach callbacks may change signal/capacity.

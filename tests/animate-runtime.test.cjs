@@ -682,15 +682,15 @@ try {
       assert.equal(split.currentSpline,dst);near(split.target.worldPosition.x,9);
       near(split.currentPhysicalSpeed,6);split.onDisable();
       const reentrant=make();reentrant.physicalRollingJunctions=true;
-      gate.onSwitch=()=>reentrant.update(10);
+      gate.onSwitch=[()=>reentrant.update(10)];
       reentrant.update(3);near(reentrant.target.worldPosition.x,9);
       reentrant.onDisable();
-      gate.onSwitch=e=>near(e.target.worldPosition.x,5);
+      gate.onSwitch=[e=>near(e.target.worldPosition.x,5)];
       const callbackPause=make();callbackPause.physicalRollingJunctions=true;
-      gate.onSwitch=()=>callbackPause.pause();
+      gate.onSwitch=[()=>callbackPause.pause()];
       callbackPause.update(3);near(callbackPause.target.worldPosition.x,5);
       near(callbackPause.currentPhysicalSpeed,0);assert(!callbackPause.isPlaying);callbackPause.onDisable();
-      gate.onSwitch=e=>near(e.target.worldPosition.x,5);
+      gate.onSwitch=[e=>near(e.target.worldPosition.x,5)];
       const late=make();late.physicalRollingJunctions=true;
       gate.onReach=[()=>gate.setTrafficSignal(1,PhysicalSignal.Red)];
       late.update(3);assert(late.isWaitingForTraffic);near(late.currentPhysicalSpeed,0);
@@ -711,6 +711,28 @@ try {
       assert(short.currentPhysicalSpeed>0&&short.currentPhysicalSpeed<=Math.sqrt(8)+1e-7,
         JSON.stringify({speed:short.currentPhysicalSpeed,error:short.physicalMotionError}));
       short.update(1);near(short.target.worldPosition.x,6);near(short.currentPhysicalSpeed,0);short.onDisable();
+      dst.evaluateWorldPosition=p=>new Vec3(5+p*10,0,0);dstRevision++;
+      // ShortestRoute with a destination in the middle of the next spline.
+      const routed=make();routed.followRouteTo(dst,.3,true);
+      let arrived=0;routed.onRouteArrived=[e=>{arrived++;near(e.progress,.3);}];
+      gate.setTrafficSignal(1,PhysicalSignal.Red);
+      routed.update(5);assert(routed.isWaitingForTraffic&&routed.isPlaying);
+      near(routed.currentProgress,.5);near(routed.currentPhysicalSpeed,0);
+      gate.setTrafficSignal(1,PhysicalSignal.Green);
+      routed.update(.1);assert.equal(routed.currentSpline,dst);
+      routed.update(5);near(routed.target.worldPosition.x,8);near(routed.currentPhysicalSpeed,0);
+      assert(!routed.isPlaying&&routed.routeArrived);assert.equal(arrived,1);
+      routed.update(1);assert.equal(arrived,1);routed.onDisable();
+      const direct=make();direct.followRouteTo(src,.3,true);
+      direct.update(5);near(direct.currentProgress,.3);near(direct.currentPhysicalSpeed,0);
+      assert(direct.routeArrived&&!direct.isPlaying);direct.onDisable();
+      const immediate=make();immediate.followRouteTo(src,0,true);
+      immediate.update(1);assert(immediate.routeArrived&&!immediate.isPlaying);immediate.onDisable();
+      const unreachable=make();const isolated={...src,node:new Node('unreachable-physical')};
+      isolated.node.worldMatrix=src.node.worldMatrix;
+      unreachable.followRouteTo(isolated,.5,true);unreachable.update(1);
+      assert(!unreachable.isPlaying&&unreachable.physicalMotionError.includes('unreachable'));
+      near(unreachable.currentProgress,0);unreachable.onDisable();
       const bad=make();dst.evaluateWorldPosition=p=>new Vec3(6+p*10,0,0);dstRevision++;
       bad.update(1);assert(!bad.isPlaying&&bad.physicalMotionError.includes('coincident'));near(bad.currentProgress,0);
       assert.equal(splineTrafficGate.count(gate,1),0);bad.onDisable();gate.onDisable();
