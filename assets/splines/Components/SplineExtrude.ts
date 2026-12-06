@@ -1,6 +1,8 @@
-import { _decorator, Component, MeshRenderer, Mesh, Material, Vec3, Quat, Mat4, Color, utils, Enum } from 'cc';
+import { _decorator, CCBoolean, Component, MeshRenderer, Mesh, Material, Vec3, Quat, Mat4, Color, utils, Enum } from 'cc';
 import { SplineContainer } from '../Core/SplineContainer';
-import { createWorldFrameField, MAX_WORLD_FRAME_STEPS } from '../Core/SplineWorldFrames';
+import { SplineNoise } from './SplineNoise';
+import { NoiseField, captureNoiseField } from '../Core/SplineNoiseMath';
+import { createWorldFrameField, displaceNoiseWorldFrames, MAX_WORLD_FRAME_STEPS } from '../Core/SplineWorldFrames';
 import { SplinePositionMode, toNormalizedRange } from '../Core/SplinePosition';
 Enum(SplinePositionMode);
 import { buildMeshGizmoLines, MeshGizmoLines } from '../Core/SplineMeshGizmos';
@@ -17,6 +19,7 @@ const {ccclass,property,menu,executeInEditMode,requireComponent}= _decorator;
 @requireComponent(MeshRenderer)
 export class SplineExtrude extends Component {
     @property({type:SplineContainer}) spline:SplineContainer|null=null;
+    @property({type:CCBoolean,tooltip:'Use Spline Noise Layers on this Extrude Node. Visual geometry only.'}) useNoiseLayers=false;
     @property({min:0.001}) radius=0.08;
     @property({min:3,max:64,step:1}) sides=10;
     @property({min:3,max:128,step:1,tooltip:'Samples per cubic segment'}) segmentsPerCurve=12;
@@ -72,7 +75,20 @@ export class SplineExtrude extends Component {
         if(!this.rebuildOnChange||!this.source())return;
         const rev=this.signature();if(rev!==this._revision)this.rebuild();
     }
-    private signature():string{return JSON.stringify([this.source()?.getRevision(),this.source()?.node.worldMatrix.m00,this.source()?.node.worldMatrix.m01,this.source()?.node.worldMatrix.m04,this.source()?.node.worldMatrix.m05,this.source()?.node.worldMatrix.m08,this.source()?.node.worldMatrix.m09,this.source()?.node.worldMatrix.m12,this.source()?.node.worldMatrix.m13,this.source()?.node.worldMatrix.m14,this.node.worldMatrix.m00,this.node.worldMatrix.m05,this.node.worldMatrix.m10,this.node.worldMatrix.m12,this.node.worldMatrix.m13,this.node.worldMatrix.m14,this.radius,this.endRadius,this.startProgress,this.endProgress,this.rangeMode,this.startDistance,this.endDistance,this.sides,this.segmentsPerCurve,this.capEnds,this.flipNormals,this.uvTiling,this.gizmoEdgeLimit]);}
+    private noiseField():NoiseField|null{
+        if(!this.useNoiseLayers)return null;
+        const noise=this.getComponent(SplineNoise);
+        if(!noise||noise.node!==this.node||noise.node.isValid===false)
+            throw Error('Spline Extrude Noise Layers requires Spline Noise Layers on the Extrude Node.');
+        return captureNoiseField(noise);
+    }
+    private signature():string{
+        const s=this.source(),a=s?.node.worldMatrix,b=this.node.worldMatrix;
+        const matrix=(m:Mat4|undefined)=>m?[m.m00,m.m01,m.m02,m.m04,m.m05,m.m06,m.m08,m.m09,m.m10,m.m12,m.m13,m.m14]:[];
+        return JSON.stringify([s?.getRevision(),matrix(a),matrix(b),this.useNoiseLayers,this.noiseField(),
+            this.radius,this.endRadius,this.startProgress,this.endProgress,this.rangeMode,this.startDistance,this.endDistance,
+            this.sides,this.segmentsPerCurve,this.capEnds,this.flipNormals,this.uvTiling,this.gizmoEdgeLimit]);
+    }
     public rebuild():void{
         const source=this.source(),renderer=this.getComponent(MeshRenderer);
         this.syncMaterial(renderer);
@@ -95,26 +111,48 @@ export class SplineExtrude extends Component {
         const append=(p:Vec3,n:Vec3,u:number,w:number):void=>{
             positions.push(p.x,p.y,p.z);normals.push(this.flipNormals?-n.x:n.x,this.flipNormals?-n.y:n.y,this.flipNormals?-n.z:n.z);uvs.push(u,w);
         };
-        const worldFrames=createWorldFrameField(source,start,end,rings);
+        const noise=this.noiseField();
+        const sourceFrames=createWorldFrameField(source,start,end,rings).frames;
+        const worldFrames=noise?displaceNoiseWorldFrames(sourceFrames,noise,source.closed,source.closed&&start===0&&end===1):sourceFrames;
+        const displaced=worldFrames!==sourceFrames;
         const length=source.length,uvScale=Math.max(.001,this.uvTiling);
+        // The legacy UV contract uses source local arc length. Only an
+        // effective displacement opts into the sampled world chord metric.
+        let worldDistance=0;
+        const m=this.node.worldMatrix;
+        // Transform a desired world normal into renderer-local coordinates
+        // by A^T, the inverse of the renderer's normal transform.
+        const normalToLocal=(out:Vec3,n:{x:number;y:number;z:number},sign=1)=>{
+            out.set(sign*(m.m00*n.x+m.m01*n.y+m.m02*n.z),
+                sign*(m.m04*n.x+m.m05*n.y+m.m06*n.z),
+                sign*(m.m08*n.x+m.m09*n.y+m.m10*n.z));
+            return Vec3.normalize(out,out);
+        };
         const cosine=new Array<number>(sides+1),sine=new Array<number>(sides+1);
         for(let j=0;j<=sides;j++){const angle=j/sides*Math.PI*2;cosine[j]=Math.cos(angle);sine[j]=Math.sin(angle);}
         const worldPos=new Vec3(),right=new Vec3(),up=new Vec3(),centerLocal=new Vec3();
         const normal=new Vec3(),aNormal=new Vec3(),bNormal=new Vec3(),radial=new Vec3(),vertex=new Vec3(),localNormal=new Vec3();
         for(let i=0;i<ringCount;i++) {
-            const f=worldFrames.frames[i];worldPos.set(f.position.x,f.position.y,f.position.z);
+            const f=worldFrames[i];worldPos.set(f.position.x,f.position.y,f.position.z);
+            if(displaced&&i>0){
+                const prev=worldFrames[i-1].position;
+                worldDistance+=Math.hypot(f.position.x-prev.x,f.position.y-prev.y,f.position.z-prev.z);
+            }
             right.set(f.right.x,f.right.y,f.right.z);up.set(f.up.x,f.up.y,f.up.z);
             const t=start+(i/rings)*span;
-            const ringRadius=radius+(endRadius-radius)*(i/rings),v=(t-start)*length*uvScale;
+            const ringRadius=radius+(endRadius-radius)*(i/rings),v=displaced?worldDistance*uvScale:(t-start)*length*uvScale;
             Vec3.transformMat4(centerLocal,worldPos,inverse);
             for(let j=0;j<=sides;j++){
                 Vec3.multiplyScalar(aNormal,right,cosine[j]);Vec3.multiplyScalar(bNormal,up,sine[j]);
                 Vec3.add(normal,aNormal,bNormal);
                 Vec3.add(vertex,worldPos,Vec3.multiplyScalar(radial,normal,ringRadius));
                 Vec3.transformMat4(vertex,vertex,inverse);
-                // Preserve the original transformed radial normal formula.
-                Vec3.subtract(localNormal,vertex,centerLocal);
-                Vec3.normalize(localNormal,localNormal);
+                // Preserve exact legacy normals without displacement.
+                if(displaced)normalToLocal(localNormal,normal);
+                else{
+                    Vec3.subtract(localNormal,vertex,centerLocal);
+                    Vec3.normalize(localNormal,localNormal);
+                }
                 append(vertex,localNormal,j/sides,v);
             }
         }
@@ -126,13 +164,22 @@ export class SplineExtrude extends Component {
         }
         if(!closed&&this.capEnds){
             for(let side=0;side<2;side++){
-                const t=side===0?start:end,center=source.evaluateWorldPosition(t),norm=source.evaluateTangent(t);
-                Vec3.transformQuat(norm,norm,source.node.worldRotation);
-                if(side===0)Vec3.multiplyScalar(norm,norm,-1);
-                const centerLocal=Vec3.transformMat4(new Vec3(),center,inverse);
-                const inverseRotation=Quat.invert(new Quat(),this.node.worldRotation);
-                const faceNorm=Vec3.transformQuat(new Vec3(),norm,inverseRotation);
-                Vec3.normalize(faceNorm,faceNorm);
+                const t=side===0?start:end;
+                let centerLocal:Vec3,faceNorm:Vec3;
+                if(displaced){
+                    const frame=worldFrames[side===0?0:rings];
+                    centerLocal=Vec3.transformMat4(new Vec3(),
+                        new Vec3(frame.position.x,frame.position.y,frame.position.z),inverse);
+                    faceNorm=normalToLocal(new Vec3(),frame.tangent,side===0?-1:1);
+                }else{
+                    const center=source.evaluateWorldPosition(t),norm=source.evaluateTangent(t);
+                    Vec3.transformQuat(norm,norm,source.node.worldRotation);
+                    if(side===0)Vec3.multiplyScalar(norm,norm,-1);
+                    centerLocal=Vec3.transformMat4(new Vec3(),center,inverse);
+                    const inverseRotation=Quat.invert(new Quat(),this.node.worldRotation);
+                    faceNorm=Vec3.transformQuat(new Vec3(),norm,inverseRotation);
+                    Vec3.normalize(faceNorm,faceNorm);
+                }
                 const centerIndex=positions.length/3;append(centerLocal,faceNorm,0.5,0.5);
                 const beginIndex=positions.length/3,originalStart=side===0?0:rings*stride;
                 for(let j=0;j<=sides;j++){
@@ -146,11 +193,11 @@ export class SplineExtrude extends Component {
                 }
             }
         }
-        this._meshGizmo=buildMeshGizmoLines(positions,indices,this.gizmoEdgeLimit);
+        const meshGizmo=buildMeshGizmoLines(positions,indices,this.gizmoEdgeLimit);
         const mesh=utils.createMesh({positions,normals,uvs,indices});
-        renderer.mesh=mesh;
+        try{renderer.mesh=mesh;}catch(error){mesh.destroy();throw error;}
         if(this._mesh&&this._mesh!==mesh)this._mesh.destroy();
-        this._mesh=mesh;
+        this._mesh=mesh;this._meshGizmo=meshGizmo;
         this.syncMaterial(renderer);
         this._revision=this.signature();
     }

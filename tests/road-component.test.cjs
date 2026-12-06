@@ -342,6 +342,86 @@ try{
   // use the same cap, rather than indexing past the sampled frame array.
   extrude.spline={...steep,segmentCount:100};extrude.sides=3;extrude.segmentsPerCurve=128;
   extrude.rebuild();assert.equal(renderer.mesh.data.positions.length,2049*4*3);
+  // Extrude Noise Layers: exact legacy bypass, displaced UV distance,
+  // cap centers/normals, crop phase, closed seam and failure-safe cache.
+  {
+   const {SplineNoise}=require(path.join(out,'Components','SplineNoise.js'));
+   const {captureNoiseField}=require(path.join(out,'Core','SplineNoiseMath.js'));
+   const {displaceNoiseWorldFrames}=require(path.join(out,'Core','SplineWorldFrames.js'));
+   const noise=roadNode.getComponent(SplineNoise),layer=noise.layers[0];
+   const close=(a,b)=>assert(Math.abs(a-b)<1e-7,a+' != '+b);
+   const nearVec=(a,b)=>a.forEach((x,i)=>close(x,b[i]));
+   const vector=(v)=>[v.x,v.y,v.z];
+   const vertex=(data,i)=>data.positions.slice(3*i,3*i+3);
+   const normal=(data,i)=>data.normals.slice(3*i,3*i+3);
+   const ringCenter=(data,i)=>vertex(data,i*9).map((x,k)=>(x+vertex(data,i*9+4)[k])/2);
+   extrude.spline=source;extrude.segmentsPerCurve=32;extrude.sides=8;extrude.radius=.4;
+   extrude.startProgress=0;extrude.endProgress=1;extrude.capEnds=false;extrude.useNoiseLayers=false;
+   extrude.rebuild();const plain=renderer.mesh.data;
+   const before=renderer.mesh,beforeGizmo=extrude.getMeshGizmoGeometry();
+   roadNode.components=roadNode.components.filter(c=>c!==noise);
+   extrude.useNoiseLayers=true;assert.throws(()=>extrude.rebuild(),/Extrude Node/);
+   assert.equal(renderer.mesh,before);assert.equal(extrude.getMeshGizmoGeometry(),beforeGizmo);
+   roadNode.components.push(noise);
+   noise.enabled=true;layer.frequency=2;layer.amplitude=new Vec3(.25,.15,.05);layer.fadeEnds=0;
+   const frames=displaceNoiseWorldFrames(createWorldFrameField(source,0,1,32).frames,captureNoiseField(noise),false,false);
+   extrude.capEnds=true;extrude.rebuild();const noisy=renderer.mesh.data;
+   assert.equal(noisy.positions.length/3,33*9+20);
+   let distance=0;
+   for(let i=0;i<=32;i++){
+    const f=frames[i];nearVec(ringCenter(noisy,i),vector(f.position));
+    for(let j=0;j<8;j++)close(Math.hypot(...vertex(noisy,i*9+j).map((x,k)=>x-vector(f.position)[k])),.4);
+    if(i){const a=frames[i-1].position,b=f.position;distance+=Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);}
+    close(noisy.uvs[(i*9)*2+1],distance*extrude.uvTiling);
+   }
+   for(const [i,f,sign] of [[297,frames[0],-1],[307,frames[32],1]]){
+    nearVec(vertex(noisy,i),vector(f.position));
+    for(let j=0;j<10;j++)nearVec(normal(noisy,i+j),vector(f.tangent).map(x=>x*sign));
+   }
+   const flippedIndices=noisy.indices.slice();
+   extrude.flipNormals=true;extrude.rebuild();const flipped=renderer.mesh.data;
+   assert.deepEqual(flipped.positions,noisy.positions);
+   flipped.normals.forEach((n,i)=>close(n,-noisy.normals[i]));
+   for(let i=0;i<flipped.indices.length;i+=3){
+    assert.equal(flipped.indices[i],flippedIndices[i]);assert.equal(flipped.indices[i+1],flippedIndices[i+2]);assert.equal(flipped.indices[i+2],flippedIndices[i+1]);
+   }
+   extrude.flipNormals=false;extrude.capEnds=false;extrude.startProgress=.25;extrude.endProgress=.75;extrude.rebuild();
+   for(let i=0;i<=16;i++)nearVec(ringCenter(renderer.mesh.data,i),ringCenter(noisy,i+8));
+   close(renderer.mesh.data.uvs[1],0);
+   const stable=renderer.mesh,gizmo=extrude.getMeshGizmoGeometry();
+   noise.showGizmos=!noise.showGizmos;noise.gizmoSamples=64;extrude.update();assert.equal(renderer.mesh,stable);
+   layer.frequency=0;assert.throws(()=>extrude.rebuild());assert.equal(renderer.mesh,stable);assert.equal(extrude.getMeshGizmoGeometry(),gizmo);assert(!stable.destroyed);
+   layer.frequency=2;layer.seed++;extrude.update();assert(stable.destroyed);layer.seed--;
+   extrude.startProgress=0;extrude.endProgress=1;noise.enabled=false;extrude.rebuild();assert.deepEqual(renderer.mesh.data,plain);
+   noise.enabled=true;layer.amplitude=new Vec3();extrude.rebuild();assert.deepEqual(renderer.mesh.data,plain);
+   // Closed constant-radius tube: exact first/last sampled section and
+   // no caps, while longitudinal UV accumulates full displaced loop length.
+   layer.amplitude=new Vec3(.2,.1,0);
+   const circle={...source,closed:true,evaluatePosition:t=>new Vec3(5*Math.sin(2*Math.PI*t),0,5*Math.cos(2*Math.PI*t)),
+    evaluateWorldPosition:t=>new Vec3(5*Math.sin(2*Math.PI*t),0,5*Math.cos(2*Math.PI*t)),
+    evaluateTangent:t=>new Vec3(Math.cos(2*Math.PI*t),0,-Math.sin(2*Math.PI*t))};
+   extrude.spline=circle;extrude.segmentsPerCurve=64;extrude.capEnds=true;extrude.rebuild();
+   const loop=renderer.mesh.data;assert.equal(loop.positions.length/3,65*9);
+   for(let j=0;j<9;j++){nearVec(vertex(loop,j),vertex(loop,64*9+j));nearVec(normal(loop,j),normal(loop,64*9+j));}
+   assert(loop.uvs[64*9*2+1]>0);
+   // Nonuniform output scale: positions remain world-space rings, and
+   // cap/side normals use transpose(A) rather than inverse rotation.
+   extrude.spline=source;extrude.segmentsPerCurve=32;
+   const oldInvert=Mat4.invert,oldMatrix=roadNode.worldMatrix;
+   try{
+    roadNode.worldMatrix=new Mat4();Object.assign(roadNode.worldMatrix,{m00:2,m05:.5,m10:3,m12:4,m13:-2,m14:7});
+    Mat4.invert=(o,a)=>Object.assign(o,{m00:1/a.m00,m05:1/a.m05,m10:1/a.m10,m12:-a.m12/a.m00,m13:-a.m13/a.m05,m14:-a.m14/a.m10});
+    extrude.rebuild();const scaled=renderer.mesh.data,m=roadNode.worldMatrix;
+    const world=(v)=>[v[0]*m.m00+m.m12,v[1]*m.m05+m.m13,v[2]*m.m10+m.m14];
+    const worldNormal=(v)=>{const n=[v[0]/m.m00,v[1]/m.m05,v[2]/m.m10],l=Math.hypot(...n);return n.map(x=>x/l);};
+    const f=displaceNoiseWorldFrames(createWorldFrameField(source,0,1,32).frames,captureNoiseField(noise),false,false);
+    nearVec(world(vertex(scaled,297)),vector(f[0].position));
+    nearVec(worldNormal(normal(scaled,297)),vector(f[0].tangent).map(x=>-x));
+    nearVec(worldNormal(normal(scaled,0)),vector(f[0].right));
+    nearVec(world(ringCenter(scaled,16)),vector(f[16].position));
+   }finally{Mat4.invert=oldInvert;roadNode.worldMatrix=oldMatrix;}
+   extrude.useNoiseLayers=false;extrude.capEnds=false;
+  }
   extrude.onDestroy();
   // Runtime Road samples width only once per ring, with a single batch.
   road.spline=source;road.samplesPerCurve=16;road.width=2;
