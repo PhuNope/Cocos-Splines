@@ -73,3 +73,28 @@ export function sampleNoiseLayers(
     }
     return result;
 }
+
+export interface NoiseField {
+    seed:number;layers:ReadonlyArray<NoiseLayerConfig>;
+}
+/** Validate and detach effective authored values; disabled rows are inert.
+ * Graph closure is determined by each upstream path, not a host spline. */
+export function compileNoiseField(field:NoiseField|undefined):NoiseField{
+    if(!field||!Array.isArray(field.layers)||field.layers.length>16)
+        throw Error('Spline Noise requires an assigned field with at most 16 layers.');
+    if(field.layers.some(layer=>!layer||typeof layer.enabled!=='boolean'))
+        throw Error('Invalid Spline Noise layer.');
+    sampleNoiseLayers(field.layers,0,field.seed,false);
+    return {seed:field.seed,layers:field.layers.filter(layer=>layer.enabled).map(layer=>({
+        enabled:true,frequency:layer.frequency,octaves:layer.octaves,persistence:layer.persistence,
+        phase:layer.phase,seed:layer.seed,amplitude:{x:layer.amplitude.x,y:layer.amplitude.y,z:layer.amplitude.z},
+        fadeEnds:layer.fadeEnds,
+    }))};
+}
+/** Capture enabled layers without depending on engine objects or preview state. */
+export function captureNoiseField(component:{enabled:boolean;seed:number;layers:ReadonlyArray<NoiseLayerConfig>}):NoiseField{
+    return compileNoiseField(component.enabled===false?{seed:0,layers:[]}:{seed:component.seed,layers:component.layers});
+}
+export function hasNoiseDisplacement(field:NoiseField):boolean{
+    return field.layers.some(l=>l.enabled&&(l.amplitude.x!==0||l.amplitude.y!==0||l.amplitude.z!==0));
+}

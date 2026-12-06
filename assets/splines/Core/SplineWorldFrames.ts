@@ -1,6 +1,7 @@
 import { Vec3 } from 'cc';
 import { SplineContainer } from './SplineContainer';
-import { buildStableFrames, FrameInput, StableFrame, interpolateStableFrame } from './SplineStableFrames';
+import { buildStableFrames, FrameInput, StableFrame, FrameVec3, interpolateStableFrame } from './SplineStableFrames';
+import {NoiseField,compileNoiseField,hasNoiseDisplacement,sampleNoiseLayers} from './SplineNoiseMath';
 
 export const MAX_WORLD_FRAME_STEPS=2048;
 /** World-space frame field shared by mesh generating components. Handles
@@ -51,4 +52,55 @@ export function createWorldFrameField(source:SplineContainer,begin=0,end=1,steps
         return {...frame,position:exact.position};
     };
     return {frames,at};
+}
+
+/** Displace stable World frames in the original frame basis, then rebuild
+ * their orientation from the displaced sampled centerline. The original
+ * normalized spline progress survives cropping; closed noise is periodic
+ * even when only a portion of a closed spline is rendered.
+ * This is sampled geometry, not an exact deformed spline evaluator. */
+export function displaceNoiseWorldFrames(frames:StableFrame[],field:NoiseField,sourceClosed:boolean,fullClosed:boolean):StableFrame[]{
+    const effective=compileNoiseField(field);
+    if(!hasNoiseDisplacement(effective))return frames;
+    const last=frames.length-1;
+    if(last<1||last>MAX_WORLD_FRAME_STEPS||(fullClosed&&(!sourceClosed||last<3)))
+        throw Error('Spline Noise requires a valid sampled path.');
+    const sub=(a:FrameVec3,b:FrameVec3)=>({x:a.x-b.x,y:a.y-b.y,z:a.z-b.z});
+    const add=(a:FrameVec3,b:FrameVec3)=>({x:a.x+b.x,y:a.y+b.y,z:a.z+b.z});
+    const mag=(a:FrameVec3)=>Math.hypot(a.x,a.y,a.z);
+    const unit=(a:FrameVec3):FrameVec3=>{
+        const length=mag(a);
+        if(!Number.isFinite(length)||length<=1e-9)throw Error('Spline Noise produced a degenerate sampled segment.');
+        return {x:a.x/length,y:a.y/length,z:a.z/length};
+    };
+    if(fullClosed&&mag(sub(frames[last].position,frames[0].position))>1e-4)
+        throw Error('Spline Noise requires coincident closed endpoints.');
+    let changed=false;
+    const positions=frames.map((f,i)=>{
+        if(!Number.isFinite(f.t)||f.t<0||f.t>1||(i>0&&f.t<=frames[i-1].t))
+            throw Error('Invalid Spline Noise sample progress.');
+        const n=sampleNoiseLayers(effective.layers,f.t,effective.seed,sourceClosed);
+        const pos={x:f.position.x+f.right.x*n.x+f.up.x*n.y+f.tangent.x*n.z,
+            y:f.position.y+f.right.y*n.x+f.up.y*n.y+f.tangent.y*n.z,
+            z:f.position.z+f.right.z*n.x+f.up.z*n.y+f.tangent.z*n.z};
+        if(![pos.x,pos.y,pos.z].every(Number.isFinite))throw Error('Nonfinite Spline Noise position.');
+        changed=changed||pos.x!==f.position.x||pos.y!==f.position.y||pos.z!==f.position.z;
+        return pos;
+    });
+    if(!changed)return frames;
+    if(fullClosed)positions[last]={...positions[0]};
+    const directions=positions.slice(1).map((p,i)=>unit(sub(p,positions[i])));
+    const inputs=frames.map((f,i)=>{
+        const index=fullClosed&&i===last?0:i;
+        const before=index>0?directions[index-1]:fullClosed?directions[last-1]:directions[0];
+        const after=index<last?directions[index]:directions[last-1];
+        const blend=add(before,after);
+        return {t:f.t,position:positions[i],tangent:mag(blend)>1e-9?unit(blend):after,up:frames[index].up};
+    });
+    const result=buildStableFrames(inputs,fullClosed);
+    if(fullClosed){
+        const first=result[0];
+        result[last]={...result[last],position:{...first.position},tangent:{...first.tangent},right:{...first.right},up:{...first.up}};
+    }
+    return result;
 }

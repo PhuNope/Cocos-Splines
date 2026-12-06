@@ -1,11 +1,13 @@
-import { _decorator, Component, MeshRenderer, Mesh, Material, Vec3, Mat4, Color, utils, Enum } from 'cc';
+import { _decorator, CCBoolean, Component, MeshRenderer, Mesh, Material, Vec3, Mat4, Color, utils, Enum } from 'cc';
 import { EDITOR_NOT_IN_PREVIEW } from 'cc/env';
 import { SplineContainer } from '../Core/SplineContainer';
 import { SplinePositionMode, toNormalizedRange } from '../Core/SplinePosition';
 import { buildRoadGeometry, RoadFrame, RoadUvDirection, RoadCornerMode } from '../Core/SplineRoadMath';
 import { SplineModifiers } from './SplineModifiers';
+import {SplineNoise} from './SplineNoise';
+import {NoiseField,captureNoiseField} from '../Core/SplineNoiseMath';
 import {createModifierValues} from '../Core/SplineModifierMath';
-import { createWorldFrameField, MAX_WORLD_FRAME_STEPS } from '../Core/SplineWorldFrames';
+import { createWorldFrameField, displaceNoiseWorldFrames, MAX_WORLD_FRAME_STEPS } from '../Core/SplineWorldFrames';
 import { estimateMinimumBendRadius } from '../Core/SplineStableFrames';
 Enum(SplinePositionMode);
 Enum(RoadUvDirection);
@@ -29,6 +31,7 @@ const {ccclass,property,menu,executeInEditMode,requireComponent}=_decorator;
 export class SplineRoad extends Component {
     @property({type:SplineContainer,tooltip:'Optional if the Road node is a child of a SplineContainer.'}) spline:SplineContainer|null=null;
     @property({type:SplineModifiers,tooltip:'Optional keyframed width multiplier along the road.'}) modifiers:SplineModifiers|null=null;
+    @property({type:CCBoolean,tooltip:'Use Spline Noise Layers on this Road Node. Visual geometry only.'}) useNoiseLayers=false;
     @property({min:0.05,tooltip:'Total asphalt width, in world units.'}) width=6;
     @property({tooltip:'Road width at the end; <= 0 keeps Width constant.'}) endWidth=-1;
     @property({min:0,tooltip:'Shoulder width on EACH side of the asphalt.'}) shoulderWidth=0.6;
@@ -183,11 +186,18 @@ export class SplineRoad extends Component {
         if(!s)return;
         if(this.signature()!==this._revision)this.rebuild();
     }
+    private noiseField():NoiseField|null{
+        if(!this.useNoiseLayers)return null;
+        const noise=this.getComponent(SplineNoise);
+        if(!noise||noise.node!==this.node||noise.node.isValid===false)
+            throw Error('Spline Road Noise Layers requires Spline Noise Layers on the Road Node.');
+        return captureNoiseField(noise);
+    }
     private signature():string{
         const s=this.getSpline(),a=s?.node.worldMatrix,b=this.node.worldMatrix;
         const matrix=(m:Mat4|undefined)=>m?[m.m00,m.m01,m.m02,m.m04,m.m05,m.m06,m.m08,m.m09,m.m10,m.m12,m.m13,m.m14]:[];
         return JSON.stringify([s?.getRevision(),matrix(a),matrix(b),this.width,this.endWidth,this.shoulderWidth,this.shoulderDrop,
-            this.curbWidth,this.curbHeight,this.thickness,this.modifiers?.getRevision(),this.samplesPerCurve,this.cornerMode,this.cornerTrimSafety,this.startProgress,
+            this.curbWidth,this.curbHeight,this.thickness,this.modifiers?.getRevision(),this.useNoiseLayers,this.noiseField(),this.samplesPerCurve,this.cornerMode,this.cornerTrimSafety,this.startProgress,
             this.endProgress,this.rangeMode,this.startDistance,this.endDistance,this.uvMetersPerRepeat,this.uvDirection,
             this.uvWidthTiles,this.uvReverseAcross,this.uvReverseLength,this.uvOffsetU,this.uvOffsetV,this.capEnds,this.gizmoEdgeLimit]);
     }
@@ -215,8 +225,10 @@ export class SplineRoad extends Component {
             basis.set(vec.x,vec.y,vec.z);Vec3.add(offset,origin,basis);
             Vec3.transformMat4(offset,offset,inv);return Vec3.subtract(new Vec3(),offset,local);
         };
-        const worldFrames=createWorldFrameField(source,begin,end,count);
-        const minRadius=estimateMinimumBendRadius(worldFrames.frames);
+        const noise=this.noiseField();
+        const sourceFrames=createWorldFrameField(source,begin,end,count).frames;
+        const worldFrames=noise?displaceNoiseWorldFrames(sourceFrames,noise,source.closed,source.closed&&begin===0&&end===1):sourceFrames;
+        const minRadius=estimateMinimumBendRadius(worldFrames);
         // Sample each width once at the exact parameter used by RoadMath.
         // Editor bend diagnostics retain their original frame parameters.
         const mods=this.modifiers,widths=mods?new Array<number>(count+1):null;
@@ -224,7 +236,7 @@ export class SplineRoad extends Component {
         if(mods&&widths){
             const fill=(sample:(p:number)=>number)=>{
                 for(let i=0;i<=count;i++)widths[i]=sample(begin+(end-begin)*(i/count));
-                if(EDITOR_NOT_IN_PREVIEW)for(const f of worldFrames.frames)
+                if(EDITOR_NOT_IN_PREVIEW)for(const f of worldFrames)
                     maxWidthMultiplier=Math.max(maxWidthMultiplier,Math.max(.01,sample(f.t)));
             };
             if(typeof mods.withSamplingBatch==='function'){
@@ -242,7 +254,7 @@ export class SplineRoad extends Component {
         }
         let previousWorld:Vec3|null=null,worldDistance=0;
         for(let i=0;i<=count;i++){
-            const f=worldFrames.frames[i],world=new Vec3(f.position.x,f.position.y,f.position.z);
+            const f=worldFrames[i],world=new Vec3(f.position.x,f.position.y,f.position.z);
             const local=Vec3.transformMat4(new Vec3(),world,inv);
             if(previousWorld)worldDistance+=Vec3.subtract(delta,world,previousWorld).length();
             previousWorld=world;
@@ -266,7 +278,7 @@ export class SplineRoad extends Component {
         // shoulder/curb settings; using generated positions preserves mitering.
         const asphaltBand=(this.shoulderWidth>0?1:0)+(this.curbWidth>1e-6&&this.curbHeight>1e-6?2:0);
         const stride=frames.length*2,asphaltBase=asphaltBand*stride;
-        this._junctionRings=frames.map((f,i)=>{
+        const junctionRings=frames.map((f,i)=>{
             const offset=(asphaltBase+i*2)*3,uvOffset=(asphaltBase+i*2)*2;
             return {distance:f.distance,
                 left:new Vec3(geometry.positions[offset],geometry.positions[offset+1],geometry.positions[offset+2]),
@@ -274,10 +286,11 @@ export class SplineRoad extends Component {
                 leftUV:[geometry.uvs[uvOffset],geometry.uvs[uvOffset+1]] as [number,number],
                 rightUV:[geometry.uvs[uvOffset+2],geometry.uvs[uvOffset+3]] as [number,number]};
         });
-        this._meshGizmo=buildMeshGizmoLines(geometry.positions,geometry.indices,this.gizmoEdgeLimit);
+        const meshGizmo=buildMeshGizmoLines(geometry.positions,geometry.indices,this.gizmoEdgeLimit);
         const mesh=utils.createMesh({positions:geometry.positions,normals:geometry.normals,uvs:geometry.uvs,indices:geometry.indices});
         const old=this._mesh;
-        renderer.mesh=mesh;this._mesh=mesh;
+        try{renderer.mesh=mesh;}catch(error){mesh.destroy();throw error;}
+        this._mesh=mesh;this._junctionRings=junctionRings;this._meshGizmo=meshGizmo;
         if(old&&old!==mesh)old.destroy();
         this.syncMaterial(renderer);
         this._revision=this.signature();

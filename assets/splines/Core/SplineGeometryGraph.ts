@@ -8,7 +8,7 @@ import {buildTubeGeometry} from './SplineTubeMath';
 import {buildProfileExtrudeGeometry,GraphProfileShape,GraphProfilePoint,GraphProfileUV,GraphAuthoredProfile,ProfileMaterialMapping,validateProfileMaterialMapping,graphProfileTopology,graphProfileUVSignature,interpolateGraphProfile,parseGraphProfileAsset} from './SplineProfileExtrudeMath';
 import {buildGraphMeshDeformGeometry} from './SplineGraphMeshDeformMath';
 import {MeshGeometry} from './SplineMeshDeformMath';
-import {sampleNoiseLayers,NoiseLayerConfig} from './SplineNoiseMath';
+import {sampleNoiseLayers,NoiseLayerConfig,NoiseField,compileNoiseField} from './SplineNoiseMath';
 import {buildStableFrames,FrameVec3} from './SplineStableFrames';
 import {projectSurfaceCandidates,PopulationSurfaceRaycast} from './SplinePopulationSurfaceMath';
 
@@ -89,23 +89,9 @@ export interface GeometryGraph {
 export interface GeometryGraphSplineSource {
     frames:ReadonlyArray<RoadFrame>;closed:boolean;revision:string;
 }
-export interface GeometryGraphNoiseField {
-    seed:number;layers:ReadonlyArray<NoiseLayerConfig>;
-}
-/** Validate and detach effective authored values; disabled rows are inert.
- * Graph closure is determined by each upstream path, not a host spline. */
-export function compileGraphNoiseField(field:GeometryGraphNoiseField|undefined):GeometryGraphNoiseField{
-    if(!field||!Array.isArray(field.layers)||field.layers.length>16)
-        throw Error('Geometry Graph Noise requires an assigned field with at most 16 layers.');
-    if(field.layers.some(layer=>!layer||typeof layer.enabled!=='boolean'))
-        throw Error('Invalid Geometry Graph Noise layer.');
-    sampleNoiseLayers(field.layers,0,field.seed,false);
-    return {seed:field.seed,layers:field.layers.filter(layer=>layer.enabled).map(layer=>({
-        enabled:true,frequency:layer.frequency,octaves:layer.octaves,persistence:layer.persistence,
-        phase:layer.phase,seed:layer.seed,amplitude:{x:layer.amplitude.x,y:layer.amplitude.y,z:layer.amplitude.z},
-        fadeEnds:layer.fadeEnds,
-    }))};
-}
+export type GeometryGraphNoiseField=NoiseField;
+/** Compatibility alias: shared authored field validation lives in NoiseMath. */
+export const compileGraphNoiseField=compileNoiseField;
 export interface GeometryGraphContext extends GeometryGraphSplineSource {
     /** Explicit host field for noiseMode 1; no engine objects in the DAG. */
     noiseField?:GeometryGraphNoiseField;

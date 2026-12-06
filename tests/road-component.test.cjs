@@ -246,6 +246,60 @@ try{
    env.EDITOR_NOT_IN_PREVIEW=true;road.rebuild();
    assert(warnings.some(w=>w.includes('[SplineRoad] Very tight bend')),'Scene Editor displays tight-road warning');
   }finally{console.warn=originalWarn;env.EDITOR_NOT_IN_PREVIEW=false;}
+  // Noise is opt-in and uses full-source progress even on cropped geometry.
+  {
+   const {SplineNoise,SplineNoiseLayer}=require(path.join(out,'Components','SplineNoise.js'));
+   const {sampleNoiseLayers,captureNoiseField}=require(path.join(out,'Core','SplineNoiseMath.js'));
+   const {createWorldFrameField,displaceNoiseWorldFrames}=require(path.join(out,'Core','SplineWorldFrames.js'));
+   const close=(a,b)=>assert(Math.abs(a-b)<1e-7,a+' != '+b);
+   road.spline=source;road.samplesPerCurve=32;road.width=1;
+   road.thickness=0;road.shoulderWidth=0;road.curbWidth=0;
+   road.uvDirection=0;road.uvReverseLength=false;road.uvOffsetU=0;road.uvOffsetV=0;
+   road.rebuild();const plain=renderer.mesh.data,prior=renderer.mesh,priorGizmo=road.getMeshGizmoGeometry();
+   road.useNoiseLayers=true;assert.throws(()=>road.rebuild(),/Road Node/);
+   assert.equal(renderer.mesh,prior);assert.equal(road.getMeshGizmoGeometry(),priorGizmo);
+   const noise=new SplineNoise();noise.node=roadNode;noise.enabled=true;roadNode.components.push(noise);
+   const layer=new SplineNoiseLayer();layer.amplitude=new Vec3(.25,.12,.05);layer.frequency=2;layer.octaves=2;
+   layer.fadeEnds=.2;noise.layers=[layer];noise.seed=19;
+   road.rebuild();const noisy=renderer.mesh.data;
+   assert.notDeepEqual(noisy.positions,plain.positions);
+   const frames=createWorldFrameField(source,0,1,32).frames;
+   const before=JSON.stringify(frames),field=captureNoiseField(noise);
+   const displaced=displaceNoiseWorldFrames(frames,field,false,false);
+   assert.equal(JSON.stringify(frames),before);
+   let distance=0;
+   for(let i=0;i<=32;i++){
+    const n=sampleNoiseLayers(noise.layers,i/32,noise.seed,false);
+    const center=[n.x,n.y,10*i/32+n.z];
+    for(let k=0;k<3;k++)close((noisy.positions[6*i+k]+noisy.positions[6*i+3+k])/2,center[k]);
+    close(Math.hypot(...[0,1,2].map(k=>noisy.positions[6*i+3+k]-noisy.positions[6*i+k])),1);
+    if(i){const a=displaced[i-1].position,b=displaced[i].position;distance+=Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);}
+    close(noisy.uvs[4*i+1],distance/road.uvMetersPerRepeat);
+   }
+   const rev=road.getJunctionUVRevision(),mesh=renderer.mesh;
+   noise.showGizmos=true;noise.gizmoSamples=8;road.update();assert.equal(renderer.mesh,mesh);
+   assert.equal(road.getJunctionUVRevision(),rev);
+   layer.seed++;road.update();assert(mesh.destroyed);assert.notEqual(road.getJunctionUVRevision(),rev);layer.seed--;
+   road.startProgress=.25;road.endProgress=.75;road.rebuild();
+   const cropped=renderer.mesh.data;
+   for(let i=0;i<=16;i++)for(let k=0;k<3;k++)
+    close((cropped.positions[6*i+k]+cropped.positions[6*i+3+k])/2,(noisy.positions[6*(i+8)+k]+noisy.positions[6*(i+8)+3+k])/2);
+   const stable=renderer.mesh,gizmo=road.getMeshGizmoGeometry();layer.frequency=0;
+   assert.throws(()=>road.rebuild());assert.equal(renderer.mesh,stable);assert.equal(road.getMeshGizmoGeometry(),gizmo);assert(!stable.destroyed);
+   layer.frequency=2;road.startProgress=0;road.endProgress=1;noise.enabled=false;road.rebuild();
+   assert.deepEqual(renderer.mesh.data,plain);
+   noise.enabled=true;layer.amplitude=new Vec3();road.rebuild();assert.deepEqual(renderer.mesh.data,plain);
+   layer.amplitude=new Vec3(.2,.1,0);
+   const circle={...source,closed:true,evaluatePosition:t=>new Vec3(5*Math.sin(2*Math.PI*t),0,5*Math.cos(2*Math.PI*t)),
+    evaluateWorldPosition:t=>new Vec3(5*Math.sin(2*Math.PI*t),0,5*Math.cos(2*Math.PI*t)),
+    evaluateTangent:t=>new Vec3(Math.cos(2*Math.PI*t),0,-Math.sin(2*Math.PI*t))};
+   const loop=createWorldFrameField(circle,0,1,64).frames,closed=displaceNoiseWorldFrames(loop,captureNoiseField(noise),true,true);
+   for(const key of ['position','tangent','right','up'])assert.deepEqual(closed[0][key],closed[64][key]);
+   const part=createWorldFrameField(circle,.25,.75,32).frames;
+   const partial=displaceNoiseWorldFrames(part,captureNoiseField(noise),true,false);
+   assert.notDeepEqual(partial[0].position,partial.at(-1).position);
+   road.useNoiseLayers=false;road.spline=steep;
+  }
   road.onDestroy();assert.equal(renderer.mesh,null,'renderer cleared after destruction');
   // Extrude shares the same continuous frame field (no ring twist on the slope).
   const {SplineExtrude}=require(path.join(out,'Components','SplineExtrude.js'));
