@@ -31,6 +31,14 @@ try{
   assert(m.renderNodeParameters(noise,'noise1').includes('data-graph-param="'+key+'"'));
  for(const [key,value] of [['noiseSeed',1.2],['noiseFrequency',1.5],['noiseOctaves',7],['noiseFadeEnds',.6]])
   assert.throws(()=>m.applyGraphEdit(noise,'param',{id:'noise1',key,value}));
+ assert(m.renderNodeParameters(noise,'noise1').includes('Component Layers (same Node)'));
+ noise=m.applyGraphEdit(noise,'param',{id:'noise1',key:'noiseMode',value:1});
+ assert.equal(m.parseGraph(noise).map.get('noise1').noiseMode,1);
+ assert(!m.renderNodeParameters(noise,'noise1').includes('data-graph-param="noiseRight"'));
+ assert.throws(()=>m.applyGraphEdit(noise,'param',{id:'noise1',key:'noiseMode',value:.5}));
+ noise=m.applyGraphEdit(noise,'param',{id:'noise1',key:'noiseMode',value:0});
+ assert.equal(m.parseGraph(noise).map.get('noise1').noiseRight,.5);
+ assert(m.renderNodeParameters(noise,'noise1').includes('data-graph-param="noiseRight"'));
  noise=m.applyGraphEdit(noise,'remove',{id:'noise1'});
  assert.equal(m.parseGraph(noise).map.get('ribbon').input,'source');
  for(const type of ['reverse','clip','resample']){

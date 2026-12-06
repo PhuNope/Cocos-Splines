@@ -12,7 +12,7 @@ const TYPES=Object.freeze({
   meshAsset:{input:null,output:'meshSource',params:['slot']},
   offset:{input:'path',output:'path',params:['right','up']},
   transform:{input:'path',output:'path',params:['translateX','translateY','translateZ','rotateX','rotateY','rotateZ','pathScale']},
-  noise:{input:'path',output:'path',params:['noiseRight','noiseUp','noiseForward','noiseFrequency','noiseOctaves','noisePersistence','noisePhase','noiseSeed','noiseFadeEnds']},
+  noise:{input:'path',output:'path',params:['noiseMode','noiseRight','noiseUp','noiseForward','noiseFrequency','noiseOctaves','noisePersistence','noisePhase','noiseSeed','noiseFadeEnds']},
   reverse:{input:'path',output:'path',params:[]},
   clip:{input:'path',output:'path',params:['clipStart','clipEnd']},
   resample:{input:'path',output:'path',params:['resampleSegments']},
@@ -45,7 +45,7 @@ const LIMITS=Object.freeze({
   right:[-1000,1000,0],up:[-1000,1000,0],
   translateX:[-1000,1000,0],translateY:[-1000,1000,0],translateZ:[-1000,1000,0],
   rotateX:[-360,360,0],rotateY:[-360,360,0],rotateZ:[-360,360,0],pathScale:[.01,100,1],
-  noiseRight:[-1000,1000,0],noiseUp:[-1000,1000,0],noiseForward:[-1000,1000,0],
+  noiseMode:[0,1,0],noiseRight:[-1000,1000,0],noiseUp:[-1000,1000,0],noiseForward:[-1000,1000,0],
   noiseFrequency:[1,64,4],noiseOctaves:[1,6,2],noisePersistence:[0,1,.5],noisePhase:[-1000,1000,0],
   noiseSeed:[-2147483647,2147483647,12345],noiseFadeEnds:[0,.5,.1],
   clipStart:[0,1,0],clipEnd:[0,1,1],resampleSegments:[3,1024,32],
@@ -61,7 +61,7 @@ const LIMITS=Object.freeze({
   deformShape:[0,1,0],axis:[0,2,2],slot:[0,2,0],segments:[2,64,12],repeats:[1,16,1],
   repeatLayout:[0,1,0],tileLength:[0,10000,0],uvMode:[0,2,2],
 });
-const NODE_KEYS=new Set(['id','type','input','meshInput','meshInputB','pathInputB','mergeDirection','mergeMaxGap','mergeMaxAngle','right','up','translateX','translateY','translateZ','rotateX','rotateY','rotateZ','pathScale','noiseRight','noiseUp','noiseForward','noiseFrequency','noiseOctaves','noisePersistence','noisePhase','noiseSeed','noiseFadeEnds','clipStart','clipEnd','resampleSegments','conformRayHeight','conformRayDepth','conformOffset','conformMinNormalY','conformMissing','conformAlign','multiplier','midMultiplier','endMultiplier','taperMode','width','widthKeys',
+const NODE_KEYS=new Set(['id','type','input','meshInput','meshInputB','pathInputB','mergeDirection','mergeMaxGap','mergeMaxAngle','right','up','translateX','translateY','translateZ','rotateX','rotateY','rotateZ','pathScale','noiseMode','noiseRight','noiseUp','noiseForward','noiseFrequency','noiseOctaves','noisePersistence','noisePhase','noiseSeed','noiseFadeEnds','clipStart','clipEnd','resampleSegments','conformRayHeight','conformRayDepth','conformOffset','conformMinNormalY','conformMissing','conformAlign','multiplier','midMultiplier','endMultiplier','taperMode','width','widthKeys',
   'endWidth','uvMetersPerRepeat','thickness','capEnds','cornerMode','radius','radialSegments',
   'height','profileShape','profileSlot','profileKeys','profileInterpolation','profileMaterials','deformShape','axis','slot','segments','repeats','repeatLayout','tileLength','uvMode']);
 const finite=n=>typeof n==='number'&&Number.isFinite(n);
@@ -146,7 +146,7 @@ function validateGraph(graph) {
       }else{
         const [lo,hi]=LIMITS[key];
         if(!finite(value)||value<lo||value>hi||
-          (['cornerMode','radialSegments','profileShape','profileSlot','deformShape','axis','slot','segments','repeats','repeatLayout','uvMode','taperMode','noiseFrequency','noiseOctaves','noiseSeed','resampleSegments','conformMissing','conformAlign','mergeDirection','profileInterpolation'].includes(key)&&!Number.isInteger(value)))
+          (['cornerMode','radialSegments','profileShape','profileSlot','deformShape','axis','slot','segments','repeats','repeatLayout','uvMode','taperMode','noiseMode','noiseFrequency','noiseOctaves','noiseSeed','resampleSegments','conformMissing','conformAlign','mergeDirection','profileInterpolation'].includes(key)&&!Number.isInteger(value)))
           throw Error('Invalid Graph parameter '+key+'.');
       }
     }
@@ -319,6 +319,7 @@ function supportsGraphParameter(node,key){
   return !!node&&TYPES[node.type].params.includes(key)&&
     !(node.type==='extrude'&&node.profileKeys&&['profileSlot','profileShape'].includes(key))&&
     !(key==='profileInterpolation'&&!node.profileKeys)&&
+    !(node.type==='noise'&&node.noiseMode===1&&key!=='noiseMode')&&
     !(node.type==='width'&&node.widthKeys&&['multiplier','midMultiplier','endMultiplier'].includes(key));
 }
 function batchGraphParameterKeys(view,ids){
@@ -697,7 +698,7 @@ function applyGraphEdit(json,action,details={}) {
     else {
       if(typeof value!=='number'||!finite(value))throw Error('Non-finite Graph parameter.');
       const [lo,hi]=LIMITS[key];
-      if(value<lo||value>hi||(['cornerMode','radialSegments','profileShape','profileSlot','deformShape','segments','repeats','repeatLayout','uvMode','axis','slot','taperMode','noiseFrequency','noiseOctaves','noiseSeed','resampleSegments','conformMissing','conformAlign','mergeDirection','profileInterpolation'].includes(key)&&!Number.isInteger(value)))
+      if(value<lo||value>hi||(['cornerMode','radialSegments','profileShape','profileSlot','deformShape','segments','repeats','repeatLayout','uvMode','axis','slot','taperMode','noiseMode','noiseFrequency','noiseOctaves','noiseSeed','resampleSegments','conformMissing','conformAlign','mergeDirection','profileInterpolation'].includes(key)&&!Number.isInteger(value)))
         throw Error(key+' out of range ('+lo+'–'+hi+').');
     }
     if(key==='tileLength'&&value>0&&value<.01)
@@ -1173,6 +1174,7 @@ function renderNodeParameters(graphJson,id){
         ['Linear','Smoothstep (ease in/out)'].map((name,i)=>
           '<option value="'+i+'"'+(value===i?' selected':'')+'>'+name+'</option>').join('')+
         '</select></label>';
+    if(key==='noiseMode')return '<label>Noise Source <select data-graph-param="noiseMode">'+['Inline parameters (legacy)','Component Layers (same Node)'].map((name,i)=>'<option value="'+i+'"'+(value===i?' selected':'')+'>'+name+'</option>').join('')+'</select></label>';
     if(key==='profileInterpolation')return '<label>Profile Interpolation <select data-graph-param="profileInterpolation">'+['Step (legacy)','Linear','Smoothstep (ease in/out)'].map((name,i)=>'<option value="'+i+'"'+(value===i?' selected':'')+'>'+name+'</option>').join('')+'</select></label>';
     if(key==='mergeDirection')return '<label>Direction B <select data-graph-param="mergeDirection">'+['Forward','Reverse','Nearest endpoint'].map((name,i)=>'<option value="'+i+'"'+(value===i?' selected':'')+'>'+name+'</option>').join('')+'</select></label>';
     if(key==='conformMissing'||key==='conformAlign')return '<label>'+escapeHtml(key)+
@@ -1212,7 +1214,7 @@ function renderNodeParameters(graphJson,id){
       ' <select data-graph-param="'+key+'"><option value="0"'+(value===0?' selected':'')+
       '>Legacy</option><option value="1"'+(value===1?' selected':'')+'>Join &amp; Trim</option></select></label>';
     return '<label>'+escapeHtml(key)+' <input type="number" data-graph-param="'+key+
-      '" min="'+min+'" max="'+max+'" step="'+(['radialSegments','segments','repeats','noiseFrequency','noiseOctaves','noiseSeed','resampleSegments','conformMissing','conformAlign','mergeDirection','profileInterpolation'].includes(key)?'1':'any')+'" value="'+value+'"></label>';
+      '" min="'+min+'" max="'+max+'" step="'+(['radialSegments','segments','repeats','noiseMode','noiseFrequency','noiseOctaves','noiseSeed','resampleSegments','conformMissing','conformAlign','mergeDirection','profileInterpolation'].includes(key)?'1':'any')+'" value="'+value+'"></label>';
   }).join('');
   return '<strong>'+escapeHtml(n.id)+' · '+escapeHtml(n.type)+'</strong>'+
     (n.input?'<div class="spl-vg-source">Input: '+escapeHtml(n.input)+'</div>':'')+

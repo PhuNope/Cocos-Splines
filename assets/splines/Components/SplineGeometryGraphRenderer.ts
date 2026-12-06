@@ -1,6 +1,7 @@
 import {EDITOR_NOT_IN_PREVIEW} from 'cc/env';
 import {_decorator,CCBoolean,Component,MeshRenderer,Mesh,Material,JsonAsset,Vec3,Vec4,Mat4,Node,Texture2D,gfx,utils,Collider,MeshCollider,RigidBody,PhysicsSystem,geometry} from 'cc';
 import {SplineContainer} from '../Core/SplineContainer';
+import {SplineNoise} from './SplineNoise';
 import {RoadFrame,RoadGeometry} from '../Core/SplineRoadMath';
 import {generateGraphTangents,captureGraphNormalFrames} from '../Core/SplineGeometryTangents';
 import {SplineGraphColliderBinding} from '../Core/SplineGraphColliderBinding';
@@ -12,7 +13,7 @@ import type {GraphMultiMeshChunk} from '../Core/SplineGeometryGraphMultiMesh';
 import type {CollisionGeometry} from '../Core/SplineGraphCollisionMath';
 import {createWorldFrameField} from '../Core/SplineWorldFrames';
 import {buildMeshGizmoLines,MeshGizmoLines} from '../Core/SplineMeshGizmos';
-import {DEFAULT_GEOMETRY_GRAPH,GeometryGraphRunner,parseGeometryGraph,GeometryGraphProfile,GeometryGraphPlan,GeometryGraphContext,GeometryGraphSplineSource,graphProfileSlots}
+import {DEFAULT_GEOMETRY_GRAPH,GeometryGraphRunner,parseGeometryGraph,GeometryGraphProfile,GeometryGraphPlan,GeometryGraphContext,GeometryGraphSplineSource,graphProfileSlots,compileGraphNoiseField}
     from '../Core/SplineGeometryGraph';
 import {parseGraphProfileAsset} from '../Core/SplineProfileExtrudeMath';
 import {readGraphSourceMeshAsset,graphMeshDataFingerprint}
@@ -277,7 +278,7 @@ export class SplineGeometryGraphRenderer extends Component {
         runner.setProfilingEnabled(true);
         const context={...frameContext,
             worldUvLinear:this.worldUvLinear(),
-            ...this.graphMeshContext(plan),...this.graphProfileContext(plan),...this.graphConformContext(plan)};
+            ...this.graphMeshContext(plan),...this.graphProfileContext(plan),...this.graphConformContext(plan),...this.graphNoiseContext(plan)};
         runner.evaluate(plan,context,selected||undefined);
         const cold=runner.profile!;
         runner.evaluate(plan,context,selected||undefined);
@@ -304,7 +305,7 @@ export class SplineGeometryGraphRenderer extends Component {
         if(levels.some(level=>level!==0)&&!supportsGraphLod(plan.nodes))throw Error('Graph contains nodes unsupported by LOD export.');
         const nextFrames=this.prepareSplineFrames(plan);
         const context={...this.splineFrameContext(plan,nextFrames),worldUvLinear:this.worldUvLinear(),
-            ...this.graphMeshContext(plan),...this.graphProfileContext(plan),...this.graphConformContext(plan)};
+            ...this.graphMeshContext(plan),...this.graphProfileContext(plan),...this.graphConformContext(plan),...this.graphNoiseContext(plan)};
         const evaluate=(ctx:GeometryGraphContext)=>{
             const runner=new GeometryGraphRunner();
             if(this.renderAllOutputs){
@@ -829,6 +830,14 @@ export class SplineGeometryGraphRenderer extends Component {
                 b?[b.center.x,b.center.y,b.center.z,b.halfExtents.x,b.halfExtents.y,b.halfExtents.z]:null];
         });
     }
+    /** Explicit mode 1 reads the Noise Layers component on THIS node only. */
+    private graphNoiseContext(plan:GeometryGraphPlan):Pick<GeometryGraphContext,'noiseField'>{
+        if(!plan.nodes.some(n=>n.type==='noise'&&n.noiseMode===1))return {};
+        const noise=this.getComponent(SplineNoise);
+        if(!noise||noise.node!==this.node||!noise.node.isValid)
+            throw Error('Noise Path Component Layers mode requires Spline Noise Layers on the renderer Node.');
+        return {noiseField:compileGraphNoiseField(noise.enabled?{seed:noise.seed,layers:noise.layers}:{seed:0,layers:[]})};
+    }
     private graphConformContext(plan:GeometryGraphPlan):Pick<GeometryGraphContext,'conformSurface'>{
         if(!plan.nodes.some(n=>n.type==='conform'))return {};
         const targets=this.graphConformTargets(),physics=PhysicsSystem?.instance;
@@ -861,6 +870,7 @@ export class SplineGeometryGraphRenderer extends Component {
             this.renderAllOutputs?this.outputOrder:null,
             this.renderAllOutputs?this.autoBindImportedMaterials:null,
             assets,activeProfileRevisions,this.gizmoEdgeLimit,this.graphConformSignature(plan),this.colliderSignature(),
+            this.graphNoiseContext(plan).noiseField??null,
             !EDITOR_NOT_IN_PREVIEW&&this.runtimeChunking?this.chunkTriangles:null,this.generateTangents]);
     }
     /** Read-only validation for authoring import, even when this renderer is disabled. */
@@ -868,6 +878,7 @@ export class SplineGeometryGraphRenderer extends Component {
         const plan=parseGeometryGraph(this.activeGraphJson());
         this.graphMeshContext(plan);
         this.graphProfileContext(plan);
+        this.graphNoiseContext(plan);
     }
     private graphMeshContext(plan:GeometryGraphPlan):
         Pick<GeometryGraphContext,'meshSource'|'meshRevision'|'meshSources'|'meshRevisions'>{
@@ -952,7 +963,7 @@ export class SplineGeometryGraphRenderer extends Component {
         const selection=typeof this.outputId==='string'?this.outputId.trim():'';
         const context={...this.splineFrameContext(plan,nextFrames),
             worldUvLinear:this.worldUvLinear(),
-            ...this.graphMeshContext(plan),...profiles,...this.graphConformContext(plan)};
+            ...this.graphMeshContext(plan),...profiles,...this.graphConformContext(plan),...this.graphNoiseContext(plan)};
         const visualRunner=lod===0?this._runner:this._lodRunners[lod-1];
         let visualContext=context;
         if(lod!==0){

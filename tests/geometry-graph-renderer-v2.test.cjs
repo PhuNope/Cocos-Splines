@@ -1187,6 +1187,31 @@ async function run(){
    observer.worldPosition=new Vec3(0,0,5);multiRenderer.update();assert.equal(multiRenderer.getRenderedLodLevel(),0);
    const destroyedMesh=collision.mesh;
    multiRenderer.onDestroy();assert.equal(collision.mesh,null);assert(destroyedMesh.destroyed);assert.equal(multiNode.children.length,0);
+   {
+    const {SplineNoise,SplineNoiseLayer}=require(temp+'/Components/SplineNoise.js');
+    const owner=new Node('noise graph'),out=owner.addComponent(MeshRenderer),renderer=owner.addComponent(SplineGeometryGraphRenderer);
+    renderer.spline={count:2,segmentCount:1,closed:false,node:new Node('noise source'),getRevision:()=>1};
+    const graph={version:1,output:'out',nodes:[{id:'src',type:'spline'},
+     {id:'noise',type:'noise',input:'src',noiseMode:1},{id:'ribbon',type:'ribbon',input:'noise',width:2},
+     {id:'out',type:'output',input:'ribbon'}]};
+    renderer.graphJson=JSON.stringify(graph);
+    assert.throws(()=>renderer.rebuild(),/requires Spline Noise Layers/);
+    assert.throws(()=>renderer.validatePortableGraphInputs(),/requires Spline Noise Layers/);
+    const noise=owner.addComponent(SplineNoise);noise.enabled=true;
+    const l=new SplineNoiseLayer();l.amplitude=new Vec3(.3,.15,0);noise.layers=[l];
+    renderer.rebuild();const first=out.mesh,firstBake=renderer.snapshotGeometryForBake(),builds=frameBuilds;
+    renderer.update();assert.equal(out.mesh,first);
+    noise.showGizmos=true;noise.gizmoSamples=8;renderer.update();assert.equal(out.mesh,first);
+    l.seed++;renderer.update();assert.notEqual(out.mesh,first);assert(first.destroyed);
+    assert.equal(frameBuilds,builds);assert.deepEqual(renderer.getGraphMetrics(),{computed:3,reused:1,nodes:4});
+    assert.notDeepEqual(renderer.snapshotGeometryForBake(),firstBake);
+    const stable=out.mesh;l.frequency=0;assert.throws(()=>renderer.rebuild());assert.equal(out.mesh,stable);assert(!stable.destroyed);
+    l.frequency=4;noise.enabled=false;renderer.update();
+    const disabled=renderer.snapshotGeometryForBake();
+    graph.nodes[1].noiseMode=0;renderer.graphJson=JSON.stringify(graph);
+    renderer.rebuild();assert.deepEqual(renderer.snapshotGeometryForBake(),disabled);
+    renderer.onDestroy();
+   }
    console.log('GEOMETRY GRAPH RENDERER V2 PASS: atomic generated Mesh replacement, frame cache, source immutability, live updates, Inspector and ownership.');
   }finally{
    Module._load=original;globalThis.Editor=previousEditor;

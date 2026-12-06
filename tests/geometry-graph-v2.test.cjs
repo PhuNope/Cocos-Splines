@@ -106,6 +106,37 @@ try{
  const loopMesh=runNoise(settings,{frames:loop,closed:true,revision:'noise-loop'});
  loopMesh.positions.slice(0,6).forEach((x,k)=>near(x,loopMesh.positions.at(-6+k)));
  assert.deepEqual(runNoise(settings,{frames:loop,closed:true,revision:'noise-loop'}),loopMesh);
+ // Component mode sums every enabled layer in the upstream frame.
+ {
+  const {sampleNoiseLayers}=require(path.join(temp,'Core/SplineNoiseMath.js'));
+  const layer=(o={})=>({enabled:true,frequency:3,octaves:2,persistence:.5,phase:.2,seed:9,
+   amplitude:{x:.3,y:.1,z:0},fadeEnds:.15,...o});
+  const field={seed:17,layers:[layer(),layer({frequency:2,seed:3,amplitude:{x:.1,y:.2,z:.05}}),layer({enabled:false,frequency:0})]};
+  const fieldCtx={...nctx,noiseField:field},params={noiseMode:1,noiseRight:999,noiseSeed:5};
+  const originalField=JSON.stringify(field);
+  const mesh=runNoise(params,fieldCtx),center=centers(mesh);
+  for(let i=0;i<dense.length;i++){
+   const n=sampleNoiseLayers(field.layers,i/32,field.seed,false);
+   [n.x,n.y,i/4+n.z].forEach((x,k)=>near(x,center[i][k]));
+  }
+  assert.equal(JSON.stringify(field),originalField);
+  assert.deepEqual(runNoise(params,fieldCtx),mesh);assert.equal(nr.metrics.reused,4);
+  field.layers[2].frequency=-100;assert.deepEqual(runNoise(params,fieldCtx),mesh);assert.equal(nr.metrics.reused,4);
+  field.layers[0].seed++;assert.notDeepEqual(runNoise(params,fieldCtx).positions,mesh.positions);
+  assert.deepEqual(nr.metrics,{computed:3,reused:1,nodes:4});
+  field.layers[0].seed--;assert.deepEqual(runNoise(params,fieldCtx),mesh);
+  assert.throws(()=>runNoise(params),/assigned field/);
+  field.layers[0].frequency=0;assert.throws(()=>runNoise(params,fieldCtx));
+  field.layers[0].frequency=3;assert.deepEqual(runNoise(params,fieldCtx),mesh);assert.equal(nr.metrics.reused,4);
+  assert.deepEqual(runNoise(params,{...nctx,noiseField:{seed:17,layers:[]}}),plain);
+  assert.deepEqual(runNoise(params,{...nctx,noiseField:{seed:17,layers:[layer({amplitude:{x:0,y:0,z:0}})]}}),plain);
+  assert.throws(()=>runNoise(params,{...nctx,noiseField:{seed:17,layers:[layer({frequency:0,amplitude:{x:0,y:0,z:0}})]}}));
+  assert.throws(()=>runNoise(params,{...nctx,noiseField:{seed:17,layers:Array(17).fill(layer())}}));
+  for(const mode of [-1,2,.5,null])assert.throws(()=>runNoise({noiseMode:mode}));
+  const closed=runNoise(params,{frames:loop,closed:true,revision:'field-loop',noiseField:field});
+  closed.positions.slice(0,6).forEach((x,k)=>near(x,closed.positions.at(-6+k)));
+  assert.deepEqual(runNoise(settings,{...nctx,noiseField:{seed:NaN,layers:[]}}),noisy,'Inline mode ignores field');
+ }
  // Processing nodes operate on immutable sampled frames, not source knots.
  const pr=new GeometryGraphRunner();
  const process=(ops,context=ctx)=>pr.evaluate(compileGeometryGraph({

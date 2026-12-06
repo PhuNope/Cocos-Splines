@@ -45,6 +45,8 @@ export interface GeometryGraphNode {
     translateX?:number;translateY?:number;translateZ?:number;
     rotateX?:number;rotateY?:number;rotateZ?:number;pathScale?:number;
     /** Noise amplitudes are offsets along the upstream right/up/forward basis. */
+    /** 0: inline single layer (legacy). 1: explicit host noise field. */
+    noiseMode?:number;
     noiseRight?:number;noiseUp?:number;noiseForward?:number;
     noiseFrequency?:number;noiseOctaves?:number;noisePersistence?:number;
     noisePhase?:number;noiseSeed?:number;noiseFadeEnds?:number;
@@ -87,7 +89,26 @@ export interface GeometryGraph {
 export interface GeometryGraphSplineSource {
     frames:ReadonlyArray<RoadFrame>;closed:boolean;revision:string;
 }
+export interface GeometryGraphNoiseField {
+    seed:number;layers:ReadonlyArray<NoiseLayerConfig>;
+}
+/** Validate and detach effective authored values; disabled rows are inert.
+ * Graph closure is determined by each upstream path, not a host spline. */
+export function compileGraphNoiseField(field:GeometryGraphNoiseField|undefined):GeometryGraphNoiseField{
+    if(!field||!Array.isArray(field.layers)||field.layers.length>16)
+        throw Error('Geometry Graph Noise requires an assigned field with at most 16 layers.');
+    if(field.layers.some(layer=>!layer||typeof layer.enabled!=='boolean'))
+        throw Error('Invalid Geometry Graph Noise layer.');
+    sampleNoiseLayers(field.layers,0,field.seed,false);
+    return {seed:field.seed,layers:field.layers.filter(layer=>layer.enabled).map(layer=>({
+        enabled:true,frequency:layer.frequency,octaves:layer.octaves,persistence:layer.persistence,
+        phase:layer.phase,seed:layer.seed,amplitude:{x:layer.amplitude.x,y:layer.amplitude.y,z:layer.amplitude.z},
+        fadeEnds:layer.fadeEnds,
+    }))};
+}
 export interface GeometryGraphContext extends GeometryGraphSplineSource {
+    /** Explicit host field for noiseMode 1; no engine objects in the DAG. */
+    noiseField?:GeometryGraphNoiseField;
     /** Independent sampled spline slots A/B/C. Legacy context fields represent A
      * when no explicit slot array is supplied. */
     splineSources?:ReadonlyArray<GeometryGraphSplineSource|undefined>;
@@ -246,9 +267,14 @@ function transformPath(source:GraphPath,node:GeometryGraphNode,worldLinear?:Read
  * profile size under mirrored and nonuniform renderer transforms.
  * Zero amplitude is an exact no-op and leaves the upstream metric intact.
  */
-function noisePath(source:GraphPath,node:GeometryGraphNode,linear?:ReadonlyArray<number>):GraphPath{
+function noisePath(source:GraphPath,node:GeometryGraphNode,linear?:ReadonlyArray<number>,
+    field?:GeometryGraphNoiseField):GraphPath{
     const amplitude={x:node.noiseRight??0,y:node.noiseUp??0,z:node.noiseForward??0};
-    if(amplitude.x===0&&amplitude.y===0&&amplitude.z===0)return source;
+    const layer:NoiseLayerConfig={enabled:true,frequency:node.noiseFrequency??4,
+        octaves:node.noiseOctaves??2,persistence:node.noisePersistence??.5,
+        phase:node.noisePhase??0,seed:0,amplitude,fadeEnds:node.noiseFadeEnds??.1};
+    const layers=field?.layers??[layer],seed=field?.seed??node.noiseSeed??12345;
+    if(layers.every(l=>l.amplitude.x===0&&l.amplitude.y===0&&l.amplitude.z===0))return source;
     const basis=displacedPathBasis(linear);
     const {V,add,sub,mul,len,world}=basis;
     const frames=source.frames,last=frames.length-1;
@@ -256,13 +282,10 @@ function noisePath(source:GraphPath,node:GeometryGraphNode,linear?:ReadonlyArray
     if(span<=1e-9||source.closed&&last<3)throw Error('Geometry Graph Noise requires a nonzero sampled path.');
     if(source.closed&&len(world(sub(frames[last].position,frames[0].position)))>1e-4)
         throw Error('Geometry Graph Noise requires coincident closed-loop endpoints.');
-    const layer:NoiseLayerConfig={enabled:true,frequency:node.noiseFrequency??4,
-        octaves:node.noiseOctaves??2,persistence:node.noisePersistence??.5,
-        phase:node.noisePhase??0,seed:0,amplitude,fadeEnds:node.noiseFadeEnds??.1};
     const origin=frames[0].position;
     const positions=frames.map((f,i)=>{
         if(source.closed&&i===last)return V(0,0,0); // replaced with exact first displaced point
-        const n=sampleNoiseLayers([layer],(f.distance-start)/span,node.noiseSeed??12345,source.closed);
+        const n=sampleNoiseLayers(layers,(f.distance-start)/span,seed,source.closed);
         const p=add(sub(f.position,origin),add(add(mul(f.right,n.x),mul(f.up,n.y)),mul(f.forward,n.z)));
         return world(p);
     });
@@ -627,7 +650,7 @@ export function compileGeometryGraph(graph:GeometryGraph):GeometryGraphPlan{
             node.type==='meshAsset'?['slot']:
             node.type==='offset'?['right','up']:
             node.type==='transform'?['translateX','translateY','translateZ','rotateX','rotateY','rotateZ','pathScale']:
-            node.type==='noise'?['noiseRight','noiseUp','noiseForward','noiseFrequency','noiseOctaves','noisePersistence','noisePhase','noiseSeed','noiseFadeEnds']:
+            node.type==='noise'?['noiseMode','noiseRight','noiseUp','noiseForward','noiseFrequency','noiseOctaves','noisePersistence','noisePhase','noiseSeed','noiseFadeEnds']:
             node.type==='clip'?['clipStart','clipEnd']:
             node.type==='resample'?['resampleSegments']:
             node.type==='conform'?['conformRayHeight','conformRayDepth','conformOffset','conformMinNormalY','conformMissing','conformAlign']:
@@ -667,7 +690,7 @@ export function compileGeometryGraph(graph:GeometryGraph):GeometryGraphPlan{
         }
         if(node.type==='noise'){
             const rules:Array<[keyof GeometryGraphNode,number,number,number,boolean?]>=[
-                ['noiseRight',-1000,1000,0],['noiseUp',-1000,1000,0],['noiseForward',-1000,1000,0],
+                ['noiseMode',0,1,0,true],['noiseRight',-1000,1000,0],['noiseUp',-1000,1000,0],['noiseForward',-1000,1000,0],
                 ['noiseFrequency',1,64,4,true],['noiseOctaves',1,6,2,true],
                 ['noisePersistence',0,1,.5],['noisePhase',-1000,1000,0],
                 ['noiseSeed',-2147483647,2147483647,12345,true],['noiseFadeEnds',0,.5,.1],
@@ -949,6 +972,8 @@ export class GeometryGraphRunner {
             if(!source)throw Error('Geometry Graph missing Spline source slot '+slot+'.');
             validateFrames(source);splineSlots.set(slot,source);
         }
+        const noiseField=checked.nodes.some(n=>n.type==='noise'&&n.noiseMode===1)?compileGraphNoiseField(context.noiseField):undefined;
+        const noiseKey=noiseField?JSON.stringify(noiseField):null;
         const next=new Map<string,CacheEntry>();
         let computed=0,reused=0;
         const timings:GeometryNodeTiming[]|null=this.profileEnabled?[]:null;
@@ -974,6 +999,7 @@ export class GeometryGraphRunner {
                     geometryInputPorts(node.type).map(port=>[port.key,inputs.get(port.key)?.version??null]),
                     graphProfileSlots(node).map(slot=>[slot,context.profileRevisions?.[slot]??null]),
                     ['transform','noise','clip','resample','conform','mergePath'].includes(node.type)?context.worldUvLinear??null:null,
+                    node.type==='noise'&&node.noiseMode===1?noiseKey:null,
                     node.type==='conform'?[context.conformSurface?.revision??null,context.conformSurface?.origin??null,context.conformSurface?.targetCount??null]:null,
                     // World-space Profile UV also depends on this transform.
                     // It invalidates its Extrude branch even when a pure Core
@@ -1022,7 +1048,7 @@ export class GeometryGraphRunner {
                     value=transformPath(source,node,context.worldUvLinear);
                 }else if(node.type==='noise'){
                     if(source?.kind!=='path')throw Error('Geometry Graph Noise input is not a path.');
-                    value=noisePath(source,node,context.worldUvLinear);
+                    value=noisePath(source,node,context.worldUvLinear,node.noiseMode===1?noiseField:undefined);
                 }else if(node.type==='reverse'){
                     if(source?.kind!=='path')throw Error('Geometry Graph Reverse input is not a path.');
                     value=reversePath(source);
