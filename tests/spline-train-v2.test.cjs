@@ -1845,7 +1845,7 @@ try{
     assert(Math.abs(dist(binding.front.worldPosition,binding.rear.worldPosition)-4)<1e-5);
    };
    train.useAuthoredTrafficFootprint=false;assert(!train.seekRouteDistance(0));train.useAuthoredTrafficFootprint=true;
-   train.dynamicCouplerSlack=true;train.autoBrakeForTraffic=true;assert(!train.seekRouteDistance(0));assert.match(train.lastError,/Auto Brake For Traffic/);train.autoBrakeForTraffic=false;train.dynamicCouplerSlack=false;
+   train.autoBrakeForTraffic=true;assert(!train.seekRouteDistance(0));assert.match(train.lastError,/Auto Brake For Traffic/);train.autoBrakeForTraffic=false;
    assert(!train.seekRouteDistance(64));assert.match(train.lastError,/stop margin/);
    assert(train.seekRouteDistance(0),train.lastError);assert.equal(train.currentDistance,32);assert(train.play());check();
    train.lateUpdate(100);assert.equal(train.currentDistance,63.5);assert(train.awaitingRouteChoice);
@@ -1951,6 +1951,84 @@ try{
    assert(train.finishDynamicRoute());train.lateUpdate(100);close(train.currentDistance,211);
    assert(!train.isPlaying);assert.equal(train.dynamicSpeed,0);
    train.onDisable();assert.equal(train.dynamicSlackBias,0);assert.equal(gate.waitingCount,0);
+  }
+  // Opt-in predictive braking on dynamic history. A selected branch
+  // is only a preview until its admission margin is reached and granted.
+  {
+   const a=spline(0,100),b=spline(100,130),c=spline(130,220),j1=junction(a,b),j2=junction(b,c);
+   const train=new SplineTrainController();
+   train.legs=[{spline:a,backwards:false}];train.cars=[new Node(),new Node(),new Node()];
+   train.enableTraffic=true;train.dynamicRouting=true;train.useAuthoredTrafficFootprint=true;
+   train.useCarLengths=true;train.defaultCarLength=4;train.couplingGap=1;train.couplerSlack=.4;
+   train.rigidWheelbase=true;train.centerOnBogieChord=true;train.constrainCouplers=true;train.orientationSpan=2;
+   train.dynamicCouplerSlack=true;train.propagateCouplerSlack=true;train.autoBrakeForTraffic=true;
+   train.trafficFootprints=train.cars.map(car=>Object.assign(new SplineTrainTrafficFootprint(),{car,front:1,rear:1}));
+   const binding=new SplineTrainBogieBinding();binding.car=train.cars[1];binding.front=new Node();binding.rear=new Node();
+   binding.front.parent=binding.rear.parent=binding.car;train.bogieBindings=[binding];
+   train.trafficStopGap=.5;train.trafficTailClearance=.5;train.speed=4;
+   train.driveAcceleration=4;train.driveDeceleration=4;train.slackResponseTime=.3;
+   const close=(a,b)=>assert(Math.abs(a-b)<1e-8,a+' != '+b);
+   const snapshot=()=>({head:train.currentDistance,history:train.getRouteHistory(),locations:train.getCarLocations(),
+    speed:train.dynamicSpeed,bias:train.dynamicSlackBias,pairs:train.getCouplerSlackBiases(),
+    poses:[...train.cars,binding.front,binding.rear].map(n=>[n.worldPosition.clone(),n.worldRotation.clone()])});
+   const begin=()=>{assert(train.seekRouteDistance(85.5),train.lastError);assert(train.play());};
+   // Unknown endpoint: complete smooth profile, no phantom FIFO entry.
+   begin();
+   for(const [dt,head,speed] of [[.5,86,2],[.5,87.5,4],[.25,88.5,4],[.5,90,2]]){
+    train.lateUpdate(dt);assert(train.isPlaying,train.lastError);close(train.currentDistance,head);close(train.dynamicSpeed,speed);
+    assert.equal(train.getRouteHistory().length,1);assert.equal(gate.waitingCount,0);assert.equal(gate.size,0);
+   }
+   train.lateUpdate(.5);close(train.currentDistance,90.5);assert.equal(train.dynamicSpeed,0);
+   assert(train.awaitingRouteChoice);assert(train.dynamicSlackBias<0);
+   const stopped=snapshot();train.lateUpdate(100);assert.deepEqual(snapshot(),stopped);
+   j1.connections[1].trafficSignal=1;assert(train.requestJunctionExit(j1,0,1));train.lateUpdate(10);
+   assert.deepEqual(snapshot(),stopped);assert(train.trafficWaiting);assert.equal(gate.waiting(j1,1),1);
+   j1.connections[1].trafficSignal=0;const queued={};assert(!gate.move(queued,j1,1,1));
+   train.lateUpdate(.5);close(train.currentDistance,91);close(train.dynamicSpeed,2);assert.equal(gate.count(j1,1),1);
+   const admitted=snapshot();train.autoBrakeForTraffic=false;train.lateUpdate(.5);
+   assert(!train.isPlaying);assert.match(train.lastError,/consist changed/);assert.deepEqual(snapshot(),admitted);
+   train.autoBrakeForTraffic=true;assert(train.play());
+   train.lateUpdate(100);close(train.currentDistance,120.5);assert.equal(train.dynamicSpeed,0);assert(train.dynamicSlackBias<0);
+   assert(train.awaitingRouteChoice);assert.equal(gate.count(j1,1),1);
+   assert(train.requestJunctionExit(j2,0,1));const before=snapshot();
+   binding.rear.fail=true;train.lateUpdate(3);
+   assert(!train.isPlaying);assert.deepEqual(snapshot(),before);assert.equal(gate.count(j1,1),1);assert.equal(gate.count(j2,1),0);
+   assert(train.play());train.lateUpdate(2.75);close(train.currentDistance,129.5);close(train.dynamicSpeed,4);
+   assert.equal(train.trafficReservations,2);assert.equal(train.historyDiscardedLegs,0);
+   train.lateUpdate(.0625);close(train.currentDistance,129.75);close(train.dynamicSpeed,4);assert.equal(train.historyStartDistance,100);
+   assert(gate.move(queued,j1,1,1));gate.release(queued);
+   train.lateUpdate(100);close(train.currentDistance,210.5);assert.equal(train.dynamicSpeed,0);
+   assert(train.awaitingRouteChoice);assert.equal(train.historyStartDistance,130);assert.equal(gate.size,0);
+   assert(train.finishDynamicRoute());train.lateUpdate(.25);close(train.currentDistance,210.625);close(train.dynamicSpeed,1);
+   train.lateUpdate(100);close(train.currentDistance,211);assert.equal(train.dynamicSpeed,0);assert(!train.isPlaying);
+   train.onDisable();
+   // A green pending branch permits uninterrupted travel; preview must
+   // not append, occupy a gate, or expose the uncommitted route publicly.
+   begin();assert(train.requestJunctionExit(j1,0,1));
+   train.lateUpdate(1.5);close(train.currentDistance,89.5);close(train.dynamicSpeed,4);
+   assert.equal(train.getRouteHistory().length,1);assert.equal(gate.size,0);assert.equal(gate.waitingCount,0);
+   train.lateUpdate(.5);close(train.currentDistance,91.5);close(train.dynamicSpeed,4);
+   assert.equal(train.getRouteHistory().length,2);assert.equal(gate.count(j1,1),1);
+   train.onDisable();
+   // Capacity denial is predicted without joining FIFO before contact.
+   const occupant={};assert(gate.move(occupant,j1,1,1));
+   begin();assert(train.requestJunctionExit(j1,0,1));
+   train.lateUpdate(1.75);close(train.currentDistance,90);close(train.dynamicSpeed,2);
+   assert.equal(train.getRouteHistory().length,1);assert.equal(gate.waitingCount,0);
+   train.lateUpdate(.5);close(train.currentDistance,90.5);assert.equal(train.dynamicSpeed,0);assert(train.trafficWaiting);
+   gate.release(occupant);train.lateUpdate(.5);close(train.currentDistance,91);close(train.dynamicSpeed,2);
+   assert.equal(gate.count(j1,1),1);train.onDisable();
+   // Late red switch: infeasible smooth stop must clamp at the margin.
+   begin();assert(train.requestJunctionExit(j1,0,1));train.lateUpdate(1.5);
+   close(train.currentDistance,89.5);close(train.dynamicSpeed,4);
+   j1.connections[1].trafficSignal=1;train.lateUpdate(10);
+   close(train.currentDistance,90.5);assert.equal(train.dynamicSpeed,0);assert(train.trafficWaiting);
+   assert.equal(train.getRouteHistory().length,1);assert.equal(gate.size,0);
+   // Declaring the route finished cancels the pending FIFO token and
+   // extends the final stop by exactly the configured extra stop gap.
+   assert(train.finishDynamicRoute());assert.equal(gate.waitingCount,0);
+   train.lateUpdate(100);close(train.currentDistance,91);assert(!train.isPlaying);assert.equal(train.dynamicSpeed,0);
+   train.onDisable();j1.connections[1].trafficSignal=0;assert.equal(gate.size,0);
   }
   // Fixed loop: seam gate, wrap, tail retention and bounded repeated history.
   const la=spline(0,10),lb=spline(10,0),join=junction(la,lb),seam=junction(lb,la);

@@ -138,7 +138,7 @@ export class SplineTrainController extends Component {
     propagateCouplerSlack=false;
     @property({type:CCBoolean,tooltip:'Brake at the nominal open end. Dynamic Coupler Slack, non-traffic only.'})
     autoBrakeAtEnd=false;
-    @property({type:CCBoolean,tooltip:'Look ahead to denied junctions and the open end. Dynamic Coupler Slack with authored traffic.'})
+    @property({type:CCBoolean,tooltip:'Brake for denied gates and undecided/final endpoints. Requires authored dynamic slack traffic.'})
     autoBrakeForTraffic=false;
     @property({min:.01,max:10000,tooltip:'Acceleration toward Speed in world units per second squared.'})
     driveAcceleration=4;
@@ -218,8 +218,8 @@ export class SplineTrainController extends Component {
         return this.enableTraffic&&this.useAuthoredTrafficFootprint&&this.rigidWheelbase;
     }
     private prepare(config:ReadonlyArray<SplineTrainLeg>=this.legs):PreparedRoute{
-        if(this.autoBrakeForTraffic&&(this.dynamicRouting||!this.authoredRigidTraffic||!this.dynamicCouplerSlack||!this.constrainCouplers))
-            throw Error('Auto Brake For Traffic requires fixed authored dynamic coupler traffic.');
+        if(this.autoBrakeForTraffic&&(!this.authoredRigidTraffic||!this.dynamicCouplerSlack||!this.constrainCouplers))
+            throw Error('Auto Brake For Traffic requires authored dynamic coupler traffic.');
         if(!Array.isArray(config)||config.length<1||config.length>MAX_TRAIN_LEGS||
            !Array.isArray(this.cars)||this.cars.length<1||this.cars.length>MAX_TRAIN_CARS||
            !Number.isFinite(this.maxJoinGap)||this.maxJoinGap<0||this.maxJoinGap>1||
@@ -583,7 +583,9 @@ export class SplineTrainController extends Component {
         let configs=history,route=current,layout=transitions;
         let endpoint=this.dynamicFinished?bounds.finalHeadMax:limit;
         let target=Math.min(next,endpoint);
-        if(this.pendingLeg&&next>=limit){
+        // Braking may need the pending branch before free travel reaches
+        // its admission margin. Preview is read-only, not a committed leg.
+        if(this.pendingLeg&&(this.autoBrakeForTraffic||next>=limit)){
             const pending=this.pendingLeg;
             // Validate the requested exit again, but never silently choose a
             // different branch if its direction or link changed while waiting.
@@ -599,16 +601,30 @@ export class SplineTrainController extends Component {
             endpoint=extendedBounds.pendingHeadMax;
             target=Math.min(extended,endpoint);
         }
+        const blocked=this.autoBrakeForTraffic?this.traffic.firstBlockedStop(layout,this.head,bounds.stopGap):null;
+        const stop=Math.min(endpoint,blocked?.stopDistance??endpoint);
+        const remaining=Math.max(0,stop-this.head),cap=Math.max(0,endpoint-this.head);
+        const propose=(travelCap:number)=>planTrainTrafficBrake(this.slackMotion,downstream,this.speed,
+            this.driveAcceleration,this.driveDeceleration,this.slackResponseTime,dt,remaining,travelCap);
+        const braking=this.autoBrakeForTraffic?propose(cap):null;
+        if(braking)target=braking.stopped?stop:Math.min(stop,this.head+braking.distance);
         const move=this.traffic.prepare(layout,this.head,target,bounds.tailOffset,this.trafficTailClearance,bounds.stopGap);
         try{
-            const appended=configs!==history&&!move.blocked;
-            // Hard stop at a denied gate, an undecided endpoint (including
-            // the one-new-branch-per-tick limit), or the declared destination.
-            // Reconcile only the admitted moving prefix; waiting at rest
-            // freezes bias and discards the unused timestep.
-            const step=free?reconcileTrainTrafficSlack(this.slackMotion,downstream,this.speed,
+            // A preview alone must never publish a branch. The candidate
+            // becomes committed only after its gate margin is admitted.
+            const appended=configs!==history&&!move.blocked&&move.distance>=limit;
+            const hardStop=move.blocked||move.distance>=endpoint;
+            let step;
+            if(braking){
+                const travel=move.distance-this.head;
+                const prefix=move.distance<target?propose(Math.min(cap,travel)):braking;
+                // A stale forecast that is denied without any travel must
+                // not consume stationary filter time or change pair bias.
+                step=hardStop&&travel===0?{speed:0,bias:this.slackMotion.bias,downstream:downstream.slice(),distance:0}:
+                    {...prefix,speed:hardStop?0:prefix.speed};
+            }else step=free?reconcileTrainTrafficSlack(this.slackMotion,downstream,this.speed,
                 this.driveAcceleration,this.driveDeceleration,this.slackResponseTime,dt,
-                move.distance-this.head,move.blocked||move.distance>=endpoint):null;
+                move.distance-this.head,hardStop):null;
             this.place(appended?route:current,move.distance,step?.bias,step?.downstream);move.commit();
             if(step){
                 this.slackMotion={speed:step.speed,bias:step.bias};
