@@ -12,6 +12,9 @@ import {advanceSplinePoolEpoch} from '../Core/SplinePoolLifecycle';
 import {followerControllerRate,revokePooledFollowerControllers} from '../Core/SplineFollowerControlRegistry';
 import {splineHeadwayRegistry} from '../Core/SplineHeadway';
 import {headwayWorldArc} from '../Core/SplineHeadwayWorldArc';
+import {compileTrafficWorldArc,trafficArcSpan,type TrafficWorldArc} from '../Core/SplineTrafficLookahead';
+import {planTrafficMotion} from '../Core/SplineTrafficMotion';
+import type {WorldArcSample} from '../Core/SplineWorldArcLength';
 import {laneLateralOffset,laneChangeOffset,buildLaneSweepSampler,type LaneSweepLeg} from '../Core/SplineLaneLayout';
 import {splineProximityRegistry} from '../Core/SplineProximity';
 import {measuredPredictionAngularSpeed,measuredPredictionAngularVelocity,validPredictionAcceleration} from '../Core/SplineProximityPrediction';
@@ -64,6 +67,22 @@ export class SplineAnimate extends Component {
     public get currentProfileRate():number{return this.profileRate;}
     public get speedProfileError():string{return this.profileError;}
     private resetProfileRate():void{this.profileRate=0;this.profileError='';}
+    @property({tooltip:'Opt-in world-unit motion. Requires Speed, Once, Linear and an open centerline spline.'})
+    enablePhysicalMotion=false;
+    @property({min:.001,max:1000,tooltip:'Maximum world acceleration in units per second squared.'})
+    physicalAcceleration=2;
+    @property({min:.001,max:1000,tooltip:'Maximum world braking in units per second squared.'})
+    physicalDeceleration=4;
+    private physicalSpeed=0;
+    private physicalError='';
+    private physicalEpoch=0;
+    private physicalContext:{spline:SplineContainer;target:Node;parent:Node|null;sourceArc:readonly WorldArcSample[];
+        arc:TrafficWorldArc;progress:number;direction:Direction}|null=null;
+    public get currentPhysicalSpeed():number{return this.enablePhysicalMotion?this.physicalSpeed:0;}
+    public get physicalMotionError():string{return this.physicalError;}
+    private resetPhysicalMotion():void{
+        this.physicalSpeed=0;this.physicalError='';this.physicalContext=null;this.physicalEpoch++;
+    }
     @property({type:Enum(AnimateMethod)}) method:AnimateMethod=AnimateMethod.Time;
     @property({min:0.001,tooltip:'Seconds to complete one traversal when Method = Time.'}) duration=4;
     @property({min:0,tooltip:'Units per second. With Constant Speed with Offset enabled.'}) speed=2;
@@ -597,7 +616,7 @@ export class SplineAnimate extends Component {
     }
     onEnable():void {
         this.trackStartPending=false;
-        this.resetLaneChange();this.resetProfileRate();this.clearTraffic();
+        this.resetLaneChange();this.resetProfileRate();this.resetPhysicalMotion();this.clearTraffic();
         if(this.upMode===SplineUpMode.TargetLocal)this.captureTargetLocalUp();
         if(EDITOR_NOT_IN_PREVIEW){
             if(this.previewInEditor)this.previewAt(this.coordinateRaw(this.source(),this.previewPositionMode,this.previewProgress,this.previewDistance));
@@ -610,8 +629,8 @@ export class SplineAnimate extends Component {
         this.trackStartPending=true;
         this.apply(this._raw);this.syncSpatialTraffic();
     }
-    onDisable():void { this.trackStartPending=false;this.resetLaneChange();this.resetProfileRate();this.clearSpatialTraffic();this.clearTraffic(); if(EDITOR_NOT_IN_PREVIEW)this.restorePreview(); }
-    onDestroy():void { this.trackStartPending=false;this.resetLaneChange();this.resetProfileRate();this.clearSpatialTraffic();this.clearTraffic(); if(EDITOR_NOT_IN_PREVIEW)this.restorePreview();this._endReachedCallbacks.clear();this._beginningReachedCallbacks.clear();this._routeArrivedCallbacks.clear(); }
+    onDisable():void { this.trackStartPending=false;this.resetLaneChange();this.resetProfileRate();this.resetPhysicalMotion();this.clearSpatialTraffic();this.clearTraffic(); if(EDITOR_NOT_IN_PREVIEW)this.restorePreview(); }
+    onDestroy():void { this.trackStartPending=false;this.resetLaneChange();this.resetProfileRate();this.resetPhysicalMotion();this.clearSpatialTraffic();this.clearTraffic(); if(EDITOR_NOT_IN_PREVIEW)this.restorePreview();this._endReachedCallbacks.clear();this._beginningReachedCallbacks.clear();this._routeArrivedCallbacks.clear(); }
     /** Pool hooks run on the inactive prefab. Normal disable/restart keep
      * their existing semantics; only a pool return creates a new lifetime. */
     public onSplinePoolAcquire():void{
@@ -621,7 +640,7 @@ export class SplineAnimate extends Component {
     public onSplinePoolRelease():void{
         this.playing=false;this.trackStartPending=false;
         revokePooledFollowerControllers(this);
-        this.resetLaneChange();this.resetProfileRate();this.clearSpatialTraffic();this.clearTraffic();
+        this.resetLaneChange();this.resetProfileRate();this.resetPhysicalMotion();this.clearSpatialTraffic();this.clearTraffic();
         this._activeSpline=null;this._travelDirection=1;this._requestedExit=-1;this._arrivalDelivered=null;
         this.resetJunctionBlend();this._offsetArcCache=null;this._initialTargetWorldUp=null;this._initialUpTarget=null;
         this._raw=0;this.elapsed=0;
@@ -632,15 +651,15 @@ export class SplineAnimate extends Component {
         this._endReachedCallbacks.clear();this._beginningReachedCallbacks.clear();this._routeArrivedCallbacks.clear();
     }
     public play():void {this.playing=true;}
-    public pause():void {this.profileRate=0;this.playing=false;splineProximityRegistry.clearVelocity(this);}
+    public pause():void {this.profileRate=0;this.resetPhysicalMotion();this.playing=false;splineProximityRegistry.clearVelocity(this);}
     public restart():void {
         this.trackStartPending=!EDITOR_NOT_IN_PREVIEW;
-        this.resetLaneChange();this.resetProfileRate();this.clearTraffic();
+        this.resetLaneChange();this.resetProfileRate();this.resetPhysicalMotion();this.clearTraffic();
         this._activeSpline=null;this._travelDirection=1;this._requestedExit=-1;this._arrivalDelivered=null;this.resetJunctionBlend();
         this._raw=0;this.elapsed=0;this.playing=true;this.apply(this._raw);this.syncSpatialTraffic();
         splineProximityRegistry.clearVelocity(this);
     }
-    public reverseTravel():void {this.resetProfileRate();this._travelDirection=this._travelDirection===1?-1:1;this.cancelTrafficWait();this.syncSpatialTraffic();splineProximityRegistry.clearVelocity(this);}
+    public reverseTravel():void {this.resetProfileRate();this.resetPhysicalMotion();this._travelDirection=this._travelDirection===1?-1:1;this.cancelTrafficWait();this.syncSpatialTraffic();splineProximityRegistry.clearVelocity(this);}
     /** Read-only route preview for tools/gameplay. Does not move the follower. */
     public planRouteTo(destination:SplineContainer,progress=1):SplineRoute|null{
         const current=this.source();
@@ -1012,7 +1031,7 @@ export class SplineAnimate extends Component {
     /** Switch to a source manually, without firing triggers or traveling. */
     public setCurrentSpline(spline:SplineContainer,progress=0,direction:Direction=1):void{
         this.trackStartPending=false;
-        this.resetLaneChange();this.resetProfileRate();this.clearTraffic();
+        this.resetLaneChange();this.resetProfileRate();this.resetPhysicalMotion();this.clearTraffic();
         this._arrivalDelivered=null;this.resetJunctionBlend();this._activeSpline=spline;this._travelDirection=direction===-1?-1:1;
         this._raw=this.rawAtProgress(progress,spline);
         this.elapsed=this._raw*this.getDuration();this.apply(this._raw);this.syncSpatialTraffic();
@@ -1039,7 +1058,7 @@ export class SplineAnimate extends Component {
     private seekCoordinate(t:number,fireEvents:boolean,normalized:boolean):void {
         this.trackStartPending=false;
         const previous=this.currentProgress;
-        this.resetLaneChange();this.resetProfileRate();this.clearTraffic();
+        this.resetLaneChange();this.resetProfileRate();this.resetPhysicalMotion();this.clearTraffic();
         this._arrivalDelivered=null;
         // Reset transient offsets before mapping a geometric seek to raw time.
         this.resetJunctionBlend();
@@ -1088,9 +1107,14 @@ export class SplineAnimate extends Component {
         }
         this.syncSpatialTraffic();
         if(!this.playing||!spline||spline.count<2||!Number.isFinite(dt)||dt<=0){
+            if(this.physicalContext||this.physicalSpeed!==0)this.resetPhysicalMotion();
             splineProximityRegistry.clearVelocity(this);
             return;
         }
+        if(this.enablePhysicalMotion){
+            const error=this.physicalConfigurationError(spline);
+            if(error){this.pause();this.physicalError=error;return;}
+        }else if(this.physicalContext||this.physicalSpeed!==0||this.physicalError)this.resetPhysicalMotion();
         if(this.trackStartPending){
             this.trackStartPending=false;
             const revision=this.laneChangeRevision;
@@ -1117,7 +1141,8 @@ export class SplineAnimate extends Component {
         const laneFrozen=!!this._junctionOffsetBlend||this.isWaitingForTraffic;
         if(change)dt=Math.min(dt,.25); // bound longitudinal/lateral work while changing lanes
         const laneLegs:LaneSweepLeg[]|undefined=change?[]:undefined;
-        if(this.speedProfile&&this.speedProfile.enabled!==false)this.advanceSpeedProfile(dt,laneLegs);
+        if(this.enablePhysicalMotion)this.advancePhysicalMotion(spline,dt);
+        else if(this.speedProfile&&this.speedProfile.enabled!==false)this.advanceSpeedProfile(dt,laneLegs);
         else{
             this.resetProfileRate();
             const multiplier=this.readModifier(this.currentProgress)?.speed||1;
@@ -1180,6 +1205,86 @@ export class SplineAnimate extends Component {
                 this._rotationMotionParent=target.parent;this._rotationMotionWitness=finalWitness;
             }
         }else splineProximityRegistry.clearVelocity(this);
+    }
+    /** Initial physical mode is deliberately restricted. Unsupported
+     * combinations stop instead of silently losing admission or world units. */
+    private physicalConfigurationError(spline:SplineContainer):string{
+        const target=this.target||this.node;
+        if(this.method!==AnimateMethod.Speed||this.loopMode!==LoopMode.Once||this.easing!==Easing.Linear||spline.closed)
+            return 'Physical Motion requires Speed, Once, Linear and an open spline.';
+        if(this.junctionMode!==JunctionMode.Off||this.enableTrafficCapacity||this.enableHeadway||
+            this.enableProximityAvoidance||this.enableLanePlacement||this.enableLaneChange||
+            this.laneTransition||this._junctionOffsetBlend||this.isWaitingForTraffic||this.trafficReservation)
+            return 'Physical Motion traffic, routing and lane integration are not enabled yet.';
+        if(this.modifiers||(this.speedProfile&&this.speedProfile.enabled!==false)||
+            [this.splineOffset,this.worldOffset].some(v=>v.x!==0||v.y!==0||v.z!==0))
+            return 'Physical Motion requires a centerline without offsets, modifiers or Speed Profile.';
+        if(!target||target.isValid===false||spline.enabled===false||spline.node?.isValid===false||
+            this.enabled===false||typeof spline.getRevision!=='function'||!spline.node?.worldMatrix)
+            return 'Physical Motion requires a valid Target and revisioned world spline.';
+        // Moving an ancestor of the source changes the world arc mid-write.
+        let node:Node|null=spline.node;
+        for(let i=0;node;i++,node=node.parent){
+            if(node===target||i>=256)return 'Physical Motion Target cannot contain the source spline.';
+        }
+        if(!Number.isFinite(this.speed)||this.speed<0||this.speed>1000||
+            ![this.physicalAcceleration,this.physicalDeceleration].every(v=>Number.isFinite(v)&&v>=.001&&v<=1000))
+            return 'Invalid Physical Motion speed or acceleration.';
+        return '';
+    }
+    private advancePhysicalMotion(spline:SplineContainer,dt:number):void{
+        try{
+            const error=this.physicalConfigurationError(spline);
+            if(error)throw Error(error);
+            const target=this.target||this.node,parent=target.parent,dir=this._travelDirection;
+            const sourceArc=headwayWorldArc(spline),from=this.currentProgress,epoch=this.physicalEpoch;
+            const old=this.physicalContext;
+            const same=old?.spline===spline&&old.target===target&&old.parent===parent&&
+                old.sourceArc===sourceArc&&old.progress===from&&old.direction===dir;
+            const arc=old?.sourceArc===sourceArc?old.arc:compileTrafficWorldArc(sourceArc);
+            const start=spline.evaluateWorldPosition(from),actual=target.worldPosition;
+            if(Math.hypot(start.x-actual.x,start.y-actual.y,start.z-actual.z)>1e-5)
+                throw Error('Physical Motion Target is off the centerline; seek or restart to resynchronize.');
+            const span=trafficArcSpan(arc,from,dir);
+            const plan=planTrafficMotion({speed:same?this.physicalSpeed:0,
+                targetSpeed:Math.min(1000,this.speed*followerControllerRate(this)),
+                acceleration:this.physicalAcceleration,deceleration:this.physicalDeceleration,
+                seconds:Math.min(10,dt),stopDistance:span.availableDistance});
+            const next=plan.stoppedAtBoundary||span.availableDistance===0?
+                span.boundary:span.progressAtTravel(plan.distance);
+            const valid=()=>this.playing&&this.enablePhysicalMotion&&this.physicalEpoch===epoch&&
+                this.source()===spline&&(this.target||this.node)===target&&target.parent===parent&&
+                this._travelDirection===dir&&!this.physicalConfigurationError(spline)&&headwayWorldArc(spline)===sourceArc;
+            const materialize=(p:number)=>{
+                this._raw=this.rawAtProgress(p,spline);this.elapsed=this._raw*this.getDuration();
+                this.apply(this._raw);this.syncSpatialTraffic();
+            };
+            // No route switch in this mode. Deliver ordinary markers in
+            // travel order, materializing each crossing before callbacks.
+            // Re-entrant seek/pause/restart/config edits discard the suffix.
+            for(const hit of this.crossings(spline,from,next,dir)){
+                if(!valid()){this.resetPhysicalMotion();return;}
+                materialize(hit.progress);
+                const raw=this._raw,e=hit.payload;
+                if(!valid()){this.resetPhysicalMotion();return;}
+                if(e.kind==='trigger')e.trigger!.fire(this,dir);
+                else if(e.kind==='track')e.track!.dispatchCrossing(e.marker!,this,spline,dir,'traversal');
+                else if(e.junction&&e.entry!==undefined){
+                    this._requestedExit=-1;e.junction.reaches(this,e.entry,dir);this._requestedExit=-1;
+                }
+                if(!valid()||this._raw!==raw){this.resetPhysicalMotion();return;}
+            }
+            if(!valid()){this.resetPhysicalMotion();return;}
+            materialize(next);
+            if(!valid()||this.currentProgress!==next){this.resetPhysicalMotion();return;}
+            this.physicalError='';
+            this.physicalSpeed=plan.endSpeed;
+            this.physicalContext={spline,target,parent,sourceArc,arc,progress:next,direction:dir};
+            if(next===span.boundary){
+                // Complete once; a callback may explicitly restart playback.
+                this.playing=false;this.resetPhysicalMotion();this.reachedBoundary(dir);
+            }
+        }catch(error){this.pause();this.physicalError=String(error);}
     }
     /** Profile playback uses real elapsed time. The traversal loop splits at
      * zone entries/exits, junctions and end/reversal boundaries before resampling. */

@@ -91,6 +91,34 @@ try {
     assert.equal(target.worldPosition.x,5);assert.equal(animate.duration,4);
     animate.method=AnimateMethod.Speed;animate.speed=5;animate.restart();animate.update(.5);assert.equal(target.worldPosition.x,5);assert.equal(animate.speed,5);
     lease.releaseFollowerController(animate,owner);animate.restart();animate.update(.5);assert.equal(target.worldPosition.x,2.5);
+    // World physical motion is independent of local normalized progress
+    // and the legacy playback rate. An open nonuniform world arc is used.
+    const physical=new SplineAnimate();physical.node=new Node('physical');physical.target=new Node('physical-target');
+    const physNode=new Node('physical-source');physNode.worldMatrix={m00:2,m05:1,m10:1,m12:0,m13:0,m14:0};
+    const physSource={...source,node:physNode,length:10,evaluateWorldPosition:t=>new Vec3(t<.5?t*10:5+(t-.5)*30,0,0)};
+    physical.spline=physSource;physical.alignToSpline=false;physical.method=AnimateMethod.Speed;
+    physical.loopMode=LoopMode.Once;physical.speed=6;physical.physicalAcceleration=2;physical.physicalDeceleration=4;
+    assert.equal(physical.enablePhysicalMotion,false);
+    physical.enablePhysicalMotion=true;physical.onEnable();physical.update(1);
+    const pn=(a,b)=>assert(Math.abs(a-b)<1e-6,JSON.stringify({a,b,error:physical.physicalMotionError}));
+    pn(physical.target.worldPosition.x,1);pn(physical.currentPhysicalSpeed,2);pn(physical.currentProgress,.1);
+    physical.update(1);pn(physical.target.worldPosition.x,4);pn(physical.currentPhysicalSpeed,4);
+    physical.pause();pn(physical.currentPhysicalSpeed,0);physical.update(1);pn(physical.target.worldPosition.x,4);
+    physical.play();physical.update(1);pn(physical.target.worldPosition.x,5);pn(physical.currentPhysicalSpeed,2);
+    physical.seek(.75);pn(physical.currentPhysicalSpeed,0);pn(physical.target.worldPosition.x,12.5);
+    physical.reverseTravel();physical.update(1);pn(physical.target.worldPosition.x,11.5);pn(physical.currentPhysicalSpeed,2);
+    physical.setCurrentSpline(physSource,.75,1);pn(physical.currentPhysicalSpeed,0);
+    let ends=0;physical.onEndReached=[()=>ends++];physical.update(10);
+    pn(physical.target.worldPosition.x,20);pn(physical.currentPhysicalSpeed,0);assert.equal(ends,1);assert(!physical.isPlaying);
+    physical.update(1);assert.equal(ends,1);
+    physical.restart();physical.enableHeadway=true;physical.update(1);
+    assert(!physical.isPlaying&&physical.physicalMotionError.includes('integration'));pn(physical.currentProgress,0);
+    physical.enableHeadway=false;physical.play();physical.target.worldPosition=new Vec3(50,0,0);physical.update(1);
+    assert(!physical.isPlaying&&physical.physicalMotionError.includes('centerline'));
+    physical.restart();physical.update(1);pn(physical.currentPhysicalSpeed,2);
+    physical.enablePhysicalMotion=false;physical.update(.5);pn(physical.currentPhysicalSpeed,0);
+    assert.equal(physical.physicalMotionError,'');physical.onDisable();
+
     // Opt-in speed curve, capped combined rate and time-average ramp.
     const {SplineSpeedProfile}=require(path.join(out,'Components','SplineSpeedProfile.js'));
     const {compileSpeedProfile,sampleSpeedProfile,rampPlaybackRate,lookaheadSpeedZoneLimit,speedZoneTraversal,playbackRampTime,SpeedProfileInterpolation}=require(path.join(out,'Core','SplineSpeedProfileMath.js'));

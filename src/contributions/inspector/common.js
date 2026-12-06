@@ -68,6 +68,7 @@ const configs={
   animate:{title:'Spline Animate' ,groups:[
     {title:'Spline source',fields:['spline','target','modifiers','worldOffset','splineOffset','constantSpeedWithOffset']},
     {title:'Playback',fields:['method','duration','speed','loopMode','easing','alignToSpline','upMode','upReference','forwardAxis','rotationOffset','orient2D','orient2DAngleOffset','playOnStart','startPositionMode','startProgress','startDistance']},
+    {title:'Physical motion (opt-in)',fields:['enablePhysicalMotion','physicalAcceleration','physicalDeceleration']},
     {title:'Follower lane & headway (opt-in)',fields:['headwayLaneId','enableHeadway','headwayWorldGap','headwayBrakeDistance']},
     {title:'Physical lane position (opt-in)',fields:['enableLanePlacement','laneCount','laneWidth','enableLaneChange']},
     {title:'3D proximity sweep (opt-in)',fields:['enableProximityAvoidance','proximityRadius','proximityUseColliderBounds','proximityUseBoxObb','proximityUseCapsule','proximityUseMeshCollider','proximityCollider','proximitySafetyGap','proximitySweepSamples','proximityPredictAgents','proximityPredictionHorizon','proximityPredictAcceleration','proximityPredictRotationEnvelope','proximityPredictRotatingNarrowphase']},
@@ -320,6 +321,7 @@ function makeInspector(type){
             if(field==='previewDistance')return Number(v('previewPositionMode'))===1;
         }
         if(type==='animate'){
+            if(['physicalAcceleration','physicalDeceleration'].includes(field))return v('enablePhysicalMotion')===true;
             if(field==='duration')return Number(v('method'))===0;
             if(field==='speed')return Number(v('method'))===1;
             if(['upMode','forwardAxis','rotationOffset'].includes(field))return v('alignToSpline')===true;

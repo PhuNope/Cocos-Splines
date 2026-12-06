@@ -132,3 +132,7 @@ Pure SplineTrafficMotion proposal uses world units/sec and units/sec², a statio
 ### Stop lookahead (3.6d1b)
 
 Compile a sampled centerline world arc for the current geometry revision and call forecastTrafficStop with explicitly resolved exits, selected headway lanes and a traversal boundary. Querying must not enqueue or reserve slots, fire events, advance RoundRobin or mutate telemetry. Span travel never wraps implicitly. Closed-track headway may forecast beyond the seam. World arc is sampled, not exact; offset paths, moving geometry and actual Proximity admission require subsequent integration. Native NOT RUN.
+
+### Initial Physical Motion follower (3.6d1c1)
+
+On an open spline choose Speed, Once, Linear; enable Physical Motion and set positive Physical Acceleration/Deceleration. Speed is the target WORLD units/sec in this opt-in mode; controller rate scales the target up to 1000. Disable modifiers, Speed Profile, offsets, routing, headway, proximity and lane options for this initial slice. Invalid combinations pause with physicalMotionError. Read currentPhysicalSpeed in script. Test a nonuniformly scaled spline, stop at endpoint, reverse/seek/pause/restart and enable/disable. Explicit seek/restart is required if an external edit moves the target off centerline. Large dt is capped at 10 seconds; unused time is discarded. Native NOT RUN; no actual physics response or collision guarantee.
