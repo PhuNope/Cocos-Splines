@@ -2338,11 +2338,10 @@ const methods={
         if(knotEditBusy)return alertError('import-spline-authoring-group-json',Error('Another spline edit is in progress.'));
         knotEditBusy=true;
         let created=null,committed=false;
-        const splineRoots=[],pendingReferences=[],pendingJunctions=[],pendingTraffic=[],modifierRoots=[],pendingModifiers=[],noiseRoots=[],nodeRoots=[],pendingPopulationDependencies=[],pendingPopulationColliderSlots=[],pendingColliderMeshes=[],pendingDeformMeshes=[],pendingDeformRebuilds=[],pendingTerrainAssets=[],pendingTerrainColliderAssets=[],pendingTerrainSlots=[],pendingMaterialSources=[],pendingMaterialSourceSlots=[],pendingOccupancyPeers=[],roadRoots=[],pendingRoadSources=[],pendingGraphs=[],pendingPrefabs=[],pendingMaterials=[],pendingGraphInputs=[],pendingSharedGraphs=[];
+        const splineRoots=[],pendingReferences=[],pendingJunctions=[],pendingTraffic=[],modifierRoots=[],pendingModifiers=[],noiseRoots=[],nodeRoots=[],pendingPopulationDependencies=[],pendingPopulationColliderSlots=[],pendingColliderMeshes=[],pendingDeformMeshes=[],pendingDeformRebuilds=[],pendingTerrainAssets=[],pendingTerrainColliderAssets=[],pendingTerrainSlots=[],pendingMaterialSources=[],pendingMaterialSourceSlots=[],pendingOccupancyPeers=[],roadRoots=[],pendingRoadSources=[],pendingGraphs=[],pendingPrefabs=[],pendingMaterials=[],pendingGraphInputs=[],pendingSharedGraphs=[],pendingBenders=[];
         try{
             const remapped=require('./SplineJsonInterop').remapPortableAuthoringAssets(parseSplineAuthoringGroupJSON(input),mappingText);
             const data=remapped.model,stats=groupAuthoringStats(data);
-            if(data.version>=28)throw Error('Authoring group V28 Scene import is not enabled yet. No Scene changes were made.');
             await ensureClasses();
             const types=new Set();
             const collect=n=>{for(const c of n.components||[])types.add(c.type);n.children.forEach(collect);};
@@ -2366,12 +2365,8 @@ const methods={
                 if(bender){
                     await stagePortableBenderHierarchy(id,created,bender.benderHierarchy,{
                         request:(...args)=>Editor.Message.request(...args),invokeScene,guard});
-                    // Fail closed until owner/spline/Noise restoration and
-                    // final activation/readback are integrated. Wrapper cleanup
-                    // is owned by the enclosing import transaction.
-                    throw Error('V28 Bender owner restoration is not enabled yet.');
-                }
-                if(n.kind==='spline'){
+                    pendingBenders.push({id,record:bender});
+                }else if(n.kind==='spline'){
                     await writeAuthoringSpline(id,n.authoring,guard);splineRoots.push(id);
                 }else await writeAuthoringTransform(id,n.localTransform);
                 await writePortableComponents(id,n.components||[],guard,created,data.version);
@@ -2517,6 +2512,17 @@ const methods={
                 guard();
                 const result=await invokeScene('rebuildPortableAuthoringGraph',created,id);
                 if(!result?.ok)throw Error(result?.error||'Cannot rebuild imported Geometry Graph.');
+            }
+            // Bender roots remain inactive until every asset, typed array and
+            // explicit spline reference has been restored. Activate through
+            // native serialized writes; verify owner-managed preview state.
+            for(const {id,record} of pendingBenders){
+                guard();
+                await setNodeSerialized(id,'active','Boolean',record.benderHierarchy.nodes[0].active);
+                guard();
+                const result=await invokeScene('verifyPortableAuthoringBender',created,id,splineRoots[record.splineIndex],record);
+                if(!result?.ok)throw Error(result?.error||'Cannot verify imported Object Bender.');
+                guard();
             }
             // Compare source tree and every resolved spline after creation.
             // Verify wrapper independently via its Scene transform query.

@@ -212,7 +212,9 @@ try {
   const beforeBend=bender.getRestMeshBindings();
   assert(Object.isFrozen(beforeBend)&&Object.isFrozen(beforeBend[0]));
   assert.equal(beforeBend.length,1);assert.equal(beforeBend[0].sourceMesh,sourceMesh);assert.equal(renderer.mesh,sourceMesh);
+  assert.equal(bender.validateRestPreviewState(false),1);assert.throws(()=>bender.validateRestPreviewState(true),/complete preview/);
   assert.doesNotThrow(()=>bender.rebuild());assert.notStrictEqual(renderer.mesh,sourceMesh);
+  assert.equal(bender.validateRestPreviewState(true),1);assert.throws(()=>bender.validateRestPreviewState(false),/untouched rest/);
   const generatedRest=renderer.mesh,activeRest=bender.getRestMeshBindings();
   assert.equal(activeRest[0].renderer,renderer);assert.equal(activeRest[0].sourceMesh,sourceMesh);
   assert.notEqual(activeRest,beforeBend);assert.equal(renderer.mesh,generatedRest);assert(!generatedRest.destroyed);
@@ -228,6 +230,7 @@ try {
   const restRows=bender.getRestMeshBindings();
   assert.deepEqual(restRows.map(r=>r.renderer),[renderer,r2,r3]);
   assert(restRows.every(r=>r.sourceMesh===sourceMesh));assert.notStrictEqual(r2.mesh,r3.mesh);
+  assert.equal(bender.validateRestPreviewState(true),3);
   const positionsKeep=[renderer.mesh,r2.mesh,r3.mesh].map(x=>x.geometry.positions);
   assert.deepEqual(positionsKeep[0],positionsKeep[1],'Coincident source meshes overlap in KeepHierarchy mode');
   const {BenderLayout}=require(path.join(tmp,'Components','SplineObjectBender.js'));
@@ -237,6 +240,7 @@ try {
   assert.notDeepEqual(positionsSequential[1],positionsSequential[2]);
   bender.restore();assert.strictEqual(renderer.mesh,sourceMesh);assert.strictEqual(r2.mesh,sourceMesh);assert.strictEqual(r3.mesh,sourceMesh);
   assert.deepEqual(bender.getRestMeshBindings().map(r=>r.sourceMesh),[sourceMesh,sourceMesh,sourceMesh]);
+  assert.equal(bender.validateRestPreviewState(false),3);
   bender.maxMeshes=2;assert.throws(()=>bender.getRestMeshBindings(),/mesh limit/);bender.maxMeshes=64;
   r3.mesh=null;assert.throws(()=>bender.getRestMeshBindings(),/missing mesh/);r3.mesh=sourceMesh;
   child3.components.push(new SplineObjectBender());assert.throws(()=>bender.getRestMeshBindings(),/another Bender/);child3.components.pop();

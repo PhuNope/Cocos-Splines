@@ -92,6 +92,27 @@ export class SplineObjectBender extends Component {
             renderer,sourceMesh:this.originals.length?this.originals[i].mesh:renderer.mesh!
         })));
     }
+    /** Verify the current rest/preview binding state without modifying meshes.
+     * A failed or partial rebuild must never be accepted as a portable import.
+     */
+    public validateRestPreviewState(expectGenerated:boolean):number{
+        const bindings=this.getRestMeshBindings();
+        if(!expectGenerated){
+            if(this._applied||this.originals.length||bindings.some(b=>b.renderer.mesh!==b.sourceMesh))
+                throw Error('Object Bender expected untouched rest meshes.');
+            return bindings.length;
+        }
+        if(!this._applied||this.failedSignature||this.originals.length!==bindings.length||
+            this._meshGizmos.length!==bindings.length)
+            throw Error('Object Bender did not generate a complete preview.');
+        const generated=new Set<Mesh>();
+        for(const item of this.originals){
+            if(!item.generated||item.generated===item.mesh||item.renderer.mesh!==item.generated||generated.has(item.generated))
+                throw Error('Object Bender generated mesh ownership mismatch.');
+            generated.add(item.generated);
+        }
+        return generated.size;
+    }
     private descendants():MeshRenderer[]{
         const out:MeshRenderer[]=[];
         const visit=(n:import('cc').Node):void=>{
