@@ -932,17 +932,21 @@ try {
     near(splineProximityRegistry.get(advanced).velocity.x,5);
     near(splineProximityRegistry.get(advanced).acceleration.x,12.5,.001);
     near(splineProximityRegistry.get(advanced).angularSpeed,0,.001);
+    assert.deepEqual(splineProximityRegistry.get(advanced).angularVelocity,{x:0,y:0,z:0});
     advanced.pause();
     assert.equal(splineProximityRegistry.get(advanced).acceleration,undefined);
     assert.equal(splineProximityRegistry.get(advanced).angularSpeed,undefined);
+    assert.equal(splineProximityRegistry.get(advanced).angularVelocity,undefined);
     advanced.play();advanced.update(.1);
     assert.equal(splineProximityRegistry.get(advanced).acceleration,undefined,
       'Resume cannot reuse pre-pause acceleration');
     advanced.seek(.5);
     assert.equal(splineProximityRegistry.get(advanced).velocity,undefined);
+    assert.equal(splineProximityRegistry.get(advanced).angularVelocity,undefined);
     advanced.update(.1);
     advanced.setCurrentSpline(road,.6,-1);
     assert.equal(splineProximityRegistry.get(advanced).velocity,undefined);
+    assert.equal(splineProximityRegistry.get(advanced).angularVelocity,undefined);
     advanced.onDisable();
     assert.equal(splineProximityRegistry.get(advanced),null);
     // Collider.worldBounds radius is conservative and off-center aware.

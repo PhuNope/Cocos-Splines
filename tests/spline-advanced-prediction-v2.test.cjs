@@ -8,7 +8,7 @@ try{
    '--noEmit','false','--outDir',out],{stdio:'pipe'});
  const {SplineProximityRegistry,planSplineProximity}=
    require(path.join(out,'Core/SplineProximity.js'));
- const {validPredictionAcceleration,measuredPredictionAngularSpeed,
+ const {validPredictionAcceleration,measuredPredictionAngularSpeed,measuredPredictionAngularVelocity:angular,validPredictionAngularVelocity,
    relativeAcceleratedPredictionSegment}=require(
    path.join(out,'Core/SplineProximityPrediction.js'));
  const p=(x,y=0,z=0)=>({x,y,z}),near=(a,b,eps=.002)=>
@@ -22,6 +22,25 @@ try{
  assert.equal(measuredPredictionAngularSpeed(q0,q90,0),null);
  assert.equal(measuredPredictionAngularSpeed(q0,{...q90,w:NaN},.5),null);
  assert.equal(measuredPredictionAngularSpeed(q0,q90,.01),null,'Outlier rate');
+ const negate=q=>({x:-q.x,y:-q.y,z:-q.z,w:-q.w});
+ const qmul=(a,b)=>({x:a.w*b.x+a.x*b.w+a.y*b.z-a.z*b.y,y:a.w*b.y-a.x*b.z+a.y*b.w+a.z*b.x,z:a.w*b.z+a.x*b.y-a.y*b.x+a.z*b.w,w:a.w*b.w-a.x*b.x-a.y*b.y-a.z*b.z});
+ const around=(axis,angle)=>({x:axis.x*Math.sin(angle/2),y:axis.y*Math.sin(angle/2),z:axis.z*Math.sin(angle/2),w:Math.cos(angle/2)});
+ const nearVec=(a,b)=>{assert(a);for(const k of ['x','y','z'])near(a[k],b[k],1e-8);};
+ nearVec(angular(q0,q90,.5),p(0,Math.PI));
+ nearVec(angular(q90,q0,.5),p(0,-Math.PI));
+ for(const a of [q0,negate(q0)])for(const b of [q90,negate(q90)])nearVec(angular(a,b,.5),p(0,Math.PI));
+ const base=around(p(0,1),1.2),delta=around(p(1),.4),end=qmul(delta,base);
+ nearVec(angular(base,end,.2),p(2));
+ const scaled=(q,k)=>Object.fromEntries(Object.entries(q).map(([a,v])=>[a,v*k]));
+ nearVec(angular(scaled(base,2),scaled(end,-3),.2),p(2));
+ nearVec(angular(q0,around(p(0,0,1),1e-10),1e-8),p(0,0,.01));
+ nearVec(angular(q0,negate(q0),.5),p());
+ assert.equal(angular(q0,around(p(1),Math.PI),.5),null);
+ assert.equal(angular(q0,around(p(1),1),.01),null);
+ assert.equal(angular(q0,q90,0),null);
+ assert.equal(angular(q0,{...q90,w:NaN},.5),null);
+ assert.equal(angular({x:0,y:0,z:0,w:0},q90,.5),null);
+ assert(validPredictionAngularVelocity(p(-30)));assert(!validPredictionAngularVelocity(p(31)));
  assert(validPredictionAcceleration(p(-80)));
  assert(!validPredictionAcceleration(p(-81)));
  const curve=relativeAcceleratedPredictionSegment(
@@ -79,7 +98,15 @@ try{
  const obb={center:p(5),half:p(1.5,.1,.1),
    axes:[p(1),p(0,1),p(0,0,1)]};
  reg.setObb(obstacle,obb);reg.setVelocity(obstacle,p(0));
- reg.setAngularSpeed(obstacle,3);
+ assert.equal(reg.setAngularVelocity({},p(1)),false);
+ const vector=p(0,0,-3);reg.setAngularVelocity(obstacle,vector);vector.z=99;
+ assert.deepEqual(reg.get(obstacle).angularVelocity,p(0,0,-3));assert.equal(reg.get(obstacle).angularSpeed,3);
+ reg.get(obstacle).angularVelocity.z=99;assert.equal(reg.get(obstacle).angularVelocity.z,-3);
+ assert.throws(()=>reg.setAngularVelocity(obstacle,p(31)),/angular velocity/);
+ assert.equal(reg.get(obstacle).angularVelocity.z,-3);
+ reg.setObb(obstacle,obb);assert.deepEqual(reg.get(obstacle).angularVelocity,p(0,0,-3));
+ reg.setAngularSpeed(obstacle,3);assert.equal(reg.get(obstacle).angularVelocity,undefined);
+ reg.setAngularVelocity(obstacle,p(0,0,3));
  const passing=t=>p(10*t,1,0);
  assert.equal(reg.limit(mover,passing,.2,0,16,.5).limited,false);
  const envelope=reg.limit(mover,passing,.2,0,16,.5,
@@ -89,6 +116,8 @@ try{
  assert.equal(reg.getTelemetry().lastAcceleratedCandidates,0);
  reg.setVelocity(obstacle,p(0));
  assert.equal(reg.get(obstacle).angularSpeed,undefined);
+ assert.equal(reg.get(obstacle).angularVelocity,undefined);
+ reg.setAngularVelocity(obstacle,p(1));reg.clearVelocity(obstacle);assert.equal(reg.get(obstacle).angularVelocity,undefined);
  assert.equal(reg.limit(mover,passing,.2,0,16,.5,
    {rotationEnvelope:true}).limited,false);
  // Bounded acceleration must still be safe with very large clearance

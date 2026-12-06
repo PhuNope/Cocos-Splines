@@ -56,6 +56,45 @@ export function validPredictionAngularSpeed(rate:number|null|undefined):rate is 
     return typeof rate==='number'&&finite(rate)&&rate>=0&&
         rate<=MAX_PREDICTION_ANGULAR_SPEED;
 }
+/** Bounded WORLD angular velocity (radians/sec). */
+export function validPredictionAngularVelocity(v:PredictionPoint|null|undefined):v is PredictionPoint{
+    return !!v&&[v.x,v.y,v.z].every(finite)&&validPredictionAngularSpeed(Math.hypot(v.x,v.y,v.z));
+}
+/** Shortest observed world-space quaternion delta: after * inverse(before).
+ * q and -q represent identical poses. At a half-turn the direction is
+ * ambiguous, so leave the vector unavailable (scalar envelope may still
+ * be used). Rotations greater than pi between observations are aliased:
+ * this is a measured estimate, not a guarantee of actual angular motion.
+ */
+export function measuredPredictionAngularVelocity(
+    before:PredictionQuaternion|null|undefined,
+    after:PredictionQuaternion|null|undefined,dt:number,
+):PredictionPoint|null{
+    if(!before||!after||!finite(dt)||dt<=0)return null;
+    const a=[before.x,before.y,before.z,before.w],b=[after.x,after.y,after.z,after.w];
+    if(!a.every(finite)||!b.every(finite))return null;
+    const an=Math.hypot(...a),bn=Math.hypot(...b);
+    if(!finite(an)||!finite(bn)||an<=1e-12||bn<=1e-12)return null;
+    const [ax,ay,az,aw]=a.map(v=>v/an),[bx,by,bz,bw]=b.map(v=>v/bn);
+    const w=bw*aw+bx*ax+by*ay+bz*az;
+    if(Math.abs(w)<=1e-10)return null;
+    const sign=w<0?-1:1;
+    const x=sign*(aw*bx-bw*ax-by*az+bz*ay),
+        y=sign*(aw*by-bw*ay-bz*ax+bx*az),
+        z=sign*(aw*bz-bw*az-bx*ay+by*ax);
+    const length=Math.hypot(x,y,z);
+    if(length===0)return {x:0,y:0,z:0};
+    const rate=2*Math.atan2(length,Math.abs(w))/dt;
+    if(!validPredictionAngularSpeed(rate))return null;
+    const result={x:x/length*rate,y:y/length*rate,z:z/length*rate};
+    // Rounding of a unit axis at the exact cap must not reject a valid rate.
+    const magnitude=Math.hypot(result.x,result.y,result.z);
+    if(magnitude>MAX_PREDICTION_ANGULAR_SPEED&&magnitude<=MAX_PREDICTION_ANGULAR_SPEED+1e-12){
+        const k=(MAX_PREDICTION_ANGULAR_SPEED-1e-12)/magnitude;
+        result.x*=k;result.y*=k;result.z*=k;
+    }
+    return validPredictionAngularVelocity(result)?result:null;
+}
 /** Measured shortest-path quaternion angle / frame seconds.
  * Negated quaternions represent the same orientation. Reject invalid
  * measurements; no Cocos Engine quaternion API is needed here. */

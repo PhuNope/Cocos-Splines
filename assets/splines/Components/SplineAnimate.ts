@@ -14,7 +14,7 @@ import {splineHeadwayRegistry} from '../Core/SplineHeadway';
 import {headwayWorldArc} from '../Core/SplineHeadwayWorldArc';
 import {laneLateralOffset,laneChangeOffset,buildLaneSweepSampler,type LaneSweepLeg} from '../Core/SplineLaneLayout';
 import {splineProximityRegistry} from '../Core/SplineProximity';
-import {measuredPredictionAngularSpeed,validPredictionAcceleration} from '../Core/SplineProximityPrediction';
+import {measuredPredictionAngularSpeed,measuredPredictionAngularVelocity,validPredictionAcceleration} from '../Core/SplineProximityPrediction';
 import {colliderProximityRadius,colliderWorldObb,colliderWorldCapsule,type ColliderWorldBounds} from '../Core/SplineColliderBounds';
 import {meshColliderWorldBvh} from '../Core/SplineMeshColliderAdapter';
 import type {ProximityTriangleMesh} from '../Core/SplineProximityMesh';
@@ -1052,11 +1052,15 @@ export class SplineAnimate extends Component {
                 if(validPredictionAcceleration(acceleration))
                     splineProximityRegistry.setAcceleration(this,acceleration);
             }
-            if(this.proximityPredictRotationEnvelope){
-                const angularSpeed=measuredPredictionAngularSpeed(
-                    startRotation,target.worldRotation,dt);
-                if(angularSpeed!==null)
-                    splineProximityRegistry.setAngularSpeed(this,angularSpeed);
+            if(this.proximityPredictRotationEnvelope&&target===(this.target||this.node)&&
+               target.isValid!==false&&this.laneTransferSerial===transferSerial){
+                const angularVelocity=measuredPredictionAngularVelocity(startRotation,target.worldRotation,dt);
+                if(angularVelocity!==null)splineProximityRegistry.setAngularVelocity(this,angularVelocity);
+                else{
+                    // A half-turn can have valid speed but ambiguous direction.
+                    const angularSpeed=measuredPredictionAngularSpeed(startRotation,target.worldRotation,dt);
+                    if(angularSpeed!==null)splineProximityRegistry.setAngularSpeed(this,angularSpeed);
+                }
             }
         }else splineProximityRegistry.clearVelocity(this);
     }

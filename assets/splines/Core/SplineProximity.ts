@@ -7,7 +7,7 @@
 import {SplineSpatialHash3D} from './SplineSpatialHash3D';
 import {SplineOwnerMaximum} from './SplineOwnerMaximum';
 import {SplineProximityProfileSession,type ProximityProfileSummary} from './SplineProximityProfile';
-import {relativePredictionSegment,relativeAcceleratedPredictionSegment,validPredictionVelocity,validPredictionAcceleration,validPredictionAngularSpeed,validPredictionSeconds,predictionMagnitude,type PredictionPoint,type PredictionOptions} from './SplineProximityPrediction';
+import {relativePredictionSegment,relativeAcceleratedPredictionSegment,validPredictionVelocity,validPredictionAcceleration,validPredictionAngularSpeed,validPredictionAngularVelocity,validPredictionSeconds,predictionMagnitude,type PredictionPoint,type PredictionOptions} from './SplineProximityPrediction';
 import {buildProximityTriangleMesh,sweptSphereMeshEntry,type ProximityTriangleMesh} from './SplineProximityMesh';
 import {sweptSphereAabbEntry,validProximityAabb,sweptSphereObbEntry,validProximityObb,copyProximityObb,type ProximityAabb,type ProximityObb,sweptSphereCapsuleEntry,validProximityCapsule,copyProximityCapsule,type ProximityCapsule} from './SplineProximityShapes';
 export interface ProximityPoint {x:number;y:number;z:number}
@@ -37,6 +37,8 @@ export interface ProximityOccupant {
     acceleration?:PredictionPoint;
     /** Last observed angular rate, radians/second, for optional conservative envelope. */
     angularSpeed?:number;
+    /** Directional WORLD rotation estimate; scalar-only publishers omit it. */
+    angularVelocity?:PredictionPoint;
 }
 export interface ProximityPlan {
     fraction:number;
@@ -222,7 +224,8 @@ export class SplineProximityRegistry {
             ...(bounds?{bounds:{min:{...bounds.min},max:{...bounds.max}}}:{}),
             ...(previous?.velocity?{velocity:{...previous.velocity}}:{}),
             ...(previous?.acceleration?{acceleration:{...previous.acceleration}}:{}),
-            ...(previous?.angularSpeed!==undefined?{angularSpeed:previous.angularSpeed}:{})});
+            ...(previous?.angularSpeed!==undefined?{angularSpeed:previous.angularSpeed}:{}),
+            ...(previous?.angularVelocity?{angularVelocity:{...previous.angularVelocity}}:{})});
         this.index.set(owner,position);
         this.radii.set(owner,radius);
     }
@@ -282,6 +285,7 @@ export class SplineProximityRegistry {
         occupant.velocity={...velocity};
         delete occupant.acceleration;
         delete occupant.angularSpeed;
+        delete occupant.angularVelocity;
         this.speeds.set(owner,predictionMagnitude(velocity));
         this.accelerations.remove(owner);
         return true;
@@ -303,6 +307,17 @@ export class SplineProximityRegistry {
         const state=this.occupants.get(owner);
         if(!state?.velocity)return false;
         state.angularSpeed=angularSpeed;
+        delete state.angularVelocity;
+        return true;
+    }
+    /** Publish direction and matching scalar speed for the current velocity frame. */
+    public setAngularVelocity(owner:object,angularVelocity:PredictionPoint):boolean{
+        if(!ownValid(owner)||!validPredictionAngularVelocity(angularVelocity))
+            throw Error('Invalid proximity angular velocity.');
+        const state=this.occupants.get(owner);
+        if(!state?.velocity)return false;
+        state.angularVelocity={...angularVelocity};
+        state.angularSpeed=predictionMagnitude(angularVelocity);
         return true;
     }
     /** Clear all inferred motion when prediction is disabled, paused or teleported. */
@@ -312,6 +327,7 @@ export class SplineProximityRegistry {
         delete occupant.velocity;
         delete occupant.acceleration;
         delete occupant.angularSpeed;
+        delete occupant.angularVelocity;
         this.speeds.remove(owner);this.accelerations.remove(owner);
     }
     public remove(owner:object):void{
@@ -330,7 +346,8 @@ export class SplineProximityRegistry {
             ...(value.mesh?{mesh:value.mesh}:{}),
             ...(value.velocity?{velocity:{...value.velocity}}:{}),
             ...(value.acceleration?{acceleration:{...value.acceleration}}:{}),
-            ...(value.angularSpeed!==undefined?{angularSpeed:value.angularSpeed}:{})}:null;
+            ...(value.angularSpeed!==undefined?{angularSpeed:value.angularSpeed}:{}),
+            ...(value.angularVelocity?{angularVelocity:{...value.angularVelocity}}:{})}:null;
     }
     public get size():number{return this.occupants.size;}
     public limit(owner:object,points:(fraction:number)=>ProximityPoint,

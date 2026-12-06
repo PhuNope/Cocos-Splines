@@ -88,3 +88,7 @@ Capture screenshots, CI URL, performance JSON, backend settings and scene/packag
 ### Rotating narrowphase foundation (3.6c1)
 
 Pure offline query supports known world angular velocity about a world pivot, linear translation and optional constant acceleration, sphere against rigid OBB/capsule. `clear` means all intervals were pruned by a Lipschitz distance bound with numerical padding, `contact` has a sampled overlap witness, and `uncertain` requires conservative blocking at its lower fraction. Fractions refer to one linear query segment. This is not formal floating-point certification, a general rotating triangle mesh solver, physics response or a connected Creator feature yet. Native NOT RUN. Future registry integration must include remote-pivot orbital broadphase, motion reset lifecycle, opt-in controls and native validation before replacing the existing envelope.
+
+### Directional angular velocity (3.6c2)
+
+The current rotation-envelope toggle additionally publishes a WORLD rad/s vector from the shortest observed quaternion delta. Check clockwise/counterclockwise and nonidentity starting orientation, q/-q equivalence, tiny turns, invalid samples and pause/seek/spline-switch/disable resets. Near 180-degree ambiguity retains only the legacy scalar if valid. Observation intervals can alias rotations over pi; the directional estimate is not physical angular velocity authority. No pivot tracking or rotating narrowphase registry dispatch in this phase. Native NOT RUN.
