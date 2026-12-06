@@ -140,3 +140,7 @@ On an open spline choose Speed, Once, Linear; enable Physical Motion and set pos
 ### Physical Headway (3.6d1c2)
 
 With the initial Physical Motion open centerline settings, Enable Headway is now allowed. Use registered leaders in the same logical lane, including paused followers. Headway World Gap defines a stationary per-tick stop distance; Headway Brake Distance is intentionally ignored in physical mode (analytic braking replaces it). Verify smooth approach, hold, blocked/cleared events, resume, reverse and late leader movement. currentPhysicalSpeed and physicalEmergencyStop expose the committed speed and emergency discontinuity. A leader callback changing position causes another admission check before the next write. Existing overlap is held, not depenetrated. Native NOT RUN. Routing, actual proximity and lateral motion remain unsupported in this slice.
+
+### Physical Junction FirstOther (3.6d2a1)
+
+Use two open centerline splines with coincident junction link world positions, Speed/Once/Linear, Physical Motion, FirstOther and Enable Traffic Capacity. All selected transfers stop at the marker even if Green; only then reach/queue/admit, and destination resumes from rest on a later tick. Test Red/Yellow, FIFO/priority, occupied capacity, two followers, destination headway and geometry edits. Existing slot lifetime follows legacy gate semantics. Noncoincident exits pause with physicalMotionError. No rolling transition, other routing modes or native transaction guarantee. Native NOT RUN.

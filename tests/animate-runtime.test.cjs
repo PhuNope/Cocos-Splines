@@ -632,6 +632,45 @@ try {
       marker.onDisable();callbackLeader.onDisable();callbackFollower.onDisable();
       assert.equal(splineHeadwayRegistry.size,0);
     }
+    // Physical FirstOther stops at the actual coincident junction before
+    // touching FIFO. Denied transfers wait; successful ones resume from zero.
+    {
+      const {JunctionTrafficSignal:PhysicalSignal}=require(path.join(out,'Components','SplineJunction.js'));
+      const src={...road,node:new Node('physical-junction-src')};
+      const dst={...road,node:new Node('physical-junction-dst'),evaluateWorldPosition:p=>new Vec3(5+p*10,0,0)};
+      src.node.worldMatrix=road.node.worldMatrix;dst.node.worldMatrix=road.node.worldMatrix;
+      const gate=new SplineJunction();gate.node=new Node('physical-gate');
+      const from=new SplineJunctionLink();from.spline=src;from.progress=.5;
+      const to=new SplineJunctionLink();to.spline=dst;to.progress=0;to.maxFollowers=1;
+      to.trafficSignal=PhysicalSignal.Red;gate.connections=[from,to];gate.onEnable();
+      let reaches=0,switches=0;
+      gate.onReach=[()=>reaches++];gate.onSwitch=[e=>{switches++;near(e.target.worldPosition.x,5);}];
+      const make=()=>{
+        const f=new SplineAnimate();f.node=new Node('physical-gate-car');f.target=new Node('physical-gate-target');
+        f.spline=src;f.alignToSpline=false;f.method=AnimateMethod.Speed;f.loopMode=LoopMode.Once;
+        f.enablePhysicalMotion=true;f.enableTrafficCapacity=true;f.junctionMode=JunctionMode.FirstOther;
+        f.speed=6;f.onEnable();return f;
+      };
+      const first=make(),second=make();
+      first.update(1);near(first.target.worldPosition.x,1);near(first.currentPhysicalSpeed,2);
+      assert.equal(splineTrafficGate.waiting(gate,1),0);
+      first.update(5);near(first.currentProgress,.5);near(first.currentPhysicalSpeed,0);
+      assert(first.isWaitingForTraffic&&first.isPlaying&&!first.physicalEmergencyStop);
+      assert.equal(splineTrafficGate.waiting(gate,1),1);
+      second.update(6);assert(second.isWaitingForTraffic);
+      assert.equal(splineTrafficGate.waiting(gate,1),2);assert.equal(reaches,2);
+      gate.setTrafficSignal(1,PhysicalSignal.Green);
+      second.update(1);assert(second.isWaitingForTraffic);
+      first.update(1);assert.equal(first.currentSpline,dst);near(first.currentPhysicalSpeed,0);
+      assert.equal(switches,1);assert.equal(splineTrafficGate.count(gate,1),1);
+      second.update(1);assert(second.isWaitingForTraffic);
+      first.update(1);near(first.target.worldPosition.x,6);near(first.currentPhysicalSpeed,2);
+      first.onDisable();second.update(1);assert.equal(second.currentSpline,dst);near(second.currentPhysicalSpeed,0);
+      assert.equal(switches,2);assert.equal(reaches,2);second.onDisable();
+      const bad=make();dst.evaluateWorldPosition=p=>new Vec3(6+p*10,0,0);
+      bad.update(1);assert(!bad.isPlaying&&bad.physicalMotionError.includes('coincident'));near(bad.currentProgress,0);
+      assert.equal(splineTrafficGate.count(gate,1),0);bad.onDisable();gate.onDisable();
+    }
     const leader=headFollower(.6);
     const following=headFollower(.2);
     assert.equal(splineHeadwayRegistry.size,2);
