@@ -86,11 +86,47 @@ try{
  const oracle=planSplineProximity(query,point,new Map([[owner,registry.get(owner)]]),.2,0,16,undefined,1,opt);
  assert.deepEqual(remotePlan,oracle);assert(remotePlan.limited&&remotePlan.fraction>.98);
  assert(registry.getTelemetry().lastCandidates===1);
- // Explicit pivot with a mesh/unsupported shape falls back to a
- // pivot-centred envelope, not the old shape-centred sphere.
+ // Explicit pivot mesh now uses the immutable original BVH rather than
+ // the enclosing sphere. A surface at x=20 orbits to x=-20 at t=1.
  registry.setMesh(owner,[p(20,-1,-1),p(20,1,-1),p(20,0,1)],[0,1,2]);
  registry.setVelocity(owner,p());registry.setAngularVelocity(owner,p(0,0,Math.PI),p());
- assert(registry.limit(query,point,.2,0,16,1,opt).stopped);
+ const meshPlan=registry.limit(query,point,.2,0,16,1,opt);
+ assert(meshPlan.limited&&meshPlan.fraction>.97,JSON.stringify(meshPlan));
+ assert(registry.getTelemetry().lastBvhNodes>0);
+ assert(registry.getTelemetry().lastTriangleTests>0);
+ assert(!registry.limit(query,point,.2,0,16,1).limited);
+ const {buildProximityTriangleMesh,sphereMeshContact,boundedSphereMeshContact}=require(path.join(out,'Core/SplineProximityMesh.js'));
+ const vertices=[p(3,-1,-1),p(3,1,-1),p(3,0,1)];
+ const frozenMesh=buildProximityTriangleMesh(vertices,[0,1,2]),shapeMesh={kind:'mesh',mesh:frozenMesh};
+ const oldRoot=frozenMesh.root,oldJSON=JSON.stringify(frozenMesh);
+ const hitMesh=run(p(0,3),p(0,3),.2,shapeMesh,motion);
+ assert.notEqual(hitMesh.status,'clear');assert(hitMesh.lower>.85&&hitMesh.lower<=1);
+ assert.equal(run(p(),p(),.2,shapeMesh,motion).status,'clear');
+ assert.equal(run(p(0,3),p(0,3),.2,shapeMesh,{...motion,angularVelocity:p(0,0,-Math.PI/2)}).status,'clear');
+ const meshMetrics={triangleTests:0,visitedNodes:0};
+ const limitedMesh=run(p(0,3),p(0,3),.2,shapeMesh,motion,{maxMeshWork:1,meshMetrics});
+ assert.equal(limitedMesh.status,'uncertain');assert.equal(limitedMesh.reason,'budget');assert(meshMetrics.visitedNodes<=1);
+ const lateMesh=run(p(0,3),p(0,3),.2,shapeMesh,motion,{fromFraction:.5,toFraction:1});
+ assert.notEqual(lateMesh.status,'clear');assert(Math.abs(.5+.5*lateMesh.lower-hitMesh.lower)<.002);
+ // Dense reference uses explicitly rotated triangles, independently built
+ // at sampled times, to check contact ordering (not an exact oracle).
+ for(const omega of [Math.PI/2,-Math.PI/2,Math.PI,6]){
+   const m={...motion,angularVelocity:p(0,0,omega),velocity:p(.4),acceleration:p(.6)};
+   const q=p(0,3);let sampledHit=null;
+   for(let j=0;j<=1000;j++){
+     const f=j/1000,c=Math.cos(omega*f),s=Math.sin(omega*f);
+     const moved=vertices.map(v=>p(v.x*c-v.y*s+.4*f+.3*f*f,v.x*s+v.y*c,v.z));
+     if(sphereMeshContact(q,buildProximityTriangleMesh(moved,[0,1,2]),.2)){sampledHit=f;break;}
+   }
+   const result=run(q,q,.2,shapeMesh,m);
+   if(sampledHit!==null)block(result,sampledHit,1e-8);
+ }
+ // Budget counts culled nodes and culled leaf triangles, not just hits.
+ const staticBudget={remaining:0,triangleTests:0,visitedNodes:0};
+ assert.equal(boundedSphereMeshContact(p(),frozenMesh,.2,staticBudget),'uncertain');
+ const work={remaining:2,triangleTests:0,visitedNodes:0};
+ assert.equal(boundedSphereMeshContact(p(3),frozenMesh,.2,work),'contact');assert.equal(work.remaining,0);
+ assert.strictEqual(frozenMesh.root,oldRoot);assert.equal(JSON.stringify(frozenMesh),oldJSON);
  registry.setCapsule(owner,remote);assert.equal(registry.get(owner).rotationPivot,undefined);
  assert.equal(registry.getMaximumTelemetry().pivotOffset,0);
  registry.setAngularVelocity(owner,p(0,0,Math.PI),p());

@@ -113,7 +113,7 @@ export function planSplineProximity(
         const pivot=rotating?other.rotationPivot!:null;
         const offset=pivot?pivotOffset(other):0;
         const shape:RotatingProximityShape|null=rotating?(other.obb?{kind:'obb',box:other.obb}:
-            other.capsule?{kind:'capsule',capsule:other.capsule}:null):null;
+            other.capsule?{kind:'capsule',capsule:other.capsule}:other.mesh?{kind:'mesh',mesh:other.mesh}:null):null;
         const useEnvelope=predictionSeconds>0&&(options.rotationEnvelope===true||options.rotatingNarrowphase===true)&&
             validPredictionAngularSpeed(other.angularSpeed)&&other.angularSpeed>1e-4&&
             !!(other.bounds||other.obb||other.capsule||other.mesh);
@@ -135,7 +135,7 @@ export function planSplineProximity(
             const threshold=sweepRadius+other.radius;
             if(metrics)metrics.segmentTests++;
             const useSphere=rotating||useEnvelope||sweepRadius>200;
-            const meshMetrics=!useSphere&&other.mesh?{triangleTests:0,visitedNodes:0}:undefined;
+            const meshMetrics=other.mesh&&(!useSphere||shape?.kind==='mesh')?{triangleTests:0,visitedNodes:0}:undefined;
             let entry:number|null;
             if(shape&&pivot){
                 // Motion is evaluated against the original registered pose,
@@ -144,7 +144,7 @@ export function planSplineProximity(
                     const result=sweepRotatingProximity(previous,point,radius+safetyGap,shape,{
                         pivot,velocity:other.velocity!,angularVelocity:other.angularVelocity!,
                         acceleration:useAcceleration?other.acceleration:undefined,seconds:predictionSeconds,
-                    },{fromFraction:t0,toFraction:t1,maxIntervals:256});
+                    },{fromFraction:t0,toFraction:t1,maxIntervals:256,maxMeshWork:8192,meshMetrics});
                     entry=result.status==='clear'?null:result.lower;
                 }catch{
                     // Unsupported numeric domain: use the pivot-centred

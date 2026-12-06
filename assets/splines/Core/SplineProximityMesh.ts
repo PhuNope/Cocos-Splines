@@ -156,6 +156,46 @@ export function sphereMeshContact(center:V,mesh:ProximityTriangleMesh,radius:num
     }
     return false;
 }
+/** Shared work budget across all BVH queries in one rotating segment.
+ * Count every node and triangle considered, even if its bounds reject it.
+ * Triangle tests count actual point/triangle distance evaluations.
+ */
+export interface ProximityMeshContactBudget extends ProximityMeshSweepMetrics {
+    remaining:number;
+}
+export function boundedSphereMeshContact(center:V,mesh:ProximityTriangleMesh,radius:number,
+    budget:ProximityMeshContactBudget):'clear'|'contact'|'uncertain'{
+    if(!point(center)||!mesh?.root||!finite(radius)||radius<0||radius>1e8||
+       !Number.isInteger(budget.remaining)||budget.remaining<0||budget.remaining>1048576)
+        throw Error('Invalid bounded sphere/mesh query.');
+    const r2=radius*radius,tolerance=1e-12*Math.max(1,r2);
+    const near=(lo:V,hi:V):boolean=>{
+        const dx=Math.max(0,lo.x-center.x,center.x-hi.x);
+        const dy=Math.max(0,lo.y-center.y,center.y-hi.y);
+        const dz=Math.max(0,lo.z-center.z,center.z-hi.z);
+        return dx*dx+dy*dy+dz*dz<=r2+tolerance;
+    };
+    const stack:Node[]=[mesh.root];
+    while(stack.length){
+        if(budget.remaining===0)return 'uncertain';
+        budget.remaining--;budget.visitedNodes++;
+        const node=stack.pop()!;
+        if(!near(node.min,node.max))continue;
+        if(node.triangles){
+            for(const tri of node.triangles){
+                if(budget.remaining===0)return 'uncertain';
+                budget.remaining--;
+                if(!near(tri.min,tri.max))continue;
+                budget.triangleTests++;
+                if(triangleDistance2(center,tri.a,tri.b,tri.c)<=r2+tolerance)return 'contact';
+            }
+        }else{
+            if(node.right)stack.push(node.right);
+            if(node.left)stack.push(node.left);
+        }
+    }
+    return 'clear';
+}
 function overlaps(minA:V,maxA:V,minB:V,maxB:V):boolean{
     return minA.x<=maxB.x&&maxA.x>=minB.x&&
         minA.y<=maxB.y&&maxA.y>=minB.y&&

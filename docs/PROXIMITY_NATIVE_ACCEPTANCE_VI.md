@@ -104,3 +104,7 @@ Enable Proximity Avoidance, Predict Agents and Predict Rotating Narrowphase on p
 ### Fixed descendant collider witness (3.6c3b2)
 
 Automatic pivot accepts Box/CapsuleCollider under Target through at most 16 stable local-transform nodes. Explicitly select the collider. Check nested offsets, q/-q, independent child TRS, reparent and external edits. Only matching ancestry and target-relative shape publish a pivot. Changed context resets prior acceleration history; independent movement retains legacy fallback, not a certified remote-pivot orbit. Native NOT RUN.
+
+### Rotating triangle mesh surface (3.6c4a)
+
+Explicit registry API accepts an immutable WORLD triangle BVH, bounded pivot/angular vector and velocity. Query with rotatingNarrowphase; temporal samples reuse the same BVH by inverse rigid transform. Budget exhaustion and ambiguous intervals conservatively block. Mesh is a double-sided surface, not volume occupancy. Native SplineAnimate automatic mesh pivot is not yet enabled. Native NOT RUN; no guarantee of arbitrary animated meshes or physics response.

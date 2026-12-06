@@ -8,7 +8,9 @@
 import {ProximityVec3,ProximityObb,ProximityCapsule,validProximityObb,validProximityCapsule} from './SplineProximityShapes';
 import {validPredictionVelocity,validPredictionAcceleration,validPredictionSeconds,MAX_PREDICTION_ANGULAR_SPEED} from './SplineProximityPrediction';
 
-export type RotatingProximityShape={kind:'obb';box:ProximityObb}|{kind:'capsule';capsule:ProximityCapsule};
+import {boundedSphereMeshContact,type ProximityTriangleMesh,type ProximityMeshSweepMetrics} from './SplineProximityMesh';
+export type RotatingProximityShape={kind:'obb';box:ProximityObb}|{kind:'capsule';capsule:ProximityCapsule}|
+    {kind:'mesh';mesh:ProximityTriangleMesh};
 export interface RotatingProximityMotion {
     pivot:ProximityVec3;
     velocity:ProximityVec3;
@@ -19,6 +21,9 @@ export interface RotatingProximityMotion {
 export interface RotatingProximityOptions {
     fractionTolerance?:number;
     maxIntervals?:number;
+    /** Shared node + triangle consideration budget for rotating mesh. */
+    maxMeshWork?:number;
+    meshMetrics?:ProximityMeshSweepMetrics;
     /** Absolute time window in the full motion horizon; returned fractions are local. */
     fromFraction?:number;
     toFraction?:number;
@@ -50,16 +55,17 @@ export function sweepRotatingProximity(
     motion:RotatingProximityMotion,options:RotatingProximityOptions={},
 ):RotatingProximityResult {
     const tolerance=options.fractionTolerance??1e-4,maxIntervals=options.maxIntervals??4096;
-    const from=options.fromFraction??0,to=options.toFraction??1;
+    const from=options.fromFraction??0,to=options.toFraction??1,maxMeshWork=options.maxMeshWork??32768;
     if(!bounded(start)||!bounded(end)||!Number.isFinite(radius)||radius<=0||radius>200||
         !motion||!bounded(motion.pivot)||!validPredictionVelocity(motion.velocity)||
         !bounded(motion.angularVelocity)||norm(motion.angularVelocity)>MAX_PREDICTION_ANGULAR_SPEED||
         !validPredictionSeconds(motion.seconds)||motion.acceleration!==undefined&&!validPredictionAcceleration(motion.acceleration)||
         !Number.isFinite(from)||!Number.isFinite(to)||from<0||to>1||from>to||
         !Number.isFinite(tolerance)||tolerance<1e-6||tolerance>0.1||
-        !Number.isInteger(maxIntervals)||maxIntervals<1||maxIntervals>65536)
+        !Number.isInteger(maxIntervals)||maxIntervals<1||maxIntervals>65536||
+        !Number.isInteger(maxMeshWork)||maxMeshWork<1||maxMeshWork>1048576)
         throw Error('Invalid rotating proximity motion or search budget.');
-    let orbit:number,distance:(p:ProximityVec3)=>number;
+    let orbit:number,distance:((p:ProximityVec3)=>number)|null=null,mesh:ProximityTriangleMesh|null=null;
     // Work in initial pivot-relative coordinates to reduce cancellation.
     if(shape?.kind==='obb'&&validProximityObb(shape.box)&&bounded(shape.box.center)&&bounded(shape.box.half)){
         const b=shape.box,center=sub(b.center,motion.pivot),h=b.half;
@@ -78,6 +84,14 @@ export function sweepRotatingProximity(
             const ap=sub(p,a),u=length2>0?clamp(dot(ap,ab)/length2,0,1):0;
             return Math.max(0,norm(sub(ap,mul(ab,u)))-c.radius);
         };
+    }else if(shape?.kind==='mesh'&&shape.mesh?.root&&Object.isFrozen(shape.mesh)&&
+        Object.isFrozen(shape.mesh.root)&&Number.isInteger(shape.mesh.triangleCount)&&
+        shape.mesh.triangleCount>=1&&shape.mesh.triangleCount<=16384&&
+        bounded(shape.mesh.bounds?.min)&&bounded(shape.mesh.bounds?.max)){
+        mesh=shape.mesh;
+        const lo=sub(mesh.bounds.min,motion.pivot),hi=sub(mesh.bounds.max,motion.pivot);
+        orbit=Math.hypot(Math.max(Math.abs(lo.x),Math.abs(hi.x)),
+            Math.max(Math.abs(lo.y),Math.abs(hi.y)),Math.max(Math.abs(lo.z),Math.abs(hi.z)));
     }else throw Error('Invalid rotating proximity shape.');
     const startTime=motion.seconds*from,dt=motion.seconds*(to-from),
         acc=motion.acceleration??ZERO,omega=norm(motion.angularVelocity),
@@ -90,14 +104,58 @@ export function sweepRotatingProximity(
     // Orthonormal validation admits small basis error. Inflate clearance
     // tests accordingly, rather than treating numerically near contact as clear.
     const padding=1e-7*(1+norm(relativeStart)+norm(linear)+norm(quadratic)+orbit+radius);
-    const gap=(t:number)=>{
+    const localAt=(t:number)=>{
         const p=add(add(relativeStart,mul(linear,t)),mul(quadratic,t*t));
-        if(omega===0||motion.seconds===0)return distance(p)-radius;
+        if(omega===0||motion.seconds===0)return p;
         const angle=-omega*(startTime+dt*t),c=Math.cos(angle),s=Math.sin(angle);
-        const local=add(add(mul(p,c),mul(cross(axis,p),s)),mul(axis,dot(axis,p)*(1-c)));
-        return distance(local)-radius;
+        return add(add(mul(p,c),mul(cross(axis,p),s)),mul(axis,dot(axis,p)*(1-c)));
     };
     let intervals=0;
+    if(mesh){
+        // Inverse rigid transform into the original WORLD BVH. The
+        // distance-to-surface Lipschitz bound is identical to the solid case.
+        // Prune only if the inflated midpoint sphere misses ALL triangles.
+        const budget={remaining:maxMeshWork,triangleTests:0,visitedNodes:0};
+        const query=(t:number,r:number)=>boundedSphereMeshContact(add(localAt(t),motion.pivot),mesh!,r,budget);
+        const finish=(result:RotatingProximityResult)=>{
+            if(options.meshMetrics){
+                options.meshMetrics.triangleTests+=budget.triangleTests;
+                options.meshMetrics.visitedNodes+=budget.visitedNodes;
+            }
+            return result;
+        };
+        const unresolved=(lo:number,hi:number,reason:'budget'|'tolerance')=>
+            finish({status:'uncertain',lower:lo,upper:hi,witness:null,intervals,reason});
+        const witnessRadius=radius-padding;
+        if(witnessRadius>0){
+            const first=query(0,witnessRadius);
+            if(first==='contact')return finish({status:'contact',lower:0,upper:0,witness:0,intervals,reason:'sample'});
+            if(first==='uncertain')return unresolved(0,1,'budget');
+        }
+        const stack=[{lo:0,hi:1}];
+        while(stack.length){
+            const {lo,hi}=stack.pop()!;
+            if(intervals>=maxIntervals)return unresolved(lo,hi,'budget');
+            intervals++;
+            const mid=(lo+hi)/2;
+            const possible=query(mid,radius+speed*(hi-lo)/2+padding);
+            if(possible==='clear')continue;
+            if(possible==='uncertain')return unresolved(lo,hi,'budget');
+            if(hi-lo<=tolerance){
+                if(witnessRadius>0){
+                    for(const t of [lo,mid,hi]){
+                        const hit=query(t,witnessRadius);
+                        if(hit==='contact')return finish({status:'contact',lower:lo,upper:hi,witness:t,intervals,reason:'sample'});
+                        if(hit==='uncertain')return unresolved(lo,hi,'budget');
+                    }
+                }
+                return unresolved(lo,hi,'tolerance');
+            }
+            stack.push({lo:mid,hi},{lo,hi:mid});
+        }
+        return finish({status:'clear',intervals});
+    }
+    const gap=(t:number)=>distance!(localAt(t))-radius;
     const first=gap(0);
     if(first<=-padding)return {status:'contact',lower:0,upper:0,witness:0,intervals,reason:'sample'};
     type Interval={lo:number;hi:number;left:number;right:number};
