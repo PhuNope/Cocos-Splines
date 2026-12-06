@@ -34,7 +34,7 @@ try{
  const scaled=(q,k)=>Object.fromEntries(Object.entries(q).map(([a,v])=>[a,v*k]));
  nearVec(angular(scaled(base,2),scaled(end,-3),.2),p(2));
  nearVec(angular(q0,around(p(0,0,1),1e-10),1e-8),p(0,0,.01));
- nearVec(angular(q0,negate(q0),.5),p());
+ nearVec(angular(q0,negate(q0),.5),p(0));
  assert.equal(angular(q0,around(p(1),Math.PI),.5),null);
  assert.equal(angular(q0,around(p(1),1),.01),null);
  assert.equal(angular(q0,q90,0),null);
