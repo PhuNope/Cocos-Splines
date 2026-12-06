@@ -389,6 +389,51 @@ async function restoreAuthoringColliderMeshAsset(wrapperUuid,nodeUuid,uuid){
         return {ok:true};
     }catch(error){return {ok:false,error:String(error?.message||error)};}
 }
+function portableDeformOwner(wrapperUuid,nodeUuid,expectedWrapper,expectedNode){
+    const wrapper=resolve(wrapperUuid),node=resolve(nodeUuid),interop=require('./SplineJsonInterop');
+    if(!wrapper||wrapper.isValid===false||wrapper.name!==interop.GROUP_WRAPPER||!node||node===wrapper||node.isValid===false||
+        (expectedWrapper&&wrapper!==expectedWrapper)||(expectedNode&&node!==expectedNode))
+        throw Error('Invalid Mesh Deform authoring transaction.');
+    let parent=node.parent,depth=0;
+    while(parent&&parent!==wrapper&&++depth<=16)parent=parent.parent;
+    if(parent!==wrapper)throw Error('Mesh Deform owner is outside authoring transaction wrapper.');
+    const owners=(node.components||[]).filter(c=>classOf(c)==='Splines.SplineMeshDeform');
+    if(owners.length!==1||owners[0].isValid===false)throw Error('Requires one valid Mesh Deform owner.');
+    return {wrapper,node,owner:owners[0]};
+}
+async function restoreAuthoringDeformMeshAsset(wrapperUuid,nodeUuid,uuid){
+    try{
+        if(!require('cc/env').EDITOR_NOT_IN_PREVIEW)throw Error('Mesh Deform authoring restore requires Edit Mode.');
+        const cc=require('cc'),interop=require('./SplineJsonInterop'),expected=interop.parsePortableColliderMeshUuid(uuid);
+        const {wrapper,node,owner}=portableDeformOwner(wrapperUuid,nodeUuid);
+        if(owner.sourceMesh!=null)throw Error('Mesh Deform Source Mesh slot must be empty.');
+        const asset=await new Promise((resolve,reject)=>cc.assetManager.loadAny(expected,(error,value)=>error?reject(error):resolve(value)));
+        const current=portableDeformOwner(wrapperUuid,nodeUuid,wrapper,node);
+        if(current.owner!==owner||owner.sourceMesh!=null)throw Error('Mesh Deform owner changed during asset load.');
+        if(!(asset instanceof cc.Mesh))throw Error('Required Source Mesh asset unavailable.');
+        interop.restorePortableDeformMesh(node,expected,asset,classOf);
+        return {ok:true};
+    }catch(error){return {ok:false,error:String(error?.message||error)};}
+}
+function rebuildPortableAuthoringDeform(wrapperUuid,nodeUuid){
+    try{
+        if(!require('cc/env').EDITOR_NOT_IN_PREVIEW)throw Error('Mesh Deform authoring rebuild requires Edit Mode.');
+        const {wrapper,node,owner}=portableDeformOwner(wrapperUuid,nodeUuid);
+        if(owner.enabled===false||typeof owner.rebuild!=='function')throw Error('Requires enabled Mesh Deform.');
+        const source=owner.spline||(node.components||[]).find(c=>classOf(c)==='Splines.SplineContainer')||
+            (node.parent?.components||[]).find(c=>classOf(c)==='Splines.SplineContainer');
+        let parent=source?.node,depth=0;
+        while(parent&&parent!==wrapper&&++depth<=16)parent=parent.parent;
+        if(!source||source.isValid===false||source.enabled===false||parent!==wrapper)throw Error('Mesh Deform source is outside authoring group.');
+        const renderers=(node.components||[]).filter(c=>classOf(c)==='cc.MeshRenderer');
+        if(renderers.length!==1)throw Error('Requires one MeshRenderer.');
+        owner.rebuild();
+        // rebuild catches failures internally: do not accept a stale mesh.
+        if(!owner._generated||renderers[0].mesh!==owner._generated||owner._failedSignature||!owner._revision)
+            throw Error('Mesh Deform did not generate valid geometry.');
+        return {ok:true};
+    }catch(error){return {ok:false,error:String(error?.message||error)};}
+}
 async function restoreAuthoringGraphInputAssets(wrapperUuid,nodeUuid,uuids){
     try{
         const {EDITOR_NOT_IN_PREVIEW}=require('cc/env');
@@ -1456,5 +1501,5 @@ function queryTrafficConflicts(uuid){
     try{return {ok:true,...comp.diagnoseConflicts()};}
     catch(error){return {ok:false,error:String(error instanceof Error?error.message:error)};}
 }
-exports.methods={...junctionScene,snapshotGeometryGraphForBake,snapshotGeometryGraphAlbedoForBake,snapshotGeometryGraphTexturedAlbedoForBake,snapshotGeometryGraphConstantOrmForBake,snapshotGeometryGraphSampledOrmForBake,snapshotGeometryGraphEmissiveForBake,snapshotGeometryGraphNormalForBake,snapshotGeometryGraphPbrForBake,snapshotGeometryGraphAllPbrForBake,snapshotGeometryGraphPbrLodPackage,queryPbrAssignment,queryPbrRecordedSources,queryGeometryGraphAsset,queryGeometryProfileAsset,rebuildGeometryGraph,profileGeometryGraph,queryExampleGallery,queryPbrLodGroupScene,queryPbrLodAlignment,createPbrLodGroupHierarchy,validatePbrLodPackageHierarchy,verifyPbrLodGroupIntegrity,auditPbrLodGroupHierarchy,capturePbrLodCreationLifecycleScene,capturePbrLodSerializationHierarchy,inspectPbrLodTextureHierarchy,queryScenePbrLodHealth,revalidatePbrLodOriginalHierarchy,planPbrLodBaselineRefresh,commitPbrLodBaselineRefresh,rollbackPbrLodBaselineRefresh,queryTrafficConflicts,queryPlacementSummary,queryPopulationBatchSummary,respawnPopulationBatch,spawnPrefabs,executeTool,querySpline:query,querySvgGeometry,querySvgGroupGeometry,queryJsonGeometry,querySplineAuthoring,querySplineAuthoringGroup,queryAuthoringGroupWrapper,restoreAuthoringComponentArrays,restoreAuthoringSplineReference,restoreAuthoringPrefabAssets,restoreAuthoringMaterialAssets,restoreAuthoringMaterialSourceAssets,restoreAuthoringTerrainAsset,restoreAuthoringTerrainColliderAsset,restoreAuthoringColliderMeshAsset,restoreAuthoringGraphInputAssets,restoreAuthoringSharedGraphAsset,rebuildPortableAuthoringGraph,queryKnotEditFrame,listSurfaceTargets,snapToSurfaceTarget,queryKnotOrientations,queryKnotBatchState,queryArcDistribution,queryResamplePlan,queryResampleValid,queryTopologyCopyReadback,refreshPreview,rebuildRoad,rebuildComponent,describeHandles,queryAnimate:animate,previewAnimate,restoreAnimate,describeSplit,moveKnot,placeAfter};
+exports.methods={...junctionScene,snapshotGeometryGraphForBake,snapshotGeometryGraphAlbedoForBake,snapshotGeometryGraphTexturedAlbedoForBake,snapshotGeometryGraphConstantOrmForBake,snapshotGeometryGraphSampledOrmForBake,snapshotGeometryGraphEmissiveForBake,snapshotGeometryGraphNormalForBake,snapshotGeometryGraphPbrForBake,snapshotGeometryGraphAllPbrForBake,snapshotGeometryGraphPbrLodPackage,queryPbrAssignment,queryPbrRecordedSources,queryGeometryGraphAsset,queryGeometryProfileAsset,rebuildGeometryGraph,profileGeometryGraph,queryExampleGallery,queryPbrLodGroupScene,queryPbrLodAlignment,createPbrLodGroupHierarchy,validatePbrLodPackageHierarchy,verifyPbrLodGroupIntegrity,auditPbrLodGroupHierarchy,capturePbrLodCreationLifecycleScene,capturePbrLodSerializationHierarchy,inspectPbrLodTextureHierarchy,queryScenePbrLodHealth,revalidatePbrLodOriginalHierarchy,planPbrLodBaselineRefresh,commitPbrLodBaselineRefresh,rollbackPbrLodBaselineRefresh,queryTrafficConflicts,queryPlacementSummary,queryPopulationBatchSummary,respawnPopulationBatch,spawnPrefabs,executeTool,querySpline:query,querySvgGeometry,querySvgGroupGeometry,queryJsonGeometry,querySplineAuthoring,querySplineAuthoringGroup,queryAuthoringGroupWrapper,restoreAuthoringComponentArrays,restoreAuthoringSplineReference,restoreAuthoringPrefabAssets,restoreAuthoringMaterialAssets,restoreAuthoringMaterialSourceAssets,restoreAuthoringTerrainAsset,restoreAuthoringTerrainColliderAsset,restoreAuthoringColliderMeshAsset,restoreAuthoringDeformMeshAsset,rebuildPortableAuthoringDeform,restoreAuthoringGraphInputAssets,restoreAuthoringSharedGraphAsset,rebuildPortableAuthoringGraph,queryKnotEditFrame,listSurfaceTargets,snapToSurfaceTarget,queryKnotOrientations,queryKnotBatchState,queryArcDistribution,queryResamplePlan,queryResampleValid,queryTopologyCopyReadback,refreshPreview,rebuildRoad,rebuildComponent,describeHandles,queryAnimate:animate,previewAnimate,restoreAnimate,describeSplit,moveKnot,placeAfter};
 exports.load=function(){};exports.unload=function(){};

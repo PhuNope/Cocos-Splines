@@ -2261,7 +2261,7 @@ const methods={
     },
     async exportSplineAuthoringGroupJSON(includeComponents=false){
         try{
-            if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–26.');
+            if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–27.');
             const ids=selected().slice();
             const r=await invokeScene('querySplineAuthoringGroup',ids,includeComponents);
             if(!r?.ok)throw Error(r?.error||'Cannot capture authoring group.');
@@ -2337,7 +2337,7 @@ const methods={
         if(knotEditBusy)return alertError('import-spline-authoring-group-json',Error('Another spline edit is in progress.'));
         knotEditBusy=true;
         let created=null,committed=false;
-        const splineRoots=[],pendingReferences=[],pendingJunctions=[],pendingTraffic=[],modifierRoots=[],pendingModifiers=[],noiseRoots=[],nodeRoots=[],pendingPopulationDependencies=[],pendingPopulationColliderSlots=[],pendingColliderMeshes=[],pendingTerrainAssets=[],pendingTerrainColliderAssets=[],pendingTerrainSlots=[],pendingMaterialSources=[],pendingMaterialSourceSlots=[],pendingOccupancyPeers=[],roadRoots=[],pendingRoadSources=[],pendingGraphs=[],pendingPrefabs=[],pendingMaterials=[],pendingGraphInputs=[],pendingSharedGraphs=[];
+        const splineRoots=[],pendingReferences=[],pendingJunctions=[],pendingTraffic=[],modifierRoots=[],pendingModifiers=[],noiseRoots=[],nodeRoots=[],pendingPopulationDependencies=[],pendingPopulationColliderSlots=[],pendingColliderMeshes=[],pendingDeformMeshes=[],pendingDeformRebuilds=[],pendingTerrainAssets=[],pendingTerrainColliderAssets=[],pendingTerrainSlots=[],pendingMaterialSources=[],pendingMaterialSourceSlots=[],pendingOccupancyPeers=[],roadRoots=[],pendingRoadSources=[],pendingGraphs=[],pendingPrefabs=[],pendingMaterials=[],pendingGraphInputs=[],pendingSharedGraphs=[];
         try{
             const remapped=require('./SplineJsonInterop').remapPortableAuthoringAssets(parseSplineAuthoringGroupJSON(input),mappingText);
             const data=remapped.model,stats=groupAuthoringStats(data);
@@ -2369,7 +2369,10 @@ const methods={
                     if(c.type==='cc.TerrainCollider')pendingTerrainColliderAssets.push({id,uuid:c.terrainUuid});
                     else if(c.terrainUuid)pendingTerrainAssets.push({id,uuid:c.terrainUuid});
                     if(c.type==='cc.MeshRenderer')pendingMaterialSources.push({id,meshUuid:c.meshUuid,materialUuids:c.materialUuids});
-                    else if(c.meshUuid)pendingColliderMeshes.push({id,uuid:c.meshUuid});
+                    else if(c.type==='Splines.SplineMeshDeform'){
+                        pendingDeformMeshes.push({id,uuid:c.meshUuid});
+                        if(c.enabled)pendingDeformRebuilds.push(id);
+                    }else if(c.meshUuid)pendingColliderMeshes.push({id,uuid:c.meshUuid});
                     if(c.sharedGraph)pendingSharedGraphs.push({id,type:c.type,record:c.sharedGraph});
                     if(c.type!=='cc.MeshRenderer'&&c.materialUuids?.some(uuid=>uuid!==null))pendingMaterials.push({id,type:c.type,uuids:c.materialUuids});
                     if(c.type==='Splines.SplineGeometryGraphRenderer'){
@@ -2457,6 +2460,10 @@ const methods={
                 const result=await invokeScene('restoreAuthoringColliderMeshAsset',created,binding.id,binding.uuid);
                 if(!result?.ok)throw Error(result?.error||'Cannot restore Collider Mesh asset.');
             }
+            for(const binding of pendingDeformMeshes){
+                guard();const result=await invokeScene('restoreAuthoringDeformMeshAsset',created,binding.id,binding.uuid);
+                if(!result?.ok)throw Error(result?.error||'Cannot restore Mesh Deform Source Mesh.');
+            }
             for(const binding of pendingPopulationColliderSlots){
                 guard();
                 const result=await invokeScene('restoreAuthoringSplineReference',created,binding.id,'Splines.SplineObjectController',binding.indices.map(index=>nodeRoots[index]),binding.field);
@@ -2490,6 +2497,10 @@ const methods={
                 guard();
                 const result=await invokeScene('restoreAuthoringGraphInputAssets',created,binding.id,binding.uuids);
                 if(!result?.ok)throw Error(result?.error||'Cannot restore Graph input assets.');
+            }
+            for(const id of pendingDeformRebuilds){
+                guard();const result=await invokeScene('rebuildPortableAuthoringDeform',created,id);
+                if(!result?.ok)throw Error(result?.error||'Cannot rebuild imported Mesh Deform.');
             }
             for(const id of pendingGraphs){
                 guard();

@@ -253,6 +253,7 @@ const PORTABLE_COMPONENTS=Object.freeze({
     'Splines.SplineTrafficController':{minVersion:7,fields:{allRedSeconds:['Float',.05,300],adaptiveTraffic:['Boolean'],minGreenSeconds:['Float',.05,3600],maxGreenSeconds:['Float',.05,3600],maxDemandWaitSeconds:['Float',.05,3600],conflictProbeTolerance:['Float',.01,20],conflictProbeLookahead:['Float',1,200],conflictProbeIgnoreOrigin:['Float',0,200],conflictUseRoadWidths:['Boolean'],conflictAutoRoadWidths:['Boolean'],conflictVerticalTolerance:['Float',.01,100]},empty:['phases','conflicts','conflictRoadSources','conflictRoadHalfWidths']},
     'Splines.SplineRoad':{minVersion:8,fields:{...RENDER_RANGE,width:['Float',.05,1e7],endWidth:['Float',-1e7,1e7],shoulderWidth:['Float',0,1e7],shoulderDrop:['Float',0,1e7],curbWidth:['Float',0,1e7],curbHeight:['Float',0,1e7],thickness:['Float',0,1e7],samplesPerCurve:['Integer',2,128],cornerMode:['Enum',0,1],cornerTrimSafety:['Float',.5,.99],uvMetersPerRepeat:['Float',.001,1e7],uvDirection:['Enum',0,1],uvWidthTiles:['Float',.001,1e7],uvReverseAcross:['Boolean'],uvReverseLength:['Boolean'],uvOffsetU:['Float',-1e7,1e7],uvOffsetV:['Float',-1e7,1e7],asphaltColor:['Color']},empty:[]},
     'Splines.SplineExtrude':{minVersion:8,fields:{...RENDER_RANGE,radius:['Float',.001,1e7],endRadius:['Float',-1e7,1e7],sides:['Integer',3,64],segmentsPerCurve:['Integer',3,128],flipNormals:['Boolean'],uvTiling:['Float',.001,1e7]},empty:[]},
+    'Splines.SplineMeshDeform':{minVersion:27,fields:{startProgress:['Float',0,1],endProgress:['Float',0,1],rangeMode:['Enum',0,2],startDistance:['Float',0,1e7],endDistance:['Float',0,1e7],rebuildOnChange:['Boolean'],showMeshGizmos:['Boolean'],gizmoEdgeLimit:['Integer',24,1200],useNoiseLayers:['Boolean'],axis:['Enum',0,2],mode:['Enum',0,1],repeatLayout:['Enum',0,1],repeatCount:['Integer',1,256],tileLength:['Float',0,1e7],flipFaces:['Boolean'],widthScale:['Float',.001,1e7],heightScale:['Float',.001,1e7],uvMode:['Enum',0,2],uvTilesPerUnit:['Float',.001,1e7]},empty:[]},
     'Splines.SplineGeometryGraphRenderer':{minVersion:10,fields:{graphJson:['String',16384],graphLayoutJson:['String',8192],outputId:['String',40],outputOrder:['String',200],renderAllOutputs:['Boolean'],samplesPerCurve:['Integer',2,64],sourceSubMesh:['Integer',0,3],sourceSubMeshB:['Integer',0,3],sourceSubMeshC:['Integer',0,3],rebuildOnChange:['Boolean'],showMeshGizmos:['Boolean'],gizmoEdgeLimit:['Integer',24,1200],generateTangents:['Boolean'],runtimeChunking:['Boolean'],chunkTriangles:['Integer',256,8192],lodNearDistance:['Float',1,80000],lodFarDistance:['Float',2,100000]},empty:['conformColliders']},
     'Splines.SplineObjectController':{minVersion:11,fields:{
         usePopulationGraph:['Boolean'],populationGraphJson:['String',16384],graphSamplesPerCurve:['Integer',2,64],
@@ -373,7 +374,8 @@ function portableVector(value,min,max){
     if(!Object.values(value).every(n=>typeof n==='number'&&Number.isFinite(n)&&n>=min&&n<=max))throw Error('Invalid portable Vec3.');
     return {x:value.x,y:value.y,z:value.z};
 }
-const rendererComponent=type=>type===ROAD||type===EXTRUDE||type===GRAPH;
+const DEFORM='Splines.SplineMeshDeform';
+const rendererComponent=type=>type===ROAD||type===EXTRUDE||type===GRAPH||type===DEFORM;
 const GRAPH_INPUT_FIELDS=['sourceMesh','sourceMeshB','sourceMeshC','profileAssetA','profileAssetB','profileAssetC'];
 function parsePortableGraphInputUuids(uuids){
     if(!Array.isArray(uuids)||uuids.length!==6)throw Error('Invalid Graph input asset slot count.');
@@ -501,6 +503,33 @@ function restorePortableMaterialSourceSlots(node,targets,classOf){
     const previous=owner.graphMaterialNodes;
     try{owner.graphMaterialNodes=prepared;if(owner.graphMaterialNodes.length!==prepared.length||prepared.some((v,k)=>owner.graphMaterialNodes[k]!==v))throw Error('Material slot readback failed.');}
     catch(error){owner.graphMaterialNodes=previous;throw error;}return true;
+}
+/** Only saved, readable, single-primitive source Mesh assets. Native
+ * rebuild verifies the actual vertex formats, topology and selected range. */
+function validatePortableDeformMesh(mesh,classOf){
+    if(!mesh||mesh.isValid===false||classOf(mesh)!=='cc.Mesh'||mesh.allowDataAccess!==true||
+        !Array.isArray(mesh.struct?.primitives)||mesh.struct.primitives.length!==1||
+        typeof mesh.readAttribute!=='function'||typeof mesh.readIndices!=='function')
+        throw Error('Portable Mesh Deform requires a readable single-submesh Source Mesh.');
+    return parsePortableColliderMeshUuid(mesh.uuid);
+}
+function restorePortableDeformMesh(node,uuid,asset,classOf){
+    const expected=parsePortableColliderMeshUuid(uuid),owners=(node?.components||[]).filter(c=>classOf(c)===DEFORM);
+    if(!node||node.isValid===false||owners.length!==1||owners[0].isValid===false||
+        !('sourceMesh' in owners[0])||owners[0].sourceMesh!=null)
+        throw Error('Mesh Deform restoration requires one owner with an empty Source Mesh slot.');
+    if(validatePortableDeformMesh(asset,classOf)!==expected)throw Error('Mesh Deform Source Mesh UUID mismatch.');
+    const owner=owners[0],previous=owner.sourceMesh;
+    try{owner.sourceMesh=asset;if(owner.sourceMesh!==asset)throw Error('Source Mesh binding readback failed.');}
+    catch(error){owner.sourceMesh=previous;throw error;}
+    return true;
+}
+function collectPortableDeformMeshes(model){
+    const refs=new Set();
+    const walk=n=>{for(const c of n.components||[])if(c.type===DEFORM)refs.add(parsePortableColliderMeshUuid(c.meshUuid));n.children.forEach(walk);};
+    model.roots.forEach(walk);
+    if(refs.size>128)throw Error('Authoring group exceeds 128 distinct Mesh Deform sources.');
+    return [...refs];
 }
 function collectPortableColliderMeshes(model){
     const refs=new Set();
@@ -665,7 +694,7 @@ function portableColor(value){
 }
 function materialFields(type){
     if(type===ROAD)return ['roadMaterial'];
-    if(type===EXTRUDE)return ['material'];
+    if(type===EXTRUDE||type===DEFORM)return ['material'];
     if(type===GRAPH)return ['material','materialB','materialC','materialD'];
     throw Error('Unsupported portable Material owner.');
 }
@@ -705,7 +734,7 @@ function assertPortableRenderer(node,component,type,classOf,version=8){
     if(renderers.length!==1)throw Error('Portable renderer requires one MeshRenderer.');
     const renderer=renderers[0];
     if(renderer.enabled===false||renderer.isValid===false)throw Error('Portable renderer requires an enabled MeshRenderer.');
-    if(renderer.mesh!=null&&renderer.mesh!==component._mesh)throw Error('External Mesh is not portable.');
+    if(renderer.mesh!=null&&renderer.mesh!==(type===DEFORM?component._generated:component._mesh))throw Error('External Mesh is not portable.');
     const materials=renderer.sharedMaterials;
     const overrides=version>=13?materialFields(type).map(field=>component[field]):[];
     if(!Array.isArray(materials)||materials.some((mat,k)=>mat!=null&&mat!==component._fallback&&mat!==overrides[k]))throw Error('Custom MeshRenderer materials are not portable; assign the matching component Material slot.');
@@ -888,11 +917,11 @@ function portableComponentFields(type,version=25){
     return Object.entries(portableFieldSpec(type,version)).map(([key,[dumpType]])=>({key,dumpType:dumpType==='Color'?'cc.Color':dumpType==='Vector3'?'cc.Vec3':dumpType}));
 }
 function parsePortableComponents(list,version=2){
-    if(![2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26].includes(version))throw Error('Unsupported portable record version.');
+    if(![2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27].includes(version))throw Error('Unsupported portable record version.');
     if(!Array.isArray(list)||list.length>(version>=11?12:version>=10?11:version>=8?10:version>=7?8:version>=6?7:version>=5?6:4))throw Error('Too many portable components per Node.');
     const seen=new Set();
     return list.map(c=>{
-        exactKeys(c,['type','enabled','settings',...(version>=3?['arrays']:[]),...(version>=4?['splineIndex']:[]),...(version>=7&&c?.type===TRAFFIC?['junctionIndex']:[]),...(version>=8&&c?.type===ROAD?['modifierIndex']:[]),...(version>=9&&c?.type===TRAFFIC?['roadIndices']:[]),...(version>=10&&hasSplineSlots(c?.type)?['splineBIndex','splineCIndex']:[]),...(version>=12&&c?.type===POPULATION?['prefabUuids']:[]),...(version>=13&&rendererComponent(c?.type)?['materialUuids']:[]),...(version>=14&&c?.type===GRAPH?['graphInputUuids']:[]),...(version>=15&&hasSplineSlots(c?.type)?['sharedGraph']:[]),...(version>=16&&c?.type===POPULATION?['modifierIndex','noiseIndex','parentNodeIndex']:[]),...(version>=18&&c?.type===POPULATION?['obstacleIndices']:[]),...(version>=20&&c?.type===POPULATION?['surfaceIndices']:[]),...(version>=21&&c?.type===MESH_COLLIDER?['meshUuid']:[]),...((version>=22&&c?.type===TERRAIN||version>=25&&c?.type===TERRAIN_COLLIDER)?['terrainUuid']:[]),...(version>=22&&c?.type===POPULATION?['terrainIndices']:[]),...(version>=23&&c?.type===POPULATION?['materialIndices']:[]),...(version>=23&&c?.type===MATERIAL_SOURCE?['meshUuid','materialUuids']:[]),...(version>=24&&c?.type===POPULATION?['occupancyPeerIndices']:[])],'portable component');
+        exactKeys(c,['type','enabled','settings',...(version>=3?['arrays']:[]),...(version>=4?['splineIndex']:[]),...(version>=7&&c?.type===TRAFFIC?['junctionIndex']:[]),...(version>=8&&c?.type===ROAD?['modifierIndex']:[]),...(version>=9&&c?.type===TRAFFIC?['roadIndices']:[]),...(version>=10&&hasSplineSlots(c?.type)?['splineBIndex','splineCIndex']:[]),...(version>=12&&c?.type===POPULATION?['prefabUuids']:[]),...(version>=13&&rendererComponent(c?.type)?['materialUuids']:[]),...(version>=14&&c?.type===GRAPH?['graphInputUuids']:[]),...(version>=15&&hasSplineSlots(c?.type)?['sharedGraph']:[]),...(version>=16&&c?.type===POPULATION?['modifierIndex','noiseIndex','parentNodeIndex']:[]),...(version>=18&&c?.type===POPULATION?['obstacleIndices']:[]),...(version>=20&&c?.type===POPULATION?['surfaceIndices']:[]),...((version>=21&&c?.type===MESH_COLLIDER||version>=27&&c?.type===DEFORM)?['meshUuid']:[]),...((version>=22&&c?.type===TERRAIN||version>=25&&c?.type===TERRAIN_COLLIDER)?['terrainUuid']:[]),...(version>=22&&c?.type===POPULATION?['terrainIndices']:[]),...(version>=23&&c?.type===POPULATION?['materialIndices']:[]),...(version>=23&&c?.type===MATERIAL_SOURCE?['meshUuid','materialUuids']:[]),...(version>=24&&c?.type===POPULATION?['occupancyPeerIndices']:[])],'portable component');
         if(typeof c.type!=='string'||!Object.hasOwn(PORTABLE_COMPONENTS,c.type)||seen.has(c.type)||
            typeof c.enabled!=='boolean'||version<(PORTABLE_COMPONENTS[c.type].minVersion||2))throw Error('Invalid or duplicate portable component.');
         seen.add(c.type);
@@ -933,6 +962,7 @@ function parsePortableComponents(list,version=2){
             const slots=c.type===GRAPH?validatePortableGraph(settings,graphInputUuids,activeText):validatePortablePopulation(settings,prefabUuids,activeText,obstacleIndices.length,surfaceIndices,terrainIndices,materialIndices,occupancyPeerIndices);
             if(slots.includes(1)&&c.splineBIndex===null||slots.includes(2)&&c.splineCIndex===null)throw Error('Missing portable Graph spline slot.');
         }
+        if(c.type===DEFORM&&(settings.rangeMode===1?settings.endDistance<=settings.startDistance:settings.endProgress<=settings.startProgress))throw Error('Invalid portable Mesh Deform range.');
         if(c.type===TRAFFIC){
             if(c.junctionIndex!==null&&(!Number.isInteger(c.junctionIndex)||c.junctionIndex<0||c.junctionIndex>=128))throw Error('Invalid portable Junction index.');
             if(version<9&&settings.conflictAutoRoadWidths)throw Error('Automatic Road references are not portable.');
@@ -940,15 +970,17 @@ function parsePortableComponents(list,version=2){
             if(settings.conflictProbeIgnoreOrigin>=settings.conflictProbeLookahead)throw Error('Invalid traffic probe origin distance.');
             if(settings.adaptiveTraffic&&settings.minGreenSeconds>settings.maxGreenSeconds)throw Error('Invalid adaptive traffic min/max Green.');
         }
-        return {type:c.type,enabled:c.enabled,settings,...(version>=3?{arrays:parsePortableArrays(c.type,c.arrays)}:{}),...(version>=4?{splineIndex:c.splineIndex}:{}),...(c.type===TRAFFIC?{junctionIndex:c.junctionIndex}:{}),...(c.type===ROAD?{modifierIndex:c.modifierIndex}:{}),...(version>=9&&c.type===TRAFFIC?{roadIndices:c.roadIndices.slice()}:{}),...(hasSplineSlots(c.type)?{splineBIndex:c.splineBIndex,splineCIndex:c.splineCIndex}:{}),...(version>=12&&c.type===POPULATION?{prefabUuids}:{}),...(version>=13&&rendererComponent(c.type)?{materialUuids}:{}),...(graphInputUuids?{graphInputUuids}:{}),...(version>=15&&hasSplineSlots(c.type)?{sharedGraph}:{}),...(version>=16&&c.type===POPULATION?{modifierIndex:c.modifierIndex,noiseIndex:c.noiseIndex,parentNodeIndex:c.parentNodeIndex}:{}),...(version>=18&&c.type===POPULATION?{obstacleIndices}:{}),...(version>=20&&c.type===POPULATION?{surfaceIndices}:{}),...(c.type===MESH_COLLIDER?{meshUuid:parsePortableColliderMeshUuid(c.meshUuid)}:{}),...((c.type===TERRAIN||c.type===TERRAIN_COLLIDER)?{terrainUuid:parsePortableTerrainUuid(c.terrainUuid)}:{}),...(version>=22&&c.type===POPULATION?{terrainIndices}:{}),...(version>=23&&c.type===POPULATION?{materialIndices}:{}),...(version>=24&&c.type===POPULATION?{occupancyPeerIndices}:{}),...(c.type===MATERIAL_SOURCE?{meshUuid:parsePortableColliderMeshUuid(c.meshUuid),materialUuids:parseMaterialSourceUuids(c.materialUuids)}:{})};
+        return {type:c.type,enabled:c.enabled,settings,...(version>=3?{arrays:parsePortableArrays(c.type,c.arrays)}:{}),...(version>=4?{splineIndex:c.splineIndex}:{}),...(c.type===TRAFFIC?{junctionIndex:c.junctionIndex}:{}),...(c.type===ROAD?{modifierIndex:c.modifierIndex}:{}),...(version>=9&&c.type===TRAFFIC?{roadIndices:c.roadIndices.slice()}:{}),...(hasSplineSlots(c.type)?{splineBIndex:c.splineBIndex,splineCIndex:c.splineCIndex}:{}),...(version>=12&&c.type===POPULATION?{prefabUuids}:{}),...(version>=13&&rendererComponent(c.type)?{materialUuids}:{}),...(graphInputUuids?{graphInputUuids}:{}),...(version>=15&&hasSplineSlots(c.type)?{sharedGraph}:{}),...(version>=16&&c.type===POPULATION?{modifierIndex:c.modifierIndex,noiseIndex:c.noiseIndex,parentNodeIndex:c.parentNodeIndex}:{}),...(version>=18&&c.type===POPULATION?{obstacleIndices}:{}),...(version>=20&&c.type===POPULATION?{surfaceIndices}:{}),...((c.type===MESH_COLLIDER||c.type===DEFORM)?{meshUuid:parsePortableColliderMeshUuid(c.meshUuid)}:{}),...((c.type===TERRAIN||c.type===TERRAIN_COLLIDER)?{terrainUuid:parsePortableTerrainUuid(c.terrainUuid)}:{}),...(version>=22&&c.type===POPULATION?{terrainIndices}:{}),...(version>=23&&c.type===POPULATION?{materialIndices}:{}),...(version>=24&&c.type===POPULATION?{occupancyPeerIndices}:{}),...(c.type===MATERIAL_SOURCE?{meshUuid:parsePortableColliderMeshUuid(c.meshUuid),materialUuids:parseMaterialSourceUuids(c.materialUuids)}:{})};
     });
 }
 function capturePortableComponents(node,classOf,version=2,splineIndexOf,junctionIndexOf,modifierIndexOf,roadIndexOf,noiseIndexOf,nodeIndexOf,obstacleIndexOf,terrainIndexOf,materialIndexOf,occupancyIndexOf){
     const list=[];
     for(const component of node.components||[]){
         const type=classOf(component);
-        if(version>=26&&['Splines.SplineMeshDeform','Splines.SplineObjectBender'].includes(type)&&component.useNoiseLayers===true)
-            throw Error('Portable Noise Layers for Mesh Deform and Object Bender require a future schema.');
+        if(version>=26&&type==='Splines.SplineObjectBender'&&component.useNoiseLayers===true)
+            throw Error('Portable Noise Layers for Object Bender require a future schema.');
+        if(version===26&&type===DEFORM&&component.useNoiseLayers===true)
+            throw Error('Portable Mesh Deform Noise Layers requires authoring group V27.');
         if(portableCollider(type)||type===TERRAIN||type===MATERIAL_SOURCE||!Object.hasOwn(PORTABLE_COMPONENTS,type))continue; // Collider records are captured only for referenced dedicated nodes.
         const spec=PORTABLE_COMPONENTS[type];
         if(version<(spec.minVersion||2))continue;
@@ -1016,6 +1048,7 @@ function capturePortableComponents(node,classOf,version=2,splineIndexOf,junction
             if(component.noise!=null){if(typeof noiseIndexOf!=='function')throw Error('Noise reference remapping unavailable.');noiseIndex=noiseIndexOf(component.noise);}
             if(component.parentNode!=null){if(typeof nodeIndexOf!=='function')throw Error('Parent Node reference remapping unavailable.');parentNodeIndex=nodeIndexOf(component.parentNode);}
         }
+        const meshUuid=type===DEFORM?validatePortableDeformMesh(component.sourceMesh,classOf):null;
         let materialUuids=[];
         if(rendererComponent(type)){
             assertPortableRenderer(node,component,type,classOf,version);
@@ -1066,7 +1099,7 @@ function capturePortableComponents(node,classOf,version=2,splineIndexOf,junction
                 return record;
             });
         }
-        list.push({type,enabled:component.enabled,settings,...(version>=3?{arrays}:{}),...(version>=4?{splineIndex}:{}),...(type===TRAFFIC?{junctionIndex}:{}),...(type===ROAD?{modifierIndex}:{}),...(version>=9&&type===TRAFFIC?{roadIndices}:{}),...(hasSplineSlots(type)?{splineBIndex,splineCIndex}:{}),...(version>=12&&type===POPULATION?{prefabUuids}:{}),...(version>=13&&rendererComponent(type)?{materialUuids}:{}),...(graphInputUuids?{graphInputUuids}:{}),...(version>=15&&hasSplineSlots(type)?{sharedGraph}:{}),...(version>=16&&type===POPULATION?{modifierIndex,noiseIndex,parentNodeIndex}:{}),...(version>=18&&type===POPULATION?{obstacleIndices}:{}),...(version>=20&&type===POPULATION?{surfaceIndices}:{}),...(version>=22&&type===POPULATION?{terrainIndices}:{}),...(version>=23&&type===POPULATION?{materialIndices}:{}),...(version>=24&&type===POPULATION?{occupancyPeerIndices}:{})});
+        list.push({type,enabled:component.enabled,settings,...(meshUuid?{meshUuid}:{}),...(version>=3?{arrays}:{}),...(version>=4?{splineIndex}:{}),...(type===TRAFFIC?{junctionIndex}:{}),...(type===ROAD?{modifierIndex}:{}),...(version>=9&&type===TRAFFIC?{roadIndices}:{}),...(hasSplineSlots(type)?{splineBIndex,splineCIndex}:{}),...(version>=12&&type===POPULATION?{prefabUuids}:{}),...(version>=13&&rendererComponent(type)?{materialUuids}:{}),...(graphInputUuids?{graphInputUuids}:{}),...(version>=15&&hasSplineSlots(type)?{sharedGraph}:{}),...(version>=16&&type===POPULATION?{modifierIndex,noiseIndex,parentNodeIndex}:{}),...(version>=18&&type===POPULATION?{obstacleIndices}:{}),...(version>=20&&type===POPULATION?{surfaceIndices}:{}),...(version>=22&&type===POPULATION?{terrainIndices}:{}),...(version>=23&&type===POPULATION?{materialIndices}:{}),...(version>=24&&type===POPULATION?{occupancyPeerIndices}:{})});
     }
     return parsePortableComponents(list,version);
 }
@@ -1150,8 +1183,8 @@ function validatePortableTraffic(c,linkCount){
 }
 function parseAuthoringGroupModel(model){
     exactKeys(model,['format','version','space','roots'],'authoring group');
-    if(model.format!==AUTHORING_GROUP_FORMAT||![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26].includes(model.version)||model.space!=='parent-local')
-        throw Error('Expected cocos-splines/authoring-group v1–v26 in parent-local space.');
+    if(model.format!==AUTHORING_GROUP_FORMAT||![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27].includes(model.version)||model.space!=='parent-local')
+        throw Error('Expected cocos-splines/authoring-group v1–v27 in parent-local space.');
     if(!Array.isArray(model.roots)||!model.roots.length||model.roots.length>MAX_GROUP_NODES)
         throw Error('Authoring group requires nonempty roots.');
     const portable=model.version>=2;
@@ -1197,7 +1230,7 @@ function parseAuthoringGroupModel(model){
                 const slots=validatePortableGraph(c.settings,c.graphInputUuids,activePortableGraphText(c.type,c.settings,c.sharedGraph));
                 if(slots.includes(0)&&c.splineIndex===null&&!isSpline)throw Error('Portable Graph requires an internal slot A spline.');
                 for(const key of ['splineBIndex','splineCIndex'])if(c[key]!==null)referenceIndices.push(c[key]);
-            }else if(c.splineIndex===null&&!(isSpline||(c.type===ROAD&&parentSpline)))throw Error('Portable renderer requires an internal spline source.');
+            }else if(c.splineIndex===null&&!(isSpline||((c.type===ROAD||c.type===DEFORM)&&parentSpline)))throw Error('Portable renderer requires an internal spline source.');
             if(c.type===ROAD){roadRecords.push(c);roadSources.push({c,splineIndex:c.splineIndex===null?localSplineIndex:c.splineIndex});}
         }
         const localJunction=components.find(c=>c.type===JUNCTION);
@@ -1325,6 +1358,7 @@ function collectPortableAssetReferences(model){
     if(model.version>=15)collectPortableSharedGraphAssets(model).forEach(r=>add(r.uuid,r.type,r.label));
     if(model.version>=21)collectPortableColliderMeshes(model).forEach(uuid=>add(uuid,'cc.Mesh','Collider Mesh'));
     if(model.version>=22)collectPortableTerrainAssets(model).forEach(uuid=>add(uuid,'cc.TerrainAsset','Terrain Asset'));
+    if(model.version>=27)collectPortableDeformMeshes(model).forEach(uuid=>add(uuid,'cc.Mesh','Mesh Deform Source Mesh'));
     return [...refs.values()];
 }
 function createPortableAssetMapping(model){
@@ -1386,7 +1420,7 @@ function groupAuthoringStats(model){
     checked.roots.forEach(walk);return {nodes,splines,knots,...(checked.version>=2?{components}:{})};
 }
 function captureSplineAuthoringGroup(ids,resolve,classOf,includeComponents=false){
-    if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–26.');
+    if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–27.');
     const version=typeof includeComponents==='number'?includeComponents:includeComponents?2:1;
     if(!Array.isArray(ids)||!ids.length||ids.length>MAX_GROUP_NODES||
        new Set(ids).size!==ids.length||!ids.every(id=>typeof id==='string'&&id))
@@ -1650,4 +1684,4 @@ function assertAuthoringGroupParity(expected,actual){
     a.roots.forEach((n,i)=>compare(n,b.roots[i],'roots.'+i));
     return true;
 }
-module.exports={terrainAssetOwner,restorePortableTerrainColliderAsset,restorePortableOccupancyPeers,parseOccupancyPeerIndices,parseMaterialSourceUuids,validateMaterialSourceMesh,restorePortableMaterialSource,restorePortableMaterialSourceSlots,parsePortableTerrainUuid,restorePortableTerrainAsset,restorePortableTerrainSlots,parsePortableColliderMeshUuid,collectPortableColliderMeshes,restorePortableColliderMesh,restorePortableColliderSlots,restorePortableObstacles,ASSET_MAPPING_FORMAT,collectPortableAssetReferences,createPortableAssetMapping,parsePortableAssetMapping,remapPortableAuthoringAssets,sharedGraphField,parsePortableSharedGraph,collectPortableSharedGraphAssets,restorePortableSharedGraph,GRAPH_INPUT_FIELDS,parsePortableGraphInputUuids,collectPortableGraphInputAssets,restorePortableGraphInputs,materialFields,parsePortableMaterialUuids,collectPortableMaterialUuids,restorePortableMaterials,parsePortablePrefabUuids,collectPortablePrefabUuids,restorePortablePrefabs,restorePortableRoadSources,restorePortableSplineReference,parsePortableArrays,restorePortableArrays,portableComponentFields,parsePortableComponents,capturePortableComponents,AUTHORING_GROUP_FORMAT,GROUP_WRAPPER,identityTransform,parseAuthoringGroupModel,parseSplineAuthoringGroupJSON,serializeSplineAuthoringGroupJSON,groupAuthoringStats,captureSplineAuthoringGroup,assertAuthoringGroupParity,AUTHORING_FORMAT,parseAuthoringModel,parseSplineAuthoringJSON,serializeSplineAuthoringJSON,captureSplineAuthoring,assertAuthoringParity,FORMAT,VERSION,MAX_BYTES,MAX_KNOTS,parseModel,parseSplineJSON,serializeSplineJSON};
+module.exports={validatePortableDeformMesh,restorePortableDeformMesh,collectPortableDeformMeshes,terrainAssetOwner,restorePortableTerrainColliderAsset,restorePortableOccupancyPeers,parseOccupancyPeerIndices,parseMaterialSourceUuids,validateMaterialSourceMesh,restorePortableMaterialSource,restorePortableMaterialSourceSlots,parsePortableTerrainUuid,restorePortableTerrainAsset,restorePortableTerrainSlots,parsePortableColliderMeshUuid,collectPortableColliderMeshes,restorePortableColliderMesh,restorePortableColliderSlots,restorePortableObstacles,ASSET_MAPPING_FORMAT,collectPortableAssetReferences,createPortableAssetMapping,parsePortableAssetMapping,remapPortableAuthoringAssets,sharedGraphField,parsePortableSharedGraph,collectPortableSharedGraphAssets,restorePortableSharedGraph,GRAPH_INPUT_FIELDS,parsePortableGraphInputUuids,collectPortableGraphInputAssets,restorePortableGraphInputs,materialFields,parsePortableMaterialUuids,collectPortableMaterialUuids,restorePortableMaterials,parsePortablePrefabUuids,collectPortablePrefabUuids,restorePortablePrefabs,restorePortableRoadSources,restorePortableSplineReference,parsePortableArrays,restorePortableArrays,portableComponentFields,parsePortableComponents,capturePortableComponents,AUTHORING_GROUP_FORMAT,GROUP_WRAPPER,identityTransform,parseAuthoringGroupModel,parseSplineAuthoringGroupJSON,serializeSplineAuthoringGroupJSON,groupAuthoringStats,captureSplineAuthoringGroup,assertAuthoringGroupParity,AUTHORING_FORMAT,parseAuthoringModel,parseSplineAuthoringJSON,serializeSplineAuthoringJSON,captureSplineAuthoring,assertAuthoringParity,FORMAT,VERSION,MAX_BYTES,MAX_KNOTS,parseModel,parseSplineJSON,serializeSplineJSON};
