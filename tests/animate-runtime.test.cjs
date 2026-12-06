@@ -637,7 +637,9 @@ try {
     {
       const {JunctionTrafficSignal:PhysicalSignal}=require(path.join(out,'Components','SplineJunction.js'));
       const src={...road,node:new Node('physical-junction-src')};
-      const dst={...road,node:new Node('physical-junction-dst'),evaluateWorldPosition:p=>new Vec3(5+p*10,0,0)};
+      let dstRevision=1;
+      const dst={...road,node:new Node('physical-junction-dst'),getRevision:()=>dstRevision,
+        evaluateWorldPosition:p=>new Vec3(5+p*10,0,0)};
       src.node.worldMatrix=road.node.worldMatrix;dst.node.worldMatrix=road.node.worldMatrix;
       const gate=new SplineJunction();gate.node=new Node('physical-gate');
       const from=new SplineJunctionLink();from.spline=src;from.progress=.5;
@@ -670,10 +672,25 @@ try {
       // Default mode remains stopped. Rolling is separate opt-in.
       const rolling=make();assert.equal(rolling.physicalRollingJunctions,false);
       rolling.physicalRollingJunctions=true;rolling.update(3);
-      assert.equal(rolling.currentSpline,dst);near(rolling.target.worldPosition.x,5);
-      near(rolling.currentPhysicalSpeed,Math.sqrt(20));assert(!rolling.physicalEmergencyStop);
-      rolling.update(.25);assert(rolling.target.worldPosition.x>6);
+      assert.equal(rolling.currentSpline,dst);near(rolling.target.worldPosition.x,9);
+      near(rolling.currentPhysicalSpeed,6);assert(!rolling.physicalEmergencyStop);
       rolling.onDisable();
+      // Same elapsed time split around the seam produces the same result
+      // for this stationary, aligned two-leg geometry.
+      const split=make();split.physicalRollingJunctions=true;
+      for(let i=0;i<12;i++)split.update(.25);
+      assert.equal(split.currentSpline,dst);near(split.target.worldPosition.x,9);
+      near(split.currentPhysicalSpeed,6);split.onDisable();
+      const reentrant=make();reentrant.physicalRollingJunctions=true;
+      gate.onSwitch=()=>reentrant.update(10);
+      reentrant.update(3);near(reentrant.target.worldPosition.x,9);
+      reentrant.onDisable();
+      gate.onSwitch=e=>near(e.target.worldPosition.x,5);
+      const callbackPause=make();callbackPause.physicalRollingJunctions=true;
+      gate.onSwitch=()=>callbackPause.pause();
+      callbackPause.update(3);near(callbackPause.target.worldPosition.x,5);
+      near(callbackPause.currentPhysicalSpeed,0);assert(!callbackPause.isPlaying);callbackPause.onDisable();
+      gate.onSwitch=e=>near(e.target.worldPosition.x,5);
       const late=make();late.physicalRollingJunctions=true;
       gate.onReach=[()=>gate.setTrafficSignal(1,PhysicalSignal.Red)];
       late.update(3);assert(late.isWaitingForTraffic);near(late.currentPhysicalSpeed,0);
@@ -681,16 +698,20 @@ try {
       late.update(.1);assert.equal(late.currentSpline,dst);near(late.currentPhysicalSpeed,0);late.onDisable();
       gate.onReach=[];
       // Corner: a coincident but perpendicular exit must stop.
-      dst.evaluateWorldPosition=p=>new Vec3(5,p*10,0);
+      dst.evaluateWorldPosition=p=>new Vec3(5,p*10,0);dstRevision++;
       const corner=make();corner.physicalRollingJunctions=true;corner.update(5);
       assert.equal(corner.currentSpline,dst);near(corner.currentPhysicalSpeed,0);corner.onDisable();
-      dst.evaluateWorldPosition=p=>new Vec3(5+p*10,0,0);
+      dst.evaluateWorldPosition=p=>new Vec3(5+p*10,0,0);dstRevision++;
       // A short destination must already be included in braking lookahead.
       const short=make();short.physicalRollingJunctions=true;
-      dst.evaluateWorldPosition=p=>new Vec3(5+p,0,0);short.update(5);
-      assert.equal(short.currentSpline,dst);assert(short.currentPhysicalSpeed>0&&short.currentPhysicalSpeed<=Math.sqrt(8)+1e-7);
+      dst.evaluateWorldPosition=p=>new Vec3(5+p,0,0);dstRevision++;
+      short.update(2.4);
+      assert.equal(short.currentSpline,dst);
+      assert(short.target.worldPosition.x>5&&short.target.worldPosition.x<6);
+      assert(short.currentPhysicalSpeed>0&&short.currentPhysicalSpeed<=Math.sqrt(8)+1e-7,
+        JSON.stringify({speed:short.currentPhysicalSpeed,error:short.physicalMotionError}));
       short.update(1);near(short.target.worldPosition.x,6);near(short.currentPhysicalSpeed,0);short.onDisable();
-      const bad=make();dst.evaluateWorldPosition=p=>new Vec3(6+p*10,0,0);
+      const bad=make();dst.evaluateWorldPosition=p=>new Vec3(6+p*10,0,0);dstRevision++;
       bad.update(1);assert(!bad.isPlaying&&bad.physicalMotionError.includes('coincident'));near(bad.currentProgress,0);
       assert.equal(splineTrafficGate.count(gate,1),0);bad.onDisable();gate.onDisable();
     }

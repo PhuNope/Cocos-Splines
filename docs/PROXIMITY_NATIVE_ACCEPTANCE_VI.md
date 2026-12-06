@@ -148,3 +148,7 @@ Use two open centerline splines with coincident junction link world positions, S
 ### Rolling FirstOther (3.6d2a2a)
 
 Physical Rolling Junctions defaults OFF. Enable only for coincident aligned open centerlines; admission preview checks signal/capacity/FIFO, destination headway and available braking distance to the next stop. A short directional chord comparison (dot >= 0.9999) approximates tangent compatibility. Sharp turns stop. At marker, use actual admission and revalidate carry after callbacks. Late denial can cause emergency stop. At most one transfer per update; unused time is discarded. Verify preserved speed, red during Reach, short destination, reverse and sharp corner. Native NOT RUN; no multi-junction time preservation or other routing modes yet.
+
+### Rolling time preservation (3.6d2a2b1)
+
+Successful positive-speed rolling FirstOther transfers now consume only the actual analytic prefix time; continue on the destination in the same update. At most 16 leg proposals and 10 seconds per update, remaining time is discarded at the cap or on a stop, wait, emergency, callback invalidation or zero-time seam. Nonrolling behavior unchanged. Verify one large tick versus partitioned elapsed time, short destination, callback pause and recursive update. Geometry edits must update native revision for cached world arc invalidation. Native NOT RUN; no guarantee of identical multi-junction partition results or moving-leader simulation.

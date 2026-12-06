@@ -82,6 +82,7 @@ export class SplineAnimate extends Component {
     private physicalEmergency=false;
     private physicalError='';
     private physicalEpoch=0;
+    private physicalUpdating=false;
     private physicalContext:{spline:SplineContainer;target:Node;parent:Node|null;sourceArc:readonly WorldArcSample[];
         arc:TrafficWorldArc;progress:number;direction:Direction}|null=null;
     public get currentPhysicalSpeed():number{return this.enablePhysicalMotion?this.physicalSpeed:0;}
@@ -1091,6 +1092,7 @@ export class SplineAnimate extends Component {
             this.laneCount,this.laneWidth,this.modifiers?.node?.uuid,this.modifiers?.getRevision()]);
     }
     update(dt:number):void {
+        if(this.physicalUpdating)return; // no recursive traversal from gameplay callbacks
         if(EDITOR_NOT_IN_PREVIEW){
             if(!this.previewInEditor){if(this._previewNode)this.restorePreview();return;}
             const s=this.source();
@@ -1330,7 +1332,14 @@ export class SplineAnimate extends Component {
     }
     /** At an actual reached marker only. A wait retains the original exit
      * identity; neither forecast nor retries advance a routing cursor. */
-    private retryPhysicalJunction(spline:SplineContainer,arrivalSpeed=0):void{
+    /** Permit only roundoff-sized excess at the braking boundary; clamp
+     * that excess to the exact safe speed instead of discarding the carry. */
+    private physicalSafeCarry(speed:number,clearance:number):number{
+        if(!Number.isFinite(speed)||speed<=0||!Number.isFinite(clearance)||clearance<=0)return 0;
+        const limit=Math.sqrt(2*this.physicalDeceleration*clearance);
+        return speed<=limit+1e-9*Math.max(1,limit)?Math.min(speed,limit):0;
+    }
+    private retryPhysicalJunction(spline:SplineContainer,arrivalSpeed=0):boolean|void{
         const wait=this._trafficWait;
         if(!wait)return;
         if(wait.source!==spline||wait.direction!==this._travelDirection||this.currentProgress!==wait.progress)
@@ -1342,7 +1351,7 @@ export class SplineAnimate extends Component {
         const error=Math.hypot(actual.x-expected.x,actual.y-expected.y,actual.z-expected.z);
         if(!Number.isFinite(error)||error>1e-5)throw Error('Physical Motion wait Target is off the centerline.');
         const clearance=arrivalSpeed>0?this.physicalRollingClearance(stop,spline,wait.direction,destination):0;
-        const carry=clearance>0&&arrivalSpeed*arrivalSpeed/(2*this.physicalDeceleration)<=clearance?arrivalSpeed:0;
+        const carry=this.physicalSafeCarry(arrivalSpeed,clearance);
         const emergency=this.physicalEmergency||(arrivalSpeed>1e-7&&carry===0);
         this.physicalSpeed=0;this.physicalEmergency=emergency;
         if(this.enableHeadway){
@@ -1356,6 +1365,8 @@ export class SplineAnimate extends Component {
         if(!this.admitTraffic(wait.junction,{index:wait.exitIndex,link:wait.link}))return;
         this.cancelTrafficWait();this.resetPhysicalMotion();
         const epoch=this.physicalEpoch,parent=target.parent,sourceArc=headwayWorldArc(destination.spline);
+        const context=[this.speed,this.physicalAcceleration,this.physicalDeceleration,this.physicalRollingJunctions,
+            this.enableHeadway,this.headwayWorldGap,this.currentLaneId,this.trafficPriority,followerControllerRate(this)];
         this.commitJunctionSwitch(wait.junction,wait.entryIndex,{index:wait.exitIndex,link:wait.link},
             wait.direction,spline,wait.progress,true);
         // Callbacks may seek, pause, replace the target or edit the destination.
@@ -1364,22 +1375,42 @@ export class SplineAnimate extends Component {
             this.source()===destination.spline&&this.currentProgress===destination.progress&&
             this._travelDirection===destination.direction&&(this.target||this.node)===target&&
             target.parent===parent&&!this.physicalConfigurationError(destination.spline)&&
-            headwayWorldArc(destination.spline)===sourceArc){
+            headwayWorldArc(destination.spline)===sourceArc&&
+            context.every((v,i)=>v===[this.speed,this.physicalAcceleration,this.physicalDeceleration,this.physicalRollingJunctions,
+                this.enableHeadway,this.headwayWorldGap,this.currentLaneId,this.trafficPriority,followerControllerRate(this)][i])){
             const pos=destination.spline.evaluateWorldPosition(destination.progress),now=target.worldPosition;
             if(Math.hypot(pos.x-now.x,pos.y-now.y,pos.z-now.z)<=1e-5){
                 // Recheck after Switch/entry callbacks. A changed admission
                 // context must not receive a stale rolling velocity.
                 const after=carry>0?this.physicalRollingClearance(stop,spline,wait.direction,destination):0;
-                const safe=carry>0&&after>0&&carry*carry/(2*this.physicalDeceleration)<=after?carry:0;
+                const safe=this.physicalSafeCarry(carry,after);
                 this.physicalSpeed=safe;this.physicalEmergency=emergency||(carry>1e-7&&safe===0);
                 this.physicalContext={spline:destination.spline,target,parent,sourceArc,
                     arc:compileTrafficWorldArc(sourceArc),progress:destination.progress,direction:destination.direction};
+                return safe>0&&!this.physicalEmergency;
             }
         }
-        // At most one transfer per tick. Unused time is discarded, even
-        // for rolling transfers; the next update continues with carried speed.
+        return false;
     }
+    /** A rolling transfer returns only its unused time. Stopped, denied,
+     * interrupted and callback-mutated transfers never replay a suffix.
+     * Bound work even for dense junction chains; discard remaining time
+     * at the cap without queuing a future simulation debt. */
     private advancePhysicalMotion(spline:SplineContainer,dt:number):void{
+        if(this.physicalUpdating)return;
+        this.physicalUpdating=true;
+        try{
+            let remaining=Math.min(dt,10),current=spline;
+            for(let i=0;i<16&&remaining>1e-8&&this.playing;i++){
+                const unused=this.advancePhysicalLeg(current,remaining);
+                if(typeof unused!=='number'||!Number.isFinite(unused)||unused<=1e-8||unused>=remaining)return;
+                const next=this.source();
+                if(!next||!this.playing||!this.enablePhysicalMotion||this._trafficWait)return;
+                current=next;remaining=unused;
+            }
+        }finally{this.physicalUpdating=false;}
+    }
+    private advancePhysicalLeg(spline:SplineContainer,dt:number):number|void{
         try{
             const error=this.physicalConfigurationError(spline);
             if(error)throw Error(error);
@@ -1466,7 +1497,7 @@ export class SplineAnimate extends Component {
             const committed=interrupted?reconcileTrafficMotion(plan,actualDistance):null;
             this.physicalError='';
             this.physicalSpeed=committed?0:sampleTrafficMotionPrefix(plan,actualDistance).speed;
-            this.physicalEmergency=committed?committed.emergencyStop||committed.endSpeed>1e-7:plan.emergencyStop;
+            this.physicalEmergency=committed?committed.emergencyStop||committed.endSpeed>1e-7:actualDistance===plan.distance&&plan.emergencyStop;
             this.physicalContext={spline,target,parent,sourceArc,arc,progress:final,direction:dir};
             const remaining=peek(final);
             if(remaining){
@@ -1476,7 +1507,7 @@ export class SplineAnimate extends Component {
                 if(blocked&&this.physicalSpeed>1e-7){this.physicalSpeed=0;this.physicalEmergency=true;}
                 this.headwayStatus(blocked,spline,remaining.leader,remaining.nearestWorldGap);
             }
-            if(!valid())return;
+            if(!valid()||this.currentProgress!==final||!onCenterline(final)){this.resetPhysicalMotion();return;}
             if(junction&&final===junction.progress){
                 // Revalidate the destination immediately before any gate
                 // mutation. Reach callbacks may change signal/capacity.
@@ -1488,12 +1519,18 @@ export class SplineAnimate extends Component {
                 junction.junction.reaches(this,junction.entryIndex,dir);
                 this._requestedExit=-1;
                 if(!valid()||!this._trafficWait)return;
-                this.retryPhysicalJunction(spline,arrivalSpeed);
+                const carried=this.retryPhysicalJunction(spline,arrivalSpeed);
                 if(this._trafficWait)this.node.emit('spline-traffic-blocked',{
                     follower:this,junction:junction.junction,entryIndex:junction.entryIndex,exitIndex:junction.exitIndex,
                     progress:final,capacity:junction.link.maxFollowers,trafficSignal:junction.link.trafficSignal,
                     trafficPriority:this.trafficPriority,queuePosition:this.trafficQueuePosition,
                 });
+                if(carried&&!interrupted){
+                    const used=sampleTrafficMotionPrefix(plan,actualDistance).seconds;
+                    // Only positive consumed time can continue the bounded
+                    // loop; zero-distance seam cycles must stop here.
+                    if(used>1e-8&&used<=dt)return Math.max(0,dt-used);
+                }
                 return;
             }
             if(final===span.boundary){
