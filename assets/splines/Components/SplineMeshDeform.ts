@@ -1,7 +1,9 @@
-import { _decorator, Component, MeshRenderer, Mesh, Material, Vec3, Mat4, Color, gfx, utils, Enum } from 'cc';
+import { _decorator, CCBoolean, Component, MeshRenderer, Mesh, Material, Vec3, Mat4, Color, gfx, utils, Enum } from 'cc';
 import { EDITOR_NOT_IN_PREVIEW } from 'cc/env';
 import { SplineContainer } from '../Core/SplineContainer';
-import { createWorldFrameField } from '../Core/SplineWorldFrames';
+import { createWorldFrameField, displaceNoiseWorldFrames, createSampledWorldArc } from '../Core/SplineWorldFrames';
+import { SplineNoise } from './SplineNoise';
+import { captureNoiseField, hasNoiseDisplacement, NoiseField } from '../Core/SplineNoiseMath';
 import { SplinePositionMode, toNormalizedRange } from '../Core/SplinePosition';
 Enum(SplinePositionMode);
 import { deformMesh, MeshGeometry, Frame, MeshAxis, UVMode } from '../Core/SplineMeshDeformMath';
@@ -28,6 +30,7 @@ Enum(DeformAxis);Enum(DeformMode);Enum(DeformUV);Enum(DeformRepeatLayout);
 @requireComponent(MeshRenderer)
 export class SplineMeshDeform extends Component {
     @property({type:SplineContainer}) spline:SplineContainer|null=null;
+    @property({type:CCBoolean,tooltip:'Use Spline Noise Layers on this Mesh Deform Node. Visual geometry only.'}) useNoiseLayers=false;
     @property({type:Mesh,tooltip:'Readable mesh asset, e.g. subdivided rope segment. Enable Allow Data Access in its import settings.'}) sourceMesh:Mesh|null=null;
     @property({type:Material,tooltip:'Optional material; use tiled rope texture material here.'}) material:Material|null=null;
     @property({type:Enum(DeformAxis),tooltip:'Longitudinal axis of the source mesh; Z is default.'}) axis:DeformAxis=DeformAxis.Z;
@@ -84,10 +87,26 @@ export class SplineMeshDeform extends Component {
         }
     }
     private source():SplineContainer|null{return this.spline||this.getComponent(SplineContainer)||this.node.parent?.getComponent(SplineContainer)||null;}
+    private noiseField():NoiseField|null{
+        if(!this.useNoiseLayers)return null;
+        const noise=this.getComponent(SplineNoise);
+        if(!noise||noise.node!==this.node||noise.node.isValid===false)
+            throw Error('Spline Mesh Deform requires Spline Noise Layers on the Mesh Deform Node.');
+        return captureNoiseField(noise);
+    }
+    // Invalid settings are also observable. The normal rebuild catch handles
+    // these without throwing from update or destroying the previous mesh.
+    private noiseSignature():unknown{
+        try{return this.noiseField();}
+        catch{
+            const n=this.getComponent(SplineNoise);
+            return ['invalid noise',n?.enabled,n?.seed,n?.layers,n?.node===this.node,n?.node?.isValid];
+        }
+    }
     private signature():string{
         const s=this.source();
         const m=(a:any)=>a?[a.m00,a.m01,a.m02,a.m04,a.m05,a.m06,a.m08,a.m09,a.m10,a.m12,a.m13,a.m14]:[];
-        return JSON.stringify([s?.getRevision(),m(s?.node.worldMatrix),m(this.node.worldMatrix),this.sourceMesh?.uuid,this.sourceMesh?.data?.byteLength,this.axis,this.mode,this.repeatLayout,this.repeatCount,this.tileLength,this.flipFaces,this.widthScale,this.heightScale,this.startProgress,this.endProgress,this.rangeMode,this.startDistance,this.endDistance,this.uvMode,this.uvTilesPerUnit,this.gizmoEdgeLimit]);
+        return JSON.stringify([s?.getRevision(),m(s?.node.worldMatrix),m(this.node.worldMatrix),this.sourceMesh?.uuid,this.sourceMesh?.data?.byteLength,this.useNoiseLayers,this.noiseSignature(),this.axis,this.mode,this.repeatLayout,this.repeatCount,this.tileLength,this.flipFaces,this.widthScale,this.heightScale,this.startProgress,this.endProgress,this.rangeMode,this.startDistance,this.endDistance,this.uvMode,this.uvTilesPerUnit,this.gizmoEdgeLimit]);
     }
     onEnable():void{this.rebuild();}
     update():void{
@@ -147,13 +166,27 @@ export class SplineMeshDeform extends Component {
             const inverse=Mat4.invert(new Mat4(),this.node.worldMatrix);
             // A continuously transported frame prevents cross-section flips
             // near vertical tangents or on rolling / looping splines.
-            const frameField=createWorldFrameField(source,0,1,
-                Math.min(1024,Math.max(128,(Number.isFinite(source.segmentCount)?source.segmentCount:4)*24)));
+            const [start,end]=toNormalizedRange(source,this.rangeMode,this.startProgress,this.endProgress,this.startDistance,this.endDistance);
+            if(end<=start)throw Error('Range End must be greater than Start.');
+            const noise=this.noiseField();
+            const segmentCount=Number.isFinite(source.segmentCount)?source.segmentCount:4;
+            // Sample the selected source range at bounded resolution. Keep
+            // the original normalized source progress in every noise sample.
+            const noiseSteps=Math.min(2048,Math.max(192,segmentCount*48));
+            const candidate=noise&&hasNoiseDisplacement(noise)?createWorldFrameField(source,start,end,
+                Math.max(3,Math.ceil(noiseSteps*(end-start)))).frames:null;
+            const displaced=candidate&&noise?displaceNoiseWorldFrames(candidate,noise,source.closed,
+                source.closed&&start===0&&end===1):null;
+            const arc=displaced&&displaced!==candidate?createSampledWorldArc(displaced):null;
+            // Preserve the old full-path field and exact position evaluator
+            // when the noise stack has no effective sampled displacement.
+            const frameField=arc?null:createWorldFrameField(source,0,1,
+                Math.min(1024,Math.max(128,segmentCount*24)));
             const framePosition=new Vec3(),right=new Vec3(),up=new Vec3(),center=new Vec3();
             const side=new Vec3(),height=new Vec3(),forward=new Vec3();
             const to=(v:Vec3)=>({x:v.x,y:v.y,z:v.z});
             const frameAt=(t:number):Frame=>{
-                const f=frameField.at(t);
+                const f=arc?arc.atFraction(t):frameField!.at(t);
                 framePosition.set(f.position.x,f.position.y,f.position.z);
                 right.set(f.right.x,f.right.y,f.right.z);up.set(f.up.x,f.up.y,f.up.z);
                 Vec3.transformMat4(center,framePosition,inverse);
@@ -166,28 +199,30 @@ export class SplineMeshDeform extends Component {
             };
             // World-space arc length, sampled densely enough for curved physical tile fitting.
             // We intentionally never use source spline local length here (scene scaling matters).
-            let worldLength=0,prev=source.evaluateWorldPosition(0);
-            const distanceScratch=new Vec3();
-            const worldLengthSteps=Math.min(2048,Math.max(192,(Number.isFinite(source.segmentCount)?source.segmentCount:4)*48));
-            for(let i=1;i<=worldLengthSteps;i++){
-                const next=source.evaluateWorldPosition(i/worldLengthSteps);
-                worldLength+=Vec3.subtract(distanceScratch,next,prev).length();
-                prev=next;
+            let worldLength=arc?.length??0;
+            if(!arc){
+                let prev=source.evaluateWorldPosition(0);
+                const distanceScratch=new Vec3();
+                const worldLengthSteps=Math.min(2048,Math.max(192,segmentCount*48));
+                for(let i=1;i<=worldLengthSteps;i++){
+                    const next=source.evaluateWorldPosition(i/worldLengthSteps);
+                    worldLength+=Vec3.subtract(distanceScratch,next,prev).length();
+                    prev=next;
+                }
             }
-            const [start,end]=toNormalizedRange(source,this.rangeMode,this.startProgress,this.endProgress,this.startDistance,this.endDistance);
-            if(end<=start)throw Error('Range End must be greater than Start.');
             const output=deformMesh(data,frameAt,{
                 axis:this.axis as MeshAxis,repeats:this.mode===DeformMode.Repeat?this.repeatCount:1,
                 repeatLayout:this.mode===DeformMode.Repeat&&this.repeatLayout===DeformRepeatLayout.SourceLength?1:0,
                 tileLength:this.tileLength>0?this.tileLength:undefined,
-                start,end,crossScale:this.widthScale,depthScale:this.heightScale,
+                start:arc?0:start,end:arc?1:end,crossScale:this.widthScale,depthScale:this.heightScale,
                 uvMode:this.uvMode as UVMode,uvTilesPerUnit:this.uvTilesPerUnit,length:worldLength,
                 flipFaces:this.flipFaces,
             });
-        this._meshGizmo=buildMeshGizmoLines(output.positions,output.indices,this.gizmoEdgeLimit);
+            const meshGizmo=buildMeshGizmoLines(output.positions,output.indices,this.gizmoEdgeLimit);
             const next=utils.createMesh(output);
             const previous=this._generated;
-            renderer.mesh=next;this._generated=next;
+            try{renderer.mesh=next;}catch(error){next.destroy();throw error;}
+            this._generated=next;this._meshGizmo=meshGizmo;
             if(previous&&previous!==next)previous.destroy();
             // Reapply the shared asset after swapping the generated mesh. A
             // flipped winding changes geometry, not the Material asset itself;

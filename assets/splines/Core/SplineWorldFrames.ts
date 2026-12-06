@@ -104,3 +104,34 @@ export function displaceNoiseWorldFrames(frames:StableFrame[],field:NoiseField,s
     }
     return result;
 }
+
+/** Arc-distance lookup on already displaced sampled frames. Position follows
+ * the sampled polyline, orientation interpolates its stable frame field.
+ * No source-spline evaluation or resampling per deformed vertex. */
+export function createSampledWorldArc(frames:StableFrame[]):{length:number;atFraction:(u:number)=>StableFrame}{
+    if(frames.length<2||frames.length>MAX_WORLD_FRAME_STEPS+1)
+        throw Error('Sampled World arc requires a bounded frame array.');
+    const distances=[0];
+    for(let i=1;i<frames.length;i++){
+        const a=frames[i-1],b=frames[i];
+        const delta=Math.hypot(b.position.x-a.position.x,b.position.y-a.position.y,b.position.z-a.position.z);
+        const distance=distances[i-1]+delta;
+        if(!Number.isFinite(distance)||delta<=1e-9||distance<=distances[i-1]||
+           !Number.isFinite(a.t)||!Number.isFinite(b.t)||b.t<=a.t)
+            throw Error('Invalid sampled World arc segment.');
+        distances.push(distance);
+    }
+    const length=distances[distances.length-1];
+    const atFraction=(u:number):StableFrame=>{
+        if(!Number.isFinite(u))throw Error('Invalid sampled World arc fraction.');
+        if(u<=0)return interpolateStableFrame(frames,frames[0].t);
+        if(u>=1)return interpolateStableFrame(frames,frames[frames.length-1].t);
+        const distance=u*length;
+        let lo=0,hi=distances.length-1;
+        while(lo+1<hi){const mid=(lo+hi)>>1;if(distances[mid]<=distance)lo=mid;else hi=mid;}
+        const f=(distance-distances[lo])/(distances[hi]-distances[lo]);
+        const t=frames[lo].t+(frames[hi].t-frames[lo].t)*f;
+        return interpolateStableFrame(frames,t);
+    };
+    return {length,atFraction};
+}

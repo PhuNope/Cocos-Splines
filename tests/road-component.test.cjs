@@ -35,6 +35,7 @@ try{
  const meshCalls=[];
  const noOp=()=>{};const deco=(...args)=>args.length>1?undefined:noOp;
  const cc={_decorator:{ccclass:()=>cls=>cls,property:deco,menu:()=>cls=>cls,executeInEditMode:()=>cls=>cls,requireComponent:()=>cls=>cls},
+  gfx:{AttributeName:{ATTR_POSITION:'position',ATTR_TEX_COORD:'uv',ATTR_NORMAL:'normal'},Format:{RGB32F:1,RG32F:2}},
   Enum:x=>x,Component,Node,Vec3,Quat,Mat4,Color,Material,Mesh,MeshRenderer,utils:{createMesh:d=>{meshCalls.push(d);return new Mesh(d);}}};
  const env={EDITOR_NOT_IN_PREVIEW:false};
  const original=Module._load;
@@ -423,6 +424,76 @@ try{
    extrude.useNoiseLayers=false;extrude.capEnds=false;
   }
   extrude.onDestroy();
+  // Mesh Deform: sampled displaced arc drives physical repeat fitting and
+  // Distance UV; original atlas, winding, clipping and zero-noise parity.
+  {
+   const {SplineMeshDeform}=require(path.join(out,'Components','SplineMeshDeform.js'));
+   const {SplineNoise}=require(path.join(out,'Components','SplineNoise.js'));
+   const {captureNoiseField}=require(path.join(out,'Core','SplineNoiseMath.js'));
+   const {createSampledWorldArc,displaceNoiseWorldFrames}=require(path.join(out,'Core','SplineWorldFrames.js'));
+   const {deformMesh}=require(path.join(out,'Core','SplineMeshDeformMath.js'));
+   const close=(a,b)=>assert(Math.abs(a-b)<1e-7,a+' != '+b);
+   const sourceData={positions:[-.1,0,0,.1,0,0,-.1,0,2,.1,0,2],indices:[0,2,1,1,2,3],uvs:[.12,.32,.75,.32,.12,.56,.75,.56]};
+   // Mock native Float32 attributes and FormatInfo objects.
+   const src={...sourceData,positions:Array.from(new Float32Array(sourceData.positions)),uvs:Array.from(new Float32Array(sourceData.uvs))};
+   const asset={uuid:'noise-source',allowDataAccess:true,struct:{primitives:[{}]},
+    readAttribute(_i,k){return k==='position'?new Float32Array(src.positions):k==='uv'?new Float32Array(src.uvs):null;},
+    readAttributeFormat(_i,k){return {name:k==='position'?'RGB32F':k==='uv'?'RG32F':'RGB32F'};},
+    readIndices(){return new Uint16Array(src.indices);}};
+   const inputSnapshot=JSON.stringify(src);
+   const deform=new SplineMeshDeform();deform.node=roadNode;deform.spline=source;deform.sourceMesh=asset;
+   deform.startProgress=.25;deform.endProgress=.75;deform.uvMode=0;
+   deform.mode=1;deform.repeatLayout=1;deform.tileLength=2;
+   deform.rebuild();assert(renderer.mesh,'legacy deformation builds');
+   const legacy=renderer.mesh.data,noise=roadNode.getComponent(SplineNoise),layer=noise.layers[0];
+   noise.enabled=true;layer.amplitude=new Vec3(.6,.2,.1);layer.frequency=3;layer.fadeEnds=0;
+   deform.useNoiseLayers=true;deform.rebuild();
+   const field=displaceNoiseWorldFrames(createWorldFrameField(source,.25,.75,96).frames,captureNoiseField(noise),false,false);
+   const arc=createSampledWorldArc(field),saved=JSON.stringify(field);
+   assert(arc.length>5);
+   for(let i=0;i<field.length;i++){
+    let distance=0;for(let j=1;j<=i;j++){const a=field[j-1].position,b=field[j].position;distance+=Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);}
+    const hit=arc.atFraction(distance/arc.length);
+    for(const k of ['x','y','z'])close(hit.position[k],field[i].position[k]);
+   }
+   assert.equal(JSON.stringify(field),saved);
+   const expectedFrame=u=>{
+    const f=arc.atFraction(u);
+    return {position:f.position,right:f.right,up:f.up,forward:f.tangent};
+   };
+   const options={axis:2,repeats:8,repeatLayout:1,tileLength:2,start:0,end:1,
+    crossScale:1,depthScale:1,uvMode:0,uvTilesPerUnit:1,length:arc.length,flipFaces:false};
+   const compare=()=>{
+    const actual=renderer.mesh.data,expected=deformMesh(src,expectedFrame,{...options,
+     repeats:deform.mode===1?deform.repeatCount:1,repeatLayout:deform.mode===1?deform.repeatLayout:0,
+     uvMode:deform.uvMode,flipFaces:deform.flipFaces});
+    assert.deepEqual(actual.indices,expected.indices);
+    for(const key of ['positions','normals','uvs','tangents']){
+     assert.equal(actual[key].length,expected[key].length);
+     actual[key].forEach((v,i)=>close(v,expected[key][i]));
+    }
+   };
+   compare();assert.notDeepEqual(renderer.mesh.data.positions,legacy.positions);
+   assert(renderer.mesh.data.uvs.every(v=>v>=.12-1e-7&&v<=.75+1e-7));
+   for(const [mode,layout] of [[0,0],[1,0],[1,1]])for(const uv of [0,1,2]){
+    deform.mode=mode;deform.repeatLayout=layout;deform.uvMode=uv;deform.rebuild();compare();
+    if(uv===2)close(Math.max(...renderer.mesh.data.uvs.filter((_,i)=>i%2===1)),arc.length);
+   }
+   deform.flipFaces=true;deform.rebuild();compare();deform.flipFaces=false;
+   deform.uvMode=0;deform.mode=1;deform.repeatLayout=1;deform.rebuild();
+   const good=renderer.mesh,gizmo=deform.getMeshGizmoGeometry(),calls=meshCalls.length;
+   noise.showGizmos=!noise.showGizmos;noise.gizmoSamples=8;deform.update();assert.equal(meshCalls.length,calls);
+   layer.frequency=0;deform.update();deform.update();assert.equal(renderer.mesh,good);assert.equal(deform.getMeshGizmoGeometry(),gizmo);assert(!good.destroyed);
+   layer.frequency=3;layer.seed++;deform.update();assert(good.destroyed);
+   const good2=renderer.mesh;
+   roadNode.components=roadNode.components.filter(c=>c!==noise);deform.update();assert.equal(renderer.mesh,good2);
+   roadNode.components.push(noise);
+   noise.enabled=false;deform.update();assert.deepEqual(renderer.mesh.data,legacy);
+   noise.enabled=true;layer.amplitude=new Vec3();deform.rebuild();assert.deepEqual(renderer.mesh.data,legacy);
+   assert.equal(JSON.stringify(src),inputSnapshot);
+   assert.throws(()=>createSampledWorldArc([field[0],{...field[1],position:field[0].position}]),/Invalid sampled World arc/);
+   deform.onDestroy();assert.equal(renderer.mesh,null);
+  }
   // Runtime Road samples width only once per ring, with a single batch.
   road.spline=source;road.samplesPerCurve=16;road.width=2;
   let samples=0,batches=0;
