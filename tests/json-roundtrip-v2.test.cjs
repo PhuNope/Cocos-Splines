@@ -927,7 +927,7 @@ noiseGraph26.nodes.push({id:'NoiseA',type:'noise',input:'A',noiseMode:1});
 noiseGraph26.nodes.find(n=>n.id==='Ribbon').input='NoiseA';
 graphComp.graphJson=JSON.stringify(noiseGraph26);
 roadComp.useNoiseLayers=true;tubeComp.useNoiseLayers=true;
-root.children.unshift(roadNode,tubeNode);
+root.children.unshift(roadNode,tubeNode,graphNode);
 const field26=()=>({...typedNoise,enabled:true,spline:mainSpline,layers:typedNoise.layers.slice()});
 const roadNoise26=field26(),tubeNoise26=field26(),graphNoise26=field26();
 roadNode.components.push(roadNoise26);tubeNode.components.push(tubeNoise26);graphNode.components.push(graphNoise26);
@@ -936,6 +936,7 @@ const groupV26=captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,26),
 const find26=(model,name)=>{const all=[];const walk=n=>{all.push(n);n.children.forEach(walk);};model.roots.forEach(walk);return all.find(n=>n.name===name);};
 for(const name of ['Road','Tube','Graph']){
  const n=find26(groupV26,name);
+ assert(n,`V26 fixture must include ${name}`);
  const field=n.components.find(c=>c.type==='Splines.SplineNoise');
  assert(field.enabled);assert.equal(field.settings.seed,typedNoise.seed);assert.equal(field.splineIndex,0);
  assert.equal(field.arrays.layers.length,typedNoise.layers.length);
@@ -1004,7 +1005,7 @@ assert.equal(fresh27.sourceMesh,null);assert(restorePortableDeformMesh(freshNode
 assert.throws(()=>restorePortableDeformMesh(freshNode27,meshInput.uuid,deformAsset27,classOfRecord),/empty Source Mesh/);
 root.children.pop();
 assert.equal(serializeSplineAuthoringGroupJSON(captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,26)),groupV26Text);
-roadNode.components.pop();tubeNode.components.pop();graphNode.components.pop();root.children.splice(0,2);
+roadNode.components.pop();tubeNode.components.pop();graphNode.components.pop();root.children.splice(0,3);
 roadComp.useNoiseLayers=false;tubeComp.useNoiseLayers=false;
 assert.equal(serializeSplineAuthoringGroupJSON(captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,25)),groupV25Text);
 terrainNode22.components.pop();parentBranch17.children.pop();populationComp.surfaceColliders=priorSurface25;populationComp.obstacleColliders=priorObstacles25;
