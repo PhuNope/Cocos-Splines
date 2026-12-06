@@ -1273,6 +1273,80 @@ function capturePortableBenderHierarchy(owner,classOf){
     return parsePortableBenderHierarchy({version:BENDER_HIERARCHY_VERSION,nodes});
 }
 
+/** Validate pre-created, inactive hierarchy before binding any assets.
+ * The root remains inactive and Bender is not installed at this stage.
+ * Descendants must be authored in canonical order with empty renderer slots.
+ */
+function preparePortableBenderRestTargets(root,value,classOf){
+    const model=parsePortableBenderHierarchy(value),rows=model.nodes,targets=[];
+    if(!root||root.active!==false||root.activeInHierarchy===true)throw Error('Bender rest restoration requires an inactive root.');
+    let cursor=0;const visited=new Set();
+    const visit=(node,parentIndex)=>{
+        const index=cursor++,row=rows[index];
+        if(!row||!node||node.isValid===false||visited.has(node)||row.parentIndex!==parentIndex||
+            node.name!==row.name||typeof node.active!=='boolean'||(index!==0&&node.active!==row.active)||
+            !Array.isArray(node.components)||!Array.isArray(node.children))
+            throw Error('Bender staged hierarchy readback mismatch.');
+        visited.add(node);
+        compareAuthoringValue(row.localTransform,{position:fromVec(node.position,'Bender position'),
+            rotation:fromQuat(node.rotation,'Bender rotation'),scale:fromVec(node.scale,'Bender scale')},'Bender staged transform.'+index);
+        const comps=node.components;
+        if(comps.length!==(row.renderer?1:0))throw Error('Bender staged hierarchy requires only expected MeshRenderers.');
+        if(row.renderer){
+            const renderer=comps[0];
+            if(!renderer||renderer.isValid===false||classOf(renderer)!=='cc.MeshRenderer'||renderer.node!==node||
+                renderer.enabled!==row.renderer.enabled||renderer.mesh!=null||!Array.isArray(renderer.sharedMaterials)||
+                renderer.sharedMaterials.some(a=>a!=null)||renderer._materialInstances?.some(Boolean))
+                throw Error('Bender staged MeshRenderer must have empty asset slots and expected enabled state.');
+            targets.push({renderer,row:row.renderer});
+        }
+        for(const child of node.children){
+            if(child?.parent!==node)throw Error('Bender staged parent mismatch.');
+            visit(child,index);
+        }
+    };
+    visit(root,null);
+    if(cursor!==rows.length)throw Error('Bender staged hierarchy is incomplete.');
+    return targets;
+}
+/** Synchronous binding transaction after all assets have loaded. Never
+ * activate the root, create components, rebuild or destroy shared assets.
+ */
+function restorePortableBenderRestAssets(root,value,assets,classOf){
+    const targets=preparePortableBenderRestTargets(root,value,classOf);
+    if(!(assets instanceof Map))throw Error('Bender rest assets require a UUID map.');
+    const prepared=targets.map(({renderer,row})=>{
+        const mesh=assets.get(row.meshUuid),material=assets.get(row.materialUuid);
+        if(mesh?.struct?.morph||validatePortableDeformMesh(mesh,classOf)!==row.meshUuid)
+            throw Error('Bender rest Mesh UUID mismatch or morph Mesh.');
+        if(!material||material.isValid===false||classOf(material)!=='cc.Material'||material.uuid!==row.materialUuid)
+            throw Error('Bender rest Material UUID/type mismatch.');
+        return {renderer,mesh,material,oldMesh:renderer.mesh,oldMaterials:renderer.sharedMaterials.slice()};
+    });
+    const touched=[];
+    try{
+        for(const entry of prepared){
+            touched.push(entry);
+            const {renderer,mesh,material}=entry;
+            renderer.mesh=mesh;renderer.sharedMaterials=[material];
+            if(renderer.mesh!==mesh||renderer.sharedMaterials.length!==1||renderer.sharedMaterials[0]!==material)
+                throw Error('Bender rest binding readback failed.');
+        }
+    }catch(error){
+        const failures=[];
+        for(const {renderer,oldMesh,oldMaterials} of touched.reverse()){
+            try{renderer.mesh=oldMesh;}catch(e){failures.push(String(e));}
+            try{renderer.sharedMaterials=oldMaterials;}catch(e){failures.push(String(e));}
+            try{if(renderer.mesh!==oldMesh||renderer.sharedMaterials.length!==oldMaterials.length||
+                oldMaterials.some((a,i)=>renderer.sharedMaterials[i]!==a))failures.push('rollback readback mismatch');}
+            catch(e){failures.push(String(e));}
+        }
+        if(failures.length)throw Error(String(error?.message||error)+'; Bender rest rollback incomplete: '+failures.join('; '));
+        throw error;
+    }
+    return {renderers:prepared.length};
+}
+
 function validatePortableTraffic(c,linkCount){
     const {phases,conflicts,conflictRoadHalfWidths:widths}=c.arrays,s=c.settings;
     if(widths.length&&widths.length!==linkCount||s.conflictUseRoadWidths&&!s.conflictAutoRoadWidths&&widths.length!==linkCount)
@@ -1832,4 +1906,4 @@ function assertAuthoringGroupParity(expected,actual){
     a.roots.forEach((n,i)=>compare(n,b.roots[i],'roots.'+i));
     return true;
 }
-module.exports={parsePortableBenderHierarchy,capturePortableBenderHierarchy,validatePortableDeformMesh,restorePortableDeformMesh,collectPortableDeformMeshes,terrainAssetOwner,restorePortableTerrainColliderAsset,restorePortableOccupancyPeers,parseOccupancyPeerIndices,parseMaterialSourceUuids,validateMaterialSourceMesh,restorePortableMaterialSource,restorePortableMaterialSourceSlots,parsePortableTerrainUuid,restorePortableTerrainAsset,restorePortableTerrainSlots,parsePortableColliderMeshUuid,collectPortableColliderMeshes,restorePortableColliderMesh,restorePortableColliderSlots,restorePortableObstacles,ASSET_MAPPING_FORMAT,collectPortableAssetReferences,createPortableAssetMapping,parsePortableAssetMapping,remapPortableAuthoringAssets,sharedGraphField,parsePortableSharedGraph,collectPortableSharedGraphAssets,restorePortableSharedGraph,GRAPH_INPUT_FIELDS,parsePortableGraphInputUuids,collectPortableGraphInputAssets,restorePortableGraphInputs,materialFields,parsePortableMaterialUuids,collectPortableMaterialUuids,restorePortableMaterials,parsePortablePrefabUuids,collectPortablePrefabUuids,restorePortablePrefabs,restorePortableRoadSources,restorePortableSplineReference,parsePortableArrays,restorePortableArrays,portableComponentFields,parsePortableComponents,capturePortableComponents,AUTHORING_GROUP_FORMAT,GROUP_WRAPPER,identityTransform,parseAuthoringGroupModel,parseSplineAuthoringGroupJSON,serializeSplineAuthoringGroupJSON,groupAuthoringStats,captureSplineAuthoringGroup,assertAuthoringGroupParity,AUTHORING_FORMAT,parseAuthoringModel,parseSplineAuthoringJSON,serializeSplineAuthoringJSON,captureSplineAuthoring,assertAuthoringParity,FORMAT,VERSION,MAX_BYTES,MAX_KNOTS,parseModel,parseSplineJSON,serializeSplineJSON};
+module.exports={preparePortableBenderRestTargets,restorePortableBenderRestAssets,parsePortableBenderHierarchy,capturePortableBenderHierarchy,validatePortableDeformMesh,restorePortableDeformMesh,collectPortableDeformMeshes,terrainAssetOwner,restorePortableTerrainColliderAsset,restorePortableOccupancyPeers,parseOccupancyPeerIndices,parseMaterialSourceUuids,validateMaterialSourceMesh,restorePortableMaterialSource,restorePortableMaterialSourceSlots,parsePortableTerrainUuid,restorePortableTerrainAsset,restorePortableTerrainSlots,parsePortableColliderMeshUuid,collectPortableColliderMeshes,restorePortableColliderMesh,restorePortableColliderSlots,restorePortableObstacles,ASSET_MAPPING_FORMAT,collectPortableAssetReferences,createPortableAssetMapping,parsePortableAssetMapping,remapPortableAuthoringAssets,sharedGraphField,parsePortableSharedGraph,collectPortableSharedGraphAssets,restorePortableSharedGraph,GRAPH_INPUT_FIELDS,parsePortableGraphInputUuids,collectPortableGraphInputAssets,restorePortableGraphInputs,materialFields,parsePortableMaterialUuids,collectPortableMaterialUuids,restorePortableMaterials,parsePortablePrefabUuids,collectPortablePrefabUuids,restorePortablePrefabs,restorePortableRoadSources,restorePortableSplineReference,parsePortableArrays,restorePortableArrays,portableComponentFields,parsePortableComponents,capturePortableComponents,AUTHORING_GROUP_FORMAT,GROUP_WRAPPER,identityTransform,parseAuthoringGroupModel,parseSplineAuthoringGroupJSON,serializeSplineAuthoringGroupJSON,groupAuthoringStats,captureSplineAuthoringGroup,assertAuthoringGroupParity,AUTHORING_FORMAT,parseAuthoringModel,parseSplineAuthoringJSON,serializeSplineAuthoringJSON,captureSplineAuthoring,assertAuthoringParity,FORMAT,VERSION,MAX_BYTES,MAX_KNOTS,parseModel,parseSplineJSON,serializeSplineJSON};

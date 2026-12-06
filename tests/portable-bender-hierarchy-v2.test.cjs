@@ -44,4 +44,41 @@ mesh.struct.morph={};assert.throws(()=>capture(owner,classOf),/morph Mesh/);dele
 owner.spline={node:a};assert.throws(()=>capture(owner,classOf),/outside/);delete owner.spline;
 b.parent=arm;assert.throws(()=>capture(owner,classOf),/parent changed/);b.parent=root;
 assert.deepEqual(capture(owner,classOf),model);assert.equal(ra.mesh,preview);
+// Staged restoration uses pre-created inactive nodes, not the source objects.
+const {preparePortableBenderRestTargets:prepare,restorePortableBenderRestAssets:restore}=require('../src/SplineJsonInterop');
+const makeStaged=()=>{
+ const nodes=model.nodes.map((row,i)=>{
+   const n=node(row.name,i===0?null:undefined);
+   const t=row.localTransform;
+   n.position={x:t.position[0],y:t.position[1],z:t.position[2]};
+   n.rotation={x:t.rotation[0],y:t.rotation[1],z:t.rotation[2],w:t.rotation[3]};
+   n.scale={x:t.scale[0],y:t.scale[1],z:t.scale[2]};
+   n.active=i===0?false:row.active;
+   if(row.renderer)n.components.push({kind:'cc.MeshRenderer',node:n,enabled:row.renderer.enabled,mesh:null,sharedMaterials:[]});
+   return n;
+ });
+ model.nodes.forEach((row,i)=>{if(i){nodes[i].parent=nodes[row.parentIndex];nodes[row.parentIndex].children.push(nodes[i]);}});
+ return nodes;
+};
+const assets=new Map([[meshUuid,mesh],[matUuid,mat]]);
+const staged=makeStaged(),targets=prepare(staged[0],model,classOf);
+assert.equal(targets.length,2);assert(targets.every(t=>t.renderer.mesh===null));
+assert.deepEqual(restore(staged[0],model,assets,classOf),{renderers:2});
+assert(targets.every(t=>t.renderer.mesh===mesh&&t.renderer.sharedMaterials[0]===mat));
+assert.equal(staged[0].active,false);assert.equal(staged[3].active,false);assert.equal(staged[3].components[0].enabled,false);
+assert.throws(()=>restore(staged[0],model,assets,classOf),/empty asset slots/);
+for(const change of [n=>n[0].active=true,n=>n[2].position.x=99,n=>n[3].name='Changed',n=>n[2].components[0].enabled=false,n=>n[1].children.pop(),n=>n[0].components.push({kind:'Splines.SplineObjectBender'})]){
+ const n=makeStaged();change(n);assert.throws(()=>restore(n[0],model,assets,classOf));assert.equal(n[3].components[0].mesh,null);
+}
+for(const bad of [new Map([[meshUuid,mesh]]),new Map([[meshUuid,{...mesh,uuid:'bad'}],[matUuid,mat]]),new Map([[meshUuid,mesh],[matUuid,{...mat,kind:'cc.Mesh'}]])]){
+ const n=makeStaged();assert.throws(()=>restore(n[0],model,bad,classOf));assert.equal(n[2].components[0].mesh,null);assert.equal(n[3].components[0].mesh,null);
+}
+const fail=makeStaged(),later=fail[3].components[0];let current=null;
+Object.defineProperty(later,'mesh',{get(){return current;},set(v){if(v===mesh)throw Error('fixture bind failure');current=v;}});
+assert.throws(()=>restore(fail[0],model,assets,classOf),/fixture bind failure/);
+assert.equal(fail[2].components[0].mesh,null);assert.deepEqual(fail[2].components[0].sharedMaterials,[]);assert.equal(later.mesh,null);
+const ignored=makeStaged();Object.defineProperty(ignored[3].components[0],'sharedMaterials',{get(){return [];},set(){}});
+assert.throws(()=>restore(ignored[0],model,assets,classOf),/readback failed/);
+assert.equal(ignored[2].components[0].mesh,null);assert.equal(ignored[3].components[0].mesh,null);
+assert.equal(ra.mesh,preview);
 console.log('PORTABLE BENDER HIERARCHY PASS: rest asset identity, canonical preorder, detached TRS, material slots and fail-closed validation.');
