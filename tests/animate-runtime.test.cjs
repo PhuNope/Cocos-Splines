@@ -811,6 +811,37 @@ try {
       invalid.routeDestination=isolated;invalid.update(1);
       assert(!invalid.isPlaying&&invalid.physicalMotionError.includes('unreachable'));
       assert.equal(splineTrafficGate.waiting(gate,1),0);near(invalid.currentProgress,.5);invalid.onDisable();
+      // Manual decisions are made only after braking at Reach.
+      // The first exit is not chosen speculatively.
+      gate.setTrafficSignal(2,PhysicalSignal.Red);
+      let manualReaches=0;
+      gate.onReach=[e=>{manualReaches++;near(e.follower.currentPhysicalSpeed,0);
+        near(e.follower.currentProgress,.5);e.follower.requestJunctionExit(2);}];
+      const manual=make();manual.junctionMode=JunctionMode.Manual;manual.physicalRollingJunctions=true;
+      manual.update(1);assert.equal(manualReaches,0);
+      assert.equal(splineTrafficGate.waiting(gate,2),0);
+      manual.update(5);assert(manual.isWaitingForTraffic&&manual.isPlaying);
+      near(manual.currentPhysicalSpeed,0);assert.equal(manualReaches,1);
+      assert.equal(splineTrafficGate.waiting(gate,1),0);assert.equal(splineTrafficGate.waiting(gate,2),1);
+      manual.update(1);assert.equal(manualReaches,1);
+      gate.setTrafficSignal(2,PhysicalSignal.Green);manual.update(1);
+      assert.equal(manual.currentSpline,alt);near(manual.currentPhysicalSpeed,0);
+      assert.equal(splineTrafficGate.count(gate,2),1);manual.onDisable();
+      assert.equal(splineTrafficGate.count(gate,2),0);
+      // No request and invalid index both continue along the original source.
+      for(const requested of [-1,0,999]){
+        const pass=make();pass.junctionMode=JunctionMode.Manual;
+        let calls=0;gate.onReach=[e=>{calls++;if(requested>=0)e.follower.requestJunctionExit(requested);}];
+        pass.update(5);near(pass.currentProgress,.5);near(pass.currentPhysicalSpeed,0);
+        assert(!pass.isWaitingForTraffic);assert.equal(pass.currentSpline,src);
+        pass.update(5);near(pass.currentProgress,1);assert.equal(calls,1);pass.onDisable();
+      }
+      // A callback pause cannot commit a requested exit.
+      const manualPause=make();manualPause.junctionMode=JunctionMode.Manual;
+      gate.onReach=[e=>{e.follower.requestJunctionExit(2);e.follower.pause();}];
+      manualPause.update(5);assert(!manualPause.isPlaying&&!manualPause.isWaitingForTraffic);
+      assert.equal(manualPause.currentSpline,src);near(manualPause.currentProgress,.5);
+      assert.equal(splineTrafficGate.count(gate,2),0);manualPause.onDisable();
       gate.connections=[from,to];gate.onReach=[];gate.setTrafficSignal(1,PhysicalSignal.Green);
       const bad=make();dst.evaluateWorldPosition=p=>new Vec3(6+p*10,0,0);dstRevision++;
       bad.update(1);assert(!bad.isPlaying&&bad.physicalMotionError.includes('coincident'));near(bad.currentProgress,0);

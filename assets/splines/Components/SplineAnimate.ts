@@ -227,7 +227,7 @@ export class SplineAnimate extends Component {
     private _headwayBlocked=false;
     private _proximityBlocked=false;
     private _trafficWait:{junction:SplineJunction;entryIndex:number;exitIndex:number;
-        link:SplineJunctionLink;source:SplineContainer;progress:number;direction:Direction;laneTransfer?:boolean;physicalRoute?:boolean}|null=null;
+        link:SplineJunctionLink;source:SplineContainer;progress:number;direction:Direction;laneTransfer?:boolean;physicalRoute?:boolean;physicalManual?:boolean}|null=null;
     private elapsed=0;
     private playing=false;
     private trackStartPending=false;
@@ -1236,7 +1236,7 @@ export class SplineAnimate extends Component {
         if(this.method!==AnimateMethod.Speed||this.loopMode!==LoopMode.Once||this.easing!==Easing.Linear||spline.closed)
             return 'Physical Motion requires Speed, Once, Linear and an open spline.';
         const shortest=this.junctionMode===JunctionMode.ShortestRoute;
-        const routed=(this.junctionMode===JunctionMode.FirstOther||shortest)&&this.enableTrafficCapacity;
+        const routed=(this.junctionMode===JunctionMode.FirstOther||this.junctionMode===JunctionMode.Manual||shortest)&&this.enableTrafficCapacity;
         if(shortest&&(!this.routeDestination||!this.stopOnRouteArrival||
             !Number.isFinite(this.routeDestinationProgress)||this.routeDestinationProgress<0||this.routeDestinationProgress>1||
             this.routeDestination.closed||this.routeDestination.enabled===false||this.routeDestination.node?.isValid===false||
@@ -1301,7 +1301,7 @@ export class SplineAnimate extends Component {
      * call On Reach. ShortestRoute resolves the selected route without gate mutation. */
     private physicalNextJunction(spline:SplineContainer,from:number,dir:Direction):PhysicalJunctionStop|null{
         if(this.junctionMode===JunctionMode.ShortestRoute)return this.physicalShortestJunction(spline,from,dir);
-        if(this.junctionMode!==JunctionMode.FirstOther)return null;
+        if(this.junctionMode!==JunctionMode.FirstOther&&this.junctionMode!==JunctionMode.Manual)return null;
         let best:PhysicalJunctionStop|null=null;
         let scanned=0;
         for(const junction of SplineJunction.active){
@@ -1314,6 +1314,7 @@ export class SplineAnimate extends Component {
                 if(dir*(progress-from)<=0)continue;
                 const exit=junction.pick(entry.index,'first');
                 if(!exit)continue;
+                // In Manual the first exit is only a marker witness, not a choice.
                 if(best&&progress===best.progress)throw Error('Ambiguous coincident physical junction markers.');
                 if(!best||dir*(progress-best.progress)<0)
                     best={junction,entryIndex:entry.index,exitIndex:exit.index,link:exit.link,progress};
@@ -1333,7 +1334,8 @@ export class SplineAnimate extends Component {
         const selected=this.junctionMode===JunctionMode.ShortestRoute?
             this.physicalShortestJunction(spline,progress,dir):null;
         const exit=this.junctionMode===JunctionMode.ShortestRoute?
-            (this.samePhysicalJunction(stop,selected)?{index:exitIndex,link}:null):junction.pick(entryIndex,'first');
+            (this.samePhysicalJunction(stop,selected)?{index:exitIndex,link}:null):
+            junction.pick(entryIndex,this.junctionMode===JunctionMode.Manual?exitIndex:'first');
         if(!junction.enabled||!SplineJunction.active.has(junction)||entry?.spline!==spline||
             entry.getProgress()!==progress||exit?.index!==exitIndex||exit.link!==link||!link.spline)
             throw Error('Physical Motion junction changed; seek or restart to replan.');
@@ -1357,7 +1359,7 @@ export class SplineAnimate extends Component {
      * directional world-arc chords; sharp or degenerate turns stop. */
     private physicalRollingClearance(stop:PhysicalJunctionStop,source:SplineContainer,dir:Direction,
         destination:{spline:SplineContainer;progress:number;direction:Direction}):number{
-        if(!this.physicalRollingJunctions||!splineTrafficGate.canEnter(this,stop.junction,stop.exitIndex,
+        if(!this.physicalRollingJunctions||this.junctionMode===JunctionMode.Manual||!splineTrafficGate.canEnter(this,stop.junction,stop.exitIndex,
             stop.link.maxFollowers,stop.link.trafficSignal===JunctionTrafficSignal.Green,this.trafficPriority))return 0;
         const srcArc=compileTrafficWorldArc(headwayWorldArc(source));
         const dstSamples=headwayWorldArc(destination.spline),dstArc=compileTrafficWorldArc(dstSamples);
@@ -1400,6 +1402,8 @@ export class SplineAnimate extends Component {
     private retryPhysicalJunction(spline:SplineContainer,arrivalSpeed=0):boolean|void{
         const wait=this._trafficWait;
         if(!wait)return;
+        if(!!wait.physicalManual!==(this.junctionMode===JunctionMode.Manual))
+            throw Error('Physical Manual wait mode changed; seek or restart.');
         if(wait.source!==spline||wait.direction!==this._travelDirection||this.currentProgress!==wait.progress)
             throw Error('Physical Motion wait context changed; seek or restart.');
         const target=this.target||this.node,actual=target.worldPosition,expected=spline.evaluateWorldPosition(wait.progress);
@@ -1526,7 +1530,7 @@ export class SplineAnimate extends Component {
                 this.resetPhysicalMotion();this.notifyRouteArrival(spline,goal,dir);return;
             }
             const junction=this.physicalNextJunction(spline,from,dir);
-            const destination=junction?this.physicalExit(junction,spline,dir):null;
+            const destination=junction&&junctionMode!==JunctionMode.Manual?this.physicalExit(junction,spline,dir):null;
             const arrival=goal!==null&&dir*(goal-from)>=0&&(!junction||dir*(goal-junction.progress)<=0)?goal:null;
             // A goal on the current leg wins over a junction forecast.
             const rollingClearance=arrival===null&&junction&&destination?this.physicalRollingClearance(junction,spline,dir,destination):0;
@@ -1619,6 +1623,45 @@ export class SplineAnimate extends Component {
                 return;
             }
             if(junction&&final===junction.progress){
+                if(junctionMode===JunctionMode.Manual){
+                    // Stop before asking gameplay. The forecast never
+                    // chooses an exit, calls Reach or touches the FIFO.
+                    this.resetPhysicalMotion();
+                    const reachedEpoch=this.physicalEpoch,raw=this._raw;
+                    let requested=-1;
+                    this._requestedExit=-1;
+                    try{
+                        junction.junction.reaches(this,junction.entryIndex,dir);
+                        requested=this._requestedExit;
+                    }finally{this._requestedExit=-1;}
+                    // resetPhysicalMotion advances the epoch, so validate
+                    // the original plan context with its new expected epoch.
+                    if(!this.playing||!this.enablePhysicalMotion||this.physicalEpoch!==reachedEpoch||
+                        this.source()!==spline||(this.target||this.node)!==target||target.parent!==parent||
+                        this._raw!==raw||this.currentProgress!==final||this._travelDirection!==dir||
+                        this.junctionMode!==junctionMode||!this.enableTrafficCapacity||
+                        this.physicalConfigurationError(spline)||headwayWorldArc(spline)!==sourceArc||
+                        !onCenterline(final))return;
+                    const entry=junction.junction.connections[junction.entryIndex];
+                    if(!junction.junction.enabled||!SplineJunction.active.has(junction.junction)||
+                        entry?.spline!==spline||entry.getProgress()!==final)
+                        throw Error('Physical Manual reached entry changed; seek or restart.');
+                    const chosen=requested>=0?junction.junction.pick(junction.entryIndex,requested):null;
+                    // No valid choice means pass this marker from rest next
+                    // tick. Never reserve the forecast witness by accident.
+                    if(!chosen)return;
+                    this._trafficWait={junction:junction.junction,entryIndex:junction.entryIndex,
+                        exitIndex:chosen.index,link:chosen.link,source:spline,progress:final,
+                        direction:dir,physicalManual:true};
+                    this.retryPhysicalJunction(spline);
+                    if(this._trafficWait)this.node.emit('spline-traffic-blocked',{
+                        follower:this,junction:junction.junction,entryIndex:junction.entryIndex,
+                        exitIndex:chosen.index,progress:final,capacity:chosen.link.maxFollowers,
+                        trafficSignal:chosen.link.trafficSignal,trafficPriority:this.trafficPriority,
+                        queuePosition:this.trafficQueuePosition,
+                    });
+                    return;
+                }
                 // Revalidate the destination immediately before any gate
                 // mutation. Reach callbacks may change signal/capacity.
                 const arrivalSpeed=this.physicalSpeed;
