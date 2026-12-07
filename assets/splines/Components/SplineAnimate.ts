@@ -1160,7 +1160,8 @@ export class SplineAnimate extends Component {
         const beforeRotation=target.worldRotation;
         const startRotation={x:beforeRotation.x,y:beforeRotation.y,
             z:beforeRotation.z,w:beforeRotation.w};
-        const startSpline=spline,transferSerial=this.laneTransferSerial;
+        const startSpline=spline,transferSerial=this.laneTransferSerial,
+            startedPhysical=this.enablePhysicalMotion;
         const laneFrozen=!!this._junctionOffsetBlend||this.isWaitingForTraffic;
         if(change)dt=Math.min(dt,.25); // bound longitudinal/lateral work while changing lanes
         const laneLegs:LaneSweepLeg[]|undefined=change?[]:undefined;
@@ -1179,7 +1180,11 @@ export class SplineAnimate extends Component {
             else this.laneChangeHeld=true;
         }
         if(!this.playing||!this.enableProximityAvoidance||!this.proximityPredictAgents||
-           this.source()!==startSpline||(rotating&&(target!==(this.target||this.node)||target.isValid===false||
+           this.source()!==startSpline||(startedPhysical&&(!this.enablePhysicalMotion||
+               !this.physicalContext||this.physicalSpeed<=1e-8||this.isWaitingForTraffic||
+               target!==(this.target||this.node)||target.isValid===false||target.parent!==parent||
+               this.laneTransferSerial!==transferSerial||this.laneChangeRevision!==revision||!this.enabled))||
+           (rotating&&(target!==(this.target||this.node)||target.isValid===false||
                target.parent!==parent||this.laneTransferSerial!==transferSerial||this.laneChangeRevision!==revision||!this.enabled))){
             splineProximityRegistry.clearVelocity(this);
             return;
@@ -1250,13 +1255,16 @@ export class SplineAnimate extends Component {
             this.laneTransition||this._junctionOffsetBlend||this.rerouteAroundTraffic)
             return 'Physical Motion traffic, routing and lane integration are not enabled for this configuration.';
         if(this.enableProximityAvoidance){
-            // Static centerline slice: no prediction or own collider
-            // shape changes until separately integrated.
+            // Linear spatial envelope only; advanced prediction and
+            // own collider bounds remain separately guarded.
             if(this.proximityUseColliderBounds||this.proximityUseBoxObb||
-                this.proximityUseCapsule||this.proximityUseMeshCollider||this.proximityPredictAgents||
+                this.proximityUseCapsule||this.proximityUseMeshCollider||
                 this.proximityPredictAcceleration||this.proximityPredictRotationEnvelope||
                 this.proximityPredictRotatingNarrowphase)
-                return 'Physical Motion proximity integration requires manual sphere and static prediction Off.';
+                return 'Physical Motion proximity integration requires manual sphere and linear prediction only.';
+            if(this.proximityPredictAgents&&(!Number.isFinite(this.proximityPredictionHorizon)||
+                this.proximityPredictionHorizon<.01||this.proximityPredictionHorizon>1))
+                return 'Invalid Physical Motion proximity prediction horizon.';
             if(!Number.isFinite(this.proximityRadius)||this.proximityRadius<=0||this.proximityRadius>100||
                 !Number.isFinite(this.proximitySafetyGap)||this.proximitySafetyGap<0||this.proximitySafetyGap>100||
                 !Number.isInteger(this.proximitySweepSamples)||this.proximitySweepSamples<2||this.proximitySweepSamples>64)
@@ -1375,14 +1383,27 @@ export class SplineAnimate extends Component {
     private physicalEntryProximity(spline:SplineContainer,progress:number){
         if(!this.enableProximityAvoidance)return null;
         const p=spline.evaluateWorldPosition(progress);
-        return splineProximityRegistry.limit(this,()=>({x:p.x,y:p.y,z:p.z}),
-            this.proximityRadius,this.proximitySafetyGap,2,0);
+        const query=(seconds:number)=>splineProximityRegistry.limit(this,()=>({x:p.x,y:p.y,z:p.z}),
+            this.proximityRadius,this.proximitySafetyGap,2,seconds,
+            seconds>0?{translationEnvelope:true}:{});
+        const present=query(0);
+        // A forecast never overrides a present overlap. Future occupancy
+        // may independently deny even a zero-distance transfer.
+        return present.limited||!this.proximityPredictAgents?present:query(this.proximityPredictionHorizon);
     }
     private physicalProximityForecast(spline:SplineContainer,span:TrafficArcSpan){
         if(!this.enableProximityAvoidance)return null;
-        return forecastTrafficProximity({owner:this,span,registry:splineProximityRegistry,
+        const query=(seconds:number)=>forecastTrafficProximity({owner:this,span,registry:splineProximityRegistry,
             evaluateWorldPosition:p=>spline.evaluateWorldPosition(p),requestedDistance:span.availableDistance,
-            radius:this.proximityRadius,safetyGap:this.proximitySafetyGap,samples:this.proximitySweepSamples});
+            radius:this.proximityRadius,safetyGap:this.proximitySafetyGap,samples:this.proximitySweepSamples,
+            predictionSeconds:seconds});
+        const present=query(0);
+        if(!this.proximityPredictAgents||present.availableDistance===0)return present;
+        const predicted=query(this.proximityPredictionHorizon);
+        // Only tighten static coverage; never treat prediction as permission.
+        return predicted.availableDistance<present.availableDistance||
+            (predicted.availableDistance===present.availableDistance&&predicted.reason==='obstacle'&&present.reason!=='obstacle')?
+            predicted:present;
     }
     /** One-leg lookahead: use the next destination stop, never assume
      * further junctions will admit. Tangents are approximated by short
@@ -1503,7 +1524,8 @@ export class SplineAnimate extends Component {
             this.enableHeadway,this.headwayWorldGap,this.currentLaneId,this.trafficPriority,followerControllerRate(this),
             this.junctionMode,this.enableTrafficCapacity,this.routeDestination,this.routeDestinationProgress,
             this.stopOnRouteArrival,this.routeTransferPenalty,this.routeCostSpace,this.routeMaxWorldGap,
-            this.enableProximityAvoidance,this.proximityRadius,this.proximitySafetyGap,this.proximitySweepSamples];
+            this.enableProximityAvoidance,this.proximityRadius,this.proximitySafetyGap,this.proximitySweepSamples,
+            this.proximityPredictAgents,this.proximityPredictionHorizon];
         const context=carrySettings();
         this.commitJunctionSwitch(wait.junction,wait.entryIndex,{index:wait.exitIndex,link:wait.link},
             wait.direction,spline,wait.progress,true);
@@ -1586,12 +1608,13 @@ export class SplineAnimate extends Component {
             const span=trafficArcSpan(arc,from,dir,arrival??junction?.progress),headway=this.enableHeadway,lane=this.currentLaneId,gap=this.headwayWorldGap;
             const peek=(p:number)=>headway?splineHeadwayRegistry.peek(this,spline,p,dir,sourceArc,false,gap,lane):null;
             const proximity=this.enableProximityAvoidance,radius=this.proximityRadius,
-                safetyGap=this.proximitySafetyGap,samples=this.proximitySweepSamples;
-            const scan=(leg:TrafficArcSpan)=>proximity?forecastTrafficProximity({
-                owner:this,span:leg,registry:splineProximityRegistry,
-                evaluateWorldPosition:p=>spline.evaluateWorldPosition(p),
-                requestedDistance:leg.availableDistance,radius,safetyGap,samples,
-            }):null;
+                safetyGap=this.proximitySafetyGap,samples=this.proximitySweepSamples,
+                predict=this.proximityPredictAgents,horizon=this.proximityPredictionHorizon;
+            const sameProximity=()=>this.enableProximityAvoidance===proximity&&(!proximity||(
+                this.proximityRadius===radius&&this.proximitySafetyGap===safetyGap&&
+                this.proximitySweepSamples===samples&&this.proximityPredictAgents===predict&&
+                (!predict||this.proximityPredictionHorizon===horizon)));
+            const scan=(leg:TrafficArcSpan)=>this.physicalProximityForecast(spline,leg);
             const initial=peek(from),forecast=scan(span);
             // A fully surveyed clear source leg may borrow ONLY the
             // separately surveyed rolling destination envelope. A source
@@ -1611,8 +1634,7 @@ export class SplineAnimate extends Component {
                 this.source()===spline&&(this.target||this.node)===target&&target.parent===parent&&
                 this._travelDirection===dir&&this.junctionMode===junctionMode&&this.enableTrafficCapacity===capacity&&this.trafficPriority===priority&&this.physicalRollingJunctions===rolling&&
                 sameRoute()&&this.samePhysicalJunction(junction,this.physicalNextJunction(spline,from,dir))&&this.enableHeadway===headway&&(!headway||(this.currentLaneId===lane&&this.headwayWorldGap===gap))&&
-                this.enableProximityAvoidance===proximity&&(!proximity||(this.proximityRadius===radius&&
-                    this.proximitySafetyGap===safetyGap&&this.proximitySweepSamples===samples))&&
+                sameProximity()&&
                 this.physicalAcceleration===acceleration&&this.physicalDeceleration===deceleration&&
                 Math.min(1000,this.speed*followerControllerRate(this))===targetSpeed&&
                 !this.physicalConfigurationError(spline)&&headwayWorldArc(spline)===sourceArc;
@@ -1712,7 +1734,7 @@ export class SplineAnimate extends Component {
                     if(!this.playing||!this.enablePhysicalMotion||this.physicalEpoch!==reachedEpoch||
                         this.source()!==spline||(this.target||this.node)!==target||target.parent!==parent||
                         this._raw!==raw||this.currentProgress!==final||this._travelDirection!==dir||
-                        this.junctionMode!==junctionMode||!this.enableTrafficCapacity||
+                        this.junctionMode!==junctionMode||!this.enableTrafficCapacity||!sameProximity()||
                         this.physicalConfigurationError(spline)||headwayWorldArc(spline)!==sourceArc||
                         !onCenterline(final))return;
                     const entry=junction.junction.connections[junction.entryIndex];

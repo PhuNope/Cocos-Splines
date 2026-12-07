@@ -112,9 +112,9 @@ try {
     let ends=0;physical.onEndReached=[()=>ends++];physical.update(10);
     pn(physical.target.worldPosition.x,20);pn(physical.currentPhysicalSpeed,0);assert.equal(ends,1);assert(!physical.isPlaying);
     physical.update(1);assert.equal(ends,1);
-    physical.restart();physical.enableProximityAvoidance=true;physical.proximityPredictAgents=true;physical.update(1);
+    physical.restart();physical.enableProximityAvoidance=true;physical.proximityPredictAcceleration=true;physical.update(1);
     assert(!physical.isPlaying&&physical.physicalMotionError.includes('integration'));pn(physical.currentProgress,0);
-    physical.enableProximityAvoidance=false;physical.proximityPredictAgents=false;physical.play();physical.target.worldPosition=new Vec3(50,0,0);physical.update(1);
+    physical.enableProximityAvoidance=false;physical.proximityPredictAcceleration=false;physical.play();physical.target.worldPosition=new Vec3(50,0,0);physical.update(1);
     assert(!physical.isPlaying&&physical.physicalMotionError.includes('centerline'));
     physical.restart();physical.update(1);pn(physical.currentPhysicalSpeed,2);
     physical.enablePhysicalMotion=false;physical.update(.5);pn(physical.currentPhysicalSpeed,0);
@@ -935,6 +935,19 @@ try {
       assert(lateSwitch.physicalEmergencyStop);
       lateSwitch.onDisable();physicalProximity.remove(seamObstacle);
       gate.onSwitch=[e=>near(e.target.worldPosition.x,5)];
+      // Predicted seam occupancy denies a transfer even when present
+      // occupancy is clear. Reach inserts a crossing velocity snapshot.
+      const movingSeam=withProximity();movingSeam.proximityPredictAgents=true;
+      movingSeam.proximityPredictionHorizon=1;
+      gate.onReach=[()=>{physicalProximity.set(seamObstacle,new Vec3(5,3,0),.5);
+        physicalProximity.setVelocity(seamObstacle,{x:0,y:-4,z:0});}];
+      movingSeam.update(5);assert(movingSeam.isWaitingForTraffic&&movingSeam.isProximityBlocked);
+      near(movingSeam.currentProgress,.5);near(movingSeam.currentPhysicalSpeed,0);
+      assert.equal(splineTrafficGate.count(gate,1),0);
+      physicalProximity.clearVelocity(seamObstacle);
+      movingSeam.update(.1);assert(movingSeam.isWaitingForTraffic&&!movingSeam.isProximityBlocked);
+      movingSeam.update(.1);assert.equal(movingSeam.currentSpline,dst);near(movingSeam.currentPhysicalSpeed,0);
+      movingSeam.onDisable();physicalProximity.remove(seamObstacle);gate.onReach=[];
       const bad=make();dst.evaluateWorldPosition=p=>new Vec3(6+p*10,0,0);dstRevision++;
       bad.update(1);assert(!bad.isPlaying&&bad.physicalMotionError.includes('coincident'));near(bad.currentProgress,0);
       assert.equal(splineTrafficGate.count(gate,1),0);bad.onDisable();gate.onDisable();
@@ -1030,6 +1043,43 @@ try {
       const overlap=makePhysical(.5);splineProximityRegistry.set(obstacle,new Vec3(5,0,0),.5);
       overlap.update(1);near(overlap.currentProgress,.5);near(overlap.currentPhysicalSpeed,0);
       assert(overlap.isProximityBlocked);overlap.onDisable();splineProximityRegistry.remove(obstacle);
+      // Moving envelope sees a crossing obstacle that is currently off-path.
+      const moving=makePhysical(0);moving.proximityPredictAgents=true;moving.proximityPredictionHorizon=1;
+      splineProximityRegistry.set(obstacle,new Vec3(7,3,0),.5);
+      splineProximityRegistry.setVelocity(obstacle,{x:0,y:-4,z:0});
+      moving.update(1);near(moving.target.worldPosition.x,1);
+      near(splineProximityRegistry.get(moving).velocity.x,1);
+      moving.update(5);
+      assert(moving.target.worldPosition.x>5.73&&moving.target.worldPosition.x<=5.75);
+      near(moving.currentPhysicalSpeed,0);assert(moving.isProximityBlocked);
+      assert.equal(splineProximityRegistry.get(moving).velocity,undefined);
+      splineProximityRegistry.clearVelocity(obstacle);moving.update(.5);
+      assert(!moving.isProximityBlocked&&moving.currentPhysicalSpeed>0);
+      moving.pause();assert.equal(splineProximityRegistry.get(moving).velocity,undefined);
+      moving.onDisable();splineProximityRegistry.remove(obstacle);
+      // Prediction changes in a marker callback are rechecked before the
+      // next pose; the current obstacle remains outside the static path.
+      const movingLate=makePhysical(0);movingLate.proximityPredictAgents=true;movingLate.proximityPredictionHorizon=1;
+      const movingMarker=new SplineTrigger();movingMarker.node=new Node('physical-moving-marker');
+      movingMarker.spline=road;movingMarker.progress=.2;movingMarker.onEnable();
+      splineProximityRegistry.set(obstacle,new Vec3(4,3,0),.5);
+      movingMarker.fire=()=>splineProximityRegistry.setVelocity(obstacle,{x:0,y:-4,z:0});
+      movingLate.update(5);
+      assert(movingLate.target.worldPosition.x>=2&&movingLate.target.worldPosition.x<=2.75);
+      near(movingLate.currentPhysicalSpeed,0);assert(movingLate.physicalEmergencyStop);
+      assert.equal(splineProximityRegistry.get(movingLate).velocity,undefined);
+      movingMarker.onDisable();movingLate.onDisable();splineProximityRegistry.remove(obstacle);
+      // Callback seek must not publish teleport displacement as velocity.
+      const teleported=makePhysical(0);teleported.proximityPredictAgents=true;
+      const teleportMarker=new SplineTrigger();teleportMarker.node=new Node('physical-prediction-seek');
+      teleportMarker.spline=road;teleportMarker.progress=.2;teleportMarker.onEnable();
+      teleportMarker.fire=()=>teleported.seek(.8);
+      teleported.update(5);near(teleported.currentProgress,.8);
+      assert.equal(splineProximityRegistry.get(teleported).velocity,undefined);
+      teleportMarker.onDisable();teleported.onDisable();
+      const badHorizon=makePhysical(0);badHorizon.proximityPredictAgents=true;badHorizon.proximityPredictionHorizon=2;
+      badHorizon.update(1);assert(!badHorizon.isPlaying&&badHorizon.physicalMotionError.includes('prediction horizon'));
+      near(badHorizon.currentProgress,0);badHorizon.onDisable();
       const unsupported=makePhysical(0);unsupported.proximityUseColliderBounds=true;unsupported.update(1);
       assert(!unsupported.isPlaying&&unsupported.physicalMotionError.includes('proximity integration'));
       near(unsupported.currentProgress,0);unsupported.onDisable();
