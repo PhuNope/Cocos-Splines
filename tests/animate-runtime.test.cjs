@@ -948,6 +948,23 @@ try {
       movingSeam.update(.1);assert(movingSeam.isWaitingForTraffic&&!movingSeam.isProximityBlocked);
       movingSeam.update(.1);assert.equal(movingSeam.currentSpline,dst);near(movingSeam.currentPhysicalSpeed,0);
       movingSeam.onDisable();physicalProximity.remove(seamObstacle);gate.onReach=[];
+      // Shape-based zero-distance seam admission: late obstacle overlaps
+      // the actual forward-offset box, so no capacity may be acquired.
+      const shapeSeam=withProximity(),seamBox=new BoxCollider();
+      seamBox.node=shapeSeam.target;seamBox.center=new Vec3(.5,0,0);seamBox.size=new Vec3(2,.4,.4);
+      Object.defineProperty(seamBox.node,'worldMatrix',{get:()=>{
+        const p=shapeSeam.target.worldPosition;
+        return {m00:1,m01:0,m02:0,m04:0,m05:1,m06:0,m08:0,m09:0,m10:1,m12:p.x,m13:p.y,m14:p.z};
+      }});
+      Object.defineProperty(seamBox,'worldBounds',{get:()=>({
+        center:new Vec3(shapeSeam.target.worldPosition.x+.5,0,0),halfExtents:new Vec3(1,.2,.2)})});
+      shapeSeam.proximityUseColliderBounds=true;shapeSeam.proximityUseBoxObb=true;shapeSeam.proximityCollider=seamBox;
+      gate.onReach=[()=>physicalProximity.set(seamObstacle,new Vec3(6.5,0,0),.5)];
+      shapeSeam.update(5);assert(shapeSeam.isWaitingForTraffic&&shapeSeam.isProximityBlocked,
+        shapeSeam.physicalMotionError);near(shapeSeam.currentProgress,.5);
+      assert.equal(splineTrafficGate.count(gate,1),0);
+      physicalProximity.remove(seamObstacle);shapeSeam.update(.1);shapeSeam.update(.1);
+      assert.equal(shapeSeam.currentSpline,dst);shapeSeam.onDisable();gate.onReach=[];
       const bad=make();dst.evaluateWorldPosition=p=>new Vec3(6+p*10,0,0);dstRevision++;
       bad.update(1);assert(!bad.isPlaying&&bad.physicalMotionError.includes('coincident'));near(bad.currentProgress,0);
       assert.equal(splineTrafficGate.count(gate,1),0);bad.onDisable();gate.onDisable();
@@ -1220,6 +1237,55 @@ try {
       staleCapsule=false;capsuleScale=2;alignedCapsule.play();alignedCapsule.update(.5);
       assert(!alignedCapsule.isPlaying&&alignedCapsule.physicalMotionError.includes('collider integration'));
       near(alignedCapsule.currentProgress,capsuleHeld);alignedCapsule.onDisable();
+      // Fixed-orientation own shape sweep avoids conservative lateral
+      // false positives while retaining the manual-sphere default.
+      const fixedShape=(capsule=false)=>{
+        const f=makePhysical(0),body=capsule?new CapsuleCollider():new BoxCollider();
+        body.node=f.target;body.center=new Vec3(.5,0,0);
+        if(capsule){body.radius=.2;body.cylinderHeight=4;body.direction=0;}
+        else body.size=new Vec3(4,.4,.4);
+        let turned=false;
+        Object.defineProperty(body.node,'worldMatrix',{get:()=>{
+          const p=f.target.worldPosition;
+          return {m00:turned?0:1,m01:turned?1:0,m02:0,m04:turned?-1:0,m05:turned?0:1,m06:0,
+            m08:0,m09:0,m10:1,m12:p.x,m13:p.y,m14:p.z};
+        }});
+        Object.defineProperty(body,'worldBounds',{get:()=>{
+          const p=f.target.worldPosition,h=capsule?2.2:2;
+          return {center:new Vec3(p.x+(turned?0:.5),p.y+(turned?.5:0),p.z),
+            halfExtents:new Vec3(turned?.2:h,turned?h:.2,.2)};
+        }});
+        f.proximityUseColliderBounds=true;f.proximityCollider=body;
+        f.proximityUseBoxObb=!capsule;f.proximityUseCapsule=capsule;
+        return {f,body,turn:()=>{turned=true;}};
+      };
+      for(const capsule of [false,true]){
+        const a=fixedShape(capsule);
+        splineProximityRegistry.set(obstacle,new Vec3(5,1.2,0),.5);
+        a.f.update(5);near(a.f.currentProgress,1);
+        assert(!a.f.isProximityBlocked,a.f.physicalMotionError);
+        a.f.onDisable();splineProximityRegistry.remove(obstacle);
+        const b=fixedShape(capsule);
+        splineProximityRegistry.set(obstacle,new Vec3(8,0,0),.5);
+        b.f.update(5);
+        const expected=capsule?4.55:4.75;
+        assert(b.f.target.worldPosition.x>expected-.02&&b.f.target.worldPosition.x<=expected);
+        near(b.f.currentPhysicalSpeed,0);assert(b.f.isProximityBlocked);
+        splineProximityRegistry.remove(obstacle);b.f.update(.5);
+        assert(!b.f.isProximityBlocked&&b.f.currentPhysicalSpeed>0);
+        b.f.onDisable();
+      }
+      // Orientation changes with identical AABB diagonal must invalidate
+      // the already planned suffix, rather than just checking radius.
+      const turnEdit=fixedShape(),turnMarker=new SplineTrigger();
+      turnMarker.node=new Node('physical-shape-turn');turnMarker.spline=road;
+      turnMarker.progress=.2;turnMarker.onEnable();turnMarker.fire=()=>turnEdit.turn();
+      turnEdit.f.update(5);near(turnEdit.f.currentProgress,.2);near(turnEdit.f.currentPhysicalSpeed,0);
+      turnMarker.onDisable();turnEdit.f.update(.5);assert(turnEdit.f.currentProgress>.2);
+      turnEdit.f.onDisable();
+      const shapeAligned=fixedShape();shapeAligned.f.alignToSpline=true;shapeAligned.f.update(1);
+      assert(!shapeAligned.f.isPlaying&&shapeAligned.f.physicalMotionError.includes('shape sweep'));
+      shapeAligned.f.onDisable();
       const unsupported=makePhysical(0);unsupported.proximityUseColliderBounds=true;unsupported.update(1);
       assert(!unsupported.isPlaying&&unsupported.physicalMotionError.includes('collider integration'));
       near(unsupported.currentProgress,0);unsupported.onDisable();

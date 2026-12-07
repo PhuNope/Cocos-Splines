@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Integrated opt-in fixed-orientation Box/Capsule Shape Sweep in physical follower lookahead, prefix and junction admission, with target-relative geometry guards and budget-aware stops. Prediction and published physical occupancy remain conservative spheres; native acceptance pending.
+
 - Added indexed fixed-orientation primitive registry sweep with explicit Target anchor, conservative AABB/mesh fallback, bounded pair dispatch and shared telemetry. Runtime activation and native acceptance pending.
 
 - Added pure fixed-orientation primitive translation sweep foundation: sphere-relative box/capsule queries, bounded continuous box SAT and explicit conservative sphere fallback for remaining pairs. Registry/runtime integration and native acceptance pending.
