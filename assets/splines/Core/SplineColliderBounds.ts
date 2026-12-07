@@ -149,3 +149,19 @@ export function colliderWorldCapsule(center:ColliderBoundsPoint,radius:number,
     }
     return result;
 }
+
+/** Orientation-invariant target-centered enclosure of a verified native
+ * capsule. The norm is convex along its axial segment, so its farthest
+ * point from Target lies on one of the two endpoint spheres. A zero-length
+ * cylinder is supported. Caller must establish a rigid parent transform.
+ * This is a swept-sphere radius, not an exact swept capsule query. */
+export function rigidCapsuleProximityRadius(center:ColliderBoundsPoint,radius:number,
+    cylinderHeight:number,direction:number,m:ColliderBoxMatrix,bounds:ColliderWorldBounds,
+    target:ColliderBoundsPoint):number|null{
+    if(!target||![target.x,target.y,target.z].every(finite))return null;
+    const capsule=colliderWorldCapsule(center,radius,cylinderHeight,direction,m,bounds);
+    if(!capsule)return null;
+    const distance=(p:ColliderBoundsPoint)=>Math.hypot(p.x-target.x,p.y-target.y,p.z-target.z);
+    const result=(Math.max(distance(capsule.a),distance(capsule.b))+capsule.radius)*1.001+.001;
+    return finite(result)&&result>1e-6&&result<=100?result:null;
+}

@@ -4,7 +4,7 @@ const assert=require('node:assert/strict'),cp=require('node:child_process'),
 const root=path.resolve(__dirname,'..'),out=fs.mkdtempSync(path.join(os.tmpdir(),'spline-collider-bounds-'));
 try{
  cp.execFileSync('tsc',['-p',path.join(root,'tsconfig.runtime.json'),'--noEmit','false','--outDir',out],{stdio:'pipe'});
- const {colliderProximityRadius,colliderWorldObb,colliderWorldCapsule,uniformColliderParentMatrix,rigidBoxProximityRadius}=require(path.join(out,'Core/SplineColliderBounds.js'));
+ const {colliderProximityRadius,colliderWorldObb,colliderWorldCapsule,uniformColliderParentMatrix,rigidBoxProximityRadius,rigidCapsuleProximityRadius}=require(path.join(out,'Core/SplineColliderBounds.js'));
  const p=(x,y=0,z=0)=>({x,y,z});
  const near=(a,b,t=1e-8)=>assert(Math.abs(a-b)<t,a+' != '+b);
  const box={center:p(0),halfExtents:p(1,.5,.25)};
@@ -76,6 +76,24 @@ try{
  const sphere=colliderWorldCapsule(p(1),.5,0,1,uniform,{center:capCenter,halfExtents:p(1,1,1)});
  assert(sphere);assert.deepEqual(sphere.a,sphere.b);
  assert.equal(colliderWorldCapsule(p(1),.5,2,3,uniform,{center:capCenter,halfExtents:p(1,1,1)}),null);
+ // The farthest endpoint radius is invariant under rigid rotation,
+ // includes offset and is tighter than center offset + axial half length.
+ const identity={m00:2,m01:0,m02:0,m04:0,m05:2,m06:0,
+   m08:0,m09:0,m10:2,m12:10,m13:2,m14:4};
+ for(const direction of [0,1,2]){
+   const rb={center:capCenter,halfExtents:[p(1,3,1),p(3,1,1),p(1,1,3)][direction]};
+   const ub={center:p(12,2,4),halfExtents:[p(3,1,1),p(1,3,1),p(1,1,3)][direction]};
+   const a=rigidCapsuleProximityRadius(p(1),.5,2,direction,uniform,rb,target);
+   const b=rigidCapsuleProximityRadius(p(1),.5,2,direction,identity,ub,target);
+   near(a,b);near(a,((direction===0?4:Math.sqrt(8))+1)*1.001+.001);
+   assert.equal(rigidCapsuleProximityRadius(p(1),.5,2,direction,{...uniform,m10:3},rb,target),null);
+   assert.equal(rigidCapsuleProximityRadius(p(1),.5,2,direction,uniform,{...rb,center:p(0)},target),null);
+   assert.equal(rigidCapsuleProximityRadius(p(1),.5,2,direction,uniform,rb,p(200)),null);
+ }
+ near(rigidCapsuleProximityRadius(p(1),.5,0,1,uniform,
+   {center:capCenter,halfExtents:p(1,1,1)},target),3*1.001+.001);
+ assert.equal(rigidCapsuleProximityRadius(p(1),.5,2,3,uniform,
+   {center:capCenter,halfExtents:p(1,1,1)},target),null);
  // Native MeshCollider reader: indexed local positions -> WORLD triangles.
  const {meshColliderWorldBvh}=require(path.join(out,'Core/SplineMeshColliderAdapter.js'));
  const {sweptSphereMeshEntry}=require(path.join(out,'Core/SplineProximityMesh.js'));

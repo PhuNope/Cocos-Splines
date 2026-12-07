@@ -1182,6 +1182,44 @@ try {
       alignedBox.update(.5);near(alignedBox.currentProgress,alignedHeld);
       assert(!alignedBox.isPlaying&&alignedBox.physicalMotionError.includes('uniform parent'));
       alignedBox.onDisable();
+      // Capsule geometry follows the actual mock world rotation. The
+      // current AABB changes, but the target-centered enclosure is constant.
+      const alignedCapsule=makePhysical(0),capsuleBody=new CapsuleCollider();
+      capsuleBody.node=alignedCapsule.target;capsuleBody.center=new Vec3(.5,0,0);
+      capsuleBody.radius=.3;capsuleBody.cylinderHeight=2;capsuleBody.direction=0;
+      const capsuleAngle=()=>2*Math.atan2(alignedCapsule.target.worldRotation.z,alignedCapsule.target.worldRotation.w);
+      let capsuleScale=1,staleCapsule=false;
+      Object.defineProperty(capsuleBody.node,'worldMatrix',{get:()=>{
+        const c=Math.cos(capsuleAngle()),s=Math.sin(capsuleAngle()),p=alignedCapsule.target.worldPosition;
+        return {m00:c,m01:s,m02:0,m04:-s,m05:c,m06:0,m08:0,m09:0,m10:capsuleScale,m12:p.x,m13:p.y,m14:p.z};
+      }});
+      Object.defineProperty(capsuleBody,'worldBounds',{get:()=>{
+        const c=Math.cos(capsuleAngle()),s=Math.sin(capsuleAngle()),p=alignedCapsule.target.worldPosition;
+        const h=capsuleBody.cylinderHeight/2,r=capsuleBody.radius;
+        return {center:new Vec3(p.x+.5*c+(staleCapsule?10:0),p.y+.5*s,p.z),
+          halfExtents:new Vec3(h*Math.abs(c)+r,h*Math.abs(s)+r,r)};
+      }});
+      alignedCapsule.proximityUseColliderBounds=true;alignedCapsule.proximityCollider=capsuleBody;
+      alignedCapsule.alignToSpline=true;
+      alignedCapsule.alignRotation=(_s,p)=>new Quat(0,0,Math.sin(p*Math.PI/4),Math.cos(p*Math.PI/4));
+      const capsuleRadius=alignedCapsule.proximityEffectiveRadius;
+      near(capsuleRadius,1.8*1.001+.001);
+      splineProximityRegistry.set(obstacle,new Vec3(8,0,0),.5);
+      alignedCapsule.update(1);near(alignedCapsule.currentPhysicalSpeed,2);
+      assert(alignedCapsule.target.worldRotation.z>0);near(alignedCapsule.proximityEffectiveRadius,capsuleRadius);
+      alignedCapsule.update(5);
+      assert(alignedCapsule.target.worldPosition.x>5.43&&alignedCapsule.target.worldPosition.x<5.45);
+      near(alignedCapsule.currentPhysicalSpeed,0);assert(alignedCapsule.isProximityBlocked);
+      near(splineProximityRegistry.get(alignedCapsule).radius,capsuleRadius);
+      splineProximityRegistry.remove(obstacle);
+      alignedCapsule.update(.5);assert(alignedCapsule.currentPhysicalSpeed>0&&!alignedCapsule.isProximityBlocked);
+      staleCapsule=true;const capsuleHeld=alignedCapsule.currentProgress;
+      alignedCapsule.update(.5);near(alignedCapsule.currentProgress,capsuleHeld);
+      assert(!alignedCapsule.isPlaying&&alignedCapsule.physicalMotionError.includes('collider integration'));
+      near(splineProximityRegistry.get(alignedCapsule).radius,capsuleRadius);
+      staleCapsule=false;capsuleScale=2;alignedCapsule.play();alignedCapsule.update(.5);
+      assert(!alignedCapsule.isPlaying&&alignedCapsule.physicalMotionError.includes('collider integration'));
+      near(alignedCapsule.currentProgress,capsuleHeld);alignedCapsule.onDisable();
       const unsupported=makePhysical(0);unsupported.proximityUseColliderBounds=true;unsupported.update(1);
       assert(!unsupported.isPlaying&&unsupported.physicalMotionError.includes('collider integration'));
       near(unsupported.currentProgress,0);unsupported.onDisable();
