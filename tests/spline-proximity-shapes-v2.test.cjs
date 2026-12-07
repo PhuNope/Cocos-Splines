@@ -8,7 +8,7 @@ try{
  const {sweptSphereAabbEntry,aabbFromCenterHalfExtents,sweptSphereObbEntry,validProximityObb,sweptSphereCapsuleEntry,validProximityCapsule,sweepTranslatedPrimitive,sweepRigidPrimitive,compilePrimitivePoseMotion,rebasePrimitivePose}=
      require(path.join(out,'Core/SplineProximityShapes.js'));
  const {SplineProximityRegistry}=require(path.join(out,'Core/SplineProximity.js'));
- const {boundCubicChordEnvelope,planPiecewiseChordEnvelope,planProgressChordEnvelope,boundCubicTangentEnvelope,boundCubicFixedUpEnvelope}=require(path.join(out,'Core/SplineCubicDeviation.js'));
+ const {boundCubicChordEnvelope,planPiecewiseChordEnvelope,planProgressChordEnvelope,boundCubicTangentEnvelope,boundCubicFixedUpEnvelope,planPiecewisePoseEnvelope,planProgressPoseEnvelope}=require(path.join(out,'Core/SplineCubicDeviation.js'));
  const {bezier,segment,buildArcLUT,parameterAtDistance,bezierTangent,norm,cross,sub,mag,mul}=require(path.join(out,'Core/SplineMath.js'));
  const {buildProximityTriangleMesh,sweptSphereTriangleEntry,sweptSphereMeshEntry}=
      require(path.join(out,'Core/SplineProximityMesh.js'));
@@ -631,6 +631,74 @@ try{
  assert.throws(()=>boundCubicTangentEnvelope(tangentCurve,-.1,.5),/interval/);
  assert.throws(()=>boundCubicTangentEnvelope(tangentCurve,0,1,0),/direction/);
  assert.throws(()=>boundCubicFixedUpEnvelope(tangentCurve,p(NaN)),/hint/);
+
+ // Combined ideal pose envelope: test points of a rigid object against
+ // the frozen midpoint frame translated along the paired chord.
+ const poseKnots=[
+    {position:p(0),tangentIn:p(0),tangentOut:p(1,0),mode:4},
+    {position:p(3,1),tangentIn:p(-1,0),tangentOut:p(1,0),mode:4},
+    {position:p(6,0),tangentIn:p(-1,0),tangentOut:p(0),mode:4}
+ ];
+ const poseLut=buildArcLUT(poseKnots,false,32);
+ const poseOpts={tolerance:.05,upHint:planarUp,pivotRadius:2,maxNodes:2048,maxPieces:256};
+ const poseEnvelope=planPiecewisePoseEnvelope(poseLut,.1,.9,poseOpts);
+ assert.equal(poseEnvelope.status,'bounded',poseEnvelope.reason);
+ assert.equal(poseEnvelope.model,'cubic-fixed-up-frozen-frame');
+ assert(poseEnvelope.pieces.length>2);assert(poseEnvelope.maxPadding<=poseOpts.tolerance);
+ assert(Object.isFrozen(poseEnvelope.pieces));assert(Object.isFrozen(poseEnvelope.upHint));
+ const verifyPoseEnvelope=(plan,affine)=>{
+    for(const piece of plan.pieces){
+        const e=piece.envelope,controls=segment(poseLut.knots,piece.segment,false),
+            ref=frameAt(controls,piece.frame.referenceU,plan.direction,plan.upHint);
+        assert(piece.totalPadding>=e.upperDistance+piece.rotationPadding);
+        assert(piece.totalPadding<=poseOpts.tolerance);
+        for(let j=0;j<=32;j++){
+            const u=j/32,t=e.from+(e.to-e.from)*u,center=bezier(...controls,t),
+                chord=p(e.start.x+(e.end.x-e.start.x)*u,e.start.y+(e.end.y-e.start.y)*u,e.start.z+(e.end.z-e.start.z)*u),
+                f=frameAt(controls,t,plan.direction,plan.upHint);
+            const delta=affine?transform(sub(center,chord)):sub(center,chord);
+            for(const v of [p(2),p(0,2),p(0,0,2),mul(norm(p(1,2,3)),2)]){
+                const rotation=(basis)=>p(...['x','y','z'].map(k=>basis[0][k]*v.x+basis[1][k]*v.y+basis[2][k]*v.z));
+                const moved=sub(rotation(f),rotation(ref));
+                assert(mag(p(delta.x+moved.x,delta.y+moved.y,delta.z+moved.z))<=piece.totalPadding+1e-9);
+            }
+        }
+    }
+ };
+ verifyPoseEnvelope(poseEnvelope,false);
+ const reversePose=planPiecewisePoseEnvelope(poseLut,.9,.1,{...poseOpts,direction:-1});
+ assert.equal(reversePose.status,'bounded');assert.equal(reversePose.direction,-1);
+ verifyPoseEnvelope(reversePose,false);
+ const affinePose=planPiecewisePoseEnvelope(poseLut,.2,.8,{...poseOpts,worldLinear:metric});
+ assert.equal(affinePose.status,'bounded');verifyPoseEnvelope(affinePose,true);
+ const smallOrbit=planPiecewisePoseEnvelope(poseLut,.1,.9,{...poseOpts,pivotRadius:.1});
+ assert.equal(smallOrbit.status,'bounded');assert(smallOrbit.pieces.length<poseEnvelope.pieces.length);
+ const limitedPose=planPiecewisePoseEnvelope(poseLut,.1,.9,{...poseOpts,maxPieces:2});
+ assert.equal(limitedPose.reason,'budget');assert.equal(limitedPose.pieces.length,2);
+ assert.deepEqual(limitedPose.covered,{segment:limitedPose.pieces[1].segment,u:limitedPose.pieces[1].envelope.to});
+ assert.notDeepEqual(limitedPose.covered,limitedPose.to);
+ const nodeLimited=planPiecewisePoseEnvelope(poseLut,.1,.9,{...poseOpts,maxNodes:1});
+ assert.equal(nodeLimited.reason,'budget');assert.equal(nodeLimited.pieces.length,0);
+ assert.equal(nodeLimited.visited,1);assert.deepEqual(nodeLimited.covered,nodeLimited.from);
+ const poseProgress=planProgressPoseEnvelope(poseLut,.2,.8,poseOpts);
+ assert.equal(poseProgress.status,'bounded');
+ near((poseProgress.from.segment+poseProgress.from.u)/poseLut.segments,parameterAtDistance(poseLut,.2*poseLut.total));
+ const knotPose=planPiecewisePoseEnvelope(poseLut,.25,.5,poseOpts);
+ assert.equal(knotPose.status,'bounded');
+ assert.equal(knotPose.pieces.at(-1).segment,1);near(knotPose.pieces.at(-1).envelope.from,0);
+ near(knotPose.pieces.at(-1).envelope.to,0);
+ const reverseKnotPose=planPiecewisePoseEnvelope(poseLut,.5,.25,{...poseOpts,direction:-1});
+ assert.equal(reverseKnotPose.status,'bounded');assert.equal(reverseKnotPose.pieces[0].segment,1);
+ near(reverseKnotPose.pieces[0].envelope.to,0);
+ const singularLut=buildArcLUT([{position:p(0),tangentIn:p(0),tangentOut:p(0),mode:4},
+    {position:p(3),tangentIn:p(-1),tangentOut:p(0),mode:4}],false,32);
+ const singularPose=planPiecewisePoseEnvelope(singularLut,0,1,{...poseOpts,maxDepth:16});
+ assert.equal(singularPose.status,'unresolved');assert.equal(singularPose.reason,'degenerate-tangent');
+ assert.equal(singularPose.pieces.length,0);
+ const parallelPose=planPiecewisePoseEnvelope(poseLut,0,0,{...poseOpts,upHint:p(1)});
+ assert.equal(parallelPose.reason,'parallel-up');
+ assert.throws(()=>planPiecewisePoseEnvelope(poseLut,0,1,{...poseOpts,pivotRadius:101}),/settings/);
+ assert.throws(()=>planProgressPoseEnvelope(poseLut,-.1,1,poseOpts),/progress/);
 
  // Exact moving sphere against double-sided WORLD triangles.
  const tri=[p(4,-2,-2),p(4,2,-2),p(4,0,2)];

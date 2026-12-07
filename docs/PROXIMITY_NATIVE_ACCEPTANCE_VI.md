@@ -272,3 +272,7 @@ SplineContainer.planProgressChordEnvelope maps a non-wrapping normalized local a
 ### Ideal tangent and fixed-up orientation envelopes (3.6d4e4c1)
 
 Core bounds normalized local Bézier derivatives and ideal constant-up frames against a midpoint reference. Near-zero derivative or near-parallel up returns unresolved. frameDisplacementFactor is a bound on the operator difference between ideal rotations; multiplying by pivot radius yields a rotational displacement bound in the same rigid metric. SplineContainer exposes explicit local segment APIs. Test planar and 3D constant-up, reverse, cusp and up singularities; no knot-slerp/TargetLocal guarantee, engine quaternion proof or changed runtime braking. Native NOT RUN.
+
+### Combined fixed-up pose envelope (3.6d4e4c2)
+
+SplineContainer.planProgressPoseEnvelope returns ordered frozen-midpoint-frame chord pieces with totalPadding, combining continuous position and rigid orientation displacement at the supplied pivot radius. Adaptive subdivision shares work caps; unresolved returns only the certified piece prefix. Explicit zero-width knot-side samples cover the selected frame at exact endpoints, but do not certify rotational interpolation across a discontinuous knot. Validate actual engine frame convention, rigid metric, geometry and extra native rounding allowance before narrowing clearance. Runtime still uses orbit sphere. Native NOT RUN.

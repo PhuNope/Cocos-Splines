@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added combined adaptive fixed-up pose envelopes with outward-rounded position and rotation padding, shared subdivision budgets and knot-side endpoint coverage. Engine-model validation and certified runtime sweep remain pending.
+
 - Added continuous interval bounds for local unit tangents and ideal fixed-up frame displacement with singularity rejection and explicit traversal direction. Combined pose envelopes and runtime refinement remain pending.
 
 - Added bounded adaptive piecewise cubic position envelopes with evaluator progress mapping, immutable segment coordinates and partial-proof budget results. Corrected invalid-control diagnostic regression. Runtime and orientation certification remain pending.

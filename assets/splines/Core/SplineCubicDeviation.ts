@@ -759,6 +759,25 @@ export interface PiecewiseChordPlan{
  * wrap-around must be requested as separate spans. */
 export function planPiecewiseChordEnvelope(lut:ArcLUT,fromT:number,toT:number,
     options:PiecewiseChordOptions):PiecewiseChordPlan{
+    return walkCubicEnvelopes<PiecewiseChordPiece>(lut,fromT,toT,options,false,
+        (controls,i,from,to,metric)=>{
+            const envelope=boundCubicChordEnvelope(controls,from,to,metric);
+            if(envelope.status==='unresolved')return {reason:'numeric-range'};
+            if(envelope.upperDistance>options.tolerance)return {reason:'depth'};
+            return {piece:Object.freeze({segment:i,envelope}),padding:envelope.upperDistance};
+        }) as PiecewiseChordPlan;
+}
+type EnvelopeReason=PiecewiseChordPlan['reason']|'degenerate-tangent'|'parallel-up';
+type EnvelopeVisit<P>={piece:P;padding:number}|{reason:Exclude<EnvelopeReason,'proved'|'budget'>};
+type EnvelopeWalk<P>=Omit<PiecewiseChordPlan,'reason'|'pieces'>&{
+    readonly reason:EnvelopeReason;readonly pieces:ReadonlyArray<P>;
+};
+/** Shared ordered subdivision. Pose plans include zero-width boundary
+ * pieces so the selected side of an exact knot is not silently skipped. */
+function walkCubicEnvelopes<P>(lut:ArcLUT,fromT:number,toT:number,
+    options:PiecewiseChordOptions,includeBoundaryPoints:boolean,
+    evaluate:(controls:CubicControls,index:number,from:number,to:number,
+        metric:AffineLinearMetric|undefined)=>EnvelopeVisit<P>):EnvelopeWalk<P>{
     if(!lut||!Array.isArray(lut.knots)||!Number.isInteger(lut.segments)||lut.segments<1||
         lut.segments!==M.segmentCount(lut.knots,lut.closed)||
         !Number.isFinite(fromT)||fromT<0||fromT>1||!Number.isFinite(toT)||toT<0||toT>1||
@@ -777,8 +796,8 @@ export function planPiecewiseChordEnvelope(lut:ArcLUT,fromT:number,toT:number,
     };
     const from=locate(fromT),to=locate(toT),dir=toT>=fromT?1:-1;
     let covered=from,visited=0,maxUpperDistance=0;
-    const pieces:PiecewiseChordPiece[]=[];
-    const result=(reason:PiecewiseChordPlan['reason']):PiecewiseChordPlan=>
+    const pieces:P[]=[];
+    const result=(reason:EnvelopeReason):EnvelopeWalk<P>=>
         Object.freeze({status:reason==='proved'?'bounded':'unresolved',reason,from,to,
             covered,pieces:Object.freeze(pieces),visited,maxUpperDistance});
     // No allocation proportional to the entire source spline. A knot
@@ -786,23 +805,23 @@ export function planPiecewiseChordEnvelope(lut:ArcLUT,fromT:number,toT:number,
     for(let i=from.segment;dir*(to.segment-i)>=0;i+=dir){
         const lo=i===from.segment?from.u:dir===1?0:1,
             hi=i===to.segment?to.u:dir===1?1:0;
-        if(lo===hi&&fromT!==toT)continue;
+        if(lo===hi&&fromT!==toT&&!includeBoundaryPoints)continue;
         const controls=M.segment(lut.knots,i,lut.closed);
         const stack=[{a:lo,b:hi,depth:0}];
         while(stack.length){
             if(visited>=maxNodes||pieces.length>=maxPieces)return result('budget');
             const span=stack.pop()!;
             visited++;
-            const envelope=boundCubicChordEnvelope(controls,span.a,span.b,metric);
-            if(envelope.status==='unresolved')return result('numeric-range');
-            if(envelope.upperDistance<=tolerance){
-                pieces.push(Object.freeze({segment:i,envelope}));
+            const visit=evaluate(controls,i,span.a,span.b,metric);
+            if('piece' in visit){
+                pieces.push(visit.piece);
                 covered=Object.freeze({segment:i,u:span.b});
-                maxUpperDistance=Math.max(maxUpperDistance,envelope.upperDistance);
+                maxUpperDistance=Math.max(maxUpperDistance,visit.padding);
                 continue;
             }
+            if(visit.reason==='numeric-range')return result(visit.reason);
             const mid=span.a+(span.b-span.a)*.5;
-            if(span.depth>=maxDepth||mid===span.a||mid===span.b)return result('depth');
+            if(span.depth>=maxDepth||mid===span.a||mid===span.b)return result(visit.reason);
             // Stack order is traversal order even when u decreases.
             stack.push({a:mid,b:span.b,depth:span.depth+1},
                 {a:span.a,b:mid,depth:span.depth+1});
@@ -935,4 +954,74 @@ export function boundCubicFixedUpEnvelope(controls:CubicControls,upHint:V3,
     if(!Number.isFinite(frobenius2))return tangentFailure('numeric-range');
     return Object.freeze({...data.tangent!,minUpCross:allRight.lower,
         frameDisplacementFactor:Math.min(2,up(Math.sqrt(frobenius2)))});
+}
+
+/** Combined bound for a rigid primitive whose pivot follows a cubic and
+ * whose orientation is an ideal constant-up frame. Position may be mapped
+ * by a supplied affine metric; the frame is still LOCAL, with a common
+ * rigid world rotation (not the affine derivative). pivotRadius must be
+ * in the same distance units as the position bound. The swept reference
+ * primitive translates along the returned chord at the FROZEN ideal
+ * midpoint frame. No arbitrary engine pose, knot transition, variable-up
+ * or native arithmetic certificate is implied. */
+export interface PiecewisePoseOptions extends PiecewiseChordOptions{
+    readonly upHint:V3;
+    readonly pivotRadius:number;
+    readonly direction?:1|-1;
+    readonly minUpCross?:number;
+}
+export interface PiecewisePosePiece{
+    readonly segment:number;
+    readonly envelope:Extract<CubicChordEnvelope,{status:'bounded'}>;
+    readonly frame:Extract<CubicFixedUpEnvelope,{status:'bounded'}>;
+    readonly rotationPadding:number;
+    readonly totalPadding:number;
+}
+export interface PiecewisePosePlan extends Omit<EnvelopeWalk<PiecewisePosePiece>,'maxUpperDistance'>{
+    readonly model:'cubic-fixed-up-frozen-frame';
+    readonly maxPadding:number;
+    /** Explicit local orientation convention; consumers must reconstruct
+     * the same frame and validate any additional engine/model error. */
+    readonly upHint:Readonly<V3>;
+    readonly direction:1|-1;
+    readonly pivotRadius:number;
+}
+export function planPiecewisePoseEnvelope(lut:ArcLUT,fromT:number,toT:number,
+    options:PiecewisePoseOptions):PiecewisePosePlan{
+    if(!options||!options.upHint||!axes.every(k=>Number.isFinite(options.upHint[k]))||
+        !Number.isFinite(options.pivotRadius)||options.pivotRadius<=0||options.pivotRadius>100||
+        options.direction!==undefined&&options.direction!==1&&options.direction!==-1||
+        options.minUpCross!==undefined&&(!Number.isFinite(options.minUpCross)||
+            options.minUpCross<=0||options.minUpCross>=1))
+        throw Error('Invalid combined pose envelope settings.');
+    const upHint=Object.freeze({...options.upHint}),direction=options.direction??1,
+        pivotRadius=options.pivotRadius,minUpCross=options.minUpCross??.05;
+    const walk=walkCubicEnvelopes<PiecewisePosePiece>(lut,fromT,toT,options,true,
+        (controls,i,from,to,metric)=>{
+            const envelope=boundCubicChordEnvelope(controls,from,to,metric);
+            if(envelope.status==='unresolved')return {reason:'numeric-range'};
+            if(envelope.upperDistance>options.tolerance)return {reason:'depth'};
+            const frame=boundCubicFixedUpEnvelope(controls,upHint,from,to,direction,minUpCross);
+            if(frame.status==='unresolved')return {reason:frame.reason};
+            const rotationPadding=up(pivotRadius*frame.frameDisplacementFactor),
+                totalPadding=up(envelope.upperDistance+rotationPadding);
+            if(!Number.isFinite(totalPadding))return {reason:'numeric-range'};
+            if(totalPadding>options.tolerance)return {reason:'depth'};
+            return {piece:Object.freeze({segment:i,envelope,frame,rotationPadding,totalPadding}),
+                padding:totalPadding};
+        });
+    const {maxUpperDistance,...rest}=walk;
+    return Object.freeze({...rest,model:'cubic-fixed-up-frozen-frame',maxPadding:maxUpperDistance,
+        upHint,direction,pivotRadius});
+}
+/** Same local arc-progress mapping as the current evaluator. Fractions
+ * within a piece are cubic parameters, not linear distance fractions. */
+export function planProgressPoseEnvelope(lut:ArcLUT,fromProgress:number,toProgress:number,
+    options:PiecewisePoseOptions):PiecewisePosePlan{
+    if(!lut||!Number.isFinite(lut.total)||lut.total<0||
+        !Number.isFinite(fromProgress)||fromProgress<0||fromProgress>1||
+        !Number.isFinite(toProgress)||toProgress<0||toProgress>1)
+        throw Error('Invalid pose envelope progress.');
+    return planPiecewisePoseEnvelope(lut,M.parameterAtDistance(lut,fromProgress*lut.total),
+        M.parameterAtDistance(lut,toProgress*lut.total),options);
 }

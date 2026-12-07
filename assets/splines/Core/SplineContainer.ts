@@ -3,8 +3,8 @@ import { SplineKnot, TangentMode } from './SplineKnot';
 import * as M from './SplineMath';
 import {resampleSpline, adaptiveResampleSpline, ResampleOptions, ResampleResult, AdaptiveResampleOptions, AdaptiveResampleResult} from './SplineResampleMath';
 import {simplifySpline, SimplifyOptions} from './SplineSimplifyMath';
-import {verifyTopologyReadback,DEFAULT_ADAPTIVE_CORNER_ANGLE,boundCubicChordEnvelope,planProgressChordEnvelope,boundCubicTangentEnvelope,boundCubicFixedUpEnvelope} from './SplineCubicDeviation';
-import type {AffineLinearMetric,PiecewiseDeviationBound,PiecewiseChordOptions} from './SplineCubicDeviation';
+import {verifyTopologyReadback,DEFAULT_ADAPTIVE_CORNER_ANGLE,boundCubicChordEnvelope,planProgressChordEnvelope,boundCubicTangentEnvelope,boundCubicFixedUpEnvelope,planProgressPoseEnvelope} from './SplineCubicDeviation';
+import type {AffineLinearMetric,PiecewiseDeviationBound,PiecewiseChordOptions,PiecewisePoseOptions} from './SplineCubicDeviation';
 import { registerGizmos } from 'db://cocos-gizmos/RegisterGizmos';
 import { SplineContainerGizmos } from '../Editor/SplineContainerGizmos';
 import { closestParameter } from './SplineProjectionMath';
@@ -186,6 +186,17 @@ export class SplineContainer extends Component {
         if(!Number.isInteger(index)||index<0||index>=lut.segments)
             throw Error('Invalid spline fixed-up envelope segment.');
         return boundCubicFixedUpEnvelope(M.segment(lut.knots,index,lut.closed),upHint,from,to,direction);
+    }
+    /** Combined position/frozen ideal fixed-up frame envelope. World
+     * metric affects position only; upHint is local, pivotRadius is in
+     * the chosen metric. Caller must verify a matching rigid frame model
+     * and any knot-side orientation transition before using for admission. */
+    public planProgressPoseEnvelope(fromProgress:number,toProgress:number,
+        options:Omit<PiecewisePoseOptions,'worldLinear'>,worldMetric=true){
+        const lut=this.ensure(),m=this.node.worldMatrix;
+        const worldLinear:AffineLinearMetric|undefined=worldMetric?
+            [m.m00,m.m04,m.m08,m.m01,m.m05,m.m09,m.m02,m.m06,m.m10]:undefined;
+        return planProgressPoseEnvelope(lut,fromProgress,toProgress,{...options,worldLinear});
     }
     public get length():number{return this.ensure().total;}
     public get count():number{return this.knots.length;}
