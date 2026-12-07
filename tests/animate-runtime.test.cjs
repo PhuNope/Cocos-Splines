@@ -1319,9 +1319,45 @@ try {
       turnEdit.f.update(5);near(turnEdit.f.currentProgress,.2);near(turnEdit.f.currentPhysicalSpeed,0);
       turnMarker.onDisable();turnEdit.f.update(.5);assert(turnEdit.f.currentProgress>.2);
       turnEdit.f.onDisable();
-      const shapeAligned=fixedShape();shapeAligned.f.alignToSpline=true;shapeAligned.f.update(1);
-      assert(!shapeAligned.f.isPlaying&&shapeAligned.f.physicalMotionError.includes('shape sweep'));
-      shapeAligned.f.onDisable();
+      // Aligned shape runtime uses actual rigid pose registration and
+      // sphere lookahead, with explicit pose-write admission. Native mock
+      // matrix/bounds must follow the actual target's quaternion.
+      for(const capsule of [false,true]){
+        const f=makePhysical(0),body=capsule?new CapsuleCollider():new BoxCollider();
+        body.node=f.target;body.center=new Vec3(.5,0,0);
+        if(capsule){body.radius=.2;body.cylinderHeight=2;body.direction=0;}
+        else body.size=new Vec3(2,.4,.4);
+        const angle=()=>2*Math.atan2(f.target.worldRotation.z,f.target.worldRotation.w);
+        Object.defineProperty(body.node,'worldMatrix',{get:()=>{
+          const c=Math.cos(angle()),s=Math.sin(angle()),p=f.target.worldPosition;
+          return {m00:c,m01:s,m02:0,m04:-s,m05:c,m06:0,m08:0,m09:0,m10:1,m12:p.x,m13:p.y,m14:p.z};
+        }});
+        Object.defineProperty(body,'worldBounds',{get:()=>{
+          const c=Math.cos(angle()),s=Math.sin(angle()),p=f.target.worldPosition;
+          return {center:new Vec3(p.x+.5*c,p.y+.5*s,p.z),halfExtents:capsule?
+            new Vec3(Math.abs(c)+.2,Math.abs(s)+.2,.2):
+            new Vec3(Math.abs(c)+.2*Math.abs(s),Math.abs(s)+.2*Math.abs(c),.2)};
+        }});
+        f.proximityUseColliderBounds=true;f.proximityCollider=body;f.proximityUseBoxObb=!capsule;
+        f.proximityUseCapsule=capsule;f.alignToSpline=true;
+        f.alignRotation=(_s,p)=>new Quat(0,0,Math.sin(p*Math.PI/4),Math.cos(p*Math.PI/4));
+        const registry=splineProximityRegistry,originalRigid=registry.limitRigidPrimitive;
+        let calls=0;
+        registry.limitRigidPrimitive=function(...args){calls++;return originalRigid.apply(this,args);};
+        try{
+          f.update(1);near(f.currentProgress,.1);near(f.currentPhysicalSpeed,2);
+          assert(f.target.worldRotation.z>0);assert(calls>=2,f.physicalMotionError);
+          assert(capsule?registry.get(f).capsule:registry.get(f).obb);
+          registry.set(obstacle,new Vec3(8,0,0),.5);
+          f.update(5);assert(f.target.worldPosition.x<6&&f.target.worldPosition.x>5);
+          near(f.currentPhysicalSpeed,0);assert(f.isProximityBlocked,f.physicalMotionError);
+          registry.remove(obstacle);f.update(.5);assert(f.currentPhysicalSpeed>0);
+        }finally{registry.limitRigidPrimitive=originalRigid;registry.remove(obstacle);f.onDisable();}
+      }
+      const invalidAligned=fixedShape();invalidAligned.f.alignToSpline=true;
+      invalidAligned.f.upMode=2;invalidAligned.f.update(1);
+      assert(!invalidAligned.f.isPlaying&&invalidAligned.f.physicalMotionError.includes('rotating shape sweep'));
+      invalidAligned.f.onDisable();
       const unsupported=makePhysical(0);unsupported.proximityUseColliderBounds=true;unsupported.update(1);
       assert(!unsupported.isPlaying&&unsupported.physicalMotionError.includes('collider integration'));
       near(unsupported.currentProgress,0);unsupported.onDisable();

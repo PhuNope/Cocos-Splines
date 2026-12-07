@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Enabled guarded aligned Box/Capsule Shape Sweep runtime for open non-routed physical motion, retaining orbit sphere lookahead and direct pose-write clearance plus bounded rigid segment admission. Routed alignment and tighter certified curve envelopes remain pending.
+
 - Added immutable sampled pose-to-rigid-motion adapter with world quaternion deltas, bounded angular steps, source-relative primitive reconstruction, and shared follower alignment evaluator. Rotating runtime admission remains pending.
 
 - Added indexed explicit rotating primitive admission with full pivot-orbit broadphase, shared interval budgets, conservative domain fallback and uncertainty telemetry. Runtime activation and native validation pending.
