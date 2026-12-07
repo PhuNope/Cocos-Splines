@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added fixed-orientation Box–Capsule narrowphase with relative motion, rounded axial extrusion and conservative bounded SAT/covering-sphere skew queries. Both motion directions reuse indexed dispatch; native acceptance pending.
+
 - Added fixed-orientation Capsule–Capsule narrowphase using rounded Minkowski difference with bounded edge/face tests and explicit ill-conditioned-axis fallback. Existing indexed shape sweep dispatch reuses it automatically; native acceptance pending.
 
 - Integrated opt-in fixed-orientation Box/Capsule Shape Sweep in physical follower lookahead, prefix and junction admission, with target-relative geometry guards and budget-aware stops. Prediction and published physical occupancy remain conservative spheres; native acceptance pending.

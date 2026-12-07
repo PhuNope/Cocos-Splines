@@ -165,8 +165,39 @@ try{
  const diagA={kind:'obb',box:{center:p(0),half:p(2,.1,.1),axes:diagAxes}};
  const diagB={kind:'obb',box:{center:p(5*k-k,5*k+k),half:p(2,.1,.1),axes:diagAxes}};
  assert.equal(query(diagA,p(10*k,10*k),diagB).fraction,null);
- const fallbackPair=query(ownCap,p(10),otherBox);
- assert.equal(fallbackPair.method,'sphere-fallback');assert(fallbackPair.fraction!==null&&fallbackPair.fraction<=.17+1e-5);
+ // Mixed primitive narrowphase: axial rounded extrusion, relative
+ // symmetry and conservative skew SAT with a bounded covering union.
+ let mixed=query(ownCap,p(10),otherBox);
+ assert.equal(mixed.method,'box-capsule-axis');near(mixed.fraction,.17);
+ near(query(otherBox,p(-10),ownCap).fraction,.17);
+ near(query(ownCap,p(10),otherBox,.2).fraction,.15);
+ near(query(ownCap,p(1.7),otherBox).fraction,1);
+ assert.equal(query(ownCap,p(0),otherBox).fraction,null);
+ const overlappingBox={kind:'obb',box:{...otherBox.box,center:p(1)}};
+ assert.equal(query(ownCap,p(0),overlappingBox).fraction,0);
+ const capShape=(a,b,r=.3)=>({kind:'capsule',capsule:{a,b,radius:r}});
+ const side=capShape(p(5,1.2),p(7,1.2));
+ assert.equal(query(movingBox,p(10),side).fraction,null);
+ // Rounded axial extrusion does not include sharp inflated corners.
+ assert.equal(query(movingBox,p(10),capShape(p(5,.45,.45),p(7,.45,.45))).fraction,null);
+ const skew=capShape(p(5,1.2,-1),p(7,1.2,1));
+ mixed=query(movingBox,p(10),skew);
+ assert.equal(mixed.method,'box-capsule-sat');assert.equal(mixed.fraction,null);
+ assert.equal(query(skew,p(-10),movingBox).fraction,null);
+ const skewHit=capShape(p(5,-1,0),p(7,1,0));
+ mixed=query(movingBox,p(10),skewHit);
+ assert.equal(mixed.method,'box-capsule-sat');assert(mixed.fraction!==null&&mixed.fraction>.24&&mixed.fraction<.4);
+ near(query(skewHit,p(-10),movingBox).fraction,mixed.fraction);
+ assert.equal(query(overlappingBox,p(0),capShape(p(0,-1),p(2,1))).fraction,0);
+ // Rotated box and matching capsule: local axis projection (including
+ // tiny floating transverse components) must not miss a known overlap.
+ const rotatedCap=capShape(p(5*k,5*k),p(7*k,7*k));
+ const rotatedMover={kind:'obb',box:{center:p(0),half:p(2,.2,.2),axes:diagAxes}};
+ const rotatedHit=query(rotatedMover,p(10*k,10*k),rotatedCap);
+ assert(rotatedHit.fraction!==null&&rotatedHit.fraction<=.270001);
+ near(query(rotatedCap,p(-10*k,-10*k),rotatedMover).fraction,rotatedHit.fraction);
+ const pointMixed=query(movingBox,p(10),capShape(p(5),p(5)));
+ near(pointMixed.fraction,.27);assert.equal(pointMixed.method,'box-capsule-axis');
  // Capsule Minkowski: parallel, perpendicular interior face, edges,
  // rounded corners, overlap, stationary and near-parallel fallback.
  const capPair=(a,b,r=.3)=>({kind:'capsule',capsule:{a,b,radius:r}});
@@ -230,7 +261,13 @@ try{
  near(shapeReport.fraction,.1,2e-5);assert.equal(shapeReport.shapeSweep.fallbackTests,0);
  shapeReg.setCapsule(shapeObstacle,{a:p(5),b:p(6),radius:.3});
  shapeReport=shapeReg.limitPrimitive(shapeOwner,f=>p(f*10),anchored,p(0),0,16);
- assert(shapeReport.limited&&shapeReport.shapeSweep.fallbackTests>0);
+ near(shapeReport.fraction,.17,2e-5);assert.equal(shapeReport.shapeSweep.fallbackTests,0);
+ shapeReg.setCapsule(shapeObstacle,{a:p(5,1.2,-1),b:p(7,1.2,1),radius:.3});
+ shapeReport=shapeReg.limitPrimitive(shapeOwner,f=>p(f*10),anchored,p(0),0,16);
+ assert(!shapeReport.limited);assert.equal(shapeReport.shapeSweep.fallbackTests,0);
+ shapeReg.setObb(shapeObstacle,{center:p(5),half:p(1,.2,.2),axes});
+ shapeReport=shapeReg.limitPrimitive(shapeOwner,f=>p(f*10),ownCap,p(0),0,16);
+ near(shapeReport.fraction,.17,2e-5);assert.equal(shapeReport.shapeSweep.fallbackTests,0);
  // Registry automatically dispatches supported capsule pairs without fallback.
  shapeReg.setCapsule(shapeObstacle,{a:p(5,1),b:p(7,1),radius:.3});
  shapeReport=shapeReg.limitPrimitive(shapeOwner,f=>p(f*10),ownCap,p(0),0,16);

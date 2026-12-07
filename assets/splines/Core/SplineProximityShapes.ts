@@ -208,7 +208,7 @@ export interface PrimitiveSweepResult {
     /** Exact means linear translation, within existing sphere sweep tolerance.
      * SAT padding and omitted near-parallel axes are conservative.
      * Sphere fallback may stop early; never equate it to exact contact. */
-    readonly method:'sphere-relative'|'box-sat'|'capsule-minkowski'|'sphere-fallback';
+    readonly method:'sphere-relative'|'box-sat'|'capsule-minkowski'|'box-capsule-axis'|'box-capsule-sat'|'sphere-fallback';
 }
 export function primitiveEnclosure(shape:ProximityPrimitive):{center:ProximityVec3;radius:number}{
     const bounded=(v:ProximityVec3)=>validVector(v)&&
@@ -318,6 +318,66 @@ function translatedCapsuleEntry(moving:ProximityCapsule,delta:ProximityVec3,
     }
     return {fraction:first};
 }
+/** Capsule translation relative to a fixed OBB. Transform into box
+ * coordinates. An axial capsule produces a rounded extruded AABB.
+ * Otherwise clip continuous SAT on box normals and segment cross axes,
+ * then intersect that necessary interval with a conservative union of
+ * eight swept spheres covering the entire capsule. Neither bound alone
+ * nor their intersection may be interpreted as exact skew contact.
+ * Work is fixed: at most six axes and eight rounded-AABB sweeps. */
+function translatedCapsuleBox(capsule:ProximityCapsule,delta:ProximityVec3,
+    box:ProximityObb,gap:number):PrimitiveSweepResult{
+    const local=(v:ProximityVec3):ProximityVec3=>({
+        x:dot(v,box.axes[0]),y:dot(v,box.axes[1]),z:dot(v,box.axes[2]),
+    });
+    const a=local(subtract(capsule.a,box.center)),b=local(subtract(capsule.b,box.center)),
+        velocity=local(delta),axis=subtract(b,a),center=times(plus(a,b),.5);
+    const length=Math.hypot(axis.x,axis.y,axis.z),h=box.half,r=capsule.radius+gap;
+    const result=(fraction:number|null,method:PrimitiveSweepResult['method'])=>
+        Object.freeze({fraction,method});
+    const bounds={min:{x:-h.x,y:-h.y,z:-h.z},max:{...h}};
+    // Only exact axial vectors are treated as axial; no dropping a small
+    // transverse component. A point capsule follows the same branch.
+    if([axis.x,axis.y,axis.z].filter(v=>v!==0).length<=1){
+        const expanded={min:{x:-h.x-Math.abs(axis.x)/2,y:-h.y-Math.abs(axis.y)/2,z:-h.z-Math.abs(axis.z)/2},
+            max:{x:h.x+Math.abs(axis.x)/2,y:h.y+Math.abs(axis.y)/2,z:h.z+Math.abs(axis.z)/2}};
+        return result(sweptSphereAabbEntry(center,plus(center,velocity),expanded,r),'box-capsule-axis');
+    }
+    const basis=[{x:1,y:0,z:0},{x:0,y:1,z:0},{x:0,y:0,z:1}];
+    const normals=[...basis,...basis.map(v=>cross(v,axis))];
+    let enter=0,exit=1;
+    for(const raw of normals){
+        const norm=Math.hypot(raw.x,raw.y,raw.z);
+        if(norm<=1e-8)continue;
+        const n=times(raw,1/norm),offset=dot(center,n),speed=dot(velocity,n);
+        const extent=h.x*Math.abs(n.x)+h.y*Math.abs(n.y)+h.z*Math.abs(n.z)+
+            Math.abs(dot(axis,n))/2+r;
+        const padded=extent+1e-8*Math.max(1,extent,length);
+        if(speed===0){
+            if(Math.abs(offset)>padded)return result(null,'box-capsule-sat');
+            continue;
+        }
+        const lo=(-padded-offset)/speed,hi=(padded-offset)/speed;
+        enter=Math.max(enter,Math.min(lo,hi));exit=Math.min(exit,Math.max(lo,hi));
+        if(enter>exit)return result(null,'box-capsule-sat');
+    }
+    // Cover each axial subsegment by its midpoint sphere, inflated by
+    // half the subsegment length. This is a strict superset of the
+    // capsule, including the ends. Large legal query radii may exceed
+    // the sphere kernel's 200 limit; SAT alone is still conservative.
+    const count=8,inflated=r+length/(2*count);
+    if(inflated>200)return result(enter,'box-capsule-sat');
+    let first:number|null=null;
+    for(let i=0;i<count;i++){
+        const midpoint=plus(a,times(axis,(i+.5)/count));
+        const hit=sweptSphereAabbEntry(midpoint,plus(midpoint,velocity),bounds,inflated);
+        if(hit!==null)first=first===null?hit:Math.min(first,hit);
+    }
+    if(first===null)return result(null,'box-capsule-sat');
+    // The two lower bounds may be combined, but their individual
+    // conservative contact sets need not coincide exactly.
+    return result(Math.max(enter,first),'box-capsule-sat');
+}
 function spherePrimitiveEntry(start:ProximityVec3,end:ProximityVec3,
     radius:number,shape:ProximityPrimitive):number|null{
     if(shape.kind==='sphere')return sweptSphereCapsuleEntry(start,end,
@@ -328,8 +388,9 @@ function spherePrimitiveEntry(start:ProximityVec3,end:ProximityVec3,
 /** Pure fixed-orientation primitive translation query.
  * Sphere pairs use relative motion (including a moving box/capsule vs a
  * stationary sphere). Box pairs use continuous SAT; capsule pairs use a
- * rounded Minkowski difference. Remaining pairs and ill-conditioned axes
- * deliberately sweep the enclosing sphere of the moving primitive against
+ * rounded Minkowski difference; mixed box/capsule pairs use relative
+ * rounded axial sweep or conservative SAT and covering spheres.
+ * Ill-conditioned capsule axes deliberately sweep an enclosing sphere against
  * the stationary primitive. Unsupported/malformed input throws, never clear.
  * Does not mutate snapshots, write poses, or query a native physics world. */
 export function sweepTranslatedPrimitive(moving:ProximityPrimitive,displacement:ProximityVec3,
@@ -349,6 +410,10 @@ export function sweepTranslatedPrimitive(moving:ProximityPrimitive,displacement:
             stationary.radius+safetyGap,moving),'sphere-relative');
     if(moving.kind==='obb'&&stationary.kind==='obb')
         return result(translatedBoxSat(moving.box,displacement,stationary.box,safetyGap),'box-sat');
+    if(moving.kind==='capsule'&&stationary.kind==='obb')
+        return translatedCapsuleBox(moving.capsule,displacement,stationary.box,safetyGap);
+    if(moving.kind==='obb'&&stationary.kind==='capsule')
+        return translatedCapsuleBox(stationary.capsule,times(displacement,-1),moving.box,safetyGap);
     if(moving.kind==='capsule'&&stationary.kind==='capsule'){
         const hit=translatedCapsuleEntry(moving.capsule,displacement,stationary.capsule,safetyGap);
         if(hit!==null)return result(hit.fraction,'capsule-minkowski');

@@ -228,3 +228,7 @@ Enable Physical Motion, Proximity Avoidance, Use Collider Bounds and exactly one
 ### Fixed-orientation Capsule–Capsule narrowphase (3.6d4d4)
 
 Static Shape Sweep now dispatches capsule pairs through rounded Minkowski difference: edges and interior face, including parallel and zero-cylinder cases. Near-parallel ill-conditioned nonzero axes retain conservative sphere fallback. No new settings. Test beside a registered capsule obstacle with Predict Agents Off, frontal stop, skew axes, initial overlap and endpoint contact. Physical followers still publish conservative sphere occupancy (actual capsule publication is a separate phase), so capsule–capsule applies when the obstacle is registered as a capsule. Native NOT RUN; no rotating contact or collision response.
+
+### Fixed-orientation Box–Capsule narrowphase (3.6d4d5)
+
+Mixed primitive pairs use relative motion in the box frame. Axial or point capsules use rounded extruded AABB; skew pairs use continuous SAT and eight inflated midpoint spheres, conservatively combined. Skew contact may be early. Both directions use the same kernel, no new settings. Verify lateral clearance, axial stop/gap, skew stop, rotated axes, and overlap with a registered primitive obstacle. Physical followers still publish sphere occupancy; no rotating own-shape sweep or native collision response. Native NOT RUN.
