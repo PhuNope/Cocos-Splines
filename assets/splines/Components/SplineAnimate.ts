@@ -12,7 +12,7 @@ import {advanceSplinePoolEpoch} from '../Core/SplinePoolLifecycle';
 import {followerControllerRate,revokePooledFollowerControllers} from '../Core/SplineFollowerControlRegistry';
 import {splineHeadwayRegistry} from '../Core/SplineHeadway';
 import {headwayWorldArc} from '../Core/SplineHeadwayWorldArc';
-import {compileTrafficWorldArc,trafficArcSpan,type TrafficWorldArc} from '../Core/SplineTrafficLookahead';
+import {compileTrafficWorldArc,trafficArcSpan,forecastTrafficProximity,type TrafficArcSpan,type TrafficWorldArc} from '../Core/SplineTrafficLookahead';
 import {planTrafficMotion,reconcileTrafficMotion,sampleTrafficMotionPrefix} from '../Core/SplineTrafficMotion';
 import type {WorldArcSample} from '../Core/SplineWorldArcLength';
 import {laneLateralOffset,laneChangeOffset,buildLaneSweepSampler,type LaneSweepLeg} from '../Core/SplineLaneLayout';
@@ -1246,9 +1246,22 @@ export class SplineAnimate extends Component {
             return 'Physical ShortestRoute requires a valid open destination and Stop On Route Arrival.';
         if((!routed&&(this.junctionMode!==JunctionMode.Off||this.enableTrafficCapacity||
             this.isWaitingForTraffic||this.trafficReservation))||
-            this.enableProximityAvoidance||this.enableLanePlacement||this.enableLaneChange||
+            this.enableLanePlacement||this.enableLaneChange||
             this.laneTransition||this._junctionOffsetBlend||this.rerouteAroundTraffic)
             return 'Physical Motion traffic, routing and lane integration are not enabled for this configuration.';
+        if(this.enableProximityAvoidance){
+            // Initial static centerline slice: no prediction, own collider
+            // shape changes or junction admission until separately integrated.
+            if(routed||this.proximityUseColliderBounds||this.proximityUseBoxObb||
+                this.proximityUseCapsule||this.proximityUseMeshCollider||this.proximityPredictAgents||
+                this.proximityPredictAcceleration||this.proximityPredictRotationEnvelope||
+                this.proximityPredictRotatingNarrowphase)
+                return 'Physical Motion proximity integration requires routing Off, manual sphere and static prediction Off.';
+            if(!Number.isFinite(this.proximityRadius)||this.proximityRadius<=0||this.proximityRadius>100||
+                !Number.isFinite(this.proximitySafetyGap)||this.proximitySafetyGap<0||this.proximitySafetyGap>100||
+                !Number.isInteger(this.proximitySweepSamples)||this.proximitySweepSamples<2||this.proximitySweepSamples>64)
+                return 'Invalid Physical Motion proximity settings.';
+        }
         if(routed&&(!Number.isInteger(this.trafficPriority)||this.trafficPriority<0||this.trafficPriority>10))
             return 'Invalid Physical Motion traffic priority.';
         if(this.enableHeadway&&(!Number.isFinite(this.headwayWorldGap)||this.headwayWorldGap<0||
@@ -1541,7 +1554,16 @@ export class SplineAnimate extends Component {
             const rollingClearance=arrival===null&&junction&&destination?this.physicalRollingClearance(junction,spline,dir,destination):0;
             const span=trafficArcSpan(arc,from,dir,arrival??junction?.progress),headway=this.enableHeadway,lane=this.currentLaneId,gap=this.headwayWorldGap;
             const peek=(p:number)=>headway?splineHeadwayRegistry.peek(this,spline,p,dir,sourceArc,false,gap,lane):null;
-            const initial=peek(from),stopDistance=Math.min(1e7,span.availableDistance+rollingClearance,initial?.availableWorldDistance??Infinity);
+            const proximity=this.enableProximityAvoidance,radius=this.proximityRadius,
+                safetyGap=this.proximitySafetyGap,samples=this.proximitySweepSamples;
+            const scan=(leg:TrafficArcSpan)=>proximity?forecastTrafficProximity({
+                owner:this,span:leg,registry:splineProximityRegistry,
+                evaluateWorldPosition:p=>spline.evaluateWorldPosition(p),
+                requestedDistance:leg.availableDistance,radius,safetyGap,samples,
+            }):null;
+            const initial=peek(from),forecast=scan(span);
+            const stopDistance=Math.min(1e7,span.availableDistance+rollingClearance,
+                initial?.availableWorldDistance??Infinity,forecast?.availableDistance??Infinity);
             const targetSpeed=Math.min(1000,this.speed*followerControllerRate(this)),acceleration=this.physicalAcceleration,
                 deceleration=this.physicalDeceleration;
             const plan=planTrafficMotion({speed:same?this.physicalSpeed:0,targetSpeed,acceleration,deceleration,
@@ -1554,6 +1576,8 @@ export class SplineAnimate extends Component {
                 this.source()===spline&&(this.target||this.node)===target&&target.parent===parent&&
                 this._travelDirection===dir&&this.junctionMode===junctionMode&&this.enableTrafficCapacity===capacity&&this.trafficPriority===priority&&this.physicalRollingJunctions===rolling&&
                 sameRoute()&&this.samePhysicalJunction(junction,this.physicalNextJunction(spline,from,dir))&&this.enableHeadway===headway&&(!headway||(this.currentLaneId===lane&&this.headwayWorldGap===gap))&&
+                this.enableProximityAvoidance===proximity&&(!proximity||(this.proximityRadius===radius&&
+                    this.proximitySafetyGap===safetyGap&&this.proximitySweepSamples===samples))&&
                 this.physicalAcceleration===acceleration&&this.physicalDeceleration===deceleration&&
                 Math.min(1000,this.speed*followerControllerRate(this))===targetSpeed&&
                 !this.physicalConfigurationError(spline)&&headwayWorldArc(spline)===sourceArc;
@@ -1569,9 +1593,9 @@ export class SplineAnimate extends Component {
             // without applying the legacy soft-brake multiplier a second time.
             const admit=(desired:number):number=>{
                 const current=this.currentProgress,leg=trafficArcSpan(arc,current,dir,desired);
-                const available=peek(current)?.availableWorldDistance;
-                return available!==undefined&&available!==null&&available<leg.availableDistance?
-                    leg.progressAtTravel(available):desired;
+                const available=Math.min(leg.availableDistance,
+                    peek(current)?.availableWorldDistance??Infinity,scan(leg)?.availableDistance??Infinity);
+                return available<leg.availableDistance?leg.progressAtTravel(available):desired;
             };
             let final=next,interrupted=false;
             for(const hit of this.crossings(spline,from,next,dir)){
@@ -1613,6 +1637,15 @@ export class SplineAnimate extends Component {
                 const blocked=remaining.availableWorldDistance!==null&&remaining.availableWorldDistance<=1e-8;
                 if(blocked&&this.physicalSpeed>1e-7){this.physicalSpeed=0;this.physicalEmergency=true;}
                 this.headwayStatus(blocked,spline,remaining.leader,remaining.nearestWorldGap);
+            }
+            if(!valid()||this.currentProgress!==final||!onCenterline(final)){this.resetPhysicalMotion();return;}
+            if(proximity){
+                const after=scan(trafficArcSpan(arc,final,dir,span.boundary));
+                const blocked=after?.reason==='obstacle'&&after.availableDistance<=1e-8;
+                if(blocked&&this.physicalSpeed>1e-7){this.physicalSpeed=0;this.physicalEmergency=true;}
+                // The forecast distance is along the path, not the existing
+                // event's Euclidean nearestWorldDistance contract.
+                this.proximityStatus(blocked,spline,after?.obstacle??null,null);
             }
             if(!valid()||this.currentProgress!==final||!onCenterline(final)){this.resetPhysicalMotion();return;}
             if(arrival!==null&&final===arrival){

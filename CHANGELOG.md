@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Integrated static Physical Proximity braking on unrouted open centerlines using manual sphere, bounded sampled lookahead and fresh admitted-prefix checks, with blocked/cleared and emergency reconciliation regressions. Prediction, own collider bounds and routed transfers remain guarded; native acceptance pending.
+
 - Added bounded static Physical Proximity world-arc lookahead foundation with sampled window coverage, obstacle/budget distinction and analytic braking regression. Existing registry reused; live follower admission and native acceptance pending.
 
 - Added stopped Physical RoundRobin Junction using the existing shared cursor only at actual Reach, immutable selected-exit retries, FIFO/capacity and callback/mode guards. No speculative cursor changes or rolling transfer; native acceptance pending.

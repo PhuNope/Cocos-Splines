@@ -112,9 +112,9 @@ try {
     let ends=0;physical.onEndReached=[()=>ends++];physical.update(10);
     pn(physical.target.worldPosition.x,20);pn(physical.currentPhysicalSpeed,0);assert.equal(ends,1);assert(!physical.isPlaying);
     physical.update(1);assert.equal(ends,1);
-    physical.restart();physical.enableProximityAvoidance=true;physical.update(1);
+    physical.restart();physical.enableProximityAvoidance=true;physical.proximityPredictAgents=true;physical.update(1);
     assert(!physical.isPlaying&&physical.physicalMotionError.includes('integration'));pn(physical.currentProgress,0);
-    physical.enableProximityAvoidance=false;physical.play();physical.target.worldPosition=new Vec3(50,0,0);physical.update(1);
+    physical.enableProximityAvoidance=false;physical.proximityPredictAgents=false;physical.play();physical.target.worldPosition=new Vec3(50,0,0);physical.update(1);
     assert(!physical.isPlaying&&physical.physicalMotionError.includes('centerline'));
     physical.restart();physical.update(1);pn(physical.currentPhysicalSpeed,2);
     physical.enablePhysicalMotion=false;physical.update(.5);pn(physical.currentPhysicalSpeed,0);
@@ -940,6 +940,50 @@ try {
     // (not world +X), with default opt-out preserving old centerline placement.
     const {splineProximityRegistry}=require(path.join(out,'Core','SplineProximity.js'));
     splineProximityRegistry.clear();
+    // Static physical proximity is a braking boundary AND a fresh
+    // admitted-prefix query. Cross-spline registered obstacles are visible.
+    {
+      const obstacle={};
+      const makePhysical=(progress,direction=1)=>{
+        const f=headFollower(progress,direction);
+        f.enableHeadway=false;f.junctionMode=JunctionMode.Off;
+        f.method=AnimateMethod.Speed;f.enablePhysicalMotion=true;f.speed=6;
+        f.enableProximityAvoidance=true;f.proximityRadius=.5;f.proximitySafetyGap=.25;
+        return f;
+      };
+      splineProximityRegistry.set(obstacle,new Vec3(8,0,0),.5);
+      const f=makePhysical(0);
+      f.update(1);near(f.target.worldPosition.x,1);near(f.currentPhysicalSpeed,2);
+      f.update(5);
+      assert(f.target.worldPosition.x>6.73&&f.target.worldPosition.x<=6.75);
+      near(f.currentPhysicalSpeed,0);assert(f.isPlaying&&f.isProximityBlocked);
+      const stopped=f.currentProgress;f.update(1);near(f.currentProgress,stopped);
+      assert.equal(f.node.events.filter(e=>e.name==='spline-proximity-blocked').length,1);
+      splineProximityRegistry.remove(obstacle);f.update(.5);
+      assert(f.currentProgress>stopped&&!f.isProximityBlocked);near(f.currentPhysicalSpeed,1);
+      assert.equal(f.node.events.filter(e=>e.name==='spline-proximity-cleared').length,1);
+      f.onDisable();
+      splineProximityRegistry.set(obstacle,new Vec3(2,0,0),.5);
+      const reverse=makePhysical(1,-1);reverse.update(6);
+      assert(reverse.target.worldPosition.x>=3.25&&reverse.target.worldPosition.x<3.27);
+      near(reverse.currentPhysicalSpeed,0);assert(reverse.isProximityBlocked);reverse.onDisable();
+      splineProximityRegistry.remove(obstacle);
+      // A marker callback introduces an obstacle after the forecast.
+      const late=makePhysical(0),marker=new SplineTrigger();
+      marker.node=new Node('physical-proximity-marker');marker.spline=road;marker.progress=.2;marker.onEnable();
+      marker.fire=()=>splineProximityRegistry.set(obstacle,new Vec3(4,0,0),.5);
+      late.update(5);
+      assert(late.target.worldPosition.x>=2&&late.target.worldPosition.x<=2.75);
+      near(late.currentPhysicalSpeed,0);assert(late.physicalEmergencyStop);
+      marker.onDisable();late.onDisable();splineProximityRegistry.remove(obstacle);
+      const overlap=makePhysical(.5);splineProximityRegistry.set(obstacle,new Vec3(5,0,0),.5);
+      overlap.update(1);near(overlap.currentProgress,.5);near(overlap.currentPhysicalSpeed,0);
+      assert(overlap.isProximityBlocked);overlap.onDisable();splineProximityRegistry.remove(obstacle);
+      const unsupported=makePhysical(0);unsupported.proximityUseColliderBounds=true;unsupported.update(1);
+      assert(!unsupported.isPlaying&&unsupported.physicalMotionError.includes('proximity integration'));
+      near(unsupported.currentProgress,0);unsupported.onDisable();
+      assert.equal(splineProximityRegistry.size,0);
+    }
     const physicalRoad={...road,node:new Node('physical-lane-road'),
       evaluateRotation:()=>new Quat(0,Math.SQRT1_2,0,Math.SQRT1_2)};
     physicalRoad.node.worldMatrix=road.node.worldMatrix;
