@@ -225,8 +225,12 @@ export function forecastTrafficProximity(input:TrafficProximityLookaheadInput):T
         if(!report||!Number.isFinite(report.fraction)||report.fraction<0||report.fraction>1||
             typeof report.limited!=='boolean')
             throw Error('Invalid traffic proximity query result.');
-        if(report.shapeSweep?.budgetExhausted)
+        if(report.shapeSweep?.budgetExhausted){
+            // An exhausted window did not prove coverage. Preserve only
+            // the previously completed windows, including telemetry.
+            covered=start;
             return result('budget',start,null);
+        }
         if(report.limited||report.fraction<1)
             return result('obstacle',Math.min(end,start+length*report.fraction),report.obstacle??null);
     }

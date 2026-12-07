@@ -309,7 +309,15 @@ try{
  const offsetCapsule={kind:'capsule',capsule:{a:p(4,2),b:p(6,2),radius:.3}};
  published.setAnchoredPrimitive(publisher,p(5),offsetCapsule,4);
  pub=published.get(publisher);near(pub.radius,4);assert(pub.capsule&&!pub.obb);
- near(pub.velocity.y,-2);assert(!published.limit(observer,f=>p(10*f),.3,0).limited);
+ assert.equal(pub.velocity,undefined);assert(!published.limit(observer,f=>p(10*f),.3,0).limited);
+ published.setVelocity(publisher,p(1));
+ published.setAcceleration(publisher,p(2));
+ const shiftedCapsule={kind:'capsule',capsule:{a:p(5,2),b:p(7,2),radius:.3}};
+ published.setAnchoredPrimitive(publisher,p(6),shiftedCapsule,4);
+ near(published.get(publisher).velocity.x,1);near(published.get(publisher).acceleration.x,2);
+ published.setAnchoredPrimitive(publisher,p(7),{kind:'capsule',capsule:{a:p(6,2),b:p(8,2),radius:.3}},4,true);
+ assert.equal(published.get(publisher).velocity,undefined);
+ published.setAnchoredPrimitive(publisher,p(5),offsetCapsule,4);
  assert.throws(()=>published.setAnchoredPrimitive(publisher,p(500),offsetCapsule),/radius/);
  assert(published.get(publisher).capsule);near(published.get(publisher).position.x,5);
  published.set(publisher,p(5),4);assert(!published.get(publisher).capsule);

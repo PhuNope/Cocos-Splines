@@ -1299,6 +1299,18 @@ try {
         near(fallback.position.y,1.2);
         parked.f.onDisable();
       }
+      // Publication invalidates old velocity on shape edits and external
+      // target movement; normal rigid translation retains the estimate.
+      const lifecycle=fixedShape();lifecycle.f.proximityPredictAgents=true;
+      lifecycle.f.update(.5);
+      assert(splineProximityRegistry.get(lifecycle.f).velocity);
+      lifecycle.turn();lifecycle.f.syncSpatialTraffic(true);
+      assert.equal(splineProximityRegistry.get(lifecycle.f).velocity,undefined);
+      splineProximityRegistry.setVelocity(lifecycle.f,new Vec3(1,0,0));
+      lifecycle.f.target.worldPosition=new Vec3(4,0,0);
+      lifecycle.f.syncSpatialTraffic(true);
+      assert.equal(splineProximityRegistry.get(lifecycle.f).velocity,undefined);
+      lifecycle.f.onDisable();
       // Orientation changes with identical AABB diagonal must invalidate
       // the already planned suffix, rather than just checking radius.
       const turnEdit=fixedShape(),turnMarker=new SplineTrigger();

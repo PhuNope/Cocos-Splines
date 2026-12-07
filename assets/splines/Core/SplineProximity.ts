@@ -456,7 +456,7 @@ export class SplineProximityRegistry {
      * continues to describe the anchor, not the geometric shape center.
      * All validation/copying precedes mutation of the owner record. */
     public setAnchoredPrimitive(owner:object,anchor:ProximityPoint,shape:ProximityPrimitive,
-        minimumRadius=0):void{
+        minimumRadius=0,checkExternalPose=false):void{
         if(!ownValid(owner)||!validPoint(anchor)||!finite(minimumRadius)||
             minimumRadius<0||minimumRadius>100)
             throw Error('Invalid anchored proximity occupant.');
@@ -466,7 +466,32 @@ export class SplineProximityRegistry {
         if(!finite(radius)||radius<=0||radius>100)
             throw Error('Invalid anchored proximity radius.');
         const copy=translateProximityPrimitive(shape,{x:0,y:0,z:0});
+        const previous=this.occupants.get(owner);
+        // Motion history describes the old rigid shape. Retain it for
+        // normal translation only; changing shape/offset/orientation or
+        // externally moving the anchor invalidates the old estimate.
+        const relative=(point:ProximityPoint,origin:ProximityPoint)=>
+            [point.x-origin.x,point.y-origin.y,point.z-origin.z];
+        const signature=(value:ProximityPrimitive,origin:ProximityPoint):number[]=>{
+            if(value.kind==='obb')return [1,...relative(value.box.center,origin),
+                value.box.half.x,value.box.half.y,value.box.half.z,
+                ...value.box.axes.flatMap(a=>[a.x,a.y,a.z])];
+            if(value.kind==='capsule')return [2,...relative(value.capsule.a,origin),
+                ...relative(value.capsule.b,origin),value.capsule.radius];
+            return [2,...relative(value.center,origin),...relative(value.center,origin),value.radius];
+        };
+        let stale=false;
+        if(previous){
+            const prior:ProximityPrimitive|null=previous.obb?{kind:'obb',box:previous.obb}:
+                previous.capsule?{kind:'capsule',capsule:previous.capsule}:null;
+            const before=prior?signature(prior,previous.position):[],after=signature(copy,anchor);
+            stale=before.length!==after.length||after.some((x,i)=>
+                Math.abs(x-before[i])>1e-7*Math.max(1,Math.abs(x),Math.abs(before[i])))||
+                Math.abs(radius-previous.radius)>1e-7*Math.max(1,radius)||
+                (checkExternalPose&&d2(anchor,previous.position)>1e-10);
+        }
         this.set(owner,anchor,radius);
+        if(stale)this.clearVelocity(owner);
         const state=this.occupants.get(owner)!;
         if(copy.kind==='obb')state.obb=copy.box;
         else if(copy.kind==='capsule')state.capsule=copy.capsule;

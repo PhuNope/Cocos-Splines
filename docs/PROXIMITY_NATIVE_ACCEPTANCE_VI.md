@@ -236,3 +236,7 @@ Mixed primitive pairs use relative motion in the box frame. Axial or point capsu
 ### Physical anchored shape registration (3.6d4d6)
 
 Fixed-orientation physical Box/Capsule Shape Sweep flags now publish verified inflated world geometry at the actual Target pose; indexed position and velocity remain Target-centered, enclosing radius includes offset and inflation. Other static narrowphase queries can use the published primitive; prediction still uses conservative enclosing spheres. Invalid requested geometry drops the primitive and preserves at least the last published radius, clearing motion estimates. Verify two physical followers with parallel close paths, stationary parked target, offset collider, disable/resize, prediction and registry cleanup. Native NOT RUN; snapshots are not synchronized collision resolution or exact rotating sweeps.
+
+### Shape lifecycle and per-forecast budget (3.6d4d7)
+
+Physical primitive publication/validation reuses a local bounds report within a synchronous operation, re-reading after callbacks. Changed relative geometry or enclosing radius and external anchor movement at update start invalidate published motion history. Static shape lookahead shares 4096 pair dispatches across its windows; budget exhaustion preserves only completed coverage, without claiming an obstacle. Verify ordinary translation history, geometry/offset edit, external seek, pause/disable and dense scene budget stop. No global frame budget or measured native speedup; native NOT RUN.

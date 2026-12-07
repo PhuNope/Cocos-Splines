@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Consolidated physical collider snapshot reads, invalidated anchored shape motion history on geometry/external pose changes, and shared a bounded static pair budget across each lookahead forecast. Exhausted windows no longer claim coverage.
+
 - Added Target-anchored physical primitive registration for fixed-orientation Box/Capsule followers, with offset-inclusive conservative prediction radius, actual pose publication and invalid-geometry sphere fallback. Native acceptance pending.
 
 - Added fixed-orientation Box–Capsule narrowphase with relative motion, rounded axial extrusion and conservative bounded SAT/covering-sphere skew queries. Both motion directions reuse indexed dispatch; native acceptance pending.

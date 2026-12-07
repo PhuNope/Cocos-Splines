@@ -88,6 +88,16 @@ try{
  assert.throws(()=>proximity({...input,requestedDistance:-1}),/Invalid/);
  assert.throws(()=>proximity({...input,evaluateWorldPosition:()=>({x:NaN,y:0,z:0})}),/Invalid/);
  assert.throws(()=>proximity({...input,registry:{limit:()=>({fraction:NaN,limited:false})}}),/result/);
+ // A shape query that exhausts its budget cannot mark that window
+ // as covered or fabricate a blocker. Earlier windows stay available.
+ let budgetWindows=0;
+ q=proximity({...input,registry:{limit:()=>{
+   budgetWindows++;
+   return budgetWindows===1?{fraction:1,limited:false,shapeSweep:{pairTests:8,fallbackTests:0,budgetExhausted:false}}:
+     {fraction:0,limited:true,shapeSweep:{pairTests:1,fallbackTests:0,budgetExhausted:true}};
+ }}});
+ assert.equal(q.reason,'budget');near(q.coveredDistance,2);near(q.availableDistance,2);
+ assert.equal(q.windows,2);assert.equal(q.obstacle,null);
  // Linear spatial envelope uses the entire velocity sweep, not an
  // artificial uniform speed along the query path or per-window time reset.
  registry.set(obstacle,{x:7,y:3,z:0},.5);
