@@ -167,7 +167,35 @@ try{
  assert.equal(query(diagA,p(10*k,10*k),diagB).fraction,null);
  const fallbackPair=query(ownCap,p(10),otherBox);
  assert.equal(fallbackPair.method,'sphere-fallback');assert(fallbackPair.fraction!==null&&fallbackPair.fraction<=.17+1e-5);
- assert.equal(query(ownCap,p(10),{kind:'capsule',capsule:{a:p(5,5),b:p(7,5),radius:.3}}).fraction,null);
+ // Capsule Minkowski: parallel, perpendicular interior face, edges,
+ // rounded corners, overlap, stationary and near-parallel fallback.
+ const capPair=(a,b,r=.3)=>({kind:'capsule',capsule:{a,b,radius:r}});
+ const parallelCap=capPair(p(5),p(7));
+ pair=query(ownCap,p(10),parallelCap);
+ assert.equal(pair.method,'capsule-minkowski');near(pair.fraction,.24);
+ near(query(parallelCap,p(-10),ownCap).fraction,.24);
+ near(query(ownCap,p(10),parallelCap,.4).fraction,.2);
+ assert.equal(query(ownCap,p(10),capPair(p(5,1),p(7,1))).fraction,null);
+ assert.equal(query(ownCap,p(0),capPair(p(1),p(3))).fraction,0);
+ assert.equal(query(ownCap,p(0),parallelCap).fraction,null);
+ near(query(ownCap,p(2.4),parallelCap).fraction,1);
+ near(query(ownCap,p(10),capPair(p(5,.6),p(7,.6))).fraction,.3);
+ assert.equal(query(ownCap,p(10),capPair(p(5,.601),p(7,.601))).fraction,null);
+ const across=capPair(p(0,-2,3),p(0,2,3));
+ near(query(ownCap,p(0,0,6),across).fraction,.4);
+ near(query(across,p(0,0,-6),ownCap).fraction,.4);
+ // Orthogonal cores, contact along the interior face at t=1.
+ near(query(ownCap,p(0,0,2.4),across).fraction,1);
+ assert.equal(query(ownCap,p(0,0,2.3),across).fraction,null);
+ near(query(ownCap,p(0,0,6),capPair(p(2.3,-2,3),p(2.3,2,3))).fraction,
+    (3-Math.sqrt(.36-.09))/6);
+ const pointCap=capPair(p(0),p(0));
+ near(query(pointCap,p(10),parallelCap).fraction,.44);
+ near(query(pointCap,p(10),capPair(p(5),p(5))).fraction,.44);
+ const thin=capPair(p(5),p(7,1e-9));
+ pair=query(ownCap,p(10),thin);assert.equal(pair.method,'sphere-fallback');
+ assert(pair.fraction!==null&&pair.fraction<=.24+1e-5);
+ assert.equal(query(ownCap,p(10),capPair(p(5,5),p(7,5))).fraction,null);
  assert.throws(()=>query(movingBox,p(NaN),ball),/Invalid/);
  assert.throws(()=>query(movingBox,p(1),ball,-1),/Invalid/);
  assert.throws(()=>query({kind:'obb',box:{...movingBox.box,axes:[p(1),p(1),p(0,0,1)]}},p(1),ball),/Invalid/);
@@ -203,6 +231,13 @@ try{
  shapeReg.setCapsule(shapeObstacle,{a:p(5),b:p(6),radius:.3});
  shapeReport=shapeReg.limitPrimitive(shapeOwner,f=>p(f*10),anchored,p(0),0,16);
  assert(shapeReport.limited&&shapeReport.shapeSweep.fallbackTests>0);
+ // Registry automatically dispatches supported capsule pairs without fallback.
+ shapeReg.setCapsule(shapeObstacle,{a:p(5,1),b:p(7,1),radius:.3});
+ shapeReport=shapeReg.limitPrimitive(shapeOwner,f=>p(f*10),ownCap,p(0),0,16);
+ assert(!shapeReport.limited);assert.equal(shapeReport.shapeSweep.fallbackTests,0);
+ shapeReg.setCapsule(shapeObstacle,{a:p(5),b:p(7),radius:.3});
+ shapeReport=shapeReg.limitPrimitive(shapeOwner,f=>p(f*10),ownCap,p(0),0,16);
+ near(shapeReport.fraction,.24,2e-5);assert.equal(shapeReport.shapeSweep.fallbackTests,0);
  shapeReg.setMesh(shapeObstacle,[p(5,-1,-1),p(5,1,-1),p(5,0,1)],[0,1,2]);
  shapeReport=shapeReg.limitPrimitive(shapeOwner,f=>p(f*10),anchored,p(0),0,16);
  assert(shapeReport.limited&&shapeReport.shapeSweep.fallbackTests>0);

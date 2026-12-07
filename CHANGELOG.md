@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added fixed-orientation Capsule–Capsule narrowphase using rounded Minkowski difference with bounded edge/face tests and explicit ill-conditioned-axis fallback. Existing indexed shape sweep dispatch reuses it automatically; native acceptance pending.
+
 - Integrated opt-in fixed-orientation Box/Capsule Shape Sweep in physical follower lookahead, prefix and junction admission, with target-relative geometry guards and budget-aware stops. Prediction and published physical occupancy remain conservative spheres; native acceptance pending.
 
 - Added indexed fixed-orientation primitive registry sweep with explicit Target anchor, conservative AABB/mesh fallback, bounded pair dispatch and shared telemetry. Runtime activation and native acceptance pending.

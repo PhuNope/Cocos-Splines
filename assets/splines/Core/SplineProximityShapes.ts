@@ -208,7 +208,7 @@ export interface PrimitiveSweepResult {
     /** Exact means linear translation, within existing sphere sweep tolerance.
      * SAT padding and omitted near-parallel axes are conservative.
      * Sphere fallback may stop early; never equate it to exact contact. */
-    readonly method:'sphere-relative'|'box-sat'|'sphere-fallback';
+    readonly method:'sphere-relative'|'box-sat'|'capsule-minkowski'|'sphere-fallback';
 }
 export function primitiveEnclosure(shape:ProximityPrimitive):{center:ProximityVec3;radius:number}{
     const bounded=(v:ProximityVec3)=>validVector(v)&&
@@ -264,6 +264,60 @@ function translatedBoxSat(moving:ProximityObb,delta:ProximityVec3,
     }
     return Math.max(0,enter);
 }
+/** Translate one capsule against another by sweeping the origin along
+ * displacement through the rounded Minkowski difference B - A. Its core
+ * is a parallelogram (or a segment/point when axes are parallel/degenerate).
+ * Four edge capsules and the normal slab clipped to the face cover that
+ * rounded core. Near-parallel nonzero cross products use the caller's
+ * enclosing-sphere fallback rather than unstable face classification.
+ * Constant work, no iterative segment-distance search or native queries. */
+function translatedCapsuleEntry(moving:ProximityCapsule,delta:ProximityVec3,
+    stationary:ProximityCapsule,gap:number):{fraction:number|null}|null{
+    const a=subtract(moving.b,moving.a),b=subtract(stationary.b,stationary.a);
+    const la=Math.hypot(a.x,a.y,a.z),lb=Math.hypot(b.x,b.y,b.z);
+    const normal=cross(b,times(a,-1)),area=Math.hypot(normal.x,normal.y,normal.z);
+    // An exactly parallel core is a line. Edges cover it completely.
+    // For a very thin but nondegenerate face do not silently drop it.
+    if(area>0&&area<=1e-7*la*lb)return null;
+    const vertices=[subtract(stationary.a,moving.a),subtract(stationary.b,moving.a),
+        subtract(stationary.b,moving.b),subtract(stationary.a,moving.b)];
+    const origin={x:0,y:0,z:0},radius=moving.radius+gap;
+    let first:number|null=null;
+    const accept=(hit:number|null)=>{if(hit!==null)first=first===null?hit:Math.min(first,hit);};
+    for(let i=0;i<4;i++){
+        accept(sweptSphereCapsuleEntry(origin,delta,
+            {a:vertices[i],b:vertices[(i+1)%4],radius:stationary.radius},radius));
+    }
+    if(area===0)return {fraction:first};
+    const n=times(normal,1/area),v=vertices[0];
+    // Clip [0,1] against n·(p-v) in [-R,R] and the four
+    // inward edge halfspaces. Projection along n leaves edge tests unchanged.
+    let enter=0,exit=1;
+    const pad=1e-8*Math.max(1,la,lb,radius+stationary.radius);
+    const clip=(offset:number,speed:number,limit:number):boolean=>{
+        if(speed===0)return offset<=limit;
+        const t=(limit-offset)/speed;
+        if(speed>0)exit=Math.min(exit,t);else enter=Math.max(enter,t);
+        return enter<=exit;
+    };
+    const planeOffset=-dot(v,n),planeSpeed=dot(delta,n),combined=radius+stationary.radius+pad;
+    if(clip(planeOffset,planeSpeed,combined)&&clip(-planeOffset,-planeSpeed,combined)){
+        let valid=true;
+        // Construct edge normals from the original axes rather than
+        // subtracting large world-offset vertices a second time.
+        const edges=[b,times(a,-1),times(b,-1),a];
+        for(let i=0;i<4;i++){
+            const edge=edges[i],length=Math.hypot(edge.x,edge.y,edge.z);
+            const inward=cross(n,times(edge,1/length));
+            // -inward · (p - vertex) <= pad.
+            if(!clip(dot(inward,vertices[i]),-dot(inward,delta),pad)){
+                valid=false;break;
+            }
+        }
+        if(valid)accept(Math.max(0,enter));
+    }
+    return {fraction:first};
+}
 function spherePrimitiveEntry(start:ProximityVec3,end:ProximityVec3,
     radius:number,shape:ProximityPrimitive):number|null{
     if(shape.kind==='sphere')return sweptSphereCapsuleEntry(start,end,
@@ -273,7 +327,8 @@ function spherePrimitiveEntry(start:ProximityVec3,end:ProximityVec3,
 }
 /** Pure fixed-orientation primitive translation query.
  * Sphere pairs use relative motion (including a moving box/capsule vs a
- * stationary sphere). Box pairs use continuous SAT. Other primitive pairs
+ * stationary sphere). Box pairs use continuous SAT; capsule pairs use a
+ * rounded Minkowski difference. Remaining pairs and ill-conditioned axes
  * deliberately sweep the enclosing sphere of the moving primitive against
  * the stationary primitive. Unsupported/malformed input throws, never clear.
  * Does not mutate snapshots, write poses, or query a native physics world. */
@@ -294,6 +349,10 @@ export function sweepTranslatedPrimitive(moving:ProximityPrimitive,displacement:
             stationary.radius+safetyGap,moving),'sphere-relative');
     if(moving.kind==='obb'&&stationary.kind==='obb')
         return result(translatedBoxSat(moving.box,displacement,stationary.box,safetyGap),'box-sat');
+    if(moving.kind==='capsule'&&stationary.kind==='capsule'){
+        const hit=translatedCapsuleEntry(moving.capsule,displacement,stationary.capsule,safetyGap);
+        if(hit!==null)return result(hit.fraction,'capsule-minkowski');
+    }
     return result(spherePrimitiveEntry(from.center,plus(from.center,displacement),
         from.radius+safetyGap,stationary),'sphere-fallback');
 }
