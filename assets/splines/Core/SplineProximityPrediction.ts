@@ -52,6 +52,10 @@ export interface RotatingQueryBudget {
     readonly meshWork?:number;
 }
 export interface PredictionOptions {
+    /** Swept spatial union of a linearly translating enclosing sphere over
+     * the entire horizon. Independent of query traversal timing; no rotation
+     * or acceleration. Opt-in for physical braking lookahead only. */
+    readonly translationEnvelope?:boolean;
     readonly acceleration?:boolean;
     /** Replace rotating non-spherical narrowphase with its circumscribed sphere.
      * Conservative over the assumed translated center, NOT exact rotation. */

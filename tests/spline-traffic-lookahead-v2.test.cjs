@@ -88,5 +88,39 @@ try{
  assert.throws(()=>proximity({...input,requestedDistance:-1}),/Invalid/);
  assert.throws(()=>proximity({...input,evaluateWorldPosition:()=>({x:NaN,y:0,z:0})}),/Invalid/);
  assert.throws(()=>proximity({...input,registry:{limit:()=>({fraction:NaN,limited:false})}}),/result/);
- console.log('TRAFFIC LOOKAHEAD PASS: world arc inverse, plateau/seam, lane/priority/FIFO nonmutation, static proximity windows and motion boundary.');
+ // Linear spatial envelope uses the entire velocity sweep, not an
+ // artificial uniform speed along the query path or per-window time reset.
+ registry.set(obstacle,{x:7,y:3,z:0},.5);
+ registry.setVelocity(obstacle,{x:0,y:-4,z:0});
+ assert.equal(proximity(input).reason,'clear');
+ const predicted=proximity({...input,predictionSeconds:1});
+ assert.equal(predicted.reason,'obstacle');assert.equal(predicted.obstacle,obstacle);
+ assert(predicted.availableDistance>5.74&&predicted.availableDistance<5.75);
+ const otherWindows=proximity({...input,samples:16,predictionSeconds:1});
+ assert(otherWindows.availableDistance>5.74&&otherWindows.availableDistance<5.75);
+ assert.equal(proximity({...input,predictionSeconds:.1}).reason,'clear');
+ assert.equal(registry.size,1);near(registry.get(obstacle).position.y,3);
+ near(registry.get(obstacle).velocity.y,-4);
+ // Approaching vs receding direction, while the present position is
+ // always included in the envelope even if the obstacle moves away.
+ registry.set(obstacle,{x:7,y:0,z:0},.5);
+ registry.setVelocity(obstacle,{x:-3,y:0,z:0});
+ q=proximity({...input,predictionSeconds:1});
+ assert(q.availableDistance>2.74&&q.availableDistance<2.75);
+ registry.setVelocity(obstacle,{x:3,y:0,z:0});
+ q=proximity({...input,predictionSeconds:1});
+ assert(q.availableDistance>5.74&&q.availableDistance<5.75);
+ q=proximity({...input,span:span(arc,1,-1),predictionSeconds:1});
+ assert(q.availableDistance>.74&&q.availableDistance<.75);
+ registry.clearVelocity(obstacle);
+ q=proximity({...input,predictionSeconds:1});
+ assert(q.availableDistance>5.74&&q.availableDistance<5.75);
+ // Broadphase includes obstacles initially outside the path's AABB.
+ registry.set(obstacle,{x:7,y:12,z:0},.5);
+ registry.setVelocity(obstacle,{x:0,y:-12,z:0});
+ assert.equal(proximity({...input,predictionSeconds:1}).reason,'obstacle');
+ assert.throws(()=>proximity({...input,predictionSeconds:1.01}),/horizon/);
+ assert.throws(()=>registry.limit(owner,f=>({x:f,y:0,z:0}),.5,0,2,1,
+   {translationEnvelope:true,acceleration:true}),/cannot combine/);
+ console.log('TRAFFIC LOOKAHEAD PASS: world arc, lane/priority/FIFO, static and linear envelope proximity, motion boundary.');
 }finally{fs.rmSync(out,{recursive:true,force:true});}

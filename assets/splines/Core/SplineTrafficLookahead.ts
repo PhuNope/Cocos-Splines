@@ -149,7 +149,7 @@ export function forecastTrafficStop(input:TrafficStopLookaheadInput):TrafficStop
     return Object.freeze({span,stopDistance:Number.isFinite(stopDistance)?stopDistance:null,reason,leader,blockedGate});
 }
 
-/** Static proximity lookahead along an already compiled world-arc span.
+/** Static or linear-envelope proximity lookahead along a compiled world-arc span.
  * This is a sampled centerline proposal, not authoritative admission.
  * Query telemetry may change; no occupant, reservation or pose is written.
  * A finite coverage budget must never be mistaken for unbounded clearance. */
@@ -164,6 +164,9 @@ export interface TrafficProximityLookaheadInput {
     readonly samples?:number; // per window, 2..64
     readonly maxSampleDistance?:number; // WORLD arc spacing, .001..10
     readonly maxWindows?:number; // 1..8
+    /** Optional linear spatial union horizon in seconds (0..1). Each window
+     * uses the same snapshot and horizon, never accumulates prediction time. */
+    readonly predictionSeconds?:number;
 }
 export interface TrafficProximityLookahead {
     readonly reason:'clear'|'obstacle'|'budget';
@@ -187,6 +190,9 @@ export function forecastTrafficProximity(input:TrafficProximityLookaheadInput):T
         !Number.isFinite(input.safetyGap)||input.safetyGap<0||input.safetyGap>100)
         throw Error('Invalid traffic proximity lookahead.');
     const samples=input.samples??16,spacing=input.maxSampleDistance??.25,cap=input.maxWindows??8;
+    const prediction=input.predictionSeconds??0;
+    if(!Number.isFinite(prediction)||prediction<0||prediction>1)
+        throw Error('Invalid traffic proximity prediction horizon.');
     if(!Number.isInteger(samples)||samples<2||samples>64||
         !Number.isFinite(spacing)||spacing<.001||spacing>10||
         !Number.isInteger(cap)||cap<1||cap>8)
@@ -208,7 +214,8 @@ export function forecastTrafficProximity(input:TrafficProximityLookaheadInput):T
             if(!v||![v.x,v.y,v.z].every(Number.isFinite))throw Error('Invalid traffic proximity world position.');
             // Some evaluators reuse a mutable vector; own each sample.
             return {x:v.x,y:v.y,z:v.z};
-        },input.radius,input.safetyGap,count,0);
+        },input.radius,input.safetyGap,count,prediction,
+            prediction>0?{translationEnvelope:true}:{});
         windows++;covered=end;
         if(!report||!Number.isFinite(report.fraction)||report.fraction<0||report.fraction>1||
             typeof report.limited!=='boolean')

@@ -108,6 +108,9 @@ export function planSplineProximity(
         if(!Number.isInteger(n)||n<0||n>max)throw Error('Invalid rotating query budget.');
         return n;
     };
+    if(options.translationEnvelope===true&&(options.acceleration===true||
+        options.rotationEnvelope===true||options.rotatingNarrowphase===true))
+        throw Error('Translation envelope cannot combine with other prediction modes.');
     const settings=options.rotatingBudget;
     if(settings!==undefined&&(!settings||typeof settings!=='object'||Array.isArray(settings)))
         throw Error('Invalid rotating query budget.');
@@ -128,6 +131,16 @@ export function planSplineProximity(
            other.radius<=0||other.radius>100)continue;
         nearest=Math.min(nearest,Math.sqrt(d2(start,other.position)));
         const hasVelocity=predictionSeconds>0&&validPredictionVelocity(other.velocity);
+        // A moving enclosing sphere sweeps a capsule. All points on the
+        // candidate path are compared against this same spatial union;
+        // neither path fraction nor window number is a time parameter.
+        const translationEnvelope=options.translationEnvelope===true&&hasVelocity&&
+            predictionMagnitude(other.velocity)>0?{
+                a:other.position,b:{x:other.position.x+other.velocity!.x*predictionSeconds,
+                    y:other.position.y+other.velocity!.y*predictionSeconds,
+                    z:other.position.z+other.velocity!.z*predictionSeconds},
+                radius:other.radius,
+            }:null;
         const useAcceleration=hasVelocity&&options.acceleration===true&&
             validPredictionAcceleration(other.acceleration);
         const rotating=hasVelocity&&options.rotatingNarrowphase===true&&
@@ -147,7 +160,7 @@ export function planSplineProximity(
             const accelerated=useAcceleration?
                 relativeAcceleratedPredictionSegment(previous,point,
                     other.velocity!,other.acceleration!,predictionSeconds,t0,t1):null;
-            const relative=!accelerated&&hasVelocity&&
+            const relative=!translationEnvelope&&!accelerated&&hasVelocity&&
                 predictionMagnitude(other.velocity)>0?
                 relativePredictionSegment(previous,point,other.velocity!,
                     predictionSeconds,t0,t1):null;
@@ -159,9 +172,11 @@ export function planSplineProximity(
             const threshold=sweepRadius+other.radius;
             if(metrics)metrics.segmentTests++;
             const useSphere=rotating||useEnvelope||sweepRadius>200;
-            const meshMetrics=other.mesh&&(!useSphere||shape?.kind==='mesh')?{triangleTests:0,visitedNodes:0}:undefined;
+            const meshMetrics=!translationEnvelope&&other.mesh&&(!useSphere||shape?.kind==='mesh')?{triangleTests:0,visitedNodes:0}:undefined;
             let entry:number|null;
-            if(shape&&pivot){
+            if(translationEnvelope){
+                entry=sweptSphereCapsuleEntry(previous,point,translationEnvelope,radius+safetyGap);
+            }else if(shape&&pivot){
                 // After the shared budget is exhausted, use the entire
                 // pivot-centred envelope for this segment. Do not skip
                 // later owners, even if earlier owners consumed the budget.
