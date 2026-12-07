@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added restricted ideal fixed-up world-chord compiler from a rigid target-local primitive and proper world transform; cross-knot and unsupported transforms remain excluded, runtime unchanged.
+
 - Added indexed frozen-frame piece admission with explicit envelope/model padding and shared pair-test budget; no runtime activation or native pose certificate.
 
 - Added combined adaptive fixed-up pose envelopes with outward-rounded position and rotation padding, shared subdivision budgets and knot-side endpoint coverage. Engine-model validation and certified runtime sweep remain pending.

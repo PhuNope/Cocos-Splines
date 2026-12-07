@@ -8,7 +8,7 @@ try{
  const {sweptSphereAabbEntry,aabbFromCenterHalfExtents,sweptSphereObbEntry,validProximityObb,sweptSphereCapsuleEntry,validProximityCapsule,sweepTranslatedPrimitive,sweepRigidPrimitive,compilePrimitivePoseMotion,rebasePrimitivePose}=
      require(path.join(out,'Core/SplineProximityShapes.js'));
  const {SplineProximityRegistry}=require(path.join(out,'Core/SplineProximity.js'));
- const {boundCubicChordEnvelope,planPiecewiseChordEnvelope,planProgressChordEnvelope,boundCubicTangentEnvelope,boundCubicFixedUpEnvelope,planPiecewisePoseEnvelope,planProgressPoseEnvelope}=require(path.join(out,'Core/SplineCubicDeviation.js'));
+ const {boundCubicChordEnvelope,planPiecewiseChordEnvelope,planProgressChordEnvelope,boundCubicTangentEnvelope,boundCubicFixedUpEnvelope,planPiecewisePoseEnvelope,planProgressPoseEnvelope,compileFrozenFramePieces}=require(path.join(out,'Core/SplineCubicDeviation.js'));
  const {bezier,segment,buildArcLUT,parameterAtDistance,bezierTangent,norm,cross,sub,mag,mul}=require(path.join(out,'Core/SplineMath.js'));
  const {buildProximityTriangleMesh,sweptSphereTriangleEntry,sweptSphereMeshEntry}=
      require(path.join(out,'Core/SplineProximityMesh.js'));
@@ -740,6 +740,48 @@ try{
      center:p(.5),half:p(1,.1,.1),axes:[p(1),p(0,1),p(0,0,1)]}}};
  assert.equal(frozenRegistry.limitFrozenFramePieces(frozenOwner,[frozenBox],0,0).status,'clear');
  assert.equal(frozenRegistry.limitFrozenFramePieces(frozenOwner,[{...frozenBox,padding:.8}],0,0).status,'uncertain');
+
+
+ // Restricted compiler reconstructs the target-local shape at each
+ // ideal midpoint frame in world coordinates, not the endpoint frame.
+ const rigidMatrix=[0,-1,0,1,0,0,0,0,1],rigidOrigin=p(10,20,3);
+ const compileOpts={tolerance:.05,upHint:planarUp,worldLinear:rigidMatrix,worldOrigin:rigidOrigin};
+ const localCapsule={kind:'capsule',capsule:{a:p(0,0,-1),b:p(0,0,1),radius:.1}};
+ const compiled=compileFrozenFramePieces(poseLut,.1,.4,localCapsule,compileOpts);
+ assert.equal(compiled.status,'bounded',compiled.reason);assert(compiled.pieces.length>1);
+ assert.equal(compiled.model,'ideal-fixed-up-world-chords');
+ assert(Object.isFrozen(compiled.pieces));assert(Object.isFrozen(compiled.pieces[0].shape.capsule.a));
+ const mapRigid=v=>p(-v.y,v.x,v.z);
+ const compiledControl=segment(poseLut.knots,0,false);
+ const referencePlan=planPiecewisePoseEnvelope(poseLut,.1,.4,{
+     ...compileOpts,worldLinear:rigidMatrix,pivotRadius:1.1000001100000003});
+ for(let i=0;i<compiled.pieces.length;i++){
+     const piece=compiled.pieces[i],ref=referencePlan.pieces[i];
+     const fw=mapRigid(frameAt(compiledControl,ref.frame.referenceU)[2]);
+     const a=piece.shape.capsule.a,b=piece.shape.capsule.b;
+     near(mag(sub(sub(b,a),mul(fw,2))),0,1e-8);
+     if(i>0)assert.deepEqual(piece.start,compiled.pieces[i-1].end);
+ }
+ const reverseCompiled=compileFrozenFramePieces(poseLut,.4,.1,localCapsule,{...compileOpts,direction:-1});
+ assert.equal(reverseCompiled.status,'bounded');assert.deepEqual(reverseCompiled.pieces[0].start,compiled.pieces.at(-1).end);
+ const stationaryCompiled=compileFrozenFramePieces(poseLut,.2,.2,
+     {kind:'sphere',center:p(.2,0,0),radius:.1},compileOpts);
+ assert.equal(stationaryCompiled.status,'bounded');assert.equal(stationaryCompiled.pieces.length,1);
+ assert.deepEqual(stationaryCompiled.pieces[0].start,stationaryCompiled.pieces[0].end);
+ const budgetCompiled=compileFrozenFramePieces(poseLut,.1,.4,localCapsule,{...compileOpts,maxPieces:1});
+ assert.equal(budgetCompiled.reason,'budget');assert.equal(budgetCompiled.pieces.length,1);
+ assert.notDeepEqual(budgetCompiled.covered,budgetCompiled.to);
+ assert.equal(compileFrozenFramePieces(poseLut,.1,.9,localCapsule,compileOpts).reason,'knot-transition');
+ for(const bad of [[2,0,0,0,1,0,0,0,1],[-1,0,0,0,1,0,0,0,1],[1,.1,0,0,1,0,0,0,1]]){
+     const rejected=compileFrozenFramePieces(poseLut,.1,.4,localCapsule,{...compileOpts,worldLinear:bad});
+     assert.equal(rejected.reason,'unsupported-transform');assert.equal(rejected.pieces.length,0);
+ }
+ assert.equal(compileFrozenFramePieces(poseLut,.1,.4,localCapsule,
+     {...compileOpts,worldOrigin:p(1e6)}).reason,'sweep-domain');
+ const compiledRegistry=new SplineProximityRegistry();
+ assert.equal(compiledRegistry.limitFrozenFramePieces({},compiled.pieces,0,.0001).status,'clear');
+ compiledRegistry.set({},compiled.pieces[0].start,.3);
+ assert.equal(compiledRegistry.limitFrozenFramePieces({},compiled.pieces,0,.0001).status,'uncertain');
 
  // Exact moving sphere against double-sided WORLD triangles.
  const tri=[p(4,-2,-2),p(4,2,-2),p(4,0,2)];

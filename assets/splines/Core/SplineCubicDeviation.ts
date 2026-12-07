@@ -8,6 +8,8 @@
  */
 import * as M from './SplineMath';
 import type {ArcLUT,V3} from './SplineMath';
+import {primitiveEnclosure,type ProximityPrimitive} from './SplineProximityShapes';
+import type {FrozenFrameSweepPiece} from './SplineProximity';
 export type CubicControls=readonly [V3,V3,V3,V3];
 /** Row-major linear part of a shared affine map. Translation cancels. */
 export type AffineLinearMetric=readonly [number,number,number,number,number,number,number,number,number];
@@ -1024,4 +1026,94 @@ export function planProgressPoseEnvelope(lut:ArcLUT,fromProgress:number,toProgre
         throw Error('Invalid pose envelope progress.');
     return planPiecewisePoseEnvelope(lut,M.parameterAtDistance(lut,fromProgress*lut.total),
         M.parameterAtDistance(lut,toProgress*lut.total),options);
+}
+
+/** Restricted ideal fixed-up model compiler. The input primitive is in
+ * target-local rigid coordinates, with the target pivot at (0,0,0).
+ * World position uses the supplied matrix; orientation uses a common
+ * proper rigid rotation reconstructed from its columns. The caller
+ * still owns the native pose/geometry witness and model-error allowance.
+ * No knot-side rotation interpolation or arbitrary engine frame implied. */
+export interface FrozenFrameCompileOptions extends Omit<PiecewisePoseOptions,'pivotRadius'|'worldLinear'>{
+    readonly worldLinear:AffineLinearMetric;
+    readonly worldOrigin:V3;
+}
+export interface FrozenFrameCompileResult{
+    readonly model:'ideal-fixed-up-world-chords';
+    readonly status:'bounded'|'unresolved';
+    readonly reason:PiecewisePosePlan['reason']|'unsupported-transform'|'knot-transition'|'sweep-domain';
+    readonly pieces:ReadonlyArray<FrozenFrameSweepPiece>;
+    readonly from:Readonly<CubicPathLocation>;
+    readonly to:Readonly<CubicPathLocation>;
+    readonly covered:Readonly<CubicPathLocation>;
+    readonly visited:number;
+}
+/** Generate the envelope and reconstruct its frozen shape together from
+ * the same LUT, avoiding detached/stale externally supplied plan data.
+ * Restrict to one cubic (including stationary spans). Refuse a whole
+ * requested range that crosses a knot, even if its first piece is clear.
+ * An unresolved result is never authority for the requested suffix. */
+export function compileFrozenFramePieces(lut:ArcLUT,fromT:number,toT:number,
+    localShape:ProximityPrimitive,options:FrozenFrameCompileOptions):FrozenFrameCompileResult{
+    if(!lut||!Number.isInteger(lut.segments)||lut.segments<1||
+        !Number.isFinite(fromT)||fromT<0||fromT>1||!Number.isFinite(toT)||toT<0||toT>1||
+        !options||!options.worldOrigin||!axes.every(k=>Number.isFinite(options.worldOrigin[k]))||
+        options.maxPieces!==undefined&&(!Number.isInteger(options.maxPieces)||options.maxPieces<1||options.maxPieces>256))
+        throw Error('Invalid frozen-frame compiler settings.');
+    const m=snapshotAffineLinear(options.worldLinear),origin={...options.worldOrigin};
+    const locate=(t:number)=>{const scaled=t*lut.segments,segment=Math.min(lut.segments-1,Math.floor(scaled));
+        return Object.freeze({segment,u:scaled-segment});};
+    const from=locate(fromT),to=locate(toT),pieces:FrozenFrameSweepPiece[]=[];
+    let covered=from,visited=0;
+    const finish=(reason:FrozenFrameCompileResult['reason']):FrozenFrameCompileResult=>
+        Object.freeze({model:'ideal-fixed-up-world-chords',status:reason==='proved'?'bounded':'unresolved',
+            reason,pieces:Object.freeze(pieces),from,to,covered,visited});
+    const columns=[{x:m[0],y:m[3],z:m[6]},{x:m[1],y:m[4],z:m[7]},{x:m[2],y:m[5],z:m[8]}];
+    const dot=(a:V3,b:V3)=>a.x*b.x+a.y*b.y+a.z*b.z;
+    // Proper rigid transform only; reflection, scale and shear are not
+    // supported. Near-unit floating rotations are orthonormalized for the
+    // ideal frame; model allowance must cover any native difference.
+    if(columns.some((v,i)=>Math.abs(dot(v,v)-1)>1e-8||
+        columns.some((w,j)=>i!==j&&Math.abs(dot(v,w))>1e-8))||
+        Math.abs(dot(M.cross(columns[0],columns[1]),columns[2])-1)>1e-8)
+        return finish('unsupported-transform');
+    if(from.segment!==to.segment)return finish('knot-transition');
+    const right=M.norm(columns[0]),forward=M.norm(M.cross(right,columns[1])),
+        correctedUp=M.cross(forward,right);
+    const rotate=(p:V3)=>M.add(M.add(M.mul(right,p.x),M.mul(correctedUp,p.y)),M.mul(forward,p.z));
+    const world=(p:V3)=>M.add(origin,applyAffineLinear(m,p));
+    const enclosure=primitiveEnclosure(localShape);
+    // Derive pivot radius from actual geometry, never a caller estimate.
+    const radius=up((enclosure.radius+M.mag(enclosure.center))*(1+1e-7));
+    if(!Number.isFinite(radius)||radius<=0||radius>100)return finish('sweep-domain');
+    const plan=planPiecewisePoseEnvelope(lut,fromT,toT,{...options,maxPieces:options.maxPieces??256,
+        worldLinear:m,pivotRadius:radius});
+    visited=plan.visited;
+    const bounded=(p:V3)=>axes.every(k=>Number.isFinite(p[k])&&Math.abs(p[k])<=1e5);
+    for(const piece of plan.pieces){
+        const e=piece.envelope,start=world(e.start),end=world(e.end);
+        if(!bounded(start)||!bounded(end)||piece.totalPadding>100)return finish('sweep-domain');
+        const controls=M.segment(lut.knots,piece.segment,lut.closed);
+        const f=M.norm(M.mul(M.bezierTangent(...controls,piece.frame.referenceU),plan.direction));
+        const r=M.norm(M.cross(plan.upHint,f)),u=M.cross(f,r);
+        if([r,u,f].some(v=>!axes.every(k=>Number.isFinite(v[k]))||Math.abs(dot(v,v)-1)>1e-8))
+            return finish('sweep-domain');
+        const vector=(v:V3)=>rotate(M.add(M.add(M.mul(r,v.x),M.mul(u,v.y)),M.mul(f,v.z)));
+        const point=(v:V3)=>Object.freeze(M.add(start,vector(v)));
+        let shape:ProximityPrimitive;
+        if(localShape.kind==='sphere')shape={kind:'sphere',center:point(localShape.center),radius:localShape.radius};
+        else if(localShape.kind==='capsule')shape={kind:'capsule',capsule:Object.freeze({
+            a:point(localShape.capsule.a),b:point(localShape.capsule.b),radius:localShape.capsule.radius})};
+        else{
+            const b=localShape.box;
+            const worldAxes:[V3,V3,V3]=[vector(b.axes[0]),vector(b.axes[1]),vector(b.axes[2])];
+            worldAxes.forEach(v=>Object.freeze(v));Object.freeze(worldAxes);
+            shape={kind:'obb',box:Object.freeze({center:point(b.center),half:Object.freeze({...b.half}),axes:worldAxes})};
+        }
+        try{primitiveEnclosure(shape);}catch{return finish('sweep-domain');}
+        pieces.push(Object.freeze({start:Object.freeze(start),end:Object.freeze(end),
+            shape:Object.freeze(shape),padding:piece.totalPadding}));
+        covered=Object.freeze({segment:piece.segment,u:e.to});
+    }
+    return finish(plan.reason);
 }
