@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Enabled stopped rotating primitive junction admission across supported physical routing modes, with exit-direction pose checks before reservation, budget-aware holds and post-switch context guards. Rolling rotational carry remains disabled.
+
 - Enabled guarded aligned Box/Capsule Shape Sweep runtime for open non-routed physical motion, retaining orbit sphere lookahead and direct pose-write clearance plus bounded rigid segment admission. Routed alignment and tighter certified curve envelopes remain pending.
 
 - Added immutable sampled pose-to-rigid-motion adapter with world quaternion deltas, bounded angular steps, source-relative primitive reconstruction, and shared follower alignment evaluator. Rotating runtime admission remains pending.

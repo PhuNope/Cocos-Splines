@@ -965,6 +965,63 @@ try {
       assert.equal(splineTrafficGate.count(gate,1),0);
       physicalProximity.remove(seamObstacle);shapeSeam.update(.1);shapeSeam.update(.1);
       assert.equal(shapeSeam.currentSpline,dst);shapeSeam.onDisable();gate.onReach=[];
+      // Rotating shape seams must admit the destination orientation
+      // before a slot is acquired. Cover each stopped routing mode.
+      const rotatingSeam=(mode=JunctionMode.FirstOther,capsule=false)=>{
+        const f=withProximity(mode),body=capsule?new CapsuleCollider():new BoxCollider();
+        body.node=f.target;body.center=new Vec3(.5,0,0);
+        if(capsule){body.radius=.2;body.cylinderHeight=2;body.direction=0;}
+        else body.size=new Vec3(2,.4,.4);
+        const angle=()=>2*Math.atan2(f.target.worldRotation.z,f.target.worldRotation.w);
+        Object.defineProperty(body.node,'worldMatrix',{get:()=>{
+          const c=Math.cos(angle()),s=Math.sin(angle()),p=f.target.worldPosition;
+          return {m00:c,m01:s,m02:0,m04:-s,m05:c,m06:0,m08:0,m09:0,m10:1,m12:p.x,m13:p.y,m14:p.z};
+        }});
+        Object.defineProperty(body,'worldBounds',{get:()=>{
+          const c=Math.cos(angle()),s=Math.sin(angle()),p=f.target.worldPosition;
+          return {center:new Vec3(p.x+.5*c,p.y+.5*s,p.z),halfExtents:capsule?
+            new Vec3(Math.abs(c)+.2,Math.abs(s)+.2,.2):
+            new Vec3(Math.abs(c)+.2*Math.abs(s),Math.abs(s)+.2*Math.abs(c),.2)};
+        }});
+        f.proximityUseColliderBounds=true;f.proximityCollider=body;
+        f.proximityUseBoxObb=!capsule;f.proximityUseCapsule=capsule;
+        f.alignToSpline=true;f.physicalRollingJunctions=true;
+        f.alignRotation=(s)=>s===dst?new Quat(0,0,Math.SQRT1_2,Math.SQRT1_2):new Quat(0,0,0,1);
+        return f;
+      };
+      for(const mode of [JunctionMode.FirstOther,JunctionMode.Manual,JunctionMode.RoundRobin,JunctionMode.ShortestRoute]){
+        const f=rotatingSeam(mode,mode===JunctionMode.RoundRobin);
+        let reaches=0,switched=0;
+        gate.onReach=[e=>{reaches++;if(mode===JunctionMode.Manual)e.follower.requestJunctionExit(1);
+          // Source orientation misses the obstacle; destination and
+          // conservative orbit sphere intersect it.
+          physicalProximity.set(seamObstacle,new Vec3(5,1.4,0),.2);}];
+        gate.onSwitch=[e=>{switched++;near(e.target.worldRotation.z,Math.SQRT1_2);}];
+        f.update(5);assert(f.isWaitingForTraffic&&f.isProximityBlocked,f.physicalMotionError);
+        near(f.currentProgress,.5);near(f.currentPhysicalSpeed,0);
+        near(f.target.worldRotation.z,0);assert.equal(switched,0);
+        assert.equal(splineTrafficGate.count(gate,1),0);assert.equal(splineTrafficGate.waiting(gate,1),0);
+        physicalProximity.remove(seamObstacle);
+        f.update(.1);assert(f.isWaitingForTraffic&&!f.isProximityBlocked);
+        f.update(.1);assert.equal(f.currentSpline,dst);near(f.target.worldRotation.z,Math.SQRT1_2);
+        near(f.currentPhysicalSpeed,0);assert.equal(reaches,1);assert.equal(switched,1);
+        assert.equal(splineTrafficGate.count(gate,1),1);
+        f.onDisable();assert.equal(splineTrafficGate.count(gate,1),0);
+      }
+      // Rigid budget denial holds before capacity without inventing a blocker.
+      const budgetSeam=rotatingSeam(),savedRigid=physicalProximity.limitRigidPrimitive;
+      gate.onReach=[()=>{
+        physicalProximity.limitRigidPrimitive=()=>({fraction:0,limited:true,stopped:true,obstacle:null,
+          nearestWorldDistance:null,rigidShapeSweep:{status:'budget',intervals:256,pairTests:1,
+            fallbackIntervals:0,fallbackCandidates:0}});
+      }];
+      gate.onSwitch=[];
+      try{
+        budgetSeam.update(5);assert(budgetSeam.isWaitingForTraffic&&!budgetSeam.isProximityBlocked);
+        near(budgetSeam.target.worldRotation.z,0);assert.equal(splineTrafficGate.count(gate,1),0);
+      }finally{physicalProximity.limitRigidPrimitive=savedRigid;}
+      budgetSeam.update(.1);assert.equal(budgetSeam.currentSpline,dst);near(budgetSeam.currentPhysicalSpeed,0);
+      budgetSeam.onDisable();gate.onReach=[];gate.onSwitch=[];
       const bad=make();dst.evaluateWorldPosition=p=>new Vec3(6+p*10,0,0);dstRevision++;
       bad.update(1);assert(!bad.isPlaying&&bad.physicalMotionError.includes('coincident'));near(bad.currentProgress,0);
       assert.equal(splineTrafficGate.count(gate,1),0);bad.onDisable();gate.onDisable();

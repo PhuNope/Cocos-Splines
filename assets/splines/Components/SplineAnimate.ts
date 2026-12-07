@@ -1321,9 +1321,8 @@ export class SplineAnimate extends Component {
                     this.proximityUseBoxObb===this.proximityUseCapsule||!bounds.valid||
                     (this.proximityUseBoxObb&&!bounds.obb)||(this.proximityUseCapsule&&!bounds.capsule))
                     return 'Physical Motion shape sweep requires one verified BoxCollider or CapsuleCollider and Use Collider Bounds On.';
-                if(this.alignToSpline&&(this.junctionMode!==JunctionMode.Off||
-                    this.upMode===SplineUpMode.TargetLocal))
-                    return 'Physical Motion rotating shape sweep currently requires Junction Mode Off and non-TargetLocal Up.';
+                if(this.alignToSpline&&this.upMode===SplineUpMode.TargetLocal)
+                    return 'Physical Motion rotating shape sweep requires non-TargetLocal Up.';
                 try{this.physicalProximityRadius(bounds);}catch{
                     return 'Invalid Physical Motion shape sweep enclosing radius.';
                 }
@@ -1448,7 +1447,7 @@ export class SplineAnimate extends Component {
     /** Even a zero-distance seam needs a fresh overlap query. Use a
      * constant destination centerline position (not the source registration).
      * Excludes this follower; no pose or reservation mutation. */
-    private physicalEntryProximity(spline:SplineContainer,progress:number){
+    private physicalEntryProximity(spline:SplineContainer,progress:number,dir:Direction){
         if(!this.enableProximityAvoidance)return null;
         const p=spline.evaluateWorldPosition(progress),bounds=this.proximityBounds();
         const shape=this.physicalPrimitive(bounds),radius=this.physicalProximityRadius(bounds,shape);
@@ -1456,8 +1455,10 @@ export class SplineAnimate extends Component {
             radius,this.proximitySafetyGap,2,seconds,
             seconds>0?{translationEnvelope:true,accelerationEnvelope:this.proximityPredictAcceleration,
                 spatialRotationEnvelope:this.proximityPredictRotationEnvelope}:{});
-        const present=shape?splineProximityRegistry.limitPrimitive(this,()=>({x:p.x,y:p.y,z:p.z}),
-            shape.primitive,shape.anchor,this.proximitySafetyGap,2):query(0);
+        const present=shape?(this.alignToSpline?
+            this.physicalAlignedAdmission(spline,progress,dir):
+            splineProximityRegistry.limitPrimitive(this,()=>({x:p.x,y:p.y,z:p.z}),
+                shape.primitive,shape.anchor,this.proximitySafetyGap,2)):query(0);
         // A forecast never overrides a present overlap. Future occupancy
         // may independently deny even a zero-distance transfer.
         return present.limited||!this.proximityPredictAgents?present:query(this.proximityPredictionHorizon);
@@ -1548,15 +1549,15 @@ export class SplineAnimate extends Component {
      * model used by apply(). A direct pivot-sphere chord is mandatory as
      * a conservative guard, including when pose compilation is unsupported.
      * No claim that this models native rigid-body motion between writes. */
-    private physicalAlignedAdmission(spline:SplineContainer,progress:number,dir:Direction):boolean{
+    private physicalAlignedAdmission(spline:SplineContainer,progress:number,dir:Direction){
         const bounds=this.proximityBounds(),shape=this.physicalPrimitive(bounds);
-        if(!shape)return false;
+        if(!shape)throw Error('Physical Motion rotating shape sweep lost verified geometry.');
         const radius=this.physicalProximityRadius(bounds,shape),target=this.target||this.node;
         const dest=spline.evaluateWorldPosition(progress),start=shape.anchor;
         const gap=this.proximitySafetyGap;
         const chord=splineProximityRegistry.limit(this,f=>({x:start.x+(dest.x-start.x)*f,
             y:start.y+(dest.y-start.y)*f,z:start.z+(dest.z-start.z)*f}),radius,gap,2);
-        if(chord.limited)return false;
+        if(chord.limited)return chord;
         // The full pivot sphere is already cleared. A large angular step
         // or unavailable model may retain that conservative permission,
         // but may never reduce the required clearance.
@@ -1568,21 +1569,25 @@ export class SplineAnimate extends Component {
             plan=compilePrimitivePoseMotion(shape.primitive,source,[
                 {...source,fraction:0},{position:dest,rotation,fraction:.5},
                 {position:dest,rotation:final,fraction:1}]);
-        }catch{return true;}
+        }catch{return chord;}
         let remaining=256;
         for(const leg of plan.segments){
             const report=splineProximityRegistry.limitRigidPrimitive(this,leg.shape,leg.motion,gap,
                 {maxIntervals:remaining});
             remaining=Math.max(0,remaining-(report.rigidShapeSweep?.intervals??remaining));
-            if(report.limited)return false;
+            if(report.limited)return report;
         }
-        return true;
+        return chord;
     }
     /** One-leg lookahead: use the next destination stop, never assume
      * further junctions will admit. Tangents are approximated by short
      * directional world-arc chords; sharp or degenerate turns stop. */
     private physicalRollingClearance(stop:PhysicalJunctionStop,source:SplineContainer,dir:Direction,
         destination:{spline:SplineContainer;progress:number;direction:Direction}):number{
+        // Aligned primitive transfers may rotate at a stationary seam.
+        // No rolling carry across a discontinuous orientation.
+        if(this.enableProximityAvoidance&&this.alignToSpline&&
+            (this.proximityUseBoxObb||this.proximityUseCapsule))return 0;
         if(!this.physicalRollingJunctions||this.junctionMode===JunctionMode.Manual||
             this.junctionMode===JunctionMode.RoundRobin||!splineTrafficGate.canEnter(this,stop.junction,stop.exitIndex,
             stop.link.maxFollowers,stop.link.trafficSignal===JunctionTrafficSignal.Green,this.trafficPriority))return 0;
@@ -1604,7 +1609,7 @@ export class SplineAnimate extends Component {
         const x=a.x-b.x,y=a.y-b.y,z=a.z-b.z,u=d.x-c.x,v=d.y-c.y,w=d.z-c.z;
         const n=Math.hypot(x,y,z)*Math.hypot(u,v,w);
         if(!Number.isFinite(n)||n<=1e-14||(x*u+y*v+z*w)/n<.9999)return 0;
-        if(this.physicalEntryProximity(destination.spline,destination.progress)?.limited)return 0;
+        if(this.physicalEntryProximity(destination.spline,destination.progress,destination.direction)?.limited)return 0;
         let clearance=Math.min(outgoing.availableDistance,
             this.physicalProximityForecast(destination.spline,outgoing)?.availableDistance??Infinity);
         if(this.enableHeadway){
@@ -1667,11 +1672,16 @@ export class SplineAnimate extends Component {
         const carry=this.physicalSafeCarry(arrivalSpeed,clearance);
         const emergency=this.physicalEmergency||(arrivalSpeed>1e-7&&carry===0);
         this.physicalSpeed=0;this.physicalEmergency=emergency;
-        const entryProximity=this.physicalEntryProximity(destination.spline,destination.progress);
+        const rotatingShape=this.enableProximityAvoidance&&this.alignToSpline&&
+            (this.proximityUseBoxObb||this.proximityUseCapsule);
+        const expectedRotation=rotatingShape?this.normalizedMotionQuaternion(
+            this.alignedWorldRotation(destination.spline,destination.progress,0,destination.direction)):null;
+        if(rotatingShape&&!expectedRotation)throw Error('Invalid Physical Motion rotating junction pose.');
+        const entryProximity=this.physicalEntryProximity(destination.spline,destination.progress,destination.direction);
         if(entryProximity?.limited){
             // No new queue or slot while spatial admission is denied.
             // Existing queue/occupied slot retains legacy lifetime.
-            if(!entryProximity.shapeSweep?.budgetExhausted)
+            if(!entryProximity.shapeSweep?.budgetExhausted&&entryProximity.rigidShapeSweep?.status!=='budget')
                 this.proximityStatus(true,spline,entryProximity.obstacle,entryProximity.nearestWorldDistance);
             return;
         }
@@ -1689,6 +1699,7 @@ export class SplineAnimate extends Component {
                 if(report.nearestWorldGap!==null&&report.nearestWorldGap<=Math.max(1e-8,this.headwayWorldGap))return;
             }
         }
+        const carryShape=this.physicalPrimitive()?.witness??null;
         if(!this.admitTraffic(wait.junction,{index:wait.exitIndex,link:wait.link}))return;
         this.cancelTrafficWait();this.resetPhysicalMotion();
         const epoch=this.physicalEpoch,parent=target.parent,sourceArc=headwayWorldArc(destination.spline);
@@ -1701,13 +1712,18 @@ export class SplineAnimate extends Component {
             this.enableProximityAvoidance,this.proximityRadius,this.proximitySafetyGap,this.proximitySweepSamples,
             this.proximityPredictAgents,this.proximityPredictionHorizon,this.proximityPredictAcceleration,
             this.proximityPredictRotationEnvelope,this.proximityUseColliderBounds,this.proximityCollider,
-            this.alignToSpline,this.proximityUseBoxObb,this.proximityUseCapsule];
-        const context=carrySettings(),carryShape=this.physicalPrimitive()?.witness??null;
+            this.alignToSpline,this.proximityUseBoxObb,this.proximityUseCapsule,
+            this.upMode,this.upReference,this.forwardAxis,this.orient2D,this.orient2DAngleOffset,
+            this.rotationOffset.x,this.rotationOffset.y,this.rotationOffset.z];
+        const context=carrySettings();
         this.commitJunctionSwitch(wait.junction,wait.entryIndex,{index:wait.exitIndex,link:wait.link},
             wait.direction,spline,wait.progress,true);
         // Callbacks may seek, pause, replace the target or edit the destination.
         // Never publish a carried speed into that new context.
-        if(this.playing&&this.enablePhysicalMotion&&this.physicalEpoch===epoch&&
+        const actualRotation=rotatingShape?this.normalizedMotionQuaternion(target.worldRotation):null;
+        const sameRotation=!rotatingShape||!!actualRotation&&!!expectedRotation&&
+            Math.abs(actualRotation.reduce((sum,x,i)=>sum+x*expectedRotation[i],0))>=1-1e-10;
+        if(this.playing&&this.enablePhysicalMotion&&this.physicalEpoch===epoch&&sameRotation&&
             this.source()===destination.spline&&this.currentProgress===destination.progress&&
             this._travelDirection===destination.direction&&(this.target||this.node)===target&&
             target.parent===parent&&!this.physicalConfigurationError(destination.spline)&&
@@ -1868,7 +1884,7 @@ export class SplineAnimate extends Component {
                 const available=Math.min(leg.availableDistance,
                     peek(current)?.availableWorldDistance??Infinity,scan(leg)?.availableDistance??Infinity);
                 const allowed=available<leg.availableDistance?leg.progressAtTravel(available):desired;
-                return rotatingShape&&allowed!==current&&!this.physicalAlignedAdmission(spline,allowed,dir)?
+                return rotatingShape&&allowed!==current&&this.physicalAlignedAdmission(spline,allowed,dir).limited?
                     current:allowed;
             };
             let final=next,interrupted=false;
