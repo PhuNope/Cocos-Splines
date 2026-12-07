@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added bounded pure rotating own-primitive sweep foundation with explicit signed fixed-axis motion, midpoint-orientation envelopes and fail-closed interval search. Registry/runtime integration and native validation pending.
+
 - Consolidated physical collider snapshot reads, invalidated anchored shape motion history on geometry/external pose changes, and shared a bounded static pair budget across each lookahead forecast. Exhausted windows no longer claim coverage.
 
 - Added Target-anchored physical primitive registration for fixed-orientation Box/Capsule followers, with offset-inclusive conservative prediction radius, actual pose publication and invalid-geometry sphere fallback. Native acceptance pending.

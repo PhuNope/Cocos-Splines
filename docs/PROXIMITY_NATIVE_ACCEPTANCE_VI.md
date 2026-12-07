@@ -240,3 +240,7 @@ Fixed-orientation physical Box/Capsule Shape Sweep flags now publish verified in
 ### Shape lifecycle and per-forecast budget (3.6d4d7)
 
 Physical primitive publication/validation reuses a local bounds report within a synchronous operation, re-reading after callbacks. Changed relative geometry or enclosing radius and external anchor movement at update start invalidate published motion history. Static shape lookahead shares 4096 pair dispatches across its windows; budget exhaustion preserves only completed coverage, without claiming an obstacle. Verify ordinary translation history, geometry/offset edit, external seek, pause/disable and dense scene budget stop. No global frame budget or measured native speedup; native NOT RUN.
+
+### Rotating own primitive foundation (3.6d4e1)
+
+Pure sweepRigidPrimitive models one fixed world axis and signed angle around a linearly translating pivot. Midpoint orientation sweeps with rotation displacement padding conservatively exclude intervals; unresolved intervals stop at their lower bound. Whole pivot sphere fallback covers unsupported inflated gaps. Verify intermediate contact with clear endpoints, full revolution and reverse rotation, offset capsule/box, combined translation and rotation, and budget exhaustion. Core only: not exact TOI, not arbitrary spline alignment, no native pose or registry changes. Native NOT RUN.

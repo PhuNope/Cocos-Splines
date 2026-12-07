@@ -5,7 +5,7 @@ const root=path.resolve(__dirname,'..'),out=fs.mkdtempSync(path.join(os.tmpdir()
 try{
  cp.execFileSync('tsc',['-p',path.join(root,'tsconfig.runtime.json'),
      '--noEmit','false','--outDir',out],{stdio:'pipe'});
- const {sweptSphereAabbEntry,aabbFromCenterHalfExtents,sweptSphereObbEntry,validProximityObb,sweptSphereCapsuleEntry,validProximityCapsule,sweepTranslatedPrimitive}=
+ const {sweptSphereAabbEntry,aabbFromCenterHalfExtents,sweptSphereObbEntry,validProximityObb,sweptSphereCapsuleEntry,validProximityCapsule,sweepTranslatedPrimitive,sweepRigidPrimitive}=
      require(path.join(out,'Core/SplineProximityShapes.js'));
  const {SplineProximityRegistry}=require(path.join(out,'Core/SplineProximity.js'));
  const {buildProximityTriangleMesh,sweptSphereTriangleEntry,sweptSphereMeshEntry}=
@@ -323,6 +323,54 @@ try{
  published.set(publisher,p(5),4);assert(!published.get(publisher).capsule);
  assert(published.limit(observer,f=>p(10*f),.3,0).limited);
  published.clear();
+
+ // Rotating own primitive: explicit signed fixed-axis motion, not just
+ // endpoint poses. An intermediate turn may collide even if both ends clear.
+ const rigid=(shape,obstacle,angle,displacement=p(0),pivot=p(0),opts={},gap=0)=>
+    sweepRigidPrimitive(shape,{pivot,displacement,axis:p(0,0,1),angle},obstacle,gap,opts);
+ const turningBall={kind:'sphere',center:p(0,1.7),radius:.2};
+ let rotatingResult=rigid(movingBox,turningBall,Math.PI);
+ assert.equal(rotatingResult.status,'uncertain');
+ assert(rotatingResult.lower>0&&rotatingResult.lower<.5);
+ assert(rotatingResult.upper-rotatingResult.lower<=.001);
+ assert.equal(rotatingResult.reason,'tolerance');assert(Object.isFrozen(rotatingResult));
+ assert.equal(query(movingBox,p(0),turningBall).fraction,null);
+ assert.equal(rigid(movingBox,{...turningBall,center:p(0,4)},Math.PI).status,'clear');
+ // Signed angle and full revolution, not shortest quaternion arc.
+ const orbitSphere={kind:'sphere',center:p(2),radius:.2};
+ const quarterBall={kind:'sphere',center:p(0,2),radius:.2};
+ rotatingResult=rigid(orbitSphere,quarterBall,2*Math.PI);
+ assert.equal(rotatingResult.status,'uncertain');
+ assert(rotatingResult.lower>.20&&rotatingResult.lower<.25);
+ assert.equal(rigid(orbitSphere,quarterBall,-Math.PI/2).status,'clear');
+ assert.equal(rigid(orbitSphere,quarterBall,Math.PI/2).status,'uncertain');
+ const swingCap={kind:'capsule',capsule:{a:p(1),b:p(3),radius:.2}};
+ assert.equal(rigid(swingCap,{kind:'sphere',center:p(0,2.5),radius:.2},Math.PI).status,'uncertain');
+ assert.equal(rigid(swingCap,{kind:'sphere',center:p(0,4),radius:.2},Math.PI).status,'clear');
+ // Combined rotation and translation crosses an intermediate target.
+ rotatingResult=rigid(orbitSphere,{kind:'sphere',center:p(5,2),radius:.2},Math.PI,p(10));
+ assert.equal(rotatingResult.status,'uncertain');
+ assert(rotatingResult.lower>.35&&rotatingResult.lower<.5);
+ // Zero angle retains the same conservative first-contact neighborhood.
+ rotatingResult=rigid(movingBox,ball,0,p(10));
+ assert.equal(rotatingResult.status,'uncertain');
+ assert(rotatingResult.lower<=.25&&rotatingResult.upper>=.249);
+ // Existing overlap cannot be cleared; zero budget fails closed.
+ rotatingResult=rigid(movingBox,{kind:'sphere',center:p(0),radius:.2},0);
+ assert.equal(rotatingResult.status,'uncertain');near(rotatingResult.lower,0);
+ rotatingResult=rigid(movingBox,turningBall,Math.PI,p(0),p(0),{maxIntervals:1});
+ assert.equal(rotatingResult.status,'uncertain');assert.equal(rotatingResult.reason,'budget');
+ assert.equal(rotatingResult.intervals,1);near(rotatingResult.lower,0);
+ rotatingResult=rigid(movingBox,turningBall,Math.PI,p(0),p(0),{maxIntervals:0});
+ assert.equal(rotatingResult.status,'uncertain');assert.equal(rotatingResult.intervals,0);
+ // Gap beyond the inflated-kernel domain uses whole pivot sphere.
+ rotatingResult=rigid(movingBox,{kind:'sphere',center:p(0,150),radius:.2},Math.PI,p(0),p(0),{},100);
+ assert.equal(rotatingResult.status,'clear');assert.equal(rotatingResult.fallbackIntervals,1);
+ assert.throws(()=>rigid(movingBox,ball,NaN),/Invalid/);
+ assert.throws(()=>rigid(movingBox,ball,0,p(0),p(500)),/orbit/);
+ assert.throws(()=>rigid(movingBox,ball,0,p(0),p(0),{maxIntervals:257}),/budget/);
+ assert.throws(()=>sweepRigidPrimitive(movingBox,{pivot:p(0),displacement:p(0),axis:p(0),angle:1},ball),/axis/);
+ assert.deepEqual(movingBox.box.center,p(0));assert.deepEqual(orbitSphere.center,p(2));
 
  // Exact moving sphere against double-sided WORLD triangles.
  const tri=[p(4,-2,-2),p(4,2,-2),p(4,0,2)];

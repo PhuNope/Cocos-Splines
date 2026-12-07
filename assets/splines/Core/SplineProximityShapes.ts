@@ -431,3 +431,96 @@ export function translateProximityPrimitive(shape:ProximityPrimitive,delta:Proxi
     if(shape.kind==='obb')return {kind:'obb',box:{...copyProximityObb(shape.box),center:plus(shape.box.center,delta)}};
     return {kind:'capsule',capsule:{a:plus(shape.capsule.a,delta),b:plus(shape.capsule.b,delta),radius:shape.capsule.radius}};
 }
+
+/** One explicitly modeled motion: the pivot travels along a straight
+ * segment while the initial WORLD shape rotates about a fixed WORLD
+ * axis at a constant signed angular rate. Not arbitrary spline alignment
+ * or endpoint quaternion interpolation with unknown intermediate poses. */
+export interface PrimitiveRigidMotion{
+    readonly pivot:ProximityVec3;
+    readonly displacement:ProximityVec3;
+    readonly axis:ProximityVec3;
+    readonly angle:number; // signed radians, full revolutions preserved
+}
+export const MAX_RIGID_PRIMITIVE_INTERVALS=256;
+export type RigidPrimitiveSweepResult=
+    {readonly status:'clear';readonly intervals:number;readonly fallbackIntervals:number}|
+    {readonly status:'uncertain';readonly lower:number;readonly upper:number;
+        readonly reason:'budget'|'tolerance';readonly intervals:number;readonly fallbackIntervals:number};
+/** Conservative first not-excluded interval for a rotating own primitive
+ * against a stationary primitive. For each interval, freeze the shape at
+ * its midpoint orientation, translate its pivot along the interval, and
+ * inflate the gap by a bound on every point's rotation displacement.
+ * Search left first; never skip unresolved intervals to claim clearance.
+ * No exact TOI or overlap witness is claimed even at tolerance.
+ * Bounded pair dispatches; no native transform or registry writes. */
+export function sweepRigidPrimitive(moving:ProximityPrimitive,motion:PrimitiveRigidMotion,
+    stationary:ProximityPrimitive,safetyGap=0,
+    options:{fractionTolerance?:number;maxIntervals?:number}={}):RigidPrimitiveSweepResult{
+    const tolerance=options.fractionTolerance??1e-3,cap=options.maxIntervals??MAX_RIGID_PRIMITIVE_INTERVALS;
+    const bounded=(v:ProximityVec3)=>validVector(v)&&[v.x,v.y,v.z].every(x=>Math.abs(x)<=1e5);
+    if(!motion||!bounded(motion.pivot)||!bounded(motion.displacement)||!bounded(motion.axis)||
+        !finite(motion.angle)||Math.abs(motion.angle)>8*Math.PI||
+        !finite(safetyGap)||safetyGap<0||safetyGap>100||
+        !finite(tolerance)||tolerance<1e-6||tolerance>.1||
+        !Number.isInteger(cap)||cap<0||cap>MAX_RIGID_PRIMITIVE_INTERVALS)
+        throw Error('Invalid rigid primitive motion or budget.');
+    const axisLength=Math.hypot(motion.axis.x,motion.axis.y,motion.axis.z);
+    if(Math.abs(axisLength-1)>1e-8)throw Error('Invalid rigid primitive rotation axis.');
+    const own=primitiveEnclosure(moving),other=primitiveEnclosure(stationary);
+    if(!bounded(own.center)||!bounded(other.center))throw Error('Invalid rigid primitive world domain.');
+    const orbit=(own.radius+Math.hypot(own.center.x-motion.pivot.x,own.center.y-motion.pivot.y,
+        own.center.z-motion.pivot.z))*(1+1e-7);
+    if(!finite(orbit)||orbit<=0||orbit>100)throw Error('Invalid rigid primitive orbit radius.');
+    const axis=times(motion.axis,1/axisLength),pivot={...motion.pivot},travel={...motion.displacement};
+    const rotate=(v:ProximityVec3,angle:number):ProximityVec3=>{
+        const c=Math.cos(angle),s=Math.sin(angle);
+        return plus(plus(times(v,c),times(cross(axis,v),s)),times(axis,dot(axis,v)*(1-c)));
+    };
+    const at=(orientation:number,position:number):ProximityPrimitive=>{
+        const angle=motion.angle*orientation,anchor=plus(pivot,times(travel,position));
+        const transform=(p:ProximityVec3)=>plus(anchor,rotate(subtract(p,pivot),angle));
+        if(moving.kind==='sphere')return {kind:'sphere',center:transform(moving.center),radius:moving.radius};
+        if(moving.kind==='capsule')return {kind:'capsule',capsule:{
+            a:transform(moving.capsule.a),b:transform(moving.capsule.b),radius:moving.capsule.radius}};
+        const box=moving.box;
+        return {kind:'obb',box:{center:transform(box.center),half:{...box.half},
+            axes:[rotate(box.axes[0],angle),rotate(box.axes[1],angle),rotate(box.axes[2],angle)]}};
+    };
+    let intervals=0,fallbackIntervals=0;
+    const unresolved=(lo:number,hi:number,reason:'budget'|'tolerance'):RigidPrimitiveSweepResult=>
+        Object.freeze({status:'uncertain',lower:lo,upper:hi,reason,intervals,fallbackIntervals});
+    const stack=[{lo:0,hi:1}];
+    while(stack.length){
+        const {lo,hi}=stack.pop()!;
+        if(intervals>=cap)return unresolved(lo,hi,'budget');
+        intervals++;
+        const width=hi-lo,mid=(lo+hi)/2;
+        const padding=Math.min(2*orbit,orbit*Math.abs(motion.angle)*width/2)+
+            1e-7*Math.max(1,orbit);
+        const delta=times(travel,width);
+        let hit:number|null;
+        if(safetyGap+padding<=100){
+            try{
+                const q=sweepTranslatedPrimitive(at(mid,lo),delta,stationary,safetyGap+padding);
+                hit=q.fraction;
+                if(q.method==='sphere-fallback')fallbackIntervals++;
+            }catch{
+                // A precise kernel domain failure is not clearance.
+                fallbackIntervals++;
+                hit=sweepTranslatedPrimitive({kind:'sphere',center:plus(pivot,times(travel,lo)),
+                    radius:orbit},delta,stationary,safetyGap).fraction;
+            }
+        }else{
+            // The whole pivot sphere covers every orientation; avoid
+            // exceeding the supported gap/radius of the primitive kernels.
+            fallbackIntervals++;
+            hit=sweepTranslatedPrimitive({kind:'sphere',center:plus(pivot,times(travel,lo)),
+                radius:orbit},delta,stationary,safetyGap).fraction;
+        }
+        if(hit===null)continue;
+        if(width<=tolerance)return unresolved(lo,hi,'tolerance');
+        stack.push({lo:mid,hi},{lo,hi:mid});
+    }
+    return Object.freeze({status:'clear',intervals,fallbackIntervals});
+}
