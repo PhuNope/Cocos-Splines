@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added Target-anchored physical primitive registration for fixed-orientation Box/Capsule followers, with offset-inclusive conservative prediction radius, actual pose publication and invalid-geometry sphere fallback. Native acceptance pending.
+
 - Added fixed-orientation Box–Capsule narrowphase with relative motion, rounded axial extrusion and conservative bounded SAT/covering-sphere skew queries. Both motion directions reuse indexed dispatch; native acceptance pending.
 
 - Added fixed-orientation Capsule–Capsule narrowphase using rounded Minkowski difference with bounded edge/face tests and explicit ill-conditioned-axis fallback. Existing indexed shape sweep dispatch reuses it automatically; native acceptance pending.

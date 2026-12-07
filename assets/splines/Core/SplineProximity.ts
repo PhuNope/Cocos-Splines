@@ -450,6 +450,32 @@ export class SplineProximityRegistry {
         // explicit republication against the current pose before exact mode.
         this.pivotOffsets.remove(owner);
     }
+    /** Publish a verified world primitive without moving the indexed center
+     * away from the Target anchor. The public radius encloses the entire
+     * offset shape for prediction as well as broadphase. Existing velocity
+     * continues to describe the anchor, not the geometric shape center.
+     * All validation/copying precedes mutation of the owner record. */
+    public setAnchoredPrimitive(owner:object,anchor:ProximityPoint,shape:ProximityPrimitive,
+        minimumRadius=0):void{
+        if(!ownValid(owner)||!validPoint(anchor)||!finite(minimumRadius)||
+            minimumRadius<0||minimumRadius>100)
+            throw Error('Invalid anchored proximity occupant.');
+        const enclosure=primitiveEnclosure(shape);
+        const radius=Math.max(minimumRadius,
+            (enclosure.radius+Math.sqrt(d2(anchor,enclosure.center)))*(1+1e-7));
+        if(!finite(radius)||radius<=0||radius>100)
+            throw Error('Invalid anchored proximity radius.');
+        const copy=translateProximityPrimitive(shape,{x:0,y:0,z:0});
+        this.set(owner,anchor,radius);
+        const state=this.occupants.get(owner)!;
+        if(copy.kind==='obb')state.obb=copy.box;
+        else if(copy.kind==='capsule')state.capsule=copy.capsule;
+        else{
+            // Preserve an offset sphere as a degenerate capsule so static
+            // queries use its actual center, rather than the anchor.
+            state.capsule={a:{...copy.center},b:{...copy.center},radius:copy.radius};
+        }
+    }
     /** Register an explicit world OBB. Its circumscribed sphere is computed
      * internally to keep the center-based broadphase conservative.
      * Call setObb again after any transform/size change; set() resets shape. */

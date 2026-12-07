@@ -1271,9 +1271,33 @@ try {
         const expected=capsule?4.55:4.75;
         assert(b.f.target.worldPosition.x>expected-.02&&b.f.target.worldPosition.x<=expected);
         near(b.f.currentPhysicalSpeed,0);assert(b.f.isProximityBlocked);
+        const published=splineProximityRegistry.get(b.f);
+        near(published.position.x,b.f.target.worldPosition.x);
+        assert(capsule?published.capsule:published.obb);
+        assert(published.radius>=b.f.proximityEffectiveRadius);
         splineProximityRegistry.remove(obstacle);b.f.update(.5);
         assert(!b.f.isProximityBlocked&&b.f.currentPhysicalSpeed>0);
         b.f.onDisable();
+      }
+      // Two physical followers can now see one another's actual fixed
+      // shape. The paused publisher uses its actual target pose, not the
+      // centerline it last traversed.
+      for(const capsule of [false,true]){
+        const parked=fixedShape(capsule),passing=fixedShape(!capsule);
+        parked.f.pause();parked.f.target.worldPosition=new Vec3(5,1.2,0);
+        parked.f.update(.01);
+        const registered=splineProximityRegistry.get(parked.f);
+        near(registered.position.y,1.2);
+        assert(capsule?registered.capsule:registered.obb);
+        passing.f.update(5);near(passing.f.currentProgress,1);
+        assert(!passing.f.isProximityBlocked,passing.f.physicalMotionError);
+        passing.f.onDisable();
+        parked.body.enabled=false;parked.f.update(.01);
+        const fallback=splineProximityRegistry.get(parked.f);
+        assert(!fallback.obb&&!fallback.capsule);
+        assert(fallback.radius>=registered.radius);
+        near(fallback.position.y,1.2);
+        parked.f.onDisable();
       }
       // Orientation changes with identical AABB diagonal must invalidate
       // the already planned suffix, rather than just checking radius.

@@ -294,6 +294,28 @@ try{
  assert.throws(()=>shapeReg.limitPrimitive(shapeOwner,f=>p(1e8),anchored,p(0),0),/position/);
  assert.equal(anchored.box.center.x,1);assert.equal(shapeReg.size,1);shapeReg.clear();
 
+ // Anchored publication keeps prediction centered on Target, while
+ // static narrowphase uses the actual offset primitive.
+ const published=new SplineProximityRegistry(),publisher={},observer={};
+ const offsetBox={kind:'obb',box:{center:p(5,2),half:p(2,.2,.2),axes}};
+ published.setAnchoredPrimitive(publisher,p(5),offsetBox);
+ let pub=published.get(publisher);
+ near(pub.position.x,5);near(pub.position.y,0);near(pub.obb.center.y,2);
+ assert(pub.radius>=Math.hypot(2,.2,.2)+2);
+ assert(!published.limit(observer,f=>p(10*f),.3,0).limited);
+ published.setVelocity(publisher,p(0,-2));
+ assert(published.limit(observer,f=>p(10*f),.3,0,16,1,{translationEnvelope:true}).limited);
+ offsetBox.box.center.y=99;near(published.get(publisher).obb.center.y,2);
+ const offsetCapsule={kind:'capsule',capsule:{a:p(4,2),b:p(6,2),radius:.3}};
+ published.setAnchoredPrimitive(publisher,p(5),offsetCapsule,4);
+ pub=published.get(publisher);near(pub.radius,4);assert(pub.capsule&&!pub.obb);
+ near(pub.velocity.y,-2);assert(!published.limit(observer,f=>p(10*f),.3,0).limited);
+ assert.throws(()=>published.setAnchoredPrimitive(publisher,p(500),offsetCapsule),/radius/);
+ assert(published.get(publisher).capsule);near(published.get(publisher).position.x,5);
+ published.set(publisher,p(5),4);assert(!published.get(publisher).capsule);
+ assert(published.limit(observer,f=>p(10*f),.3,0).limited);
+ published.clear();
+
  // Exact moving sphere against double-sided WORLD triangles.
  const tri=[p(4,-2,-2),p(4,2,-2),p(4,0,2)];
  near(sweptSphereTriangleEntry(p(0),p(10),...tri,.5),.35);

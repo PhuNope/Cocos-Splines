@@ -21,7 +21,7 @@ import {measuredPredictionAngularSpeed,measuredPredictionAngularVelocity,validPr
 import {colliderProximityRadius,colliderWorldObb,colliderWorldCapsule,uniformColliderParentMatrix,rigidBoxProximityRadius,rigidCapsuleProximityRadius,type ColliderWorldBounds} from '../Core/SplineColliderBounds';
 import {meshColliderWorldBvh} from '../Core/SplineMeshColliderAdapter';
 import type {ProximityTriangleMesh} from '../Core/SplineProximityMesh';
-import {aabbFromCenterHalfExtents,type ProximityAabb,type ProximityObb,type ProximityCapsule,type ProximityPrimitive} from '../Core/SplineProximityShapes';
+import {aabbFromCenterHalfExtents,primitiveEnclosure,type ProximityAabb,type ProximityObb,type ProximityCapsule,type ProximityPrimitive} from '../Core/SplineProximityShapes';
 import { SplineModifiers } from './SplineModifiers';
 import {createModifierValues,type ModifierValues} from '../Core/SplineModifierMath';
 import {offsetFrameKey,buildSharedOffsetArc} from '../Core/SplineOffsetArcFrames';
@@ -858,14 +858,29 @@ export class SplineAnimate extends Component {
             const position=this.blendedWorldPosition(spline!,clamp01(this.currentProgress));
             const collider=this.proximityBounds();
             if(this.enablePhysicalMotion){
-                // Physical movers sweep a target-centered sphere. Register
-                // that same conservative representation for other followers.
-                // Invalid native bounds cannot shrink a previously published
-                // sphere; own physical playback rejects invalid bounds.
                 const previous=splineProximityRegistry.get(this);
-                const radius=this.proximityUseColliderBounds&&!collider.valid?
-                    Math.max(collider.radius,previous?.radius??0):collider.radius;
-                splineProximityRegistry.set(this,position,radius);
+                const shapeRequested=this.proximityUseBoxObb||this.proximityUseCapsule;
+                const anchor=(this.target||this.node).worldPosition;
+                let published=false;
+                if(shapeRequested){
+                    try{
+                        const shape=this.physicalPrimitive();
+                        if(shape){
+                            // Prediction remains centered on the actual
+                            // Target, including the collider's offset.
+                            splineProximityRegistry.setAnchoredPrimitive(this,shape.anchor,
+                                shape.primitive,collider.radius);
+                            published=true;
+                        }
+                    }catch{/* Invalid shape: retain the last enclosing sphere. */}
+                }
+                if(!published){
+                    const invalid=this.proximityUseColliderBounds&&(!collider.valid||shapeRequested);
+                    const radius=invalid?Math.max(collider.radius,previous?.radius??0):collider.radius;
+                    splineProximityRegistry.set(this,this.proximityUseColliderBounds?anchor:position,radius);
+                    if(invalid||previous?.obb||previous?.capsule)
+                        splineProximityRegistry.clearVelocity(this);
+                }
             }else if(collider.mesh){
                 splineProximityRegistry.setBuiltMesh(this,collider.mesh);
             }else if(collider.capsule){
@@ -1299,6 +1314,9 @@ export class SplineAnimate extends Component {
                     this.proximityUseBoxObb===this.proximityUseCapsule||!bounds.valid||
                     (this.proximityUseBoxObb&&!bounds.obb)||(this.proximityUseCapsule&&!bounds.capsule))
                     return 'Physical Motion shape sweep requires one verified BoxCollider or CapsuleCollider, Use Collider Bounds On and Align To Spline Off.';
+                try{this.physicalProximityRadius();}catch{
+                    return 'Invalid Physical Motion shape sweep enclosing radius.';
+                }
             }
             if(this.proximityUseColliderBounds&&!this.proximityBounds().valid)
                 return 'Physical Motion collider integration requires valid Target/child bounds; Align To Spline requires a verified BoxCollider or CapsuleCollider and uniform parent.';
@@ -1467,6 +1485,15 @@ export class SplineAnimate extends Component {
         const report=this.proximityBounds();
         if(this.proximityUseColliderBounds&&!report.valid)
             throw Error('Physical Motion collider integration lost valid bounds.');
+        const shape=this.physicalPrimitive();
+        if(shape){
+            const envelope=primitiveEnclosure(shape.primitive),a=shape.anchor,b=envelope.center;
+            const radius=Math.max(report.radius,(envelope.radius+
+                Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z))*(1+1e-7));
+            if(!Number.isFinite(radius)||radius>100)
+                throw Error('Invalid Physical Motion shape sweep enclosing radius.');
+            return radius;
+        }
         return report.radius;
     }
     private physicalProximityForecast(spline:SplineContainer,span:TrafficArcSpan){
@@ -1705,9 +1732,11 @@ export class SplineAnimate extends Component {
                 primitiveWitness=this.physicalPrimitive()?.witness??null;
             const sameBounds=()=>{
                 if(!useBounds)return true;
-                const report=this.proximityBounds();
-                return report.valid&&this.alignToSpline===alignBounds&&
-                    Math.abs(report.radius-effectiveRadius)<=1e-7*Math.max(1,effectiveRadius);
+                try{
+                    const report=this.proximityBounds();
+                    return report.valid&&this.alignToSpline===alignBounds&&
+                        Math.abs(this.physicalProximityRadius()-effectiveRadius)<=1e-7*Math.max(1,effectiveRadius);
+                }catch{return false;}
             };
             const sameProximity=()=>this.enableProximityAvoidance===proximity&&(!proximity||(
                 this.proximityUseColliderBounds===useBounds&&this.proximityCollider===collider&&sameBounds()&&

@@ -232,3 +232,7 @@ Static Shape Sweep now dispatches capsule pairs through rounded Minkowski differ
 ### Fixed-orientation Box–Capsule narrowphase (3.6d4d5)
 
 Mixed primitive pairs use relative motion in the box frame. Axial or point capsules use rounded extruded AABB; skew pairs use continuous SAT and eight inflated midpoint spheres, conservatively combined. Skew contact may be early. Both directions use the same kernel, no new settings. Verify lateral clearance, axial stop/gap, skew stop, rotated axes, and overlap with a registered primitive obstacle. Physical followers still publish sphere occupancy; no rotating own-shape sweep or native collision response. Native NOT RUN.
+
+### Physical anchored shape registration (3.6d4d6)
+
+Fixed-orientation physical Box/Capsule Shape Sweep flags now publish verified inflated world geometry at the actual Target pose; indexed position and velocity remain Target-centered, enclosing radius includes offset and inflation. Other static narrowphase queries can use the published primitive; prediction still uses conservative enclosing spheres. Invalid requested geometry drops the primitive and preserves at least the last published radius, clearing motion estimates. Verify two physical followers with parallel close paths, stationary parked target, offset collider, disable/resize, prediction and registry cleanup. Native NOT RUN; snapshots are not synchronized collision resolution or exact rotating sweeps.
