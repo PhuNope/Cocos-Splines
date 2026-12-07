@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added bounded static Physical Proximity world-arc lookahead foundation with sampled window coverage, obstacle/budget distinction and analytic braking regression. Existing registry reused; live follower admission and native acceptance pending.
+
 - Added stopped Physical RoundRobin Junction using the existing shared cursor only at actual Reach, immutable selected-exit retries, FIFO/capacity and callback/mode guards. No speculative cursor changes or rolling transfer; native acceptance pending.
 
 - Added stopped Physical Manual Junction with synchronous Reach exit selection, no speculative gate request, same-exit FIFO retries and no-choice source continuation. Rolling carry is disabled for Manual; native acceptance pending.

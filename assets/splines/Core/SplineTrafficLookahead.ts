@@ -4,6 +4,7 @@
 import {worldArcDistanceAt,type WorldArcSample} from './SplineWorldArcLength';
 import type {SplineHeadwayRegistry,TravelDirection} from './SplineHeadway';
 import type {SplineTrafficGate} from './SplineTrafficGate';
+import type {SplineProximityRegistry,ProximityPoint} from './SplineProximity';
 
 const unit=(n:number)=>Number.isFinite(n)&&n>=0&&n<=1;
 const ownerValid=(o:object)=>!!o&&typeof o==='object';
@@ -146,4 +147,74 @@ export function forecastTrafficStop(input:TrafficStopLookaheadInput):TrafficStop
         }
     }
     return Object.freeze({span,stopDistance:Number.isFinite(stopDistance)?stopDistance:null,reason,leader,blockedGate});
+}
+
+/** Static proximity lookahead along an already compiled world-arc span.
+ * This is a sampled centerline proposal, not authoritative admission.
+ * Query telemetry may change; no occupant, reservation or pose is written.
+ * A finite coverage budget must never be mistaken for unbounded clearance. */
+export interface TrafficProximityLookaheadInput {
+    readonly owner:object;
+    readonly span:TrafficArcSpan;
+    readonly registry:Pick<SplineProximityRegistry,'limit'>;
+    readonly evaluateWorldPosition:(progress:number)=>ProximityPoint;
+    readonly requestedDistance:number;
+    readonly radius:number;
+    readonly safetyGap:number;
+    readonly samples?:number; // per window, 2..64
+    readonly maxSampleDistance?:number; // WORLD arc spacing, .001..10
+    readonly maxWindows?:number; // 1..8
+}
+export interface TrafficProximityLookahead {
+    readonly reason:'clear'|'obstacle'|'budget';
+    /** Distance requested, clipped to the explicit traversal boundary. */
+    readonly requestedDistance:number;
+    /** Distance actually scanned, including the final queried window. */
+    readonly coveredDistance:number;
+    /** Usable sampled prefix. Always bounded by coveredDistance. */
+    readonly availableDistance:number;
+    readonly obstacle:object|null;
+    readonly windows:number;
+}
+export function forecastTrafficProximity(input:TrafficProximityLookaheadInput):TrafficProximityLookahead{
+    if(!input||!ownerValid(input.owner)||!input.span||!input.registry||
+        typeof input.registry.limit!=='function'||typeof input.evaluateWorldPosition!=='function'||
+        typeof input.span.progressAtTravel!=='function'||
+        !Number.isFinite(input.span.availableDistance)||input.span.availableDistance<0||
+        input.span.availableDistance>MAX_WORLD_LENGTH||
+        !Number.isFinite(input.requestedDistance)||input.requestedDistance<0||input.requestedDistance>MAX_WORLD_LENGTH||
+        !Number.isFinite(input.radius)||input.radius<=0||input.radius>100||
+        !Number.isFinite(input.safetyGap)||input.safetyGap<0||input.safetyGap>100)
+        throw Error('Invalid traffic proximity lookahead.');
+    const samples=input.samples??16,spacing=input.maxSampleDistance??.25,cap=input.maxWindows??8;
+    if(!Number.isInteger(samples)||samples<2||samples>64||
+        !Number.isFinite(spacing)||spacing<.001||spacing>10||
+        !Number.isInteger(cap)||cap<1||cap>8)
+        throw Error('Invalid traffic proximity sampling budget.');
+    const requested=Math.min(input.requestedDistance,input.span.availableDistance);
+    const windowLength=samples*spacing;
+    let covered=0,windows=0;
+    const result=(reason:TrafficProximityLookahead['reason'],availableDistance:number,obstacle:object|null)=>
+        Object.freeze({reason,requestedDistance:requested,coveredDistance:covered,availableDistance,obstacle,windows});
+    // No travel: do not query. A separate admission check must validate
+    // stationary overlap before a zero-distance transfer or pose write.
+    while(covered<requested&&windows<cap){
+        const start=covered,end=Math.min(requested,start+windowLength),length=end-start;
+        if(!(length>0))break;
+        const count=Math.min(samples,Math.max(2,Math.ceil(length/spacing)));
+        const report=input.registry.limit(input.owner,f=>{
+            const distance=Math.min(end,Math.max(start,start+length*f));
+            const p=input.span.progressAtTravel(distance),v=input.evaluateWorldPosition(p);
+            if(!v||![v.x,v.y,v.z].every(Number.isFinite))throw Error('Invalid traffic proximity world position.');
+            // Some evaluators reuse a mutable vector; own each sample.
+            return {x:v.x,y:v.y,z:v.z};
+        },input.radius,input.safetyGap,count,0);
+        windows++;covered=end;
+        if(!report||!Number.isFinite(report.fraction)||report.fraction<0||report.fraction>1||
+            typeof report.limited!=='boolean')
+            throw Error('Invalid traffic proximity query result.');
+        if(report.limited||report.fraction<1)
+            return result('obstacle',Math.min(end,start+length*report.fraction),report.obstacle??null);
+    }
+    return result(covered<requested?'budget':'clear',covered,null);
 }
