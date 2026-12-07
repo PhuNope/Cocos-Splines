@@ -195,3 +195,105 @@ export function sweptSphereCapsuleEntry(start:ProximityVec3,end:ProximityVec3,
     }
     return null;
 }
+
+/** Fixed-orientation WORLD primitive snapshot. Translation is an explicit
+ * displacement from this pose, not a velocity or normalized spline t.
+ * All shapes must fit within a 100-world-unit enclosing radius. */
+export type ProximityPrimitive=
+    {readonly kind:'sphere';readonly center:ProximityVec3;readonly radius:number}|
+    {readonly kind:'obb';readonly box:ProximityObb}|
+    {readonly kind:'capsule';readonly capsule:ProximityCapsule};
+export interface PrimitiveSweepResult {
+    readonly fraction:number|null;
+    /** Exact means linear translation, within existing sphere sweep tolerance.
+     * SAT padding and omitted near-parallel axes are conservative.
+     * Sphere fallback may stop early; never equate it to exact contact. */
+    readonly method:'sphere-relative'|'box-sat'|'sphere-fallback';
+}
+function primitiveEnclosure(shape:ProximityPrimitive):{center:ProximityVec3;radius:number}{
+    const bounded=(v:ProximityVec3)=>validVector(v)&&
+        [v.x,v.y,v.z].every(x=>Math.abs(x)<=1e7);
+    let center:ProximityVec3,radius:number;
+    if(shape?.kind==='sphere'){
+        center=shape.center;radius=shape.radius;
+    }else if(shape?.kind==='obb'&&validProximityObb(shape.box)&&bounded(shape.box.center)){
+        center=shape.box.center;
+        radius=Math.hypot(shape.box.half.x,shape.box.half.y,shape.box.half.z);
+    }else if(shape?.kind==='capsule'&&validProximityCapsule(shape.capsule)&&
+        bounded(shape.capsule.a)&&bounded(shape.capsule.b)){
+        const {a,b,radius:r}=shape.capsule;
+        center={x:a.x/2+b.x/2,y:a.y/2+b.y/2,z:a.z/2+b.z/2};
+        radius=Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z)/2+r;
+    }else throw Error('Invalid translated primitive shape.');
+    if(!bounded(center)||!finite(radius)||radius<=0||radius>100)
+        throw Error('Invalid translated primitive enclosure.');
+    return {center,radius};
+}
+const plus=(a:ProximityVec3,b:ProximityVec3):ProximityVec3=>
+    ({x:a.x+b.x,y:a.y+b.y,z:a.z+b.z});
+const cross=(a:ProximityVec3,b:ProximityVec3):ProximityVec3=>
+    ({x:a.y*b.z-a.z*b.y,y:a.z*b.x-a.x*b.z,z:a.x*b.y-a.y*b.x});
+/** Sweep two fixed-orientation boxes using continuous SAT. The overlap
+ * interval is clipped on at most 15 axes. Gap is a conservative projection
+ * padding, not Euclidean rounded-box separation. Very small cross axes are
+ * omitted (may yield early stop, never justify a separating axis). */
+function translatedBoxSat(moving:ProximityObb,delta:ProximityVec3,
+    stationary:ProximityObb,gap:number):number|null{
+    const axes:ProximityVec3[]=[...moving.axes,...stationary.axes];
+    for(const a of moving.axes)for(const b of stationary.axes)axes.push(cross(a,b));
+    const relative=subtract(moving.center,stationary.center);
+    const projection=(box:ProximityObb,axis:ProximityVec3)=>
+        Math.abs(dot(box.axes[0],axis))*box.half.x+
+        Math.abs(dot(box.axes[1],axis))*box.half.y+
+        Math.abs(dot(box.axes[2],axis))*box.half.z;
+    let enter=0,exit=1;
+    for(const raw of axes){
+        const length=Math.hypot(raw.x,raw.y,raw.z);
+        if(length<=1e-8)continue;
+        const axis=times(raw,1/length),offset=dot(relative,axis),speed=dot(delta,axis);
+        const sum=projection(moving,axis)+projection(stationary,axis)+gap;
+        // Inflate rather than lose a grazing contact to roundoff.
+        const extent=sum+1e-8*Math.max(1,sum);
+        if(speed===0){
+            if(Math.abs(offset)>extent)return null;
+            continue;
+        }
+        const a=(-extent-offset)/speed,b=(extent-offset)/speed;
+        enter=Math.max(enter,Math.min(a,b));exit=Math.min(exit,Math.max(a,b));
+        if(enter>exit)return null;
+    }
+    return Math.max(0,enter);
+}
+function spherePrimitiveEntry(start:ProximityVec3,end:ProximityVec3,
+    radius:number,shape:ProximityPrimitive):number|null{
+    if(shape.kind==='sphere')return sweptSphereCapsuleEntry(start,end,
+        {a:shape.center,b:shape.center,radius:shape.radius},radius);
+    if(shape.kind==='obb')return sweptSphereObbEntry(start,end,shape.box,radius);
+    return sweptSphereCapsuleEntry(start,end,shape.capsule,radius);
+}
+/** Pure fixed-orientation primitive translation query.
+ * Sphere pairs use relative motion (including a moving box/capsule vs a
+ * stationary sphere). Box pairs use continuous SAT. Other primitive pairs
+ * deliberately sweep the enclosing sphere of the moving primitive against
+ * the stationary primitive. Unsupported/malformed input throws, never clear.
+ * Does not mutate snapshots, write poses, or query a native physics world. */
+export function sweepTranslatedPrimitive(moving:ProximityPrimitive,displacement:ProximityVec3,
+    stationary:ProximityPrimitive,safetyGap=0):PrimitiveSweepResult{
+    if(!validVector(displacement)||Math.hypot(displacement.x,displacement.y,displacement.z)>1e7||
+        !finite(safetyGap)||safetyGap<0||safetyGap>100)
+        throw Error('Invalid translated primitive sweep.');
+    const from=primitiveEnclosure(moving);
+    primitiveEnclosure(stationary);
+    const result=(fraction:number|null,method:PrimitiveSweepResult['method'])=>
+        Object.freeze({fraction,method});
+    if(moving.kind==='sphere')
+        return result(spherePrimitiveEntry(from.center,plus(from.center,displacement),
+            from.radius+safetyGap,stationary),'sphere-relative');
+    if(stationary.kind==='sphere')
+        return result(spherePrimitiveEntry(stationary.center,subtract(stationary.center,displacement),
+            stationary.radius+safetyGap,moving),'sphere-relative');
+    if(moving.kind==='obb'&&stationary.kind==='obb')
+        return result(translatedBoxSat(moving.box,displacement,stationary.box,safetyGap),'box-sat');
+    return result(spherePrimitiveEntry(from.center,plus(from.center,displacement),
+        from.radius+safetyGap,stationary),'sphere-fallback');
+}

@@ -212,3 +212,7 @@ For an aligned physical follower, enable Use Collider Bounds and select a valid 
 ### Physical CapsuleCollider Orientation (3.6d4c)
 
 Enable Physical Motion, Proximity Avoidance, Use Collider Bounds and Align To Spline with a verified Target/child CapsuleCollider. Keep own shape sweep flags Off. Collider world transform must be positive uniform orthogonal, and Target must have no parent or a uniform orthogonal parent. The invariant radius is max distance from Target to either world cap center plus cap radius, inflated by the same tolerance as rigid box. Test each axis, offset child, zero cylinder height, turning, blocked/cleared, resize or invalid native bounds, nonuniform scale rejection and queue transfer. Native NOT RUN; actual query remains a target-centered swept sphere, not exact capsule contact.
+
+### Fixed-orientation own primitive sweep foundation (3.6d4d1)
+
+Pure sweepTranslatedPrimitive accepts world sphere/OBB/capsule at a starting pose and an explicit translation displacement, stationary primitive and safety gap. Sphere pairs use relative motion; OBB pairs use continuous SAT (conservative gap padding); other capsule pairs use enclosing moving sphere fallback. The method is explicit, invalid inputs throw. Query does not mutate shapes or native poses. This slice adds no Inspector behavior and cannot admit follower movement; no rotating shapes or mesh pair sweep yet. Offline regression only, native NOT RUN. Next integrate with indexed registry and guarded fixed-orientation runtime.

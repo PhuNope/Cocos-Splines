@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added pure fixed-orientation primitive translation sweep foundation: sphere-relative box/capsule queries, bounded continuous box SAT and explicit conservative sphere fallback for remaining pairs. Registry/runtime integration and native acceptance pending.
+
 - Added verified rigid CapsuleCollider orientation support with invariant target-centered endpoint sphere radius and uniform-transform/native-bounds guards. Box orientation remains supported; exact own capsule sweep and native acceptance pending.
 
 - Added verified rigid BoxCollider orientation support for physical followers under root/uniform parent transforms, using an orientation-invariant target-centered sphere. Corrected the previous missing-collider regression assertion. Native acceptance pending.

@@ -5,7 +5,7 @@ const root=path.resolve(__dirname,'..'),out=fs.mkdtempSync(path.join(os.tmpdir()
 try{
  cp.execFileSync('tsc',['-p',path.join(root,'tsconfig.runtime.json'),
      '--noEmit','false','--outDir',out],{stdio:'pipe'});
- const {sweptSphereAabbEntry,aabbFromCenterHalfExtents,sweptSphereObbEntry,validProximityObb,sweptSphereCapsuleEntry,validProximityCapsule}=
+ const {sweptSphereAabbEntry,aabbFromCenterHalfExtents,sweptSphereObbEntry,validProximityObb,sweptSphereCapsuleEntry,validProximityCapsule,sweepTranslatedPrimitive}=
      require(path.join(out,'Core/SplineProximityShapes.js'));
  const {SplineProximityRegistry}=require(path.join(out,'Core/SplineProximity.js'));
  const {buildProximityTriangleMesh,sweptSphereTriangleEntry,sweptSphereMeshEntry}=
@@ -127,6 +127,53 @@ try{
  assert.equal(registry.get(obstacle).capsule,undefined);
  registry.remove(obstacle);assert.equal(registry.size,0);
  assert.equal(registry.getTelemetry().spatialCells,0);
+
+ // Fixed-orientation own primitive sweep: relative motion swaps a moving
+ // primitive with the stationary sphere, retaining the same contact time.
+ const axes=[p(1),p(0,1),p(0,0,1)];
+ const movingBox={kind:'obb',box:{center:p(0),half:p(2,.2,.2),axes}};
+ const ball={kind:'sphere',center:p(5),radius:.5};
+ const query=(a,d,b,gap=0)=>sweepTranslatedPrimitive(a,d,b,gap);
+ let pair=query(movingBox,p(10),ball);
+ near(pair.fraction,.25);assert.equal(pair.method,'sphere-relative');assert(Object.isFrozen(pair));
+ near(query(movingBox,p(10),ball,.5).fraction,.2);
+ near(query(ball,p(-10),movingBox).fraction,.25);
+ const sideBall={...ball,center:p(5,1)};
+ assert.equal(query(movingBox,p(10),sideBall).fraction,null);
+ assert.notEqual(query({kind:'sphere',center:p(0),radius:Math.hypot(2,.2,.2)},p(10),sideBall).fraction,null);
+ assert.equal(query(movingBox,p(0),{...ball,center:p(1)}).fraction,0);
+ assert.equal(query(movingBox,p(0),ball).fraction,null);
+ near(query(movingBox,p(2.5),ball).fraction,1);
+ const ownCap={kind:'capsule',capsule:{a:p(-2),b:p(2),radius:.3}};
+ near(query(ownCap,p(10),ball).fraction,.22);
+ assert.equal(query(ownCap,p(10),sideBall).fraction,null);
+ near(query(ball,p(-10),ownCap).fraction,.22);
+ near(query({kind:'capsule',capsule:{a:p(0),b:p(0),radius:.3}},p(10),ball).fraction,.42);
+ // SAT clipping for two fixed boxes, including rotated and reverse paths.
+ const otherBox={kind:'obb',box:{center:p(5),half:p(1,.2,.2),axes}};
+ pair=query(movingBox,p(10),otherBox);assert.equal(pair.method,'box-sat');near(pair.fraction,.2);
+ near(query(otherBox,p(-10),movingBox).fraction,.2);
+ near(query(movingBox,p(10),otherBox,.5).fraction,.15);
+ assert.equal(query(movingBox,p(10),{kind:'obb',box:{...otherBox.box,center:p(5,1)}}).fraction,null);
+ assert.equal(query(movingBox,p(0),{kind:'obb',box:{...otherBox.box,center:p(1)}}).fraction,0);
+ near(query(movingBox,p(2),otherBox).fraction,1);
+ const turned={kind:'obb',box:{center:p(5),half:p(1,.2,.2),axes:[p(0,1),p(-1),p(0,0,1)]}};
+ near(query(movingBox,p(10),turned).fraction,.28);
+ // Non-axis-aligned parallel thin boxes: broad spherical false positive
+ // must not be treated as an actual box SAT contact.
+ const diagAxes=[p(k,k),p(-k,k),p(0,0,1)];
+ const diagA={kind:'obb',box:{center:p(0),half:p(2,.1,.1),axes:diagAxes}};
+ const diagB={kind:'obb',box:{center:p(5*k-k,5*k+k),half:p(2,.1,.1),axes:diagAxes}};
+ assert.equal(query(diagA,p(10*k,10*k),diagB).fraction,null);
+ const fallbackPair=query(ownCap,p(10),otherBox);
+ assert.equal(fallbackPair.method,'sphere-fallback');assert(fallbackPair.fraction!==null&&fallbackPair.fraction<=.17+1e-5);
+ assert.equal(query(ownCap,p(10),{kind:'capsule',capsule:{a:p(5,5),b:p(7,5),radius:.3}}).fraction,null);
+ assert.throws(()=>query(movingBox,p(NaN),ball),/Invalid/);
+ assert.throws(()=>query(movingBox,p(1),ball,-1),/Invalid/);
+ assert.throws(()=>query({kind:'obb',box:{...movingBox.box,axes:[p(1),p(1),p(0,0,1)]}},p(1),ball),/Invalid/);
+ assert.throws(()=>query({kind:'sphere',center:p(0),radius:101},p(1),ball),/Invalid/);
+ assert.throws(()=>query({kind:'mesh'},p(1),ball),/Invalid/);
+ assert.equal(movingBox.box.center.x,0);assert.equal(ball.center.x,5);
 
  // Exact moving sphere against double-sided WORLD triangles.
  const tri=[p(4,-2,-2),p(4,2,-2),p(4,0,2)];
