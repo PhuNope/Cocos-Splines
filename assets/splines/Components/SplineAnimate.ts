@@ -298,6 +298,13 @@ export class SplineAnimate extends Component {
                 target.getComponent(Collider):null);
             if(!collider||!collider.enabled||collider.node?.isValid===false)
                 return {radius:fallback,valid:false};
+            if(this.enablePhysicalMotion){
+                // A foreign collider cannot describe a target-relative
+                // swept sphere. Bound hierarchy walking even on malformed data.
+                let owner:Node|null=collider.node,depth=0;
+                while(owner&&owner!==target&&depth++<256)owner=owner.parent;
+                if(owner!==target)return {radius:fallback,valid:false};
+            }
             const bounds=collider.worldBounds;
             const report=colliderProximityRadius(bounds,target?.worldPosition,fallback);
             const aabb=report.valid?aabbFromCenterHalfExtents(
@@ -834,7 +841,16 @@ export class SplineAnimate extends Component {
         }else{
             const position=this.blendedWorldPosition(spline!,clamp01(this.currentProgress));
             const collider=this.proximityBounds();
-            if(collider.mesh){
+            if(this.enablePhysicalMotion){
+                // Physical movers sweep a target-centered sphere. Register
+                // that same conservative representation for other followers.
+                // Invalid native bounds cannot shrink a previously published
+                // sphere; own physical playback rejects invalid bounds.
+                const previous=splineProximityRegistry.get(this);
+                const radius=this.proximityUseColliderBounds&&!collider.valid?
+                    Math.max(collider.radius,previous?.radius??0):collider.radius;
+                splineProximityRegistry.set(this,position,radius);
+            }else if(collider.mesh){
                 splineProximityRegistry.setBuiltMesh(this,collider.mesh);
             }else if(collider.capsule){
                 splineProximityRegistry.setCapsule(this,collider.capsule);
@@ -1255,13 +1271,16 @@ export class SplineAnimate extends Component {
             this.laneTransition||this._junctionOffsetBlend||this.rerouteAroundTraffic)
             return 'Physical Motion traffic, routing and lane integration are not enabled for this configuration.';
         if(this.enableProximityAvoidance){
-            // Spatial envelopes only; exact rotating narrowphase and
-            // own collider bounds remain separately guarded.
-            if(this.proximityUseColliderBounds||this.proximityUseBoxObb||
+            // Initial own-collider support uses a target-centered sphere
+            // and translation only. Changing orientation under nonuniform
+            // parent scaling can change the future world enclosure.
+            if(this.proximityUseBoxObb||
                 this.proximityUseCapsule||this.proximityUseMeshCollider||
                 this.proximityPredictRotatingNarrowphase||
                 ((this.proximityPredictAcceleration||this.proximityPredictRotationEnvelope)&&!this.proximityPredictAgents))
-                return 'Physical Motion proximity integration requires manual sphere and enabled spatial prediction.';
+                return 'Physical Motion proximity integration requires a sphere and enabled spatial prediction.';
+            if(this.proximityUseColliderBounds&&(this.alignToSpline||!this.proximityBounds().valid))
+                return 'Physical Motion collider integration requires valid Target/child bounds and Align To Spline Off.';
             if(this.proximityPredictAgents&&(!Number.isFinite(this.proximityPredictionHorizon)||
                 this.proximityPredictionHorizon<.01||this.proximityPredictionHorizon>1))
                 return 'Invalid Physical Motion proximity prediction horizon.';
@@ -1382,9 +1401,9 @@ export class SplineAnimate extends Component {
      * Excludes this follower; no pose or reservation mutation. */
     private physicalEntryProximity(spline:SplineContainer,progress:number){
         if(!this.enableProximityAvoidance)return null;
-        const p=spline.evaluateWorldPosition(progress);
+        const p=spline.evaluateWorldPosition(progress),radius=this.physicalProximityRadius();
         const query=(seconds:number)=>splineProximityRegistry.limit(this,()=>({x:p.x,y:p.y,z:p.z}),
-            this.proximityRadius,this.proximitySafetyGap,2,seconds,
+            radius,this.proximitySafetyGap,2,seconds,
             seconds>0?{translationEnvelope:true,accelerationEnvelope:this.proximityPredictAcceleration,
                 spatialRotationEnvelope:this.proximityPredictRotationEnvelope}:{});
         const present=query(0);
@@ -1392,11 +1411,18 @@ export class SplineAnimate extends Component {
         // may independently deny even a zero-distance transfer.
         return present.limited||!this.proximityPredictAgents?present:query(this.proximityPredictionHorizon);
     }
+    private physicalProximityRadius():number{
+        const report=this.proximityBounds();
+        if(this.proximityUseColliderBounds&&!report.valid)
+            throw Error('Physical Motion collider integration lost valid bounds.');
+        return report.radius;
+    }
     private physicalProximityForecast(spline:SplineContainer,span:TrafficArcSpan){
         if(!this.enableProximityAvoidance)return null;
+        const radius=this.physicalProximityRadius();
         const query=(seconds:number)=>forecastTrafficProximity({owner:this,span,registry:splineProximityRegistry,
             evaluateWorldPosition:p=>spline.evaluateWorldPosition(p),requestedDistance:span.availableDistance,
-            radius:this.proximityRadius,safetyGap:this.proximitySafetyGap,samples:this.proximitySweepSamples,
+            radius,safetyGap:this.proximitySafetyGap,samples:this.proximitySweepSamples,
             predictionSeconds:seconds,predictionAcceleration:this.proximityPredictAcceleration,
             predictionRotation:this.proximityPredictRotationEnvelope});
         const present=query(0);
@@ -1528,7 +1554,8 @@ export class SplineAnimate extends Component {
             this.stopOnRouteArrival,this.routeTransferPenalty,this.routeCostSpace,this.routeMaxWorldGap,
             this.enableProximityAvoidance,this.proximityRadius,this.proximitySafetyGap,this.proximitySweepSamples,
             this.proximityPredictAgents,this.proximityPredictionHorizon,this.proximityPredictAcceleration,
-            this.proximityPredictRotationEnvelope];
+            this.proximityPredictRotationEnvelope,this.proximityUseColliderBounds,this.proximityCollider,
+            this.alignToSpline];
         const context=carrySettings();
         this.commitJunctionSwitch(wait.junction,wait.entryIndex,{index:wait.exitIndex,link:wait.link},
             wait.direction,spline,wait.progress,true);
@@ -1613,8 +1640,17 @@ export class SplineAnimate extends Component {
             const proximity=this.enableProximityAvoidance,radius=this.proximityRadius,
                 safetyGap=this.proximitySafetyGap,samples=this.proximitySweepSamples,
                 predict=this.proximityPredictAgents,horizon=this.proximityPredictionHorizon,
-                predictAcceleration=this.proximityPredictAcceleration,predictRotation=this.proximityPredictRotationEnvelope;
+                predictAcceleration=this.proximityPredictAcceleration,predictRotation=this.proximityPredictRotationEnvelope,
+                useBounds=this.proximityUseColliderBounds,collider=this.proximityCollider,
+                effectiveRadius=proximity?this.physicalProximityRadius():0;
+            const sameBounds=()=>{
+                if(!useBounds)return true;
+                const report=this.proximityBounds();
+                return report.valid&&!this.alignToSpline&&
+                    Math.abs(report.radius-effectiveRadius)<=1e-7*Math.max(1,effectiveRadius);
+            };
             const sameProximity=()=>this.enableProximityAvoidance===proximity&&(!proximity||(
+                this.proximityUseColliderBounds===useBounds&&this.proximityCollider===collider&&sameBounds()&&
                 this.proximityRadius===radius&&this.proximitySafetyGap===safetyGap&&
                 this.proximitySweepSamples===samples&&this.proximityPredictAgents===predict&&
                 this.proximityPredictAcceleration===predictAcceleration&&this.proximityPredictRotationEnvelope===predictRotation&&

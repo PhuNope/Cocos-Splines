@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added translation-only Physical Collider Bounds integration with target-centered enclosing sphere, validated Target/child ownership, fresh radius queries, stale-plan guards and invalid-bounds fail-closed playback. Align To Spline and exact own-shape sweeps remain guarded; native acceptance pending.
+
 - Added Physical Rotation Prediction spatial envelopes for registered rotating shapes and known offset pivots, including translation/acceleration composition and fresh runtime admission. Exact rotating narrowphase and native acceptance pending.
 
 - Added Physical Acceleration Prediction with bounded inflated quadratic spatial envelopes, expanded broadphase, fresh static/predicted admission and callback guards; existing Inspector flags reused. Native acceptance pending.

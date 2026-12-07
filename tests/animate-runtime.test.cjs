@@ -1111,6 +1111,44 @@ try {
       const badHorizon=makePhysical(0);badHorizon.proximityPredictAgents=true;badHorizon.proximityPredictionHorizon=2;
       badHorizon.update(1);assert(!badHorizon.isPlaying&&badHorizon.physicalMotionError.includes('prediction horizon'));
       near(badHorizon.currentProgress,0);badHorizon.onDisable();
+      // Own physical collider uses a target-centered sphere, including
+      // child offset. Mock world bounds follow the translated target.
+      const withBounds=(progress=0)=>{
+        const f=makePhysical(progress),body=new Collider();
+        body.node=new Node('physical-body-child');body.node.parent=f.target;
+        let half=.5;
+        Object.defineProperty(body,'worldBounds',{get:()=>({
+          center:new Vec3(f.target.worldPosition.x+.5,0,0),halfExtents:new Vec3(half,0,0)} )});
+        f.proximityUseColliderBounds=true;f.proximityCollider=body;
+        return {f,body,resize:v=>{half=v;}};
+      };
+      const bounded=withBounds();splineProximityRegistry.set(obstacle,new Vec3(8,0,0),.5);
+      bounded.f.update(1);near(bounded.f.currentPhysicalSpeed,2);
+      near(bounded.f.proximityEffectiveRadius,1);
+      near(splineProximityRegistry.get(bounded.f).radius,1);
+      assert.equal(splineProximityRegistry.get(bounded.f).bounds,undefined);
+      bounded.f.update(5);
+      assert(bounded.f.target.worldPosition.x>6.23&&bounded.f.target.worldPosition.x<=6.25);
+      near(bounded.f.currentPhysicalSpeed,0);assert(bounded.f.isProximityBlocked);
+      splineProximityRegistry.remove(obstacle);bounded.f.update(.5);assert(bounded.f.currentPhysicalSpeed>0);
+      bounded.body.enabled=false;const held=bounded.f.currentProgress;
+      bounded.f.update(.5);near(bounded.f.currentProgress,held);
+      assert(!bounded.f.isPlaying&&bounded.f.physicalMotionError.includes('collider integration'));
+      near(splineProximityRegistry.get(bounded.f).radius,1);bounded.f.onDisable();
+      // Callback radius growth invalidates the old planned suffix.
+      const resized=withBounds(),resizeMarker=new SplineTrigger();
+      resizeMarker.node=new Node('physical-resize-marker');resizeMarker.spline=road;
+      resizeMarker.progress=.2;resizeMarker.onEnable();
+      resizeMarker.fire=()=>resized.resize(1.5);
+      resized.f.update(5);near(resized.f.currentProgress,.2);near(resized.f.currentPhysicalSpeed,0);
+      resizeMarker.onDisable();resized.f.update(.5);assert(resized.f.currentProgress>.2);
+      near(splineProximityRegistry.get(resized.f).radius,2);resized.f.onDisable();
+      const foreign=withBounds();foreign.body.node.parent=null;foreign.f.update(1);
+      assert(!foreign.f.isPlaying&&foreign.f.physicalMotionError.includes('collider integration'));
+      foreign.f.onDisable();
+      const aligned=withBounds();aligned.f.alignToSpline=true;aligned.f.update(1);
+      assert(!aligned.f.isPlaying&&aligned.f.physicalMotionError.includes('Align To Spline Off'));
+      aligned.f.onDisable();
       const unsupported=makePhysical(0);unsupported.proximityUseColliderBounds=true;unsupported.update(1);
       assert(!unsupported.isPlaying&&unsupported.physicalMotionError.includes('proximity integration'));
       near(unsupported.currentProgress,0);unsupported.onDisable();
