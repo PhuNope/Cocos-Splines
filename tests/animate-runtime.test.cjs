@@ -884,6 +884,57 @@ try {
       assert.equal(splineTrafficGate.waiting(gate,2),0);near(rrEdited.currentProgress,.5);
       rrEdited.onDisable();
       gate.connections=[from,to];gate.onReach=[];gate.setTrafficSignal(1,PhysicalSignal.Green);
+      // Static proximity on routed physical followers. An obstacle arriving
+      // during Reach must deny even a zero-gap transfer before gate admission.
+      const {splineProximityRegistry:physicalProximity}=require(path.join(out,'Core','SplineProximity.js'));
+      const seamObstacle={};
+      const withProximity=(mode=JunctionMode.FirstOther)=>{
+        const f=make();f.junctionMode=mode;f.enableProximityAvoidance=true;
+        f.proximityRadius=.5;f.proximitySafetyGap=.25;
+        if(mode===JunctionMode.ShortestRoute)f.followRouteTo(dst,.5,true);
+        return f;
+      };
+      for(const mode of [JunctionMode.FirstOther,JunctionMode.Manual,JunctionMode.RoundRobin,JunctionMode.ShortestRoute]){
+        const f=withProximity(mode);let calls=0;
+        gate.onReach=[e=>{calls++;if(mode===JunctionMode.Manual)e.follower.requestJunctionExit(1);
+          physicalProximity.set(seamObstacle,new Vec3(5,0,0),.5);}];
+        f.update(5);assert(f.isWaitingForTraffic&&f.isProximityBlocked&&f.isPlaying,
+          JSON.stringify({mode,error:f.physicalMotionError}));
+        near(f.currentProgress,.5);near(f.currentPhysicalSpeed,0);
+        assert.equal(physicalProximity.get(f).position.x,5);
+        assert.equal(splineTrafficGate.count(gate,1),0);assert.equal(splineTrafficGate.waiting(gate,1),0);
+        f.update(1);assert.equal(calls,1);
+        physicalProximity.remove(seamObstacle);
+        f.update(.1);assert(!f.isProximityBlocked&&f.isWaitingForTraffic);
+        f.update(.1);assert.equal(f.currentSpline,dst);near(f.currentPhysicalSpeed,0);
+        assert.equal(splineTrafficGate.count(gate,1),1);assert.equal(calls,1);
+        f.onDisable();assert.equal(splineTrafficGate.count(gate,1),0);
+      }
+      // Rolling may borrow a clear source plus the obstacle-limited
+      // destination prefix; it must not use the full destination length.
+      gate.onReach=[];physicalProximity.set(seamObstacle,new Vec3(8,0,0),.5);
+      const rollingProximity=withProximity();rollingProximity.physicalRollingJunctions=true;
+      rollingProximity.update(2.4);assert.equal(rollingProximity.currentSpline,dst,
+        rollingProximity.physicalMotionError);
+      assert(rollingProximity.currentPhysicalSpeed>0&&rollingProximity.target.worldPosition.x>5);
+      rollingProximity.update(5);
+      assert(rollingProximity.target.worldPosition.x>6.72&&rollingProximity.target.worldPosition.x<=6.75);
+      near(rollingProximity.currentPhysicalSpeed,0);assert(rollingProximity.isProximityBlocked);
+      rollingProximity.onDisable();physicalProximity.remove(seamObstacle);
+      // Source-side obstacle prohibits borrowing rolling clearance.
+      const sourceBlocked=withProximity();sourceBlocked.physicalRollingJunctions=true;
+      physicalProximity.set(seamObstacle,new Vec3(4,0,0),.5);
+      sourceBlocked.update(5);assert.equal(sourceBlocked.currentSpline,src);
+      assert(sourceBlocked.target.worldPosition.x<=2.75&&!sourceBlocked.isWaitingForTraffic);
+      near(sourceBlocked.currentPhysicalSpeed,0);sourceBlocked.onDisable();physicalProximity.remove(seamObstacle);
+      // Late obstacle in Switch callback invalidates any carried velocity.
+      const lateSwitch=withProximity();lateSwitch.physicalRollingJunctions=true;
+      gate.onSwitch=[()=>physicalProximity.set(seamObstacle,new Vec3(5,0,0),.5)];
+      lateSwitch.update(3);assert.equal(lateSwitch.currentSpline,dst);
+      near(lateSwitch.target.worldPosition.x,5);near(lateSwitch.currentPhysicalSpeed,0);
+      assert(lateSwitch.physicalEmergencyStop);
+      lateSwitch.onDisable();physicalProximity.remove(seamObstacle);
+      gate.onSwitch=[e=>near(e.target.worldPosition.x,5)];
       const bad=make();dst.evaluateWorldPosition=p=>new Vec3(6+p*10,0,0);dstRevision++;
       bad.update(1);assert(!bad.isPlaying&&bad.physicalMotionError.includes('coincident'));near(bad.currentProgress,0);
       assert.equal(splineTrafficGate.count(gate,1),0);bad.onDisable();gate.onDisable();

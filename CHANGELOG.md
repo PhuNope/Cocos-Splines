@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added static Physical Proximity junction entry admission and destination-limited rolling envelope, with fresh overlap checks before capacity and callback carry revalidation. All supported physical routing modes can use static manual-sphere proximity; native acceptance pending.
+
 - Integrated static Physical Proximity braking on unrouted open centerlines using manual sphere, bounded sampled lookahead and fresh admitted-prefix checks, with blocked/cleared and emergency reconciliation regressions. Prediction, own collider bounds and routed transfers remain guarded; native acceptance pending.
 
 - Added bounded static Physical Proximity world-arc lookahead foundation with sampled window coverage, obstacle/budget distinction and analytic braking regression. Existing registry reused; live follower admission and native acceptance pending.

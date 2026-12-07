@@ -1250,13 +1250,13 @@ export class SplineAnimate extends Component {
             this.laneTransition||this._junctionOffsetBlend||this.rerouteAroundTraffic)
             return 'Physical Motion traffic, routing and lane integration are not enabled for this configuration.';
         if(this.enableProximityAvoidance){
-            // Initial static centerline slice: no prediction, own collider
-            // shape changes or junction admission until separately integrated.
-            if(routed||this.proximityUseColliderBounds||this.proximityUseBoxObb||
+            // Static centerline slice: no prediction or own collider
+            // shape changes until separately integrated.
+            if(this.proximityUseColliderBounds||this.proximityUseBoxObb||
                 this.proximityUseCapsule||this.proximityUseMeshCollider||this.proximityPredictAgents||
                 this.proximityPredictAcceleration||this.proximityPredictRotationEnvelope||
                 this.proximityPredictRotatingNarrowphase)
-                return 'Physical Motion proximity integration requires routing Off, manual sphere and static prediction Off.';
+                return 'Physical Motion proximity integration requires manual sphere and static prediction Off.';
             if(!Number.isFinite(this.proximityRadius)||this.proximityRadius<=0||this.proximityRadius>100||
                 !Number.isFinite(this.proximitySafetyGap)||this.proximitySafetyGap<0||this.proximitySafetyGap>100||
                 !Number.isInteger(this.proximitySweepSamples)||this.proximitySweepSamples<2||this.proximitySweepSamples>64)
@@ -1369,6 +1369,21 @@ export class SplineAnimate extends Component {
         return {spline:destination,progress:p,direction:link.exitDirection===JunctionExitDirection.Forward?1:
             link.exitDirection===JunctionExitDirection.Backward?-1:dir};
     }
+    /** Even a zero-distance seam needs a fresh overlap query. Use a
+     * constant destination centerline position (not the source registration).
+     * Excludes this follower; no pose or reservation mutation. */
+    private physicalEntryProximity(spline:SplineContainer,progress:number){
+        if(!this.enableProximityAvoidance)return null;
+        const p=spline.evaluateWorldPosition(progress);
+        return splineProximityRegistry.limit(this,()=>({x:p.x,y:p.y,z:p.z}),
+            this.proximityRadius,this.proximitySafetyGap,2,0);
+    }
+    private physicalProximityForecast(spline:SplineContainer,span:TrafficArcSpan){
+        if(!this.enableProximityAvoidance)return null;
+        return forecastTrafficProximity({owner:this,span,registry:splineProximityRegistry,
+            evaluateWorldPosition:p=>spline.evaluateWorldPosition(p),requestedDistance:span.availableDistance,
+            radius:this.proximityRadius,safetyGap:this.proximitySafetyGap,samples:this.proximitySweepSamples});
+    }
     /** One-leg lookahead: use the next destination stop, never assume
      * further junctions will admit. Tangents are approximated by short
      * directional world-arc chords; sharp or degenerate turns stop. */
@@ -1395,7 +1410,9 @@ export class SplineAnimate extends Component {
         const x=a.x-b.x,y=a.y-b.y,z=a.z-b.z,u=d.x-c.x,v=d.y-c.y,w=d.z-c.z;
         const n=Math.hypot(x,y,z)*Math.hypot(u,v,w);
         if(!Number.isFinite(n)||n<=1e-14||(x*u+y*v+z*w)/n<.9999)return 0;
-        let clearance=outgoing.availableDistance;
+        if(this.physicalEntryProximity(destination.spline,destination.progress)?.limited)return 0;
+        let clearance=Math.min(outgoing.availableDistance,
+            this.physicalProximityForecast(destination.spline,outgoing)?.availableDistance??Infinity);
         if(this.enableHeadway){
             for(const direction of [1,-1] as const){
                 const p=splineHeadwayRegistry.peek(this,destination.spline,destination.progress,direction,
@@ -1456,6 +1473,19 @@ export class SplineAnimate extends Component {
         const carry=this.physicalSafeCarry(arrivalSpeed,clearance);
         const emergency=this.physicalEmergency||(arrivalSpeed>1e-7&&carry===0);
         this.physicalSpeed=0;this.physicalEmergency=emergency;
+        const entryProximity=this.physicalEntryProximity(destination.spline,destination.progress);
+        if(entryProximity?.limited){
+            // No new queue or slot while spatial admission is denied.
+            // Existing queue/occupied slot retains legacy lifetime.
+            this.proximityStatus(true,spline,entryProximity.obstacle,entryProximity.nearestWorldDistance);
+            return;
+        }
+        if(this.enableProximityAvoidance&&this.isProximityBlocked){
+            // Cleared callbacks may change pose, route or obstacles. Defer
+            // admission to a new validated retry rather than trust this query.
+            this.proximityStatus(false,spline,null,null);
+            return;
+        }
         if(this.enableHeadway){
             const arc=headwayWorldArc(destination.spline);
             for(const dir of [1,-1] as const){
@@ -1472,7 +1502,8 @@ export class SplineAnimate extends Component {
         const carrySettings=()=>[this.speed,this.physicalAcceleration,this.physicalDeceleration,this.physicalRollingJunctions,
             this.enableHeadway,this.headwayWorldGap,this.currentLaneId,this.trafficPriority,followerControllerRate(this),
             this.junctionMode,this.enableTrafficCapacity,this.routeDestination,this.routeDestinationProgress,
-            this.stopOnRouteArrival,this.routeTransferPenalty,this.routeCostSpace,this.routeMaxWorldGap];
+            this.stopOnRouteArrival,this.routeTransferPenalty,this.routeCostSpace,this.routeMaxWorldGap,
+            this.enableProximityAvoidance,this.proximityRadius,this.proximitySafetyGap,this.proximitySweepSamples];
         const context=carrySettings();
         this.commitJunctionSwitch(wait.junction,wait.entryIndex,{index:wait.exitIndex,link:wait.link},
             wait.direction,spline,wait.progress,true);
@@ -1562,8 +1593,12 @@ export class SplineAnimate extends Component {
                 requestedDistance:leg.availableDistance,radius,safetyGap,samples,
             }):null;
             const initial=peek(from),forecast=scan(span);
+            // A fully surveyed clear source leg may borrow ONLY the
+            // separately surveyed rolling destination envelope. A source
+            // obstacle or budget boundary never grants that extra distance.
+            const sourceClearance=forecast&&forecast.reason!=='clear'?forecast.availableDistance:Infinity;
             const stopDistance=Math.min(1e7,span.availableDistance+rollingClearance,
-                initial?.availableWorldDistance??Infinity,forecast?.availableDistance??Infinity);
+                initial?.availableWorldDistance??Infinity,sourceClearance);
             const targetSpeed=Math.min(1000,this.speed*followerControllerRate(this)),acceleration=this.physicalAcceleration,
                 deceleration=this.physicalDeceleration;
             const plan=planTrafficMotion({speed:same?this.physicalSpeed:0,targetSpeed,acceleration,deceleration,
