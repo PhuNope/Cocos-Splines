@@ -1091,6 +1091,23 @@ try {
       splineProximityRegistry.setVelocity(obstacle,{x:0,y:0,z:0});
       accelerated.update(.5);assert(!accelerated.isProximityBlocked&&accelerated.currentPhysicalSpeed>0);
       accelerated.onDisable();splineProximityRegistry.remove(obstacle);
+      // A pure rotating obstacle can stop a follower before the current
+      // static shape touches its path.
+      const rotatingPhysical=makePhysical(0);rotatingPhysical.proximityPredictAgents=true;
+      rotatingPhysical.proximityPredictRotationEnvelope=true;rotatingPhysical.proximityPredictionHorizon=1;
+      splineProximityRegistry.set(obstacle,new Vec3(7,2.5,0),Math.hypot(3,.1,.1),
+        {min:{x:4,y:2.4,z:-.1},max:{x:10,y:2.6,z:.1}});
+      splineProximityRegistry.setVelocity(obstacle,{x:0,y:0,z:0});
+      splineProximityRegistry.setAngularSpeed(obstacle,2);
+      rotatingPhysical.update(5);
+      assert(rotatingPhysical.target.worldPosition.x>4&&rotatingPhysical.target.worldPosition.x<5);
+      near(rotatingPhysical.currentPhysicalSpeed,0);assert(rotatingPhysical.isProximityBlocked);
+      splineProximityRegistry.clearVelocity(obstacle);rotatingPhysical.update(.5);
+      assert(!rotatingPhysical.isProximityBlocked&&rotatingPhysical.currentPhysicalSpeed>0);
+      rotatingPhysical.onDisable();splineProximityRegistry.remove(obstacle);
+      const invalidRotation=makePhysical(0);invalidRotation.proximityPredictRotationEnvelope=true;
+      invalidRotation.update(1);assert(!invalidRotation.isPlaying&&invalidRotation.physicalMotionError.includes('integration'));
+      invalidRotation.onDisable();
       const badHorizon=makePhysical(0);badHorizon.proximityPredictAgents=true;badHorizon.proximityPredictionHorizon=2;
       badHorizon.update(1);assert(!badHorizon.isPlaying&&badHorizon.physicalMotionError.includes('prediction horizon'));
       near(badHorizon.currentProgress,0);badHorizon.onDisable();

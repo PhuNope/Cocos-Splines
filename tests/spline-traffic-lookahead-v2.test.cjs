@@ -151,5 +151,35 @@ try{
  registry.setAcceleration(obstacle,{x:0,y:-80,z:0});
  assert(registry.limit(owner,()=>({x:0,y:0,z:0}),100,100,2,1,
    {translationEnvelope:true,accelerationEnvelope:true}).limited);
- console.log('TRAFFIC LOOKAHEAD PASS: world arc, lane/priority/FIFO, static, linear and accelerated spatial envelopes, motion boundary.');
+ // Rotation: stationary slender shape is clear at its current orientation,
+ // but its circumscribed sphere can occupy the path after turning.
+ const box={center:{x:7,y:2.5,z:0},half:{x:3,y:.1,z:.1},
+   axes:[{x:1,y:0,z:0},{x:0,y:1,z:0},{x:0,y:0,z:1}]};
+ // Use a registered AABB to cover the same shape without OBB conventions.
+ registry.set(obstacle,box.center,Math.hypot(3,.1,.1),
+   {min:{x:4,y:2.4,z:-.1},max:{x:10,y:2.6,z:.1}});
+ registry.setVelocity(obstacle,{x:0,y:0,z:0});registry.setAngularSpeed(obstacle,2);
+ assert.equal(proximity({...input,predictionSeconds:1}).reason,'clear');
+ q=proximity({...input,predictionSeconds:1,predictionRotation:true});
+ assert.equal(q.reason,'obstacle');assert(q.availableDistance<7);
+ assert(registry.getTelemetry().lastRotationEnvelopeCandidates>=1);
+ assert.equal(proximity({...input,predictionSeconds:0,predictionRotation:true}).reason,'clear');
+ // Offset pivot must expand the center-based index, even for a sphere.
+ registry.set(obstacle,{x:7,y:10,z:0},.5);
+ registry.setVelocity(obstacle,{x:0,y:0,z:0});
+ registry.setAngularVelocity(obstacle,{x:0,y:0,z:2},{x:7,y:5,z:0});
+ assert.equal(proximity({...input,predictionSeconds:1}).reason,'clear');
+ q=proximity({...input,predictionSeconds:1,predictionRotation:true});
+ assert.equal(q.reason,'obstacle');assert(q.availableDistance<7);
+ near(registry.get(obstacle).rotationPivot.y,5);
+ // Combining translation, acceleration and rotation must retain the orbit.
+ registry.setVelocity(obstacle,{x:1,y:0,z:0});
+ registry.setAcceleration(obstacle,{x:0,y:-2,z:0});
+ registry.setAngularVelocity(obstacle,{x:0,y:0,z:2},{x:7,y:5,z:0});
+ assert.equal(proximity({...input,predictionSeconds:1,predictionAcceleration:true,predictionRotation:true}).reason,'obstacle');
+ registry.clearVelocity(obstacle);
+ assert.equal(proximity({...input,predictionSeconds:1,predictionRotation:true}).reason,'clear');
+ assert.throws(()=>registry.limit(owner,f=>({x:f,y:0,z:0}),.5,0,2,1,
+   {spatialRotationEnvelope:true}),/requires translation/);
+ console.log('TRAFFIC LOOKAHEAD PASS: world arc, lane/priority/FIFO, static, linear, acceleration and rotation envelopes, motion boundary.');
 }finally{fs.rmSync(out,{recursive:true,force:true});}

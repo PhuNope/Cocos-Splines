@@ -59,6 +59,10 @@ export interface PredictionOptions {
     /** Optional constant-acceleration spatial union, only with translationEnvelope.
      * Four quadratic chords, inflated by their maximum center deviation. */
     readonly accelerationEnvelope?:boolean;
+    /** Conservative rotation union with translationEnvelope. A rotating
+     * shape uses its enclosing sphere; a known pivot adds its full orbit
+     * diameter to the spatial clearance. No exact angular TOI. */
+    readonly spatialRotationEnvelope?:boolean;
     readonly acceleration?:boolean;
     /** Replace rotating non-spherical narrowphase with its circumscribed sphere.
      * Conservative over the assumed translated center, NOT exact rotation. */

@@ -110,6 +110,8 @@ export function planSplineProximity(
     };
     if(options.accelerationEnvelope===true&&options.translationEnvelope!==true)
         throw Error('Acceleration envelope requires translation envelope.');
+    if(options.spatialRotationEnvelope===true&&options.translationEnvelope!==true)
+        throw Error('Spatial rotation envelope requires translation envelope.');
     if(options.translationEnvelope===true&&(options.acceleration===true||
         options.rotationEnvelope===true||options.rotatingNarrowphase===true))
         throw Error('Translation envelope cannot combine with other prediction modes.');
@@ -146,6 +148,13 @@ export function planSplineProximity(
         const accelerationChords=options.accelerationEnvelope===true&&hasVelocity&&
             validPredictionAcceleration(other.acceleration)&&predictionMagnitude(other.acceleration)>0?
             accelerationEnvelopeChords(other.position,other.velocity!,other.acceleration!,predictionSeconds):null;
+        const spatialRotation=options.spatialRotationEnvelope===true&&hasVelocity&&
+            validPredictionAngularSpeed(other.angularSpeed)&&other.angularSpeed>0&&
+            !!(other.bounds||other.obb||other.capsule||other.mesh||validPivot(other.rotationPivot));
+        // Without a pivot, the enclosing sphere is centered at the
+        // registered center. With a pivot, cover the entire orbit diameter
+        // from that center, independently of the assumed angular phase.
+        const rotationPadding=spatialRotation?2*pivotOffset(other):0;
         const useAcceleration=hasVelocity&&options.acceleration===true&&
             validPredictionAcceleration(other.acceleration);
         const rotating=hasVelocity&&options.rotatingNarrowphase===true&&
@@ -177,18 +186,18 @@ export function planSplineProximity(
             const threshold=sweepRadius+other.radius;
             if(metrics)metrics.segmentTests++;
             const useSphere=rotating||useEnvelope||sweepRadius>200;
-            const meshMetrics=!accelerationChords&&!translationEnvelope&&other.mesh&&(!useSphere||shape?.kind==='mesh')?{triangleTests:0,visitedNodes:0}:undefined;
+            const meshMetrics=!spatialRotation&&!accelerationChords&&!translationEnvelope&&other.mesh&&(!useSphere||shape?.kind==='mesh')?{triangleTests:0,visitedNodes:0}:undefined;
             let entry:number|null;
             if(accelerationChords){
                 entry=null;
-                const inflated=radius+safetyGap+accelerationChords[0].error;
+                const inflated=radius+safetyGap+rotationPadding+accelerationChords[0].error;
                 if(inflated>200){
                     // Capsule API caps query radius at 200. Fall back to
                     // a sphere around the starting center enclosing the
                     // entire modeled displacement, never drop a candidate.
                     const reach=predictionMagnitude(other.velocity)*predictionSeconds+
                         .5*predictionMagnitude(other.acceleration)*predictionSeconds*predictionSeconds;
-                    entry=segmentEntry(previous,point,other.position,radius+safetyGap+other.radius+reach);
+                    entry=segmentEntry(previous,point,other.position,radius+safetyGap+other.radius+rotationPadding+reach);
                 }else{
                     if(metrics)metrics.segmentTests+=accelerationChords.length-1;
                     for(const chord of accelerationChords){
@@ -198,7 +207,13 @@ export function planSplineProximity(
                     }
                 }
             }else if(translationEnvelope){
-                entry=sweptSphereCapsuleEntry(previous,point,translationEnvelope,radius+safetyGap);
+                const inflated=radius+safetyGap+rotationPadding;
+                entry=inflated<=200?sweptSphereCapsuleEntry(previous,point,translationEnvelope,inflated):
+                    segmentEntry(previous,point,other.position,inflated+other.radius+
+                        predictionMagnitude(other.velocity)*predictionSeconds);
+            }else if(spatialRotation){
+                // Pure rotation with no translation is still predictive.
+                entry=segmentEntry(previous,point,other.position,radius+safetyGap+other.radius+rotationPadding);
             }else if(shape&&pivot){
                 // After the shared budget is exhausted, use the entire
                 // pivot-centred envelope for this segment. Do not skip
@@ -522,7 +537,7 @@ export class SplineProximityRegistry {
             (options.accelerationEnvelope===true?
                 this.accelerations.maximum*predictionSeconds*predictionSeconds/128:0)+
             // The current shape center may travel a full orbit diameter.
-            (options.rotatingNarrowphase===true&&predictionSeconds>0?2*this.pivotOffsets.maximum:0);
+            ((options.rotatingNarrowphase===true||options.spatialRotationEnvelope===true)&&predictionSeconds>0?2*this.pivotOffsets.maximum:0);
         const lower={x:min.x-margin,y:min.y-margin,z:min.z-margin};
         const upper={x:max.x+margin,y:max.y+margin,z:max.z+margin};
         const safe=[...Object.values(lower),...Object.values(upper)].every(Number.isFinite);
@@ -549,10 +564,11 @@ export class SplineProximityRegistry {
             if((options.acceleration===true||options.accelerationEnvelope===true)&&validPredictionVelocity(state.velocity)&&
                validPredictionAcceleration(state.acceleration))
                 acceleratedCandidates++;
-            if(options.rotationEnvelope===true&&
-               validPredictionAngularSpeed(state.angularSpeed)&&
-               state.angularSpeed>1e-4&&
-               !!(state.bounds||state.obb||state.capsule||state.mesh))
+            if((options.rotationEnvelope===true&&validPredictionAngularSpeed(state.angularSpeed)&&
+               state.angularSpeed>1e-4&&!!(state.bounds||state.obb||state.capsule||state.mesh))||
+               (options.spatialRotationEnvelope===true&&validPredictionVelocity(state.velocity)&&
+                validPredictionAngularSpeed(state.angularSpeed)&&state.angularSpeed>0&&
+                !!(state.bounds||state.obb||state.capsule||state.mesh||validPivot(state.rotationPivot))))
                 rotationCandidates++;
         }
         const report=planSplineProximity(owner,
