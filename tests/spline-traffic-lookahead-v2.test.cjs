@@ -122,5 +122,34 @@ try{
  assert.throws(()=>proximity({...input,predictionSeconds:1.01}),/horizon/);
  assert.throws(()=>registry.limit(owner,f=>({x:f,y:0,z:0}),.5,0,2,1,
    {translationEnvelope:true,acceleration:true}),/cannot combine/);
- console.log('TRAFFIC LOOKAHEAD PASS: world arc, lane/priority/FIFO, static and linear envelope proximity, motion boundary.');
+ // Acceleration from rest, curved turning path, and broadphase expansion.
+ registry.set(obstacle,{x:7,y:3,z:0},.5);
+ registry.setVelocity(obstacle,{x:0,y:0,z:0});
+ registry.setAcceleration(obstacle,{x:0,y:-8,z:0});
+ assert.equal(proximity({...input,predictionSeconds:1}).reason,'clear');
+ q=proximity({...input,predictionSeconds:1,predictionAcceleration:true});
+ assert.equal(q.reason,'obstacle');assert(q.availableDistance>5.68&&q.availableDistance<5.75);
+ assert(registry.getTelemetry().lastAcceleratedCandidates>=1);
+ near(registry.get(obstacle).acceleration.y,-8);
+ registry.set(obstacle,{x:7,y:0,z:0},.5);
+ registry.setVelocity(obstacle,{x:-8,y:0,z:0});
+ registry.setAcceleration(obstacle,{x:16,y:0,z:0});
+ q=proximity({...input,predictionSeconds:1,predictionAcceleration:true});
+ // Position returns to x=7 at the horizon but reaches x=5 midway.
+ assert(q.availableDistance>3.62&&q.availableDistance<3.75);
+ registry.set(obstacle,{x:7,y:30,z:0},.5);
+ registry.setVelocity(obstacle,{x:0,y:0,z:0});
+ registry.setAcceleration(obstacle,{x:0,y:-80,z:0});
+ assert.equal(proximity({...input,predictionSeconds:1,predictionAcceleration:true}).reason,'obstacle');
+ registry.setVelocity(obstacle,{x:0,y:-40,z:0}); // clears acceleration, linear fallback
+ assert.equal(proximity({...input,predictionSeconds:1,predictionAcceleration:true}).reason,'obstacle');
+ assert.throws(()=>registry.limit(owner,f=>({x:f,y:0,z:0}),.5,0,2,1,
+   {accelerationEnvelope:true}),/requires translation/);
+ // Maximum legal query radius plus chord inflation falls back safely.
+ registry.set(obstacle,{x:0,y:220,z:0},.5);
+ registry.setVelocity(obstacle,{x:0,y:0,z:0});
+ registry.setAcceleration(obstacle,{x:0,y:-80,z:0});
+ assert(registry.limit(owner,()=>({x:0,y:0,z:0}),100,100,2,1,
+   {translationEnvelope:true,accelerationEnvelope:true}).limited);
+ console.log('TRAFFIC LOOKAHEAD PASS: world arc, lane/priority/FIFO, static, linear and accelerated spatial envelopes, motion boundary.');
 }finally{fs.rmSync(out,{recursive:true,force:true});}

@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added Physical Acceleration Prediction with bounded inflated quadratic spatial envelopes, expanded broadphase, fresh static/predicted admission and callback guards; existing Inspector flags reused. Native acceptance pending.
+
 - Integrated linear moving-obstacle prediction into physical followers with static-plus-envelope braking, fresh prefix and junction checks, callback guards and velocity-history cleanup. Acceleration/rotation prediction remains guarded; native acceptance pending.
 
 - Added bounded linear translation-envelope Physical Proximity lookahead for moving registered obstacles, independent of follower traversal time. Existing static and legacy time-relative prediction unchanged; live integration and native acceptance pending.

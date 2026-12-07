@@ -167,6 +167,8 @@ export interface TrafficProximityLookaheadInput {
     /** Optional linear spatial union horizon in seconds (0..1). Each window
      * uses the same snapshot and horizon, never accumulates prediction time. */
     readonly predictionSeconds?:number;
+    /** Use measured constant acceleration where available, otherwise linear. */
+    readonly predictionAcceleration?:boolean;
 }
 export interface TrafficProximityLookahead {
     readonly reason:'clear'|'obstacle'|'budget';
@@ -215,7 +217,7 @@ export function forecastTrafficProximity(input:TrafficProximityLookaheadInput):T
             // Some evaluators reuse a mutable vector; own each sample.
             return {x:v.x,y:v.y,z:v.z};
         },input.radius,input.safetyGap,count,prediction,
-            prediction>0?{translationEnvelope:true}:{});
+            prediction>0?{translationEnvelope:true,accelerationEnvelope:input.predictionAcceleration===true}:{});
         windows++;covered=end;
         if(!report||!Number.isFinite(report.fraction)||report.fraction<0||report.fraction>1||
             typeof report.limited!=='boolean')

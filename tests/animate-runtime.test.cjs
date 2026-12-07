@@ -1077,6 +1077,20 @@ try {
       teleported.update(5);near(teleported.currentProgress,.8);
       assert.equal(splineProximityRegistry.get(teleported).velocity,undefined);
       teleportMarker.onDisable();teleported.onDisable();
+      // Acceleration can introduce a crossing obstacle even with zero
+      // instantaneous velocity. Existing Inspector flags opt in.
+      const accelerated=makePhysical(0);accelerated.proximityPredictAgents=true;
+      accelerated.proximityPredictAcceleration=true;accelerated.proximityPredictionHorizon=1;
+      splineProximityRegistry.set(obstacle,new Vec3(7,3,0),.5);
+      splineProximityRegistry.setVelocity(obstacle,{x:0,y:0,z:0});
+      splineProximityRegistry.setAcceleration(obstacle,{x:0,y:-8,z:0});
+      accelerated.update(1);near(accelerated.currentPhysicalSpeed,2);
+      accelerated.update(5);
+      assert(accelerated.target.worldPosition.x>5.67&&accelerated.target.worldPosition.x<=5.75);
+      near(accelerated.currentPhysicalSpeed,0);assert(accelerated.isProximityBlocked);
+      splineProximityRegistry.setVelocity(obstacle,{x:0,y:0,z:0});
+      accelerated.update(.5);assert(!accelerated.isProximityBlocked&&accelerated.currentPhysicalSpeed>0);
+      accelerated.onDisable();splineProximityRegistry.remove(obstacle);
       const badHorizon=makePhysical(0);badHorizon.proximityPredictAgents=true;badHorizon.proximityPredictionHorizon=2;
       badHorizon.update(1);assert(!badHorizon.isPlaying&&badHorizon.physicalMotionError.includes('prediction horizon'));
       near(badHorizon.currentProgress,0);badHorizon.onDisable();

@@ -1255,13 +1255,13 @@ export class SplineAnimate extends Component {
             this.laneTransition||this._junctionOffsetBlend||this.rerouteAroundTraffic)
             return 'Physical Motion traffic, routing and lane integration are not enabled for this configuration.';
         if(this.enableProximityAvoidance){
-            // Linear spatial envelope only; advanced prediction and
-            // own collider bounds remain separately guarded.
+            // Spatial envelopes only; rotation prediction and own
+            // collider bounds remain separately guarded.
             if(this.proximityUseColliderBounds||this.proximityUseBoxObb||
                 this.proximityUseCapsule||this.proximityUseMeshCollider||
-                this.proximityPredictAcceleration||this.proximityPredictRotationEnvelope||
-                this.proximityPredictRotatingNarrowphase)
-                return 'Physical Motion proximity integration requires manual sphere and linear prediction only.';
+                this.proximityPredictRotationEnvelope||this.proximityPredictRotatingNarrowphase||
+                (this.proximityPredictAcceleration&&!this.proximityPredictAgents))
+                return 'Physical Motion proximity integration requires manual sphere and enabled spatial prediction.';
             if(this.proximityPredictAgents&&(!Number.isFinite(this.proximityPredictionHorizon)||
                 this.proximityPredictionHorizon<.01||this.proximityPredictionHorizon>1))
                 return 'Invalid Physical Motion proximity prediction horizon.';
@@ -1385,7 +1385,7 @@ export class SplineAnimate extends Component {
         const p=spline.evaluateWorldPosition(progress);
         const query=(seconds:number)=>splineProximityRegistry.limit(this,()=>({x:p.x,y:p.y,z:p.z}),
             this.proximityRadius,this.proximitySafetyGap,2,seconds,
-            seconds>0?{translationEnvelope:true}:{});
+            seconds>0?{translationEnvelope:true,accelerationEnvelope:this.proximityPredictAcceleration}:{});
         const present=query(0);
         // A forecast never overrides a present overlap. Future occupancy
         // may independently deny even a zero-distance transfer.
@@ -1396,7 +1396,7 @@ export class SplineAnimate extends Component {
         const query=(seconds:number)=>forecastTrafficProximity({owner:this,span,registry:splineProximityRegistry,
             evaluateWorldPosition:p=>spline.evaluateWorldPosition(p),requestedDistance:span.availableDistance,
             radius:this.proximityRadius,safetyGap:this.proximitySafetyGap,samples:this.proximitySweepSamples,
-            predictionSeconds:seconds});
+            predictionSeconds:seconds,predictionAcceleration:this.proximityPredictAcceleration});
         const present=query(0);
         if(!this.proximityPredictAgents||present.availableDistance===0)return present;
         const predicted=query(this.proximityPredictionHorizon);
@@ -1525,7 +1525,7 @@ export class SplineAnimate extends Component {
             this.junctionMode,this.enableTrafficCapacity,this.routeDestination,this.routeDestinationProgress,
             this.stopOnRouteArrival,this.routeTransferPenalty,this.routeCostSpace,this.routeMaxWorldGap,
             this.enableProximityAvoidance,this.proximityRadius,this.proximitySafetyGap,this.proximitySweepSamples,
-            this.proximityPredictAgents,this.proximityPredictionHorizon];
+            this.proximityPredictAgents,this.proximityPredictionHorizon,this.proximityPredictAcceleration];
         const context=carrySettings();
         this.commitJunctionSwitch(wait.junction,wait.entryIndex,{index:wait.exitIndex,link:wait.link},
             wait.direction,spline,wait.progress,true);
@@ -1609,10 +1609,12 @@ export class SplineAnimate extends Component {
             const peek=(p:number)=>headway?splineHeadwayRegistry.peek(this,spline,p,dir,sourceArc,false,gap,lane):null;
             const proximity=this.enableProximityAvoidance,radius=this.proximityRadius,
                 safetyGap=this.proximitySafetyGap,samples=this.proximitySweepSamples,
-                predict=this.proximityPredictAgents,horizon=this.proximityPredictionHorizon;
+                predict=this.proximityPredictAgents,horizon=this.proximityPredictionHorizon,
+                predictAcceleration=this.proximityPredictAcceleration;
             const sameProximity=()=>this.enableProximityAvoidance===proximity&&(!proximity||(
                 this.proximityRadius===radius&&this.proximitySafetyGap===safetyGap&&
                 this.proximitySweepSamples===samples&&this.proximityPredictAgents===predict&&
+                this.proximityPredictAcceleration===predictAcceleration&&
                 (!predict||this.proximityPredictionHorizon===horizon)));
             const scan=(leg:TrafficArcSpan)=>this.physicalProximityForecast(spline,leg);
             const initial=peek(from),forecast=scan(span);

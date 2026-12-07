@@ -8,7 +8,7 @@ import {SplineSpatialHash3D} from './SplineSpatialHash3D';
 import {sweepRotatingProximity,type RotatingProximityShape} from './SplineRotatingProximity';
 import {SplineOwnerMaximum} from './SplineOwnerMaximum';
 import {SplineProximityProfileSession,type ProximityProfileSummary} from './SplineProximityProfile';
-import {MAX_ROTATING_QUERY_DISPATCHES,MAX_ROTATING_QUERY_INTERVALS,MAX_ROTATING_QUERY_MESH_WORK,relativePredictionSegment,relativeAcceleratedPredictionSegment,validPredictionVelocity,validPredictionAcceleration,validPredictionAngularSpeed,validPredictionAngularVelocity,validPredictionSeconds,predictionMagnitude,type PredictionPoint,type PredictionOptions} from './SplineProximityPrediction';
+import {MAX_ROTATING_QUERY_DISPATCHES,MAX_ROTATING_QUERY_INTERVALS,MAX_ROTATING_QUERY_MESH_WORK,relativePredictionSegment,relativeAcceleratedPredictionSegment,accelerationEnvelopeChords,validPredictionVelocity,validPredictionAcceleration,validPredictionAngularSpeed,validPredictionAngularVelocity,validPredictionSeconds,predictionMagnitude,type PredictionPoint,type PredictionOptions} from './SplineProximityPrediction';
 import {buildProximityTriangleMesh,sweptSphereMeshEntry,type ProximityTriangleMesh} from './SplineProximityMesh';
 import {sweptSphereAabbEntry,validProximityAabb,sweptSphereObbEntry,validProximityObb,copyProximityObb,type ProximityAabb,type ProximityObb,sweptSphereCapsuleEntry,validProximityCapsule,copyProximityCapsule,type ProximityCapsule} from './SplineProximityShapes';
 export interface ProximityPoint {x:number;y:number;z:number}
@@ -108,6 +108,8 @@ export function planSplineProximity(
         if(!Number.isInteger(n)||n<0||n>max)throw Error('Invalid rotating query budget.');
         return n;
     };
+    if(options.accelerationEnvelope===true&&options.translationEnvelope!==true)
+        throw Error('Acceleration envelope requires translation envelope.');
     if(options.translationEnvelope===true&&(options.acceleration===true||
         options.rotationEnvelope===true||options.rotatingNarrowphase===true))
         throw Error('Translation envelope cannot combine with other prediction modes.');
@@ -141,6 +143,9 @@ export function planSplineProximity(
                     z:other.position.z+other.velocity!.z*predictionSeconds},
                 radius:other.radius,
             }:null;
+        const accelerationChords=options.accelerationEnvelope===true&&hasVelocity&&
+            validPredictionAcceleration(other.acceleration)&&predictionMagnitude(other.acceleration)>0?
+            accelerationEnvelopeChords(other.position,other.velocity!,other.acceleration!,predictionSeconds):null;
         const useAcceleration=hasVelocity&&options.acceleration===true&&
             validPredictionAcceleration(other.acceleration);
         const rotating=hasVelocity&&options.rotatingNarrowphase===true&&
@@ -160,7 +165,7 @@ export function planSplineProximity(
             const accelerated=useAcceleration?
                 relativeAcceleratedPredictionSegment(previous,point,
                     other.velocity!,other.acceleration!,predictionSeconds,t0,t1):null;
-            const relative=!translationEnvelope&&!accelerated&&hasVelocity&&
+            const relative=!accelerationChords&&!translationEnvelope&&!accelerated&&hasVelocity&&
                 predictionMagnitude(other.velocity)>0?
                 relativePredictionSegment(previous,point,other.velocity!,
                     predictionSeconds,t0,t1):null;
@@ -172,9 +177,27 @@ export function planSplineProximity(
             const threshold=sweepRadius+other.radius;
             if(metrics)metrics.segmentTests++;
             const useSphere=rotating||useEnvelope||sweepRadius>200;
-            const meshMetrics=!translationEnvelope&&other.mesh&&(!useSphere||shape?.kind==='mesh')?{triangleTests:0,visitedNodes:0}:undefined;
+            const meshMetrics=!accelerationChords&&!translationEnvelope&&other.mesh&&(!useSphere||shape?.kind==='mesh')?{triangleTests:0,visitedNodes:0}:undefined;
             let entry:number|null;
-            if(translationEnvelope){
+            if(accelerationChords){
+                entry=null;
+                const inflated=radius+safetyGap+accelerationChords[0].error;
+                if(inflated>200){
+                    // Capsule API caps query radius at 200. Fall back to
+                    // a sphere around the starting center enclosing the
+                    // entire modeled displacement, never drop a candidate.
+                    const reach=predictionMagnitude(other.velocity)*predictionSeconds+
+                        .5*predictionMagnitude(other.acceleration)*predictionSeconds*predictionSeconds;
+                    entry=segmentEntry(previous,point,other.position,radius+safetyGap+other.radius+reach);
+                }else{
+                    if(metrics)metrics.segmentTests+=accelerationChords.length-1;
+                    for(const chord of accelerationChords){
+                        const hit=sweptSphereCapsuleEntry(previous,point,
+                            {a:chord.a,b:chord.b,radius:other.radius},inflated);
+                        if(hit!==null)entry=entry===null?hit:Math.min(entry,hit);
+                    }
+                }
+            }else if(translationEnvelope){
                 entry=sweptSphereCapsuleEntry(previous,point,translationEnvelope,radius+safetyGap);
             }else if(shape&&pivot){
                 // After the shared budget is exhausted, use the entire
@@ -493,8 +516,11 @@ export class SplineProximityRegistry {
         }
         const margin=radius+safetyGap+this.radii.maximum+
             this.speeds.maximum*predictionSeconds+
-            (options.acceleration===true?
+            (options.acceleration===true||options.accelerationEnvelope===true?
                 .5*this.accelerations.maximum*predictionSeconds*predictionSeconds:0)+
+            // Four inflated quadratic chords have error |a| h² / 128.
+            (options.accelerationEnvelope===true?
+                this.accelerations.maximum*predictionSeconds*predictionSeconds/128:0)+
             // The current shape center may travel a full orbit diameter.
             (options.rotatingNarrowphase===true&&predictionSeconds>0?2*this.pivotOffsets.maximum:0);
         const lower={x:min.x-margin,y:min.y-margin,z:min.z-margin};
@@ -517,8 +543,10 @@ export class SplineProximityRegistry {
         const metrics={segmentTests:0,triangleTests:0,bvhNodes:0,rotating:emptyRotating()};
         let predictedCandidates=0,acceleratedCandidates=0,rotationCandidates=0;
         if(predictionSeconds>0)for(const state of selected.values()){
-            if(predictionMagnitude(state.velocity)>0)predictedCandidates++;
-            if(options.acceleration===true&&validPredictionVelocity(state.velocity)&&
+            if(predictionMagnitude(state.velocity)>0||
+                (options.accelerationEnvelope===true&&validPredictionVelocity(state.velocity)&&
+                    validPredictionAcceleration(state.acceleration)&&predictionMagnitude(state.acceleration)>0))predictedCandidates++;
+            if((options.acceleration===true||options.accelerationEnvelope===true)&&validPredictionVelocity(state.velocity)&&
                validPredictionAcceleration(state.acceleration))
                 acceleratedCandidates++;
             if(options.rotationEnvelope===true&&

@@ -56,6 +56,9 @@ export interface PredictionOptions {
      * the entire horizon. Independent of query traversal timing; no rotation
      * or acceleration. Opt-in for physical braking lookahead only. */
     readonly translationEnvelope?:boolean;
+    /** Optional constant-acceleration spatial union, only with translationEnvelope.
+     * Four quadratic chords, inflated by their maximum center deviation. */
+    readonly accelerationEnvelope?:boolean;
     readonly acceleration?:boolean;
     /** Replace rotating non-spherical narrowphase with its circumscribed sphere.
      * Conservative over the assumed translated center, NOT exact rotation. */
@@ -153,4 +156,28 @@ export function relativeAcceleratedPredictionSegment(
     return {start:translate(start,from),end:translate(end,to),
         maxChordError:Math.hypot(acceleration.x,acceleration.y,acceleration.z)*
             segmentSeconds*segmentSeconds/8};
+}
+
+/** A quadratic center trajectory enclosed by four inflated chords. The
+ * maximum deviation from a chord over time h is |a| h² / 8.
+ * No time synchronization with the follower is implied. */
+export function accelerationEnvelopeChords(position:PredictionPoint,velocity:PredictionPoint,
+    acceleration:PredictionPoint,seconds:number):{a:PredictionPoint;b:PredictionPoint;error:number}[]{
+    if(!position||![position.x,position.y,position.z].every(finite)||
+        !validPredictionVelocity(velocity)||!validPredictionAcceleration(acceleration)||
+        !validPredictionSeconds(seconds))throw Error('Invalid acceleration envelope.');
+    const at=(t:number):PredictionPoint=>({
+        x:position.x+velocity.x*t+.5*acceleration.x*t*t,
+        y:position.y+velocity.y*t+.5*acceleration.y*t*t,
+        z:position.z+velocity.z*t+.5*acceleration.z*t*t,
+    });
+    const step=seconds/4,error=predictionMagnitude(acceleration)*step*step/8;
+    const chords:{a:PredictionPoint;b:PredictionPoint;error:number}[]=[];
+    let a=at(0);
+    for(let i=1;i<=4;i++){
+        const b=at(i*step);
+        if(![b.x,b.y,b.z].every(finite))throw Error('Invalid acceleration envelope position.');
+        chords.push({a,b,error});a=b;
+    }
+    return chords;
 }
