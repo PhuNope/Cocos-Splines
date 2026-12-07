@@ -8,8 +8,8 @@ try{
  const {sweptSphereAabbEntry,aabbFromCenterHalfExtents,sweptSphereObbEntry,validProximityObb,sweptSphereCapsuleEntry,validProximityCapsule,sweepTranslatedPrimitive,sweepRigidPrimitive,compilePrimitivePoseMotion,rebasePrimitivePose}=
      require(path.join(out,'Core/SplineProximityShapes.js'));
  const {SplineProximityRegistry}=require(path.join(out,'Core/SplineProximity.js'));
- const {boundCubicChordEnvelope}=require(path.join(out,'Core/SplineCubicDeviation.js'));
- const {bezier}=require(path.join(out,'Core/SplineMath.js'));
+ const {boundCubicChordEnvelope,planPiecewiseChordEnvelope,planProgressChordEnvelope}=require(path.join(out,'Core/SplineCubicDeviation.js'));
+ const {bezier,segment,buildArcLUT,parameterAtDistance}=require(path.join(out,'Core/SplineMath.js'));
  const {buildProximityTriangleMesh,sweptSphereTriangleEntry,sweptSphereMeshEntry}=
      require(path.join(out,'Core/SplineProximityMesh.js'));
  const p=(x,y=0,z=0)=>({x,y,z});
@@ -517,6 +517,68 @@ try{
  assert.throws(()=>boundCubicChordEnvelope(curved,-.1,.5),/interval/);
  assert.throws(()=>boundCubicChordEnvelope(curved,0,1,[1,2]),/metric/);
  assert.throws(()=>boundCubicChordEnvelope([p(NaN),...curved.slice(1)]),/controls/);
+
+ // Piecewise position proof over actual resolved controls, with a
+ // single adaptive work budget and no skipping unproved subintervals.
+ const knots=[
+    {position:p(0),tangentIn:p(0),tangentOut:p(0,6),mode:0,tension:0},
+    {position:p(10),tangentIn:p(0,-6),tangentOut:p(2,4),mode:0,tension:0},
+    {position:p(20,2),tangentIn:p(-2,4),tangentOut:p(0),mode:0,tension:0}
+ ];
+ const chordLut=buildArcLUT(knots,false,32);
+ const chordOpts={tolerance:.05,maxNodes:2048,maxPieces:256,worldLinear:metric};
+ const pathProof=planPiecewiseChordEnvelope(chordLut,.12,.91,chordOpts);
+ assert.equal(pathProof.status,'bounded');assert(pathProof.pieces.length>2);
+ assert(pathProof.maxUpperDistance<=.05);assert(Object.isFrozen(pathProof.pieces));
+ near(pathProof.from.u,.24);near(pathProof.to.u,.82);
+ assert.equal(pathProof.from.segment,0);assert.equal(pathProof.to.segment,1);
+ assert.deepEqual(pathProof.covered,pathProof.to);
+ const verifyPieces=(proof,dir)=>{
+    let prev=proof.from;
+    for(const piece of proof.pieces){
+        const e=piece.envelope;
+        assert(dir*(e.to-e.from)>=0);
+        if(piece.segment===prev.segment)near(e.from,prev.u);
+        else{assert.equal(piece.segment,prev.segment+dir);near(prev.u,dir===1?1:0);near(e.from,dir===1?0:1);}
+        const controls=segment(chordLut.knots,piece.segment,false);
+        for(let i=0;i<=32;i++){
+            const u=i/32,v=bezier(...controls,e.from+(e.to-e.from)*u);
+            const err=transform(p(v.x-(e.start.x+(e.end.x-e.start.x)*u),
+                v.y-(e.start.y+(e.end.y-e.start.y)*u),v.z-(e.start.z+(e.end.z-e.start.z)*u)));
+            assert(Math.hypot(err.x,err.y,err.z)<=e.upperDistance+1e-9);
+        }
+        prev={segment:piece.segment,u:e.to};
+    }
+    if(proof.pieces.length)assert.deepEqual(prev,proof.covered);
+ };
+ verifyPieces(pathProof,1);
+ const backProof=planPiecewiseChordEnvelope(chordLut,.91,.12,chordOpts);
+ assert.equal(backProof.status,'bounded');verifyPieces(backProof,-1);
+ const partial=planPiecewiseChordEnvelope(chordLut,.12,.91,{...chordOpts,maxPieces:2});
+ assert.equal(partial.status,'unresolved');assert.equal(partial.reason,'budget');
+ assert.equal(partial.pieces.length,2);verifyPieces(partial,1);
+ assert.notDeepEqual(partial.covered,partial.to);
+ const noProof=planPiecewiseChordEnvelope(chordLut,.12,.91,{...chordOpts,maxNodes:1});
+ assert.equal(noProof.reason,'budget');assert.equal(noProof.pieces.length,0);
+ assert.deepEqual(noProof.covered,noProof.from);assert.equal(noProof.visited,1);
+ const depthProof=planPiecewiseChordEnvelope(chordLut,.12,.91,{...chordOpts,maxDepth:0});
+ assert.equal(depthProof.reason,'depth');assert.equal(depthProof.pieces.length,0);
+ const progressProof=planProgressChordEnvelope(chordLut,.2,.8,chordOpts);
+ assert.equal(progressProof.status,'bounded');
+ near((progressProof.from.segment+progressProof.from.u)/chordLut.segments,
+    parameterAtDistance(chordLut,.2*chordLut.total));
+ near((progressProof.to.segment+progressProof.to.u)/chordLut.segments,
+    parameterAtDistance(chordLut,.8*chordLut.total));
+ verifyPieces(progressProof,1);
+ const knotProof=planPiecewiseChordEnvelope(chordLut,.5,0,chordOpts);
+ assert.equal(knotProof.status,'bounded');assert.equal(knotProof.pieces[0].segment,0);
+ near(knotProof.pieces[0].envelope.from,1);
+ const stationaryProof=planPiecewiseChordEnvelope(chordLut,.5,.5,chordOpts);
+ assert.equal(stationaryProof.status,'bounded');assert.equal(stationaryProof.pieces.length,1);
+ assert.deepEqual(stationaryProof.from,stationaryProof.covered);
+ assert.throws(()=>planProgressChordEnvelope(chordLut,-.1,.8,chordOpts),/progress/);
+ assert.throws(()=>planPiecewiseChordEnvelope(chordLut,0,1,{tolerance:0}),/budget/);
+ assert.throws(()=>planPiecewiseChordEnvelope(chordLut,0,1,{...chordOpts,maxNodes:65536}),/budget/);
 
  // Exact moving sphere against double-sided WORLD triangles.
  const tri=[p(4,-2,-2),p(4,2,-2),p(4,0,2)];

@@ -689,7 +689,8 @@ function chordLerp(a:IPoint,b:IPoint,t:Interval):IPoint{
  * including curves that leave and return to the same endpoint. */
 export function boundCubicChordEnvelope(controls:CubicControls,from=0,to=1,
     worldLinear?:AffineLinearMetric):CubicChordEnvelope{
-    if(!finiteCubic(controls)||!Number.isFinite(from)||!Number.isFinite(to)||
+    if(!finiteCubic(controls))throw Error('Invalid cubic chord envelope controls.');
+    if(!Number.isFinite(from)||!Number.isFinite(to)||
         from<0||from>1||to<0||to>1)throw Error('Invalid cubic chord envelope interval.');
     const matrix=worldLinear===undefined?undefined:snapshotAffineLinear(worldLinear);
     const raw=controls.map(p=>axes.map(k=>[p[k],p[k]] as Interval) as unknown as IPoint) as unknown as ICubic;
@@ -719,4 +720,107 @@ export function boundCubicChordEnvelope(controls:CubicControls,from=0,to=1,
     if(!Number.isFinite(upperDistance))return unresolved();
     return Object.freeze({status:'bounded',from,to,start:Object.freeze(start),end:Object.freeze(end),
         upperSquared,upperDistance});
+}
+
+/** Bounded, ordered positional proof over the resolved cubic evaluator.
+ * Piece boundaries are geometric (segment,u), NOT arc-distance fractions.
+ * Global t values are convenient approximate mappings only. In particular
+ * do not infer covered progress by interpolating from/to progress. */
+export interface PiecewiseChordOptions{
+    readonly tolerance:number;
+    readonly maxDepth?:number;
+    readonly maxNodes?:number;
+    readonly maxPieces?:number;
+    readonly worldLinear?:AffineLinearMetric;
+}
+export interface CubicPathLocation{
+    readonly segment:number;
+    readonly u:number;
+}
+export interface PiecewiseChordPiece{
+    readonly segment:number;
+    readonly envelope:Extract<CubicChordEnvelope,{status:'bounded'}>;
+}
+export interface PiecewiseChordPlan{
+    readonly status:'bounded'|'unresolved';
+    readonly reason:'proved'|'budget'|'depth'|'numeric-range';
+    readonly from:Readonly<CubicPathLocation>;
+    readonly to:Readonly<CubicPathLocation>;
+    /** Last consecutively proved boundary, even on early termination. */
+    readonly covered:Readonly<CubicPathLocation>;
+    readonly pieces:ReadonlyArray<PiecewiseChordPiece>;
+    readonly visited:number;
+    readonly maxUpperDistance:number;
+}
+/** Split at actual knot boundaries first, then adaptively subdivide within
+ * each cubic. One work budget covers the whole requested range. On failure
+ * return ONLY the contiguous proved prefix, never a sampled clearance claim.
+ * Closed paths are supported over explicit [0,1] parameter ranges only;
+ * wrap-around must be requested as separate spans. */
+export function planPiecewiseChordEnvelope(lut:ArcLUT,fromT:number,toT:number,
+    options:PiecewiseChordOptions):PiecewiseChordPlan{
+    if(!lut||!Array.isArray(lut.knots)||!Number.isInteger(lut.segments)||lut.segments<1||
+        lut.segments!==M.segmentCount(lut.knots,lut.closed)||
+        !Number.isFinite(fromT)||fromT<0||fromT>1||!Number.isFinite(toT)||toT<0||toT>1||
+        !options)throw Error('Invalid piecewise chord envelope range.');
+    const tolerance=options.tolerance,maxDepth=options.maxDepth??16,
+        maxNodes=options.maxNodes??2048,maxPieces=options.maxPieces??256;
+    if(!Number.isFinite(tolerance)||tolerance<=0||
+        !Number.isInteger(maxDepth)||maxDepth<0||maxDepth>24||
+        !Number.isInteger(maxNodes)||maxNodes<1||maxNodes>65535||
+        !Number.isInteger(maxPieces)||maxPieces<1||maxPieces>4096)
+        throw Error('Invalid piecewise chord envelope budget.');
+    const metric=options.worldLinear===undefined?undefined:snapshotAffineLinear(options.worldLinear);
+    const locate=(t:number):CubicPathLocation=>{
+        const scaled=t*lut.segments,segment=Math.min(lut.segments-1,Math.floor(scaled));
+        return Object.freeze({segment,u:scaled-segment});
+    };
+    const from=locate(fromT),to=locate(toT),dir=toT>=fromT?1:-1;
+    let covered=from,visited=0,maxUpperDistance=0;
+    const pieces:PiecewiseChordPiece[]=[];
+    const result=(reason:PiecewiseChordPlan['reason']):PiecewiseChordPlan=>
+        Object.freeze({status:reason==='proved'?'bounded':'unresolved',reason,from,to,
+            covered,pieces:Object.freeze(pieces),visited,maxUpperDistance});
+    // No allocation proportional to the entire source spline. A knot
+    // exactly at an endpoint may have two equivalent segment addresses.
+    for(let i=from.segment;dir*(to.segment-i)>=0;i+=dir){
+        const lo=i===from.segment?from.u:dir===1?0:1,
+            hi=i===to.segment?to.u:dir===1?1:0;
+        if(lo===hi&&fromT!==toT)continue;
+        const controls=M.segment(lut.knots,i,lut.closed);
+        const stack=[{a:lo,b:hi,depth:0}];
+        while(stack.length){
+            if(visited>=maxNodes||pieces.length>=maxPieces)return result('budget');
+            const span=stack.pop()!;
+            visited++;
+            const envelope=boundCubicChordEnvelope(controls,span.a,span.b,metric);
+            if(envelope.status==='unresolved')return result('numeric-range');
+            if(envelope.upperDistance<=tolerance){
+                pieces.push(Object.freeze({segment:i,envelope}));
+                covered=Object.freeze({segment:i,u:span.b});
+                maxUpperDistance=Math.max(maxUpperDistance,envelope.upperDistance);
+                continue;
+            }
+            const mid=span.a+(span.b-span.a)*.5;
+            if(span.depth>=maxDepth||mid===span.a||mid===span.b)return result('depth');
+            // Stack order is traversal order even when u decreases.
+            stack.push({a:mid,b:span.b,depth:span.depth+1},
+                {a:span.a,b:mid,depth:span.depth+1});
+        }
+    }
+    covered=to;
+    return result('proved');
+}
+/** Maps normalized LOCAL arc progress using the SAME approximate LUT as
+ * evaluateByDistance. Output proof is still in geometric parameters.
+ * Degenerate distance intervals follow the evaluator's mapping, not an
+ * invented exact arc-length inverse. No orientation bound is implied. */
+export function planProgressChordEnvelope(lut:ArcLUT,fromProgress:number,toProgress:number,
+    options:PiecewiseChordOptions):PiecewiseChordPlan{
+    if(!lut||!Number.isFinite(lut.total)||lut.total<0||
+        !Number.isFinite(fromProgress)||fromProgress<0||fromProgress>1||
+        !Number.isFinite(toProgress)||toProgress<0||toProgress>1)
+        throw Error('Invalid chord envelope progress.');
+    return planPiecewiseChordEnvelope(lut,M.parameterAtDistance(lut,fromProgress*lut.total),
+        M.parameterAtDistance(lut,toProgress*lut.total),options);
 }

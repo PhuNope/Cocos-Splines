@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added bounded adaptive piecewise cubic position envelopes with evaluator progress mapping, immutable segment coordinates and partial-proof budget results. Corrected invalid-control diagnostic regression. Runtime and orientation certification remain pending.
+
 - Added continuous outward-rounded cubic position-to-chord envelopes for arbitrary local parameter intervals and optional affine world metric, plus resolved spline segment access. Orientation certification and runtime admission refinement remain pending.
 
 - Enabled stopped rotating primitive junction admission across supported physical routing modes, with exit-direction pose checks before reservation, budget-aware holds and post-switch context guards. Rolling rotational carry remains disabled.

@@ -264,3 +264,7 @@ Aligned verified Box/Capsule followers now support FirstOther, Manual, RoundRobi
 ### Continuous positional chord envelope (3.6d4e4a)
 
 boundCubicChordEnvelope and SplineContainer.boundSegmentChord bound continuous paired position deviation over explicit cubic local parameters, using outward interval arithmetic and optional affine world linear metric. Returned endpoints are local, bound is world-metric when requested. Reverse and zero-length intervals supported; numeric overflow returns unresolved. The proof concerns supplied controls, not native evaluation or frame rotation, and does not yet relax runtime braking. Verify reversed/plane-projected handles, world matrix with nonuniform scale/shear, curves with equal endpoints and intermediate excursion, and partial segments. Native NOT RUN.
+
+### Piecewise positional envelopes (3.6d4e4b)
+
+SplineContainer.planProgressChordEnvelope maps a non-wrapping normalized local arc-progress span through the current evaluator LUT, splits by knot boundaries and uses adaptive outward-rounded positional bounds. The ordered pieces retain local chord endpoints and segment/u bounds, optionally in world metric. Unresolved results include only the contiguous proved prefix; never interpret the rest as cleared. Test multiple knots, reverse, exact knot endpoints, zero movement, bounded dense curves, and nonuniform world scale. Runtime unchanged; no frame rotation proof or native validation yet.

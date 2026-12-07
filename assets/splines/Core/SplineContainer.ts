@@ -3,8 +3,8 @@ import { SplineKnot, TangentMode } from './SplineKnot';
 import * as M from './SplineMath';
 import {resampleSpline, adaptiveResampleSpline, ResampleOptions, ResampleResult, AdaptiveResampleOptions, AdaptiveResampleResult} from './SplineResampleMath';
 import {simplifySpline, SimplifyOptions} from './SplineSimplifyMath';
-import {verifyTopologyReadback,DEFAULT_ADAPTIVE_CORNER_ANGLE,boundCubicChordEnvelope} from './SplineCubicDeviation';
-import type {AffineLinearMetric,PiecewiseDeviationBound} from './SplineCubicDeviation';
+import {verifyTopologyReadback,DEFAULT_ADAPTIVE_CORNER_ANGLE,boundCubicChordEnvelope,planProgressChordEnvelope} from './SplineCubicDeviation';
+import type {AffineLinearMetric,PiecewiseDeviationBound,PiecewiseChordOptions} from './SplineCubicDeviation';
 import { registerGizmos } from 'db://cocos-gizmos/RegisterGizmos';
 import { SplineContainerGizmos } from '../Editor/SplineContainerGizmos';
 import { closestParameter } from './SplineProjectionMath';
@@ -159,6 +159,17 @@ export class SplineContainer extends Component {
         const metric:AffineLinearMetric|undefined=worldMetric?
             [m.m00,m.m04,m.m08,m.m01,m.m05,m.m09,m.m02,m.m06,m.m10]:undefined;
         return boundCubicChordEnvelope(M.segment(lut.knots,index,lut.closed),from,to,metric);
+    }
+    /** Continuous positional envelope over a non-wrapping progress range.
+     * Uses the evaluator's resolved controls and local arc-length LUT.
+     * Output pieces retain segment/u coordinates and LOCAL endpoints;
+     * bounds are in world metric by default. Not a rotational proof. */
+    public planProgressChordEnvelope(fromProgress:number,toProgress:number,
+        options:Omit<PiecewiseChordOptions,'worldLinear'>,worldMetric=true){
+        const lut=this.ensure(),m=this.node.worldMatrix;
+        const worldLinear:AffineLinearMetric|undefined=worldMetric?
+            [m.m00,m.m04,m.m08,m.m01,m.m05,m.m09,m.m02,m.m06,m.m10]:undefined;
+        return planProgressChordEnvelope(lut,fromProgress,toProgress,{...options,worldLinear});
     }
     public get length():number{return this.ensure().total;}
     public get count():number{return this.knots.length;}
