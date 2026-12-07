@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added continuous interval bounds for local unit tangents and ideal fixed-up frame displacement with singularity rejection and explicit traversal direction. Combined pose envelopes and runtime refinement remain pending.
+
 - Added bounded adaptive piecewise cubic position envelopes with evaluator progress mapping, immutable segment coordinates and partial-proof budget results. Corrected invalid-control diagnostic regression. Runtime and orientation certification remain pending.
 
 - Added continuous outward-rounded cubic position-to-chord envelopes for arbitrary local parameter intervals and optional affine world metric, plus resolved spline segment access. Orientation certification and runtime admission refinement remain pending.

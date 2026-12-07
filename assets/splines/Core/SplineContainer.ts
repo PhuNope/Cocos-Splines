@@ -3,7 +3,7 @@ import { SplineKnot, TangentMode } from './SplineKnot';
 import * as M from './SplineMath';
 import {resampleSpline, adaptiveResampleSpline, ResampleOptions, ResampleResult, AdaptiveResampleOptions, AdaptiveResampleResult} from './SplineResampleMath';
 import {simplifySpline, SimplifyOptions} from './SplineSimplifyMath';
-import {verifyTopologyReadback,DEFAULT_ADAPTIVE_CORNER_ANGLE,boundCubicChordEnvelope,planProgressChordEnvelope} from './SplineCubicDeviation';
+import {verifyTopologyReadback,DEFAULT_ADAPTIVE_CORNER_ANGLE,boundCubicChordEnvelope,planProgressChordEnvelope,boundCubicTangentEnvelope,boundCubicFixedUpEnvelope} from './SplineCubicDeviation';
 import type {AffineLinearMetric,PiecewiseDeviationBound,PiecewiseChordOptions} from './SplineCubicDeviation';
 import { registerGizmos } from 'db://cocos-gizmos/RegisterGizmos';
 import { SplineContainerGizmos } from '../Editor/SplineContainerGizmos';
@@ -170,6 +170,22 @@ export class SplineContainer extends Component {
         const worldLinear:AffineLinearMetric|undefined=worldMetric?
             [m.m00,m.m04,m.m08,m.m01,m.m05,m.m09,m.m02,m.m06,m.m10]:undefined;
         return planProgressChordEnvelope(lut,fromProgress,toProgress,{...options,worldLinear});
+    }
+    /** Local geometric derivative envelope. Travel direction is explicit,
+     * not inferred from the order of local cubic parameters. */
+    public boundSegmentTangent(index:number,from=0,to=1,direction:1|-1=1){
+        const lut=this.ensure();
+        if(!Number.isInteger(index)||index<0||index>=lut.segments)
+            throw Error('Invalid spline tangent envelope segment.');
+        return boundCubicTangentEnvelope(M.segment(lut.knots,index,lut.closed),from,to,direction);
+    }
+    /** Ideal LOCAL fixed-up frame envelope. The caller supplies a constant
+     * up hint; this does not certify the authored variable-up evaluator. */
+    public boundSegmentFixedUpFrame(index:number,upHint:M.V3,from=0,to=1,direction:1|-1=1){
+        const lut=this.ensure();
+        if(!Number.isInteger(index)||index<0||index>=lut.segments)
+            throw Error('Invalid spline fixed-up envelope segment.');
+        return boundCubicFixedUpEnvelope(M.segment(lut.knots,index,lut.closed),upHint,from,to,direction);
     }
     public get length():number{return this.ensure().total;}
     public get count():number{return this.knots.length;}

@@ -268,3 +268,7 @@ boundCubicChordEnvelope and SplineContainer.boundSegmentChord bound continuous p
 ### Piecewise positional envelopes (3.6d4e4b)
 
 SplineContainer.planProgressChordEnvelope maps a non-wrapping normalized local arc-progress span through the current evaluator LUT, splits by knot boundaries and uses adaptive outward-rounded positional bounds. The ordered pieces retain local chord endpoints and segment/u bounds, optionally in world metric. Unresolved results include only the contiguous proved prefix; never interpret the rest as cleared. Test multiple knots, reverse, exact knot endpoints, zero movement, bounded dense curves, and nonuniform world scale. Runtime unchanged; no frame rotation proof or native validation yet.
+
+### Ideal tangent and fixed-up orientation envelopes (3.6d4e4c1)
+
+Core bounds normalized local Bézier derivatives and ideal constant-up frames against a midpoint reference. Near-zero derivative or near-parallel up returns unresolved. frameDisplacementFactor is a bound on the operator difference between ideal rotations; multiplying by pivot radius yields a rotational displacement bound in the same rigid metric. SplineContainer exposes explicit local segment APIs. Test planar and 3D constant-up, reverse, cusp and up singularities; no knot-slerp/TargetLocal guarantee, engine quaternion proof or changed runtime braking. Native NOT RUN.

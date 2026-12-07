@@ -8,8 +8,8 @@ try{
  const {sweptSphereAabbEntry,aabbFromCenterHalfExtents,sweptSphereObbEntry,validProximityObb,sweptSphereCapsuleEntry,validProximityCapsule,sweepTranslatedPrimitive,sweepRigidPrimitive,compilePrimitivePoseMotion,rebasePrimitivePose}=
      require(path.join(out,'Core/SplineProximityShapes.js'));
  const {SplineProximityRegistry}=require(path.join(out,'Core/SplineProximity.js'));
- const {boundCubicChordEnvelope,planPiecewiseChordEnvelope,planProgressChordEnvelope}=require(path.join(out,'Core/SplineCubicDeviation.js'));
- const {bezier,segment,buildArcLUT,parameterAtDistance}=require(path.join(out,'Core/SplineMath.js'));
+ const {boundCubicChordEnvelope,planPiecewiseChordEnvelope,planProgressChordEnvelope,boundCubicTangentEnvelope,boundCubicFixedUpEnvelope}=require(path.join(out,'Core/SplineCubicDeviation.js'));
+ const {bezier,segment,buildArcLUT,parameterAtDistance,bezierTangent,norm,cross,sub,mag,mul}=require(path.join(out,'Core/SplineMath.js'));
  const {buildProximityTriangleMesh,sweptSphereTriangleEntry,sweptSphereMeshEntry}=
      require(path.join(out,'Core/SplineProximityMesh.js'));
  const p=(x,y=0,z=0)=>({x,y,z});
@@ -579,6 +579,58 @@ try{
  assert.throws(()=>planProgressChordEnvelope(chordLut,-.1,.8,chordOpts),/progress/);
  assert.throws(()=>planPiecewiseChordEnvelope(chordLut,0,1,{tolerance:0}),/budget/);
  assert.throws(()=>planPiecewiseChordEnvelope(chordLut,0,1,{...chordOpts,maxNodes:65536}),/budget/);
+
+ // Continuous tangent and fixed-up envelopes: compare all sampled
+ // ideal frame axes against the certified midpoint-relative bound.
+ const tangentCurve=[p(0),p(1,0),p(2,1),p(3,1)];
+ const planarUp=p(0,0,1);
+ const frameAt=(controls,u,dir=1,hint=planarUp)=>{
+    const forward=norm(mul(bezierTangent(...controls,u),dir));
+    const right=norm(cross(hint,forward)),correctedUp=cross(forward,right);
+    return [right,correctedUp,forward];
+ };
+ const checkFrame=(controls,from,to,dir=1,hint=planarUp)=>{
+    const bound=boundCubicFixedUpEnvelope(controls,hint,from,to,dir);
+    assert.equal(bound.status,'bounded',bound.reason);assert(Object.isFrozen(bound));
+    const reference=frameAt(controls,bound.referenceU,dir,hint);
+    for(let j=0;j<=500;j++){
+        const u=from+(to-from)*j/500,f=frameAt(controls,u,dir,hint);
+        assert(mag(sub(f[2],reference[2]))<=bound.unitDeviation+1e-10);
+        assert(mag(bezierTangent(...controls,u))+1e-10>=bound.minDerivative);
+        assert(mag(cross(norm(hint),f[2]))+1e-10>=bound.minUpCross);
+        const frobenius=Math.hypot(...f.map((axis,i)=>mag(sub(axis,reference[i]))));
+        // Frobenius can exceed 2; operator norm of rotation difference
+        // cannot. For a non-saturated bound the Frobenius proof applies.
+        if(bound.frameDisplacementFactor<2)
+            assert(frobenius<=bound.frameDisplacementFactor+1e-10);
+        for(const v of [p(1),p(0,1),p(0,0,1),norm(p(1,2,3))]){
+            const transform=(basis)=>p(...['x','y','z'].map(k=>basis[0][k]*v.x+basis[1][k]*v.y+basis[2][k]*v.z));
+            assert(mag(sub(transform(f),transform(reference)))<=bound.frameDisplacementFactor+1e-10);
+        }
+    }
+    return bound;
+ };
+ const straightFrame=checkFrame([p(0),p(1),p(2),p(3)],0,1);
+ assert(straightFrame.frameDisplacementFactor<1e-10);
+ const broadFrame=checkFrame(tangentCurve,0,1);
+ const narrowFrame=checkFrame(tangentCurve,.4,.6);
+ assert(narrowFrame.frameDisplacementFactor<broadFrame.frameDisplacementFactor);
+ assert(narrowFrame.frameDisplacementFactor<.3);
+ checkFrame(tangentCurve,.6,.4,-1);
+ checkFrame(tangentCurve,.5,.5);
+ checkFrame([p(0),p(1,0,.1),p(2,.1,.2),p(3,.2,.3)],.2,.4,1,p(0,1));
+ const tangentOnly=boundCubicTangentEnvelope(tangentCurve,.4,.6);
+ assert.equal(tangentOnly.status,'bounded');near(tangentOnly.unitDeviation,narrowFrame.unitDeviation);
+ const cusp=[p(0),p(1),p(1),p(0)];
+ assert.equal(boundCubicTangentEnvelope(cusp,0,1).reason,'degenerate-tangent');
+ assert.equal(boundCubicTangentEnvelope(cusp,.1,.2).status,'bounded');
+ assert.equal(boundCubicFixedUpEnvelope([p(0),p(0,1),p(0,2),p(0,3)],p(0,1)).reason,'parallel-up');
+ assert.equal(boundCubicFixedUpEnvelope([p(0),p(.001,1),p(.002,2),p(.003,3)],p(0,1)).reason,'parallel-up');
+ assert.equal(boundCubicTangentEnvelope([p(0),p(0),p(1),p(2)]).reason,'degenerate-tangent');
+ assert.equal(boundCubicTangentEnvelope([p(1e308),p(-1e308),p(1e308),p(-1e308)]).reason,'numeric-range');
+ assert.throws(()=>boundCubicTangentEnvelope(tangentCurve,-.1,.5),/interval/);
+ assert.throws(()=>boundCubicTangentEnvelope(tangentCurve,0,1,0),/direction/);
+ assert.throws(()=>boundCubicFixedUpEnvelope(tangentCurve,p(NaN)),/hint/);
 
  // Exact moving sphere against double-sided WORLD triangles.
  const tri=[p(4,-2,-2),p(4,2,-2),p(4,0,2)];

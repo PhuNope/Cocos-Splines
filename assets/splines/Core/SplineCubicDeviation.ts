@@ -824,3 +824,115 @@ export function planProgressChordEnvelope(lut:ArcLUT,fromProgress:number,toProgr
     return planPiecewiseChordEnvelope(lut,M.parameterAtDistance(lut,fromProgress*lut.total),
         M.parameterAtDistance(lut,toProgress*lut.total),options);
 }
+
+/** Bounds the ideal local normalized derivative and fixed-up frame.
+ * Relative displacement is measured against the ideal frame at referenceU,
+ * not a rounded engine quaternion. Rigid world rotation preserves the
+ * bound; nonuniform world tangent transforms and varying up hints are
+ * separate models. No certification of engine branch/pose arithmetic. */
+export type TangentEnvelopeFailure=Readonly<{status:'unresolved';
+    reason:'degenerate-tangent'|'parallel-up'|'numeric-range'}>;
+export interface BoundedTangentEnvelope{
+    readonly status:'bounded';
+    readonly referenceU:number;
+    readonly minDerivative:number;
+    /** Maximum Euclidean difference between unit tangents (0..2). */
+    readonly unitDeviation:number;
+}
+export type CubicTangentEnvelope=BoundedTangentEnvelope|TangentEnvelopeFailure;
+export type CubicFixedUpEnvelope=(BoundedTangentEnvelope&{
+    /** Lower bound on |unitUp × unitTangent| throughout the interval. */
+    readonly minUpCross:number;
+    /** Upper bound on ||R(u)-R(referenceU)|| operator norm (0..2).
+     * Multiply by an enclosing pivot radius for a position padding. */
+    readonly frameDisplacementFactor:number;
+})|TangentEnvelopeFailure;
+const tangentFailure=(reason:TangentEnvelopeFailure['reason']):TangentEnvelopeFailure=>
+    Object.freeze({status:'unresolved',reason});
+const finiteIntervalPoint=(p:IPoint)=>p.every(i=>i.every(Number.isFinite)&&i[0]<=i[1]);
+function intervalPointHull(points:readonly IPoint[]):IPoint{
+    return [0,1,2].map(i=>[Math.min(...points.map(p=>p[i][0])),
+        Math.max(...points.map(p=>p[i][1]))]) as unknown as IPoint;
+}
+function intervalPointNorm(p:IPoint):Interval{
+    return [Math.max(0,down(Math.sqrt(squared(p,false)))),up(Math.sqrt(squared(p,true)))];
+}
+function normalizeIntervalPoint(p:IPoint,minNorm:number):{unit:IPoint;lower:number}|null{
+    if(!finiteIntervalPoint(p))return null;
+    const [lo,hi]=intervalPointNorm(p);
+    if(!Number.isFinite(hi)||!Number.isFinite(lo)||lo<=minNorm)return null;
+    const reciprocal:Interval=[down(1/hi),up(1/lo)];
+    const unit=p.map(i=>{
+        const q=chordIntervalProduct(i,reciprocal);
+        // Exact normalized components are always in [-1,1].
+        return [Math.max(-1,q[0]),Math.min(1,q[1])];
+    }) as unknown as IPoint;
+    return finiteIntervalPoint(unit)?{unit,lower:lo}:null;
+}
+function intervalCross(a:IPoint,b:IPoint):IPoint{
+    return [[1,2],[2,0],[0,1]].map(([i,j])=>chordIntervalSubtract(
+        chordIntervalProduct(a[i],b[j]),chordIntervalProduct(a[j],b[i]))) as unknown as IPoint;
+}
+const intervalPointDifference=(a:IPoint,b:IPoint):IPoint=>
+    a.map((x,i)=>chordIntervalSubtract(x,b[i])) as unknown as IPoint;
+function tangentEnvelopeData(controls:CubicControls,from:number,to:number,direction:1|-1){
+    if(!finiteCubic(controls))throw Error('Invalid cubic tangent envelope controls.');
+    if(!Number.isFinite(from)||!Number.isFinite(to)||from<0||from>1||to<0||to>1||
+        direction!==1&&direction!==-1)throw Error('Invalid cubic tangent envelope interval or direction.');
+    // Derivative is quadratic: three controls 3*(P[i+1]-P[i]).
+    // Restrict by blossom using outward intervals, including reversed u.
+    const d=[0,1,2].map(i=>axes.map(k=>signedScale(
+        difference(controls[i+1][k],controls[i][k]),3*direction)) as unknown as IPoint);
+    const blossom=(u:number,v:number)=>chordLerp(chordLerp(d[0],d[1],[u,u]),
+        chordLerp(d[1],d[2],[u,u]),[v,v]);
+    const referenceU=from+(to-from)*.5;
+    const range=intervalPointHull([blossom(from,from),blossom(from,to),blossom(to,to)]);
+    const reference=blossom(referenceU,referenceU);
+    if(!finiteIntervalPoint(range)||!finiteIntervalPoint(reference)||
+        !Number.isFinite(squared(range,true))||!Number.isFinite(squared(reference,true)))
+        return {failure:tangentFailure('numeric-range')} as const;
+    // The evaluator uses a chord fallback at tiny derivative norms.
+    // Never claim a smooth tangent envelope through that branch.
+    const all=normalizeIntervalPoint(range,M.EPS),ref=normalizeIntervalPoint(reference,M.EPS);
+    if(!all||!ref)return {failure:tangentFailure('degenerate-tangent')} as const;
+    const upper=squared(intervalPointDifference(all.unit,ref.unit),true);
+    if(!Number.isFinite(upper))return {failure:tangentFailure('numeric-range')} as const;
+    const tangent:BoundedTangentEnvelope=Object.freeze({status:'bounded',referenceU,
+        minDerivative:all.lower,unitDeviation:Math.min(2,up(Math.sqrt(upper)))});
+    return {tangent,all:all.unit,ref:ref.unit} as const;
+}
+/** direction is explicit: reverse interval order does not itself negate
+ * the derivative, matching spline evaluation independent of travel order. */
+export function boundCubicTangentEnvelope(controls:CubicControls,from=0,to=1,
+    direction:1|-1=1):CubicTangentEnvelope{
+    const data=tangentEnvelopeData(controls,from,to,direction);
+    return data.failure??data.tangent!;
+}
+/** Ideal orthonormal frame [right, correctedUp, forward] with a constant
+ * up hint. Reject potentially parallel frames, including the fallback
+ * neighborhood used by World Up alignment. A lower cross threshold can
+ * be supplied by a caller proving a different frame model.
+ * No knot-slerp or TargetLocal frame is inferred. */
+export function boundCubicFixedUpEnvelope(controls:CubicControls,upHint:V3,
+    from=0,to=1,direction:1|-1=1,minUpCross=.05):CubicFixedUpEnvelope{
+    if(!upHint||!axes.every(k=>Number.isFinite(upHint[k]))||
+        !Number.isFinite(minUpCross)||minUpCross<=0||minUpCross>=1)
+        throw Error('Invalid cubic fixed-up envelope hint or threshold.');
+    const data=tangentEnvelopeData(controls,from,to,direction);
+    if(data.failure)return data.failure;
+    const hint=axes.map(k=>[upHint[k],upHint[k]] as Interval) as unknown as IPoint;
+    const upUnit=normalizeIntervalPoint(hint,M.EPS);
+    if(!upUnit)return tangentFailure('parallel-up');
+    const allRight=normalizeIntervalPoint(intervalCross(upUnit.unit,data.all!),minUpCross),
+        refRight=normalizeIntervalPoint(intervalCross(upUnit.unit,data.ref!),minUpCross);
+    if(!allRight||!refRight)return tangentFailure('parallel-up');
+    // Cross of ideal unit orthogonal axes is already unit length.
+    const allUp=intervalCross(data.all!,allRight.unit),refUp=intervalCross(data.ref!,refRight.unit);
+    const right2=squared(intervalPointDifference(allRight.unit,refRight.unit),true),
+        up2=squared(intervalPointDifference(allUp,refUp),true),
+        forward2=squared(intervalPointDifference(data.all!,data.ref!),true);
+    const frobenius2=up(up(right2+up2)+forward2);
+    if(!Number.isFinite(frobenius2))return tangentFailure('numeric-range');
+    return Object.freeze({...data.tangent!,minUpCross:allRight.lower,
+        frameDisplacementFactor:Math.min(2,up(Math.sqrt(frobenius2)))});
+}
