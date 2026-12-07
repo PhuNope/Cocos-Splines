@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added indexed frozen-frame piece admission with explicit envelope/model padding and shared pair-test budget; no runtime activation or native pose certificate.
+
 - Added combined adaptive fixed-up pose envelopes with outward-rounded position and rotation padding, shared subdivision budgets and knot-side endpoint coverage. Engine-model validation and certified runtime sweep remain pending.
 
 - Added continuous interval bounds for local unit tangents and ideal fixed-up frame displacement with singularity rejection and explicit traversal direction. Combined pose envelopes and runtime refinement remain pending.

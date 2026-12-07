@@ -700,6 +700,47 @@ try{
  assert.throws(()=>planPiecewisePoseEnvelope(poseLut,0,1,{...poseOpts,pivotRadius:101}),/settings/);
  assert.throws(()=>planProgressPoseEnvelope(poseLut,-.1,1,poseOpts),/progress/);
 
+ // Frozen midpoint frame chords: padding is authoritative even when
+ // the uninflated primitive misses; only whole pieces may be cleared.
+ const frozenRegistry=new SplineProximityRegistry(),frozenOwner={},frozenObstacle={};
+ const frozenPiece=(a,b,padding=0)=>({start:a,end:b,shape:{kind:'sphere',center:a,radius:.2},padding});
+ const frozenPieces=[frozenPiece(p(0),p(2)),frozenPiece(p(2),p(4),.6)];
+ frozenRegistry.set(frozenObstacle,p(3,.7),.2);
+ let frozen=frozenRegistry.limitFrozenFramePieces(frozenOwner,frozenPieces,0,0);
+ assert.equal(frozen.status,'uncertain');assert.equal(frozen.clearedPieces,1);
+ assert.equal(frozen.possibleObstacle,frozenObstacle);assert(Object.isFrozen(frozen));
+ const unpadded=frozenRegistry.limitFrozenFramePieces(frozenOwner,
+     [frozenPiece(p(0),p(2)),frozenPiece(p(2),p(4))],0,0);
+ assert.equal(unpadded.status,'clear');assert.equal(unpadded.clearedPieces,2);
+ assert.equal(frozenRegistry.limitFrozenFramePieces(frozenOwner,
+     [frozenPiece(p(2),p(4))],0,.6).status,'uncertain');
+ const reverseFrozen=frozenRegistry.limitFrozenFramePieces(frozenOwner,
+     [frozenPiece(p(4),p(2),.6),frozenPiece(p(2),p(0))],0,0);
+ assert.equal(reverseFrozen.status,'uncertain');assert.equal(reverseFrozen.clearedPieces,0);
+ frozen=frozenRegistry.limitFrozenFramePieces(frozenOwner,frozenPieces,0,0,2);
+ assert.equal(frozen.status,'budget');assert.equal(frozen.clearedPieces,1);
+ assert.equal(frozen.pairTests,2);assert.equal(frozen.possibleObstacle,null);
+ frozenRegistry.set(frozenOwner,p(0),.2);
+ assert.equal(frozenRegistry.limitFrozenFramePieces(frozenOwner,[frozenPiece(p(0),p(0))],0,0).status,'clear');
+ frozenRegistry.set(frozenObstacle,p(0,.3),.2);
+ assert.equal(frozenRegistry.limitFrozenFramePieces(frozenOwner,[frozenPiece(p(0),p(0))],0,0).status,'uncertain');
+ const beforeFrozenQueries=frozenRegistry.getTelemetry().queries;
+ assert.throws(()=>frozenRegistry.limitFrozenFramePieces(frozenOwner,
+     [frozenPiece(p(0),p(2)),frozenPiece(p(3),p(4))],0,0),/disconnected/);
+ assert.throws(()=>frozenRegistry.limitFrozenFramePieces(frozenOwner,
+     [frozenPiece(p(0),p(2),NaN)],0,0),/Invalid/);
+ assert.throws(()=>frozenRegistry.limitFrozenFramePieces(frozenOwner,[],0,0),/settings/);
+ assert.throws(()=>frozenRegistry.limitFrozenFramePieces(frozenOwner,
+     [frozenPiece(p(0),p(2),101)],0,0),/domain/);
+ assert.equal(frozenRegistry.getTelemetry().queries,beforeFrozenQueries);
+ // An offset elongated shape can clear a lateral obstacle that the pivot
+ // sphere would reject, provided the caller's frozen envelope is small.
+ frozenRegistry.set(frozenObstacle,p(1,1),.2);
+ const frozenBox={start:p(0),end:p(2),padding:.1,shape:{kind:'obb',box:{
+     center:p(.5),half:p(1,.1,.1),axes:[p(1),p(0,1),p(0,0,1)]}}};
+ assert.equal(frozenRegistry.limitFrozenFramePieces(frozenOwner,[frozenBox],0,0).status,'clear');
+ assert.equal(frozenRegistry.limitFrozenFramePieces(frozenOwner,[{...frozenBox,padding:.8}],0,0).status,'uncertain');
+
  // Exact moving sphere against double-sided WORLD triangles.
  const tri=[p(4,-2,-2),p(4,2,-2),p(4,0,2)];
  near(sweptSphereTriangleEntry(p(0),p(10),...tri,.5),.35);

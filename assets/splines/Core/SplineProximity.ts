@@ -360,6 +360,25 @@ function planPrimitiveProximity(query:PrimitiveQuery,points:readonly ProximityPo
     }
     return result(false);
 }
+/** One WORLD frozen-frame chord. The caller must establish that every
+ * point of the actual primitive stays within padding of its corresponding
+ * translated frozen shape, including frame/transform/model error. This
+ * is a supplied envelope contract, not an engine-pose certificate. */
+export interface FrozenFrameSweepPiece{
+    readonly start:ProximityPoint;
+    readonly end:ProximityPoint;
+    readonly shape:ProximityPrimitive; // frozen orientation anchored at start
+    readonly padding:number;
+}
+export const MAX_FROZEN_FRAME_PIECES=256;
+export interface FrozenFrameSweepReport{
+    readonly status:'clear'|'uncertain'|'budget';
+    /** Only whole, consecutively cleared input pieces. No inferred arc fraction. */
+    readonly clearedPieces:number;
+    readonly pairTests:number;
+    readonly fallbackTests:number;
+    readonly possibleObstacle:object|null;
+}
 export const MAX_RIGID_QUERY_INTERVALS=4096;
 interface RigidPrimitiveQuery{
     shape:ProximityPrimitive;motion:PrimitiveRigidMotion;
@@ -722,6 +741,54 @@ export class SplineProximityRegistry {
         const snapshot=translateProximityPrimitive(shape,{x:0,y:0,z:0});
         return this.limitIndexed(owner,points,radius,safetyGap,samples,0,{},
             {shape:snapshot,anchor:{...anchor},maxPairTests});
+    }
+    /** Static indexed admission of explicit WORLD frozen-frame envelopes.
+     * Checks only the supplied pieces, not an omitted/unresolved suffix.
+     * Caller owns frame reconstruction, knot transitions, native error
+     * allowance and moving-obstacle checks. No runtime activation here.
+     * A possible contact never certifies a partial piece. Pair budget is
+     * shared across pieces; each piece reuses the existing spatial index.
+     */
+    public limitFrozenFramePieces(owner:object,pieces:readonly FrozenFrameSweepPiece[],
+        safetyGap:number,modelAllowance:number,maxPairTests=MAX_PRIMITIVE_PAIR_TESTS):FrozenFrameSweepReport{
+        if(!ownValid(owner)||!Array.isArray(pieces)||pieces.length<1||
+            pieces.length>MAX_FROZEN_FRAME_PIECES||!finite(safetyGap)||safetyGap<0||
+            !finite(modelAllowance)||modelAllowance<0||
+            !Number.isInteger(maxPairTests)||maxPairTests<0||maxPairTests>MAX_PRIMITIVE_PAIR_TESTS)
+            throw Error('Invalid frozen-frame sweep settings.');
+        const bounded=(p:ProximityPoint)=>validPoint(p)&&
+            [p.x,p.y,p.z].every(v=>Math.abs(v)<=1e5);
+        // Validate and copy all pieces before the first indexed query.
+        const snapshots=pieces.map((piece,i)=>{
+            if(!piece||!bounded(piece.start)||!bounded(piece.end)||
+                !finite(piece.padding)||piece.padding<0||
+                (i>0&&d2(pieces[i-1].end,piece.start)!==0))
+                throw Error('Invalid or disconnected frozen-frame piece.');
+            const enclosure=primitiveEnclosure(piece.shape);
+            const radius=(enclosure.radius+Math.sqrt(d2(enclosure.center,piece.start)))*(1+1e-7);
+            // Round up the composed gap with a small numeric allowance for
+            // chord interpolation; native/model error must be supplied separately.
+            const gap=(safetyGap+modelAllowance+piece.padding)*(1+1e-12)+1e-8;
+            if(!finite(radius)||radius<=0||radius>100||!finite(gap)||gap>100)
+                throw Error('Frozen-frame piece exceeds sweep domain.');
+            return {start:{...piece.start},end:{...piece.end},
+                shape:translateProximityPrimitive(piece.shape,{x:0,y:0,z:0}),gap};
+        });
+        let clearedPieces=0,pairTests=0,fallbackTests=0;
+        const finish=(status:FrozenFrameSweepReport['status'],possibleObstacle:object|null=null)=>
+            Object.freeze({status,clearedPieces,pairTests,fallbackTests,possibleObstacle});
+        for(const piece of snapshots){
+            const report=this.limitPrimitive(owner,f=>f===0?piece.start:f===1?piece.end:
+                {x:(piece.start.x+piece.end.x)/2,y:(piece.start.y+piece.end.y)/2,
+                    z:(piece.start.z+piece.end.z)/2},
+                piece.shape,piece.start,piece.gap,2,maxPairTests-pairTests);
+            const work=report.shapeSweep!;
+            pairTests+=work.pairTests;fallbackTests+=work.fallbackTests;
+            if(work.budgetExhausted)return finish('budget');
+            if(report.obstacle!==null||report.fraction<1)return finish('uncertain',report.obstacle);
+            clearedPieces++;
+        }
+        return finish('clear');
     }
     /** One explicitly modeled rigid motion (constant axis/rate, straight
      * pivot). Shared interval budget across all indexed candidates; no
