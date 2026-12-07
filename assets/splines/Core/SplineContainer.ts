@@ -3,7 +3,7 @@ import { SplineKnot, TangentMode } from './SplineKnot';
 import * as M from './SplineMath';
 import {resampleSpline, adaptiveResampleSpline, ResampleOptions, ResampleResult, AdaptiveResampleOptions, AdaptiveResampleResult} from './SplineResampleMath';
 import {simplifySpline, SimplifyOptions} from './SplineSimplifyMath';
-import {verifyTopologyReadback,DEFAULT_ADAPTIVE_CORNER_ANGLE} from './SplineCubicDeviation';
+import {verifyTopologyReadback,DEFAULT_ADAPTIVE_CORNER_ANGLE,boundCubicChordEnvelope} from './SplineCubicDeviation';
 import type {AffineLinearMetric,PiecewiseDeviationBound} from './SplineCubicDeviation';
 import { registerGizmos } from 'db://cocos-gizmos/RegisterGizmos';
 import { SplineContainerGizmos } from '../Editor/SplineContainerGizmos';
@@ -145,6 +145,20 @@ export class SplineContainer extends Component {
             throw Error('Incompatible topology copy readback.');
         return verifyTopologyReadback(this.collect(),target.collect(),this.closed,this.samplesPerCurve,tolerance,worldLinear,sourceIndices,adaptiveBoundaries,
             adaptiveBoundaries===undefined?0:cornerAngleDegrees);
+    }
+    /** Position-only continuous envelope of one resolved cubic in current
+     * evaluation order (including Reversed and plane projection). from/to
+     * are local cubic parameters, not normalized arc progress. Optional
+     * world metric uses the current node matrix linear part; returned
+     * endpoints remain local. No orientation or native pose proof. */
+    public boundSegmentChord(index:number,from=0,to=1,worldMetric=true){
+        const lut=this.ensure();
+        if(!Number.isInteger(index)||index<0||index>=lut.segments)
+            throw Error('Invalid spline chord envelope segment.');
+        const m=this.node.worldMatrix;
+        const metric:AffineLinearMetric|undefined=worldMetric?
+            [m.m00,m.m04,m.m08,m.m01,m.m05,m.m09,m.m02,m.m06,m.m10]:undefined;
+        return boundCubicChordEnvelope(M.segment(lut.knots,index,lut.closed),from,to,metric);
     }
     public get length():number{return this.ensure().total;}
     public get count():number{return this.knots.length;}

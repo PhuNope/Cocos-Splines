@@ -8,6 +8,8 @@ try{
  const {sweptSphereAabbEntry,aabbFromCenterHalfExtents,sweptSphereObbEntry,validProximityObb,sweptSphereCapsuleEntry,validProximityCapsule,sweepTranslatedPrimitive,sweepRigidPrimitive,compilePrimitivePoseMotion,rebasePrimitivePose}=
      require(path.join(out,'Core/SplineProximityShapes.js'));
  const {SplineProximityRegistry}=require(path.join(out,'Core/SplineProximity.js'));
+ const {boundCubicChordEnvelope}=require(path.join(out,'Core/SplineCubicDeviation.js'));
+ const {bezier}=require(path.join(out,'Core/SplineMath.js'));
  const {buildProximityTriangleMesh,sweptSphereTriangleEntry,sweptSphereMeshEntry}=
      require(path.join(out,'Core/SplineProximityMesh.js'));
  const p=(x,y=0,z=0)=>({x,y,z});
@@ -479,6 +481,42 @@ try{
  assert.throws(()=>compilePrimitivePoseMotion(orbitSphere,pose(p(500)),[sample(0,p(0)),sample(1,p(1))]),/orbit/);
  assert.throws(()=>compilePrimitivePoseMotion(orbitSphere,sourcePose,[sample(0,p(0))]),/budget/);
  assert.deepEqual(orbitSphere.center,p(2));
+
+ // Continuous cubic chord envelope: endpoints alone cannot certify a
+ // curved path. Check full, restricted, reverse and degenerate intervals
+ // under a nonuniform/sheared world linear metric.
+ const curved=[p(0),p(0,6,2),p(10,-6,-2),p(10)];
+ const metric=[2,.4,0,0,3,.2,0,0,.5];
+ const transform=v=>p(2*v.x+.4*v.y,3*v.y+.2*v.z,.5*v.z);
+ const checkChord=(controls,from,to,matrix)=>{
+    const envelope=boundCubicChordEnvelope(controls,from,to,matrix);
+    assert.equal(envelope.status,'bounded');assert(Object.isFrozen(envelope.start));
+    for(let i=0;i<=1000;i++){
+        const u=i/1000,v=bezier(...controls,from+(to-from)*u);
+        let error=p(v.x-(envelope.start.x+(envelope.end.x-envelope.start.x)*u),
+            v.y-(envelope.start.y+(envelope.end.y-envelope.start.y)*u),
+            v.z-(envelope.start.z+(envelope.end.z-envelope.start.z)*u));
+        if(matrix)error=transform(error);
+        assert(Math.hypot(error.x,error.y,error.z)<=envelope.upperDistance+1e-10);
+    }
+    return envelope;
+ };
+ const fullChord=checkChord(curved,0,1);
+ const partialChord=checkChord(curved,.25,.5);
+ assert(partialChord.upperDistance<fullChord.upperDistance);
+ const reverseChord=checkChord(curved,.5,.25);
+ near(reverseChord.start.x,partialChord.end.x);near(reverseChord.end.x,partialChord.start.x);
+ near(reverseChord.upperDistance,partialChord.upperDistance);
+ checkChord(curved,.17,.83,metric);checkChord(curved,.83,.17,metric);
+ assert(checkChord(curved,.41,.41).upperDistance<1e-10);
+ assert(checkChord([p(0),p(1),p(2),p(3)],0,1).upperDistance<1e-12);
+ const loopChord=checkChord([p(0),p(5,9),p(-5,9),p(0)],0,1);
+ assert(loopChord.upperDistance>=6.75);
+ assert(checkChord([p(1),p(1),p(1),p(1)],0,1).upperDistance<1e-12);
+ assert.equal(boundCubicChordEnvelope([p(1e308),p(-1e308),p(1e308),p(-1e308)]).status,'unresolved');
+ assert.throws(()=>boundCubicChordEnvelope(curved,-.1,.5),/interval/);
+ assert.throws(()=>boundCubicChordEnvelope(curved,0,1,[1,2]),/metric/);
+ assert.throws(()=>boundCubicChordEnvelope([p(NaN),...curved.slice(1)]),/controls/);
 
  // Exact moving sphere against double-sided WORLD triangles.
  const tri=[p(4,-2,-2),p(4,2,-2),p(4,0,2)];

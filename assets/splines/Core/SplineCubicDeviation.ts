@@ -660,3 +660,63 @@ export function verifyTopologyReadback(source:readonly M.KnotData[],target:reado
     }
     return boundPiecewiseCubicDeviation(a,b,pieces,tolerance,{closed,worldLinear:matrix,maxNodes:65535});
 }
+
+/** Continuous position envelope for an explicit cubic parameter interval.
+ * The returned chord is in control-space; worldLinear, if provided, bounds
+ * distance after the shared affine linear transform (translation cancels).
+ * The bound covers the supplied binary64 controls and returned binary64
+ * chord endpoints, not errors in native control collection or pose writes.
+ * No tangent/frame/rotation or arc-length interpolation claim. */
+export type CubicChordEnvelope=
+    {readonly status:'bounded';readonly from:number;readonly to:number;
+        readonly start:Readonly<V3>;readonly end:Readonly<V3>;
+        readonly upperSquared:number;readonly upperDistance:number}|
+    {readonly status:'unresolved';readonly reason:'numeric-range'};
+/** Outward interval product, including the non-binary 1/3 chord weights. */
+function chordIntervalProduct(a:Interval,b:Interval):Interval{
+    if(a[0]===0&&a[1]===0||b[0]===0&&b[1]===0)return [0,0];
+    const terms=[a[0]*b[0],a[0]*b[1],a[1]*b[0],a[1]*b[1]];
+    return [down(Math.min(...terms)),up(Math.max(...terms))];
+}
+const chordIntervalSubtract=(a:Interval,b:Interval):Interval=>plus(a,[-b[1],-b[0]]);
+function chordLerp(a:IPoint,b:IPoint,t:Interval):IPoint{
+    const inv=chordIntervalSubtract([1,1],t);
+    return a.map((x,i)=>plus(chordIntervalProduct(x,inv),chordIntervalProduct(b[i],t))) as unknown as IPoint;
+}
+/** Cubic blossom evaluates the four restricted Bézier controls without
+ * dividing by (1-from); handles reversed and zero-length intervals.
+ * Convex hull of difference to the returned chord bounds ALL parameters,
+ * including curves that leave and return to the same endpoint. */
+export function boundCubicChordEnvelope(controls:CubicControls,from=0,to=1,
+    worldLinear?:AffineLinearMetric):CubicChordEnvelope{
+    if(!finiteCubic(controls)||!Number.isFinite(from)||!Number.isFinite(to)||
+        from<0||from>1||to<0||to>1)throw Error('Invalid cubic chord envelope interval.');
+    const matrix=worldLinear===undefined?undefined:snapshotAffineLinear(worldLinear);
+    const raw=controls.map(p=>axes.map(k=>[p[k],p[k]] as Interval) as unknown as IPoint) as unknown as ICubic;
+    const blossom=(u:number,v:number,w:number):IPoint=>{
+        const a=chordLerp(raw[0],raw[1],[u,u]),b=chordLerp(raw[1],raw[2],[u,u]),
+            c=chordLerp(raw[2],raw[3],[u,u]);
+        return chordLerp(chordLerp(a,b,[v,v]),chordLerp(b,c,[v,v]),[w,w]);
+    };
+    const restricted:ICubic=[blossom(from,from,from),blossom(from,from,to),
+        blossom(from,to,to),blossom(to,to,to)];
+    const unresolved=():CubicChordEnvelope=>Object.freeze({status:'unresolved',reason:'numeric-range'});
+    if(restricted.some(p=>p.some(i=>!i.every(Number.isFinite))))return unresolved();
+    const midpoint=(p:IPoint):V3=>({x:p[0][0]/2+p[0][1]/2,
+        y:p[1][0]/2+p[1][1]/2,z:p[2][0]/2+p[2][1]/2});
+    const start=midpoint(restricted[0]),end=midpoint(restricted[3]);
+    if(!axes.every(k=>Number.isFinite(start[k])&&Number.isFinite(end[k])))return unresolved();
+    const exactPoint=(p:V3)=>axes.map(k=>[p[k],p[k]] as Interval) as unknown as IPoint;
+    const a=exactPoint(start),b=exactPoint(end);
+    const weights:Interval[]=[[0,0],[down(1/3),up(1/3)],[down(2/3),up(2/3)],[1,1]];
+    const delta=restricted.map((p,i)=>{
+        const q=chordLerp(a,b,weights[i]);
+        return p.map((x,j)=>chordIntervalSubtract(x,q[j])) as unknown as IPoint;
+    }) as unknown as ICubic;
+    const upperSquared=hull(matrix?transformDifference(delta,matrix):delta);
+    if(!Number.isFinite(upperSquared))return unresolved();
+    const upperDistance=upperSquared===0?0:up(Math.sqrt(upperSquared));
+    if(!Number.isFinite(upperDistance))return unresolved();
+    return Object.freeze({status:'bounded',from,to,start:Object.freeze(start),end:Object.freeze(end),
+        upperSquared,upperDistance});
+}
