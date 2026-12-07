@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added stopped Physical RoundRobin Junction using the existing shared cursor only at actual Reach, immutable selected-exit retries, FIFO/capacity and callback/mode guards. No speculative cursor changes or rolling transfer; native acceptance pending.
+
 - Added stopped Physical Manual Junction with synchronous Reach exit selection, no speculative gate request, same-exit FIFO retries and no-choice source continuation. Rolling carry is disabled for Manual; native acceptance pending.
 
 - Added reached-entry Physical ShortestRoute replanning with explicit stale FIFO cancellation, same-entry alternate exits, unchanged-goal queue retention, forward/current goal release and fail-closed invalid routes. No rolling carry on a changed exit or repeated Reach; native acceptance pending.

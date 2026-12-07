@@ -168,3 +168,7 @@ While waiting at a reached entry, call followRouteTo with a changed goal: old qu
 ### Physical Manual Junction (3.6d2a2b3a)
 
 Use Physical Motion, Speed/Once/Linear, open centerline, JunctionMode Manual and Enable Traffic Capacity. Follower brakes at the reached marker before calling On Reach. Gameplay may synchronously call event.follower.requestJunctionExit(index). No valid choice continues on the original spline from rest next tick; selected exit validates coincident world positions, configuration, headway and actual gate admission. Red/capacity denial retries the same exit without repeating Reach. Rolling toggle does not carry velocity through Manual. Callback pause or invalidation discards the choice; outside-Reach requests do not program future crossings. Verify alternate exits, no request, invalid/entry index, red/green, FIFO and pause. Native NOT RUN.
+
+### Physical RoundRobin Junction (3.6d2a2b3b)
+
+Use the same open centerline settings as Physical Manual but JunctionMode RoundRobin. Each actual reached marker stops before selection; shared RoundRobin cursor advances once after valid Reach, including a selected exit that later fails admission or geometry validation. Preview and retries never advance the cursor. Manual requests are ignored. Verify three followers choose exits 1, 2, 1 in actual arrival order, repeated red retries preserve selection, each FIFO/capacity is independent, callback pause does not select, and mode edits pause/cancel queue. Rolling toggle is ignored for RoundRobin transfers. Native NOT RUN.

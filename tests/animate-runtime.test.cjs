@@ -842,6 +842,47 @@ try {
       manualPause.update(5);assert(!manualPause.isPlaying&&!manualPause.isWaitingForTraffic);
       assert.equal(manualPause.currentSpline,src);near(manualPause.currentProgress,.5);
       assert.equal(splineTrafficGate.count(gate,2),0);manualPause.onDisable();
+      // RoundRobin uses the shared cursor only at a materialized marker.
+      // Preview, callback pause and repeated denied retries must not advance it.
+      gate.setTrafficSignal(1,PhysicalSignal.Red);gate.setTrafficSignal(2,PhysicalSignal.Red);
+      const makeRR=()=>{const f=make();f.junctionMode=JunctionMode.RoundRobin;
+        f.physicalRollingJunctions=true;return f;};
+      const rrPaused=makeRR();
+      gate.onReach=[e=>e.follower.pause()];
+      rrPaused.update(5);assert(!rrPaused.isPlaying&&!rrPaused.isWaitingForTraffic);
+      rrPaused.onDisable();
+      let rrReaches=0;
+      gate.onReach=[e=>{rrReaches++;near(e.follower.currentPhysicalSpeed,0);
+        // Manual request must not override RoundRobin.
+        e.follower.requestJunctionExit(2);}];
+      const rr1=makeRR(),rr2=makeRR(),rr3=makeRR();
+      for(let i=0;i<4;i++){rr1.update(.2);rr2.update(.2);}
+      assert.equal(rrReaches,0);assert.equal(splineTrafficGate.waiting(gate,1),0);
+      assert.equal(splineTrafficGate.waiting(gate,2),0);
+      rr1.update(5);assert(rr1.isWaitingForTraffic);
+      assert.equal(splineTrafficGate.waiting(gate,1),1);
+      for(let i=0;i<4;i++)rr1.update(.2);
+      rr2.update(5);assert(rr2.isWaitingForTraffic);
+      assert.equal(splineTrafficGate.waiting(gate,2),1);
+      rr3.update(5);assert(rr3.isWaitingForTraffic);
+      assert.equal(splineTrafficGate.waiting(gate,1),2);assert.equal(rrReaches,3);
+      gate.setTrafficSignal(1,PhysicalSignal.Green);gate.setTrafficSignal(2,PhysicalSignal.Green);
+      rr3.update(1);assert(rr3.isWaitingForTraffic);
+      rr2.update(1);assert.equal(rr2.currentSpline,alt);near(rr2.currentPhysicalSpeed,0);
+      rr1.update(1);assert.equal(rr1.currentSpline,dst);near(rr1.currentPhysicalSpeed,0);
+      rr3.update(1);assert(rr3.isWaitingForTraffic);
+      rr1.onDisable();rr3.update(1);assert.equal(rr3.currentSpline,dst);
+      near(rr3.currentPhysicalSpeed,0);assert.equal(rrReaches,3);
+      rr2.onDisable();rr3.onDisable();
+      assert.equal(splineTrafficGate.count(gate,1),0);assert.equal(splineTrafficGate.count(gate,2),0);
+      // A mode edit during wait may not reuse an already selected exit.
+      gate.setTrafficSignal(2,PhysicalSignal.Red);
+      const rrEdited=makeRR();rrEdited.update(5);assert(rrEdited.isWaitingForTraffic);
+      assert.equal(splineTrafficGate.waiting(gate,2),1);
+      rrEdited.junctionMode=JunctionMode.FirstOther;rrEdited.update(1);
+      assert(!rrEdited.isPlaying&&rrEdited.physicalMotionError.includes('wait mode changed'));
+      assert.equal(splineTrafficGate.waiting(gate,2),0);near(rrEdited.currentProgress,.5);
+      rrEdited.onDisable();
       gate.connections=[from,to];gate.onReach=[];gate.setTrafficSignal(1,PhysicalSignal.Green);
       const bad=make();dst.evaluateWorldPosition=p=>new Vec3(6+p*10,0,0);dstRevision++;
       bad.update(1);assert(!bad.isPlaying&&bad.physicalMotionError.includes('coincident'));near(bad.currentProgress,0);
