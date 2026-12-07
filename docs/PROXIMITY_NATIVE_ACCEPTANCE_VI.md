@@ -244,3 +244,7 @@ Physical primitive publication/validation reuses a local bounds report within a 
 ### Rotating own primitive foundation (3.6d4e1)
 
 Pure sweepRigidPrimitive models one fixed world axis and signed angle around a linearly translating pivot. Midpoint orientation sweeps with rotation displacement padding conservatively exclude intervals; unresolved intervals stop at their lower bound. Whole pivot sphere fallback covers unsupported inflated gaps. Verify intermediate contact with clear endpoints, full revolution and reverse rotation, offset capsule/box, combined translation and rotation, and budget exhaustion. Core only: not exact TOI, not arbitrary spline alignment, no native pose or registry changes. Native NOT RUN.
+
+### Indexed rotating own primitive admission (3.6d4e2)
+
+Registry.limitRigidPrimitive accepts one explicit fixed-axis signed motion around a linearly moving pivot. Spatial Hash uses the full orbit radius and pivot segment; static obstacles use primitive or enclosing AABB (mesh). An uncertain result conservatively limits movement, and exhausted budgets hold the entire request without a fictitious obstacle. Shared maximum 4096 interval dispatches, 256 per pair; domain fallback adds one conservative sphere test per failed pair. Verify intermediate contact, full turn, offset pivot, sparse scene, dense budget exhaustion, mesh fallback, and owner exclusion. No Inspector/runtime behavior yet; moving obstacle prediction and arbitrary spline alignment remain separate. Native NOT RUN.

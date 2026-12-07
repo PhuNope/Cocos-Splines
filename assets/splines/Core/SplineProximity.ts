@@ -10,7 +10,7 @@ import {SplineOwnerMaximum} from './SplineOwnerMaximum';
 import {SplineProximityProfileSession,type ProximityProfileSummary} from './SplineProximityProfile';
 import {MAX_ROTATING_QUERY_DISPATCHES,MAX_ROTATING_QUERY_INTERVALS,MAX_ROTATING_QUERY_MESH_WORK,relativePredictionSegment,relativeAcceleratedPredictionSegment,accelerationEnvelopeChords,validPredictionVelocity,validPredictionAcceleration,validPredictionAngularSpeed,validPredictionAngularVelocity,validPredictionSeconds,predictionMagnitude,type PredictionPoint,type PredictionOptions} from './SplineProximityPrediction';
 import {buildProximityTriangleMesh,sweptSphereMeshEntry,type ProximityTriangleMesh} from './SplineProximityMesh';
-import {sweptSphereAabbEntry,validProximityAabb,sweptSphereObbEntry,validProximityObb,copyProximityObb,type ProximityAabb,type ProximityObb,sweptSphereCapsuleEntry,validProximityCapsule,copyProximityCapsule,type ProximityCapsule,primitiveEnclosure,translateProximityPrimitive,sweepTranslatedPrimitive,type ProximityPrimitive} from './SplineProximityShapes';
+import {sweptSphereAabbEntry,validProximityAabb,sweptSphereObbEntry,validProximityObb,copyProximityObb,type ProximityAabb,type ProximityObb,sweptSphereCapsuleEntry,validProximityCapsule,copyProximityCapsule,type ProximityCapsule,primitiveEnclosure,translateProximityPrimitive,sweepTranslatedPrimitive,sweepRigidPrimitive,MAX_RIGID_PRIMITIVE_INTERVALS,type PrimitiveRigidMotion,type ProximityPrimitive} from './SplineProximityShapes';
 export interface ProximityPoint {x:number;y:number;z:number}
 /** Per-query or cumulative actual rotating work; candidates are owners,
  * all other counters describe segment dispatches or interval visits. */
@@ -63,6 +63,10 @@ export interface ProximityPlan {
     /** Present only for fixed-orientation shape queries. Budget exhaustion
      * holds the entire requested prefix, including previously tested segments. */
     shapeSweep?:Readonly<{pairTests:number;fallbackTests:number;budgetExhausted:boolean}>;
+    /** Only for explicit rigid-motion queries. 'uncertain' is a conservative
+     * possible contact, not a proven overlap. Budget holds the entire move. */
+    rigidShapeSweep?:Readonly<{status:'clear'|'uncertain'|'budget';intervals:number;
+        pairTests:number;fallbackIntervals:number;fallbackCandidates:number}>;
 }
 const finite=(x:number)=>Number.isFinite(x);
 const ownValid=(o:object)=>!!o&&typeof o==='object';
@@ -355,6 +359,69 @@ function planPrimitiveProximity(query:PrimitiveQuery,points:readonly ProximityPo
         }
     }
     return result(false);
+}
+export const MAX_RIGID_QUERY_INTERVALS=4096;
+interface RigidPrimitiveQuery{
+    shape:ProximityPrimitive;motion:PrimitiveRigidMotion;
+    maxIntervals:number;fractionTolerance:number;
+}
+/** The broadphase already encloses the full moving pivot segment with its
+ * rotation-invariant radius. Static obstacle snapshots are intentionally
+ * not advanced using inferred velocities here. */
+function planRigidPrimitiveProximity(query:RigidPrimitiveQuery,
+    occupants:ReadonlyMap<object,ProximityOccupant>,radius:number,gap:number,
+    metrics:{segmentTests:number}):ProximityPlan{
+    let first=1,nearest=Infinity,obstacle:object|null=null,intervals=0,
+        pairTests=0,fallbackIntervals=0,fallbackCandidates=0;
+    const start=query.motion.pivot,end={x:start.x+query.motion.displacement.x,
+        y:start.y+query.motion.displacement.y,z:start.z+query.motion.displacement.z};
+    const finish=(budget:boolean):ProximityPlan=>{
+        const fraction=budget||first<=1e-3?0:first;
+        return {fraction,limited:fraction<1-1e-8,stopped:fraction===0,
+            obstacle:budget?null:obstacle,nearestWorldDistance:nearest===Infinity?null:nearest,
+            rigidShapeSweep:Object.freeze({status:budget?'budget':obstacle?'uncertain':'clear',
+                intervals,pairTests,fallbackIntervals,fallbackCandidates})};
+    };
+    for(const [id,state] of occupants){
+        nearest=Math.min(nearest,Math.sqrt(d2(start,state.position)));
+        const remaining=query.maxIntervals-intervals;
+        if(remaining<=0)return finish(true);
+        const bounds=state.mesh?.bounds??state.bounds;
+        const shape:ProximityPrimitive=state.obb?{kind:'obb',box:state.obb}:
+            state.capsule?{kind:'capsule',capsule:state.capsule}:bounds?{kind:'obb',box:{
+                center:{x:bounds.min.x/2+bounds.max.x/2,y:bounds.min.y/2+bounds.max.y/2,z:bounds.min.z/2+bounds.max.z/2},
+                half:{x:bounds.max.x/2-bounds.min.x/2,y:bounds.max.y/2-bounds.min.y/2,z:bounds.max.z/2-bounds.min.z/2},
+                axes:[{x:1,y:0,z:0},{x:0,y:1,z:0},{x:0,y:0,z:1}],
+            }}:{kind:'sphere',center:state.position,radius:state.radius};
+        pairTests++;
+        const cap=Math.min(remaining,MAX_RIGID_PRIMITIVE_INTERVALS);
+        let hit:number|null=null;
+        try{
+            const report=sweepRigidPrimitive(query.shape,query.motion,shape,gap,
+                {maxIntervals:cap,fractionTolerance:query.fractionTolerance});
+            intervals+=report.intervals;metrics.segmentTests+=report.intervals;
+            fallbackIntervals+=report.fallbackIntervals;
+            if(state.mesh)fallbackCandidates++;
+            if(report.status==='uncertain'){
+                if(report.reason==='budget')return finish(true);
+                hit=report.lower;
+            }
+        }catch{
+            // Domain failure can occur after some interval work. Charge
+            // the entire reserved interval cap, then use one conservative
+            // enclosing pivot-sphere test against the actual obstacle.
+            intervals+=cap;metrics.segmentTests+=cap+1;fallbackCandidates++;
+            const r=radius+gap;
+            hit=bounds?sweptSphereAabbEntry(start,end,bounds,r):state.obb?
+                sweptSphereObbEntry(start,end,state.obb,r):state.capsule?
+                sweptSphereCapsuleEntry(start,end,state.capsule,r):
+                segmentEntry(start,end,state.position,r+state.radius);
+        }
+        if(hit!==null&&hit<=first){
+            first=Math.max(0,hit-1e-5);obstacle=id;
+        }
+    }
+    return finish(false);
 }
 export class SplineProximityRegistry {
     private readonly occupants=new Map<object,ProximityOccupant>();
@@ -656,9 +723,31 @@ export class SplineProximityRegistry {
         return this.limitIndexed(owner,points,radius,safetyGap,samples,0,{},
             {shape:snapshot,anchor:{...anchor},maxPairTests});
     }
+    /** One explicitly modeled rigid motion (constant axis/rate, straight
+     * pivot). Shared interval budget across all indexed candidates; no
+     * moving-obstacle prediction or arbitrary spline interpolation. */
+    public limitRigidPrimitive(owner:object,shape:ProximityPrimitive,motion:PrimitiveRigidMotion,
+        safetyGap:number,options:{maxIntervals?:number;fractionTolerance?:number}={}):ProximityPlan{
+        const maxIntervals=options.maxIntervals??MAX_RIGID_QUERY_INTERVALS,
+            fractionTolerance=options.fractionTolerance??1e-3;
+        if(!Number.isInteger(maxIntervals)||maxIntervals<0||maxIntervals>MAX_RIGID_QUERY_INTERVALS)
+            throw Error('Invalid rigid primitive query budget.');
+        // Validate the full model even when the index contains no candidates.
+        // A zero-cap core call performs no interval tests or pose writes.
+        sweepRigidPrimitive(shape,motion,shape,safetyGap,{maxIntervals:0,fractionTolerance});
+        const enclosure=primitiveEnclosure(shape),radius=(enclosure.radius+
+            Math.sqrt(d2(enclosure.center,motion.pivot)))*(1+1e-7);
+        const snapshot=translateProximityPrimitive(shape,{x:0,y:0,z:0});
+        const copied:PrimitiveRigidMotion={pivot:{...motion.pivot},displacement:{...motion.displacement},
+            axis:{...motion.axis},angle:motion.angle};
+        return this.limitIndexed(owner,f=>({x:copied.pivot.x+f*copied.displacement.x,
+            y:copied.pivot.y+f*copied.displacement.y,z:copied.pivot.z+f*copied.displacement.z}),
+            radius,safetyGap,2,0,{},undefined,
+            {shape:snapshot,motion:copied,maxIntervals,fractionTolerance});
+    }
     private limitIndexed(owner:object,points:(fraction:number)=>ProximityPoint,
         radius:number,safetyGap:number,samples:number,predictionSeconds:number,
-        options:PredictionOptions,primitive?:PrimitiveQuery):ProximityPlan{
+        options:PredictionOptions,primitive?:PrimitiveQuery,rigid?:RigidPrimitiveQuery):ProximityPlan{
         if(!ownValid(owner)||typeof points!=='function'||!finite(radius)||
            radius<=0||radius>100||!finite(safetyGap)||safetyGap<0||
            safetyGap>100||!Number.isInteger(samples)||samples<2||samples>64||
@@ -722,7 +811,8 @@ export class SplineProximityRegistry {
                 !!(state.bounds||state.obb||state.capsule||state.mesh||validPivot(state.rotationPivot))))
                 rotationCandidates++;
         }
-        const report=primitive?planPrimitiveProximity(primitive,sampled,selected,radius,safetyGap,metrics):
+        const report=rigid?planRigidPrimitiveProximity(rigid,selected,radius,safetyGap,metrics):
+            primitive?planPrimitiveProximity(primitive,sampled,selected,radius,safetyGap,metrics):
             planSplineProximity(owner,
                 fraction=>sampled[Math.min(samples,Math.max(0,Math.round(fraction*samples)))],
                 selected,radius,safetyGap,samples,metrics,predictionSeconds,options);

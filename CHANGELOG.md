@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added indexed explicit rotating primitive admission with full pivot-orbit broadphase, shared interval budgets, conservative domain fallback and uncertainty telemetry. Runtime activation and native validation pending.
+
 - Added bounded pure rotating own-primitive sweep foundation with explicit signed fixed-axis motion, midpoint-orientation envelopes and fail-closed interval search. Registry/runtime integration and native validation pending.
 
 - Consolidated physical collider snapshot reads, invalidated anchored shape motion history on geometry/external pose changes, and shared a bounded static pair budget across each lookahead forecast. Exhausted windows no longer claim coverage.

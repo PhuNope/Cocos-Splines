@@ -372,6 +372,56 @@ try{
  assert.throws(()=>sweepRigidPrimitive(movingBox,{pivot:p(0),displacement:p(0),axis:p(0),angle:1},ball),/axis/);
  assert.deepEqual(movingBox.box.center,p(0));assert.deepEqual(orbitSphere.center,p(2));
 
+ // Indexed rigid sweep: rotation-only broadphase covers remote pivot
+ // offsets and intermediate orientations; no self-collision or writes.
+ const rigidReg=new SplineProximityRegistry(),rigidOwner={},rigidObstacle={},farOwner={};
+ const motion={pivot:p(0),displacement:p(0),axis:p(0,0,1),angle:Math.PI};
+ rigidReg.set(rigidOwner,p(0),2.1);
+ rigidReg.set(rigidObstacle,p(0,1.7),.2);
+ rigidReg.set(farOwner,p(500,500),.2);
+ let indexedRigid=rigidReg.limitRigidPrimitive(rigidOwner,movingBox,motion,0);
+ assert(indexedRigid.limited);assert.equal(indexedRigid.obstacle,rigidObstacle);
+ assert.equal(indexedRigid.rigidShapeSweep.status,'uncertain');
+ assert(indexedRigid.fraction>0&&indexedRigid.fraction<.5);
+ assert.equal(rigidReg.getTelemetry().lastCandidates,1);
+ assert.equal(rigidReg.getTelemetry().lastSegmentTests,indexedRigid.rigidShapeSweep.intervals);
+ assert(Object.isFrozen(indexedRigid.rigidShapeSweep));
+ // Budget cannot be renewed for each owner. A zero-cap query cannot
+ // claim clearance with a candidate, but an empty index may.
+ indexedRigid=rigidReg.limitRigidPrimitive(rigidOwner,movingBox,motion,0,{maxIntervals:1});
+ assert(indexedRigid.stopped);assert.equal(indexedRigid.obstacle,null);
+ assert.equal(indexedRigid.rigidShapeSweep.status,'budget');assert.equal(indexedRigid.rigidShapeSweep.intervals,1);
+ rigidReg.set(rigidObstacle,p(0,2.4),.1);
+ const secondRigid={};rigidReg.set(secondRigid,p(0,-2.4),.1);
+ indexedRigid=rigidReg.limitRigidPrimitive(rigidOwner,movingBox,{...motion,angle:0},0,{maxIntervals:1});
+ assert(indexedRigid.stopped);assert.equal(indexedRigid.rigidShapeSweep.status,'budget');
+ assert.equal(indexedRigid.rigidShapeSweep.pairTests,1);
+ rigidReg.remove(secondRigid);rigidReg.remove(rigidObstacle);
+ indexedRigid=rigidReg.limitRigidPrimitive(rigidOwner,movingBox,motion,0,{maxIntervals:0});
+ assert(!indexedRigid.limited);assert.equal(indexedRigid.rigidShapeSweep.status,'clear');
+ assert.equal(indexedRigid.rigidShapeSweep.intervals,0);
+ // Explicit primitive and mesh-AABB dispatch. Full rotation of an
+ // offset sphere can hit a capsule that its initial pose misses.
+ rigidReg.setCapsule(rigidObstacle,{a:p(0,2),b:p(0,3),radius:.2});
+ indexedRigid=rigidReg.limitRigidPrimitive(rigidOwner,orbitSphere,{...motion,angle:2*Math.PI},0);
+ assert(indexedRigid.limited);assert.equal(indexedRigid.obstacle,rigidObstacle);
+ assert(indexedRigid.fraction>.20&&indexedRigid.fraction<.25);
+ rigidReg.setMesh(rigidObstacle,[p(-.3,1.7,-.3),p(.3,1.7,-.3),p(0,1.7,.3)],[0,1,2]);
+ indexedRigid=rigidReg.limitRigidPrimitive(rigidOwner,movingBox,motion,0);
+ assert(indexedRigid.limited);assert.equal(indexedRigid.rigidShapeSweep.fallbackCandidates,1);
+ // Out-of-domain obstacle box exceeds the precise primitive radius.
+ // Its large AABB still intersects the full pivot sphere.
+ rigidReg.set(rigidObstacle,p(90),.1,{min:p(-1,-150,-1),max:p(190,150,1)});
+ indexedRigid=rigidReg.limitRigidPrimitive(rigidOwner,movingBox,motion,0);
+ assert(indexedRigid.stopped);assert.equal(indexedRigid.obstacle,rigidObstacle);
+ assert(indexedRigid.rigidShapeSweep.fallbackCandidates>=1);
+ assert(indexedRigid.rigidShapeSweep.intervals<=4096);
+ assert.throws(()=>rigidReg.limitRigidPrimitive(rigidOwner,movingBox,motion,0,{maxIntervals:4097}),/budget/);
+ rigidReg.clear();
+ assert.throws(()=>rigidReg.limitRigidPrimitive(rigidOwner,movingBox,{...motion,axis:p(0)},0),/axis/);
+ assert.throws(()=>rigidReg.limitRigidPrimitive(rigidOwner,movingBox,motion,-1),/Invalid/);
+ assert.equal(rigidReg.size,0);assert.deepEqual(movingBox.box.center,p(0));
+
  // Exact moving sphere against double-sided WORLD triangles.
  const tri=[p(4,-2,-2),p(4,2,-2),p(4,0,2)];
  near(sweptSphereTriangleEntry(p(0),p(10),...tri,.5),.35);
