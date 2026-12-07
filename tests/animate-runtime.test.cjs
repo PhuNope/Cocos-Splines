@@ -1146,11 +1146,44 @@ try {
       const foreign=withBounds();foreign.body.node.parent=null;foreign.f.update(1);
       assert(!foreign.f.isPlaying&&foreign.f.physicalMotionError.includes('collider integration'));
       foreign.f.onDisable();
+      // Aligned generic collider is still unsupported; a verified box
+      // has an orientation-invariant sphere even as world AABB changes.
       const aligned=withBounds();aligned.f.alignToSpline=true;aligned.f.update(1);
-      assert(!aligned.f.isPlaying&&aligned.f.physicalMotionError.includes('Align To Spline Off'));
+      assert(!aligned.f.isPlaying&&aligned.f.physicalMotionError.includes('verified BoxCollider'));
       aligned.f.onDisable();
+      const alignedBox=makePhysical(0),boxBody=new BoxCollider();
+      boxBody.node=alignedBox.target;boxBody.center=new Vec3(.5,0,0);boxBody.size=new Vec3(2,.4,.4);
+      const angle=()=>2*Math.atan2(alignedBox.target.worldRotation.z,alignedBox.target.worldRotation.w);
+      Object.defineProperty(boxBody.node,'worldMatrix',{get:()=>{
+        const c=Math.cos(angle()),s=Math.sin(angle()),p=alignedBox.target.worldPosition;
+        return {m00:c,m01:s,m02:0,m04:-s,m05:c,m06:0,m08:0,m09:0,m10:1,m12:p.x,m13:p.y,m14:p.z};
+      }});
+      Object.defineProperty(boxBody,'worldBounds',{get:()=>{
+        const c=Math.cos(angle()),s=Math.sin(angle()),p=alignedBox.target.worldPosition;
+        return {center:new Vec3(p.x+.5*c,p.y+.5*s,p.z),
+          halfExtents:new Vec3(Math.abs(c)+.2*Math.abs(s),Math.abs(s)+.2*Math.abs(c),.2)};
+      }});
+      alignedBox.proximityUseColliderBounds=true;alignedBox.proximityCollider=boxBody;
+      alignedBox.alignToSpline=true;
+      alignedBox.alignRotation=(_s,p)=>new Quat(0,0,Math.sin(p*Math.PI/4),Math.cos(p*Math.PI/4));
+      const stableRadius=alignedBox.proximityEffectiveRadius;
+      assert(stableRadius>1.53&&stableRadius<1.55);
+      splineProximityRegistry.set(obstacle,new Vec3(8,0,0),.5);
+      alignedBox.update(1);near(alignedBox.currentPhysicalSpeed,2);
+      assert(alignedBox.target.worldRotation.z>0);near(alignedBox.proximityEffectiveRadius,stableRadius);
+      alignedBox.update(5);
+      assert(alignedBox.target.worldPosition.x>5.69&&alignedBox.target.worldPosition.x<5.73);
+      near(alignedBox.currentPhysicalSpeed,0);assert(alignedBox.isProximityBlocked);
+      near(splineProximityRegistry.get(alignedBox).radius,stableRadius);
+      splineProximityRegistry.remove(obstacle);
+      const nonuniformParent=new Node('physical-nonuniform-parent');
+      nonuniformParent.worldMatrix={m00:2,m01:0,m02:0,m04:0,m05:1,m06:0,m08:0,m09:0,m10:1};
+      alignedBox.target.parent=nonuniformParent;const alignedHeld=alignedBox.currentProgress;
+      alignedBox.update(.5);near(alignedBox.currentProgress,alignedHeld);
+      assert(!alignedBox.isPlaying&&alignedBox.physicalMotionError.includes('uniform parent'));
+      alignedBox.onDisable();
       const unsupported=makePhysical(0);unsupported.proximityUseColliderBounds=true;unsupported.update(1);
-      assert(!unsupported.isPlaying&&unsupported.physicalMotionError.includes('proximity integration'));
+      assert(!unsupported.isPlaying&&unsupported.physicalMotionError.includes('collider integration'));
       near(unsupported.currentProgress,0);unsupported.onDisable();
       assert.equal(splineProximityRegistry.size,0);
     }

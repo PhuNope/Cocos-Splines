@@ -76,6 +76,38 @@ export function colliderWorldObb(center:ColliderBoundsPoint,size:ColliderBoundsP
     return box;
 }
 
+/** A world rotation of a child is a rigid rotation of its existing
+ * world geometry only under a positive uniform orthogonal parent transform.
+ * Reject shear, reflection, singular and nonuniform parent scales. */
+export function uniformColliderParentMatrix(m:ColliderBoxMatrix|null|undefined):boolean{
+    if(!m)return false;
+    const cols=[[m.m00,m.m01,m.m02],[m.m04,m.m05,m.m06],[m.m08,m.m09,m.m10]];
+    if(!cols.every(v=>v.every(finite)))return false;
+    const lengths=cols.map(v=>Math.hypot(...v)),scale=lengths[0];
+    if(!finite(scale)||scale<=1e-8||lengths.some(v=>!finite(v)||Math.abs(v-scale)>scale*1e-8))return false;
+    const [a,b,c]=cols.map(v=>v.map(x=>x/scale));
+    const dot=(x:number[],y:number[])=>x[0]*y[0]+x[1]*y[1]+x[2]*y[2];
+    const det=a[0]*(b[1]*c[2]-b[2]*c[1])+a[1]*(b[2]*c[0]-b[0]*c[2])+a[2]*(b[0]*c[1]-b[1]*c[0]);
+    return Math.abs(det-1)<=1e-8&&Math.abs(dot(a,b))<=1e-8&&
+        Math.abs(dot(a,c))<=1e-8&&Math.abs(dot(b,c))<=1e-8;
+}
+/** Orientation-invariant target-centered enclosure for a validated
+ * orthogonal native box. Unlike the WORLD AABB diagonal, the OBB corner
+ * radius is unchanged by rigid rotation. Include the full target offset
+ * and a small margin for the native bounds agreement tolerance.
+ * Caller must establish a stable target-relative transform and uniform
+ * parent world scale; this is not a swept oriented-box query. */
+export function rigidBoxProximityRadius(center:ColliderBoundsPoint,size:ColliderBoundsPoint,
+    m:ColliderBoxMatrix,bounds:ColliderWorldBounds,target:ColliderBoundsPoint):number|null{
+    if(!target||![target.x,target.y,target.z].every(finite))return null;
+    const box=colliderWorldObb(center,size,m,bounds);
+    if(!box)return null;
+    const extent=Math.hypot(box.half.x,box.half.y,box.half.z);
+    const offset=Math.hypot(box.center.x-target.x,box.center.y-target.y,box.center.z-target.z);
+    const radius=(extent+offset)*1.001+.001;
+    return finite(radius)&&radius>1e-6&&radius<=100?radius:null;
+}
+
 /** Convert a local CapsuleCollider to a world capsule only for positive,
  * uniform, orthogonal transforms. Nonuniform scaling is backend-dependent.
  * Compare derived world AABB against engine bounds before opting in. */

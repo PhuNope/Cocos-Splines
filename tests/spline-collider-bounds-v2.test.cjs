@@ -4,7 +4,7 @@ const assert=require('node:assert/strict'),cp=require('node:child_process'),
 const root=path.resolve(__dirname,'..'),out=fs.mkdtempSync(path.join(os.tmpdir(),'spline-collider-bounds-'));
 try{
  cp.execFileSync('tsc',['-p',path.join(root,'tsconfig.runtime.json'),'--noEmit','false','--outDir',out],{stdio:'pipe'});
- const {colliderProximityRadius,colliderWorldObb,colliderWorldCapsule}=require(path.join(out,'Core/SplineColliderBounds.js'));
+ const {colliderProximityRadius,colliderWorldObb,colliderWorldCapsule,uniformColliderParentMatrix,rigidBoxProximityRadius}=require(path.join(out,'Core/SplineColliderBounds.js'));
  const p=(x,y=0,z=0)=>({x,y,z});
  const near=(a,b,t=1e-8)=>assert(Math.abs(a-b)<t,a+' != '+b);
  const box={center:p(0),halfExtents:p(1,.5,.25)};
@@ -45,6 +45,21 @@ try{
  assert.equal(colliderWorldObb(local,size,{...m,m00:NaN},world),null);
  const uniform={m00:0,m01:2,m02:0,m04:-2,m05:0,m06:0,
     m08:0,m09:0,m10:2,m12:10,m13:2,m14:4};
+ assert(uniformColliderParentMatrix(uniform));
+ assert(!uniformColliderParentMatrix({...uniform,m10:3}));
+ assert(!uniformColliderParentMatrix({...uniform,m10:-2}));
+ assert(!uniformColliderParentMatrix({...uniform,m04:-2,m00:.1}));
+ assert(!uniformColliderParentMatrix(null));
+ // Rotation of a scaled offset box changes its AABB diagonal but not its
+ // rigid target-centered enclosing radius.
+ const target=p(10,2,4);
+ const unrotated={m00:2,m01:0,m02:0,m04:0,m05:3,m06:0,
+    m08:0,m09:0,m10:1,m12:10,m13:2,m14:4};
+ const unrotatedBounds={center:p(12,2,4),halfExtents:p(2,3,1)};
+ const rr=rigidBoxProximityRadius(local,size,m,world,target);
+ const rr2=rigidBoxProximityRadius(local,size,unrotated,unrotatedBounds,target);
+ assert(rr>Math.sqrt(14)+2);near(rr,rr2);
+ assert.equal(rigidBoxProximityRadius(local,size,m,{...world,center:p(0)},target),null);
  const capCenter=p(10,4,4);
  for(const direction of [0,1,2]){
     const half=[p(1,3,1),p(3,1,1),p(1,1,3)][direction];

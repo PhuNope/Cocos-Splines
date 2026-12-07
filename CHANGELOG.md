@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added verified rigid BoxCollider orientation support for physical followers under root/uniform parent transforms, using an orientation-invariant target-centered sphere. Corrected the previous missing-collider regression assertion. Native acceptance pending.
+
 - Added translation-only Physical Collider Bounds integration with target-centered enclosing sphere, validated Target/child ownership, fresh radius queries, stale-plan guards and invalid-bounds fail-closed playback. Align To Spline and exact own-shape sweeps remain guarded; native acceptance pending.
 
 - Added Physical Rotation Prediction spatial envelopes for registered rotating shapes and known offset pivots, including translation/acceleration composition and fresh runtime admission. Exact rotating narrowphase and native acceptance pending.

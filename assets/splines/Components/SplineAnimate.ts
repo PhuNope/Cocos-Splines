@@ -18,7 +18,7 @@ import type {WorldArcSample} from '../Core/SplineWorldArcLength';
 import {laneLateralOffset,laneChangeOffset,buildLaneSweepSampler,type LaneSweepLeg} from '../Core/SplineLaneLayout';
 import {splineProximityRegistry} from '../Core/SplineProximity';
 import {measuredPredictionAngularSpeed,measuredPredictionAngularVelocity,validPredictionAcceleration} from '../Core/SplineProximityPrediction';
-import {colliderProximityRadius,colliderWorldObb,colliderWorldCapsule,type ColliderWorldBounds} from '../Core/SplineColliderBounds';
+import {colliderProximityRadius,colliderWorldObb,colliderWorldCapsule,uniformColliderParentMatrix,rigidBoxProximityRadius,type ColliderWorldBounds} from '../Core/SplineColliderBounds';
 import {meshColliderWorldBvh} from '../Core/SplineMeshColliderAdapter';
 import type {ProximityTriangleMesh} from '../Core/SplineProximityMesh';
 import {aabbFromCenterHalfExtents,type ProximityAabb,type ProximityObb,type ProximityCapsule} from '../Core/SplineProximityShapes';
@@ -306,6 +306,17 @@ export class SplineAnimate extends Component {
                 if(owner!==target)return {radius:fallback,valid:false};
             }
             const bounds=collider.worldBounds;
+            if(this.enablePhysicalMotion&&this.alignToSpline){
+                // A changing AABB diagonal cannot be used as an invariant
+                // radius. Start with verified box geometry under a rigid
+                // parent; reject unsupported shapes instead of guessing.
+                if(typeof BoxCollider!=='function'||!(collider instanceof BoxCollider)||
+                    (target.parent&&!uniformColliderParentMatrix(target.parent.worldMatrix)))
+                    return {radius:fallback,valid:false};
+                const radius=rigidBoxProximityRadius(collider.center,collider.size,
+                    collider.node.worldMatrix,bounds,target.worldPosition);
+                return radius===null?{radius:fallback,valid:false}:{radius,valid:true};
+            }
             const report=colliderProximityRadius(bounds,target?.worldPosition,fallback);
             const aabb=report.valid?aabbFromCenterHalfExtents(
                 bounds.center,bounds.halfExtents):null;
@@ -1271,16 +1282,15 @@ export class SplineAnimate extends Component {
             this.laneTransition||this._junctionOffsetBlend||this.rerouteAroundTraffic)
             return 'Physical Motion traffic, routing and lane integration are not enabled for this configuration.';
         if(this.enableProximityAvoidance){
-            // Initial own-collider support uses a target-centered sphere
-            // and translation only. Changing orientation under nonuniform
-            // parent scaling can change the future world enclosure.
+            // Own collider uses a target-centered sphere. Aligned motion
+            // additionally requires a verified rigid box and uniform parent.
             if(this.proximityUseBoxObb||
                 this.proximityUseCapsule||this.proximityUseMeshCollider||
                 this.proximityPredictRotatingNarrowphase||
                 ((this.proximityPredictAcceleration||this.proximityPredictRotationEnvelope)&&!this.proximityPredictAgents))
                 return 'Physical Motion proximity integration requires a sphere and enabled spatial prediction.';
-            if(this.proximityUseColliderBounds&&(this.alignToSpline||!this.proximityBounds().valid))
-                return 'Physical Motion collider integration requires valid Target/child bounds and Align To Spline Off.';
+            if(this.proximityUseColliderBounds&&!this.proximityBounds().valid)
+                return 'Physical Motion collider integration requires valid Target/child bounds; Align To Spline requires a verified BoxCollider and uniform parent.';
             if(this.proximityPredictAgents&&(!Number.isFinite(this.proximityPredictionHorizon)||
                 this.proximityPredictionHorizon<.01||this.proximityPredictionHorizon>1))
                 return 'Invalid Physical Motion proximity prediction horizon.';
@@ -1642,11 +1652,11 @@ export class SplineAnimate extends Component {
                 predict=this.proximityPredictAgents,horizon=this.proximityPredictionHorizon,
                 predictAcceleration=this.proximityPredictAcceleration,predictRotation=this.proximityPredictRotationEnvelope,
                 useBounds=this.proximityUseColliderBounds,collider=this.proximityCollider,
-                effectiveRadius=proximity?this.physicalProximityRadius():0;
+                alignBounds=this.alignToSpline,effectiveRadius=proximity?this.physicalProximityRadius():0;
             const sameBounds=()=>{
                 if(!useBounds)return true;
                 const report=this.proximityBounds();
-                return report.valid&&!this.alignToSpline&&
+                return report.valid&&this.alignToSpline===alignBounds&&
                     Math.abs(report.radius-effectiveRadius)<=1e-7*Math.max(1,effectiveRadius);
             };
             const sameProximity=()=>this.enableProximityAvoidance===proximity&&(!proximity||(
