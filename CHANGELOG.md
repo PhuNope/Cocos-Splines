@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added immutable sampled pose-to-rigid-motion adapter with world quaternion deltas, bounded angular steps, source-relative primitive reconstruction, and shared follower alignment evaluator. Rotating runtime admission remains pending.
+
 - Added indexed explicit rotating primitive admission with full pivot-orbit broadphase, shared interval budgets, conservative domain fallback and uncertainty telemetry. Runtime activation and native validation pending.
 
 - Added bounded pure rotating own-primitive sweep foundation with explicit signed fixed-axis motion, midpoint-orientation envelopes and fail-closed interval search. Registry/runtime integration and native validation pending.

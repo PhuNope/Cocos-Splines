@@ -5,7 +5,7 @@ const root=path.resolve(__dirname,'..'),out=fs.mkdtempSync(path.join(os.tmpdir()
 try{
  cp.execFileSync('tsc',['-p',path.join(root,'tsconfig.runtime.json'),
      '--noEmit','false','--outDir',out],{stdio:'pipe'});
- const {sweptSphereAabbEntry,aabbFromCenterHalfExtents,sweptSphereObbEntry,validProximityObb,sweptSphereCapsuleEntry,validProximityCapsule,sweepTranslatedPrimitive,sweepRigidPrimitive}=
+ const {sweptSphereAabbEntry,aabbFromCenterHalfExtents,sweptSphereObbEntry,validProximityObb,sweptSphereCapsuleEntry,validProximityCapsule,sweepTranslatedPrimitive,sweepRigidPrimitive,compilePrimitivePoseMotion,rebasePrimitivePose}=
      require(path.join(out,'Core/SplineProximityShapes.js'));
  const {SplineProximityRegistry}=require(path.join(out,'Core/SplineProximity.js'));
  const {buildProximityTriangleMesh,sweptSphereTriangleEntry,sweptSphereMeshEntry}=
@@ -421,6 +421,64 @@ try{
  assert.throws(()=>rigidReg.limitRigidPrimitive(rigidOwner,movingBox,{...motion,axis:p(0)},0),/axis/);
  assert.throws(()=>rigidReg.limitRigidPrimitive(rigidOwner,movingBox,motion,-1),/Invalid/);
  assert.equal(rigidReg.size,0);assert.deepEqual(movingBox.box.center,p(0));
+
+ // Pose adapter reconstructs rigid world shapes from an original
+ // snapshot, retaining target offset and avoiding accumulated drift.
+ const qz=angle=>({x:0,y:0,z:Math.sin(angle/2),w:Math.cos(angle/2)});
+ const pose=(position,rotation=qz(0))=>({position,rotation});
+ const sample=(fraction,position,angle=0)=>({fraction,...pose(position,qz(angle))});
+ const sourcePose=pose(p(0));
+ const posed=compilePrimitivePoseMotion(orbitSphere,sourcePose,[
+    sample(0,p(0)),sample(.5,p(5),Math.PI/2),sample(1,p(10),Math.PI)]);
+ assert.equal(posed.model,'linear-pivot-shortest-arc');assert.equal(posed.segments.length,2);
+ const [leg0,leg1]=posed.segments;
+ near(leg0.motion.angle,Math.PI/2);near(leg0.motion.axis.z,1);
+ near(leg1.shape.center.x,5);near(leg1.shape.center.y,2);
+ near(leg1.motion.pivot.x,5);near(leg1.motion.displacement.x,5);
+ near(leg1.fromFraction,.5);near(leg1.toFraction,1);
+ assert(Object.isFrozen(posed.segments));assert(Object.isFrozen(leg1.shape.center));
+ assert(Object.isFrozen(leg1.motion.axis));
+ const turnedShape=rebasePrimitivePose(movingBox,sourcePose,pose(p(3),qz(Math.PI/2)));
+ near(turnedShape.box.center.x,3);near(turnedShape.box.axes[0].y,1);
+ near(turnedShape.box.axes[1].x,-1);near(turnedShape.box.half.x,2);
+ const capRebased=rebasePrimitivePose(ownCap,sourcePose,pose(p(3),qz(Math.PI/2)));
+ near(capRebased.capsule.a.x,3);near(capRebased.capsule.a.y,-2);
+ near(capRebased.capsule.b.y,2);near(capRebased.capsule.radius,.3);
+ // Relative world rotation with a nonidentity source (qTo * qFrom^-1).
+ const rx={x:k,y:0,z:0,w:k};
+ const rzrx={x:.5,y:.5,z:.5,w:.5};
+ const worldDelta=compilePrimitivePoseMotion(movingBox,pose(p(0),rx),[
+    {fraction:0,...pose(p(0),rx)},{fraction:1,...pose(p(0),rzrx)}]);
+ near(worldDelta.segments[0].motion.axis.z,1);near(worldDelta.segments[0].motion.axis.x,0);
+ near(worldDelta.segments[0].motion.angle,Math.PI/2);
+ const signFlipped={x:0,y:0,z:-k,w:-k};
+ const signPlan=compilePrimitivePoseMotion(orbitSphere,sourcePose,[
+    sample(.2,p(0)),{fraction:.6,...pose(p(0),signFlipped)},sample(1,p(0),0)]);
+ near(signPlan.segments[0].motion.axis.z,1);near(signPlan.segments[1].motion.axis.z,-1);
+ near(signPlan.segments[1].motion.angle,Math.PI/2);
+ const sameRotation=compilePrimitivePoseMotion(orbitSphere,sourcePose,[
+    sample(0,p(0)),{fraction:1,...pose(p(1),{x:0,y:0,z:0,w:-1})}]);
+ near(sameRotation.segments[0].motion.angle,0);
+ // Later lookahead starts at a future pose, not the original anchor.
+ const later=compilePrimitivePoseMotion(orbitSphere,sourcePose,[
+    sample(.5,p(5),Math.PI/2),sample(1,p(10),Math.PI)]);
+ near(later.segments[0].shape.center.y,2);near(later.segments[0].shape.center.x,5);
+ const pathInput=[sample(0,p(0)),sample(1,p(0),Math.PI/2)];
+ const pathPlan=compilePrimitivePoseMotion(orbitSphere,sourcePose,pathInput);
+ pathInput[0].position.x=99;near(pathPlan.segments[0].motion.pivot.x,0);
+ const adapterReg=new SplineProximityRegistry(),adapterOwner={},adapterObstacle={};
+ adapterReg.set(adapterObstacle,p(0,2),.2);
+ const adapterLeg=pathPlan.segments[0];
+ assert(adapterReg.limitRigidPrimitive(adapterOwner,adapterLeg.shape,adapterLeg.motion,0).limited);
+ adapterReg.clear();
+ // Do not infer winding or silently accept half-turn ambiguity.
+ assert.throws(()=>compilePrimitivePoseMotion(orbitSphere,sourcePose,[sample(0,p(0)),sample(1,p(0),Math.PI)]),/subdivision/);
+ assert.throws(()=>compilePrimitivePoseMotion(orbitSphere,sourcePose,[sample(0,p(0)),sample(0,p(0))]),/fraction/);
+ assert.throws(()=>compilePrimitivePoseMotion(orbitSphere,sourcePose,[sample(0,p(0)),{fraction:1,...pose(p(0),{x:0,y:0,z:0,w:0})}]),/norm/);
+ assert.throws(()=>compilePrimitivePoseMotion(orbitSphere,sourcePose,[sample(0,p(0)),sample(1,p(1e6))]),/pose/);
+ assert.throws(()=>compilePrimitivePoseMotion(orbitSphere,pose(p(500)),[sample(0,p(0)),sample(1,p(1))]),/orbit/);
+ assert.throws(()=>compilePrimitivePoseMotion(orbitSphere,sourcePose,[sample(0,p(0))]),/budget/);
+ assert.deepEqual(orbitSphere.center,p(2));
 
  // Exact moving sphere against double-sided WORLD triangles.
  const tri=[p(4,-2,-2),p(4,2,-2),p(4,0,2)];

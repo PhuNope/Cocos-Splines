@@ -524,3 +524,115 @@ export function sweepRigidPrimitive(moving:ProximityPrimitive,motion:PrimitiveRi
     }
     return Object.freeze({status:'clear',intervals,fallbackIntervals});
 }
+
+/** Explicit sampled pose model for the rotating primitive kernel. These
+ * poses describe a piecewise linear pivot / shortest-arc orientation
+ * interpolation, not a certificate of an arbitrary spline between samples. */
+export interface PrimitivePoseQuaternion{readonly x:number;readonly y:number;readonly z:number;readonly w:number}
+export interface PrimitiveWorldPose{
+    readonly position:ProximityVec3;
+    readonly rotation:PrimitivePoseQuaternion;
+}
+export interface PrimitivePoseSample extends PrimitiveWorldPose{readonly fraction:number}
+export interface PrimitivePoseMotionSegment{
+    readonly fromFraction:number;readonly toFraction:number;
+    readonly shape:ProximityPrimitive;readonly motion:PrimitiveRigidMotion;
+}
+export interface PrimitivePoseMotionPlan{
+    readonly model:'linear-pivot-shortest-arc';
+    readonly segments:ReadonlyArray<PrimitivePoseMotionSegment>;
+}
+const poseVector=(p:ProximityVec3)=>validVector(p)&&
+    [p.x,p.y,p.z].every(x=>Math.abs(x)<=1e5);
+function normalizedPoseQuaternion(q:PrimitivePoseQuaternion):PrimitivePoseQuaternion{
+    if(!q||![q.x,q.y,q.z,q.w].every(finite))throw Error('Invalid primitive pose quaternion.');
+    const norm=Math.hypot(q.x,q.y,q.z,q.w);
+    if(!finite(norm)||Math.abs(norm-1)>1e-3)throw Error('Invalid primitive pose quaternion norm.');
+    return {x:q.x/norm,y:q.y/norm,z:q.z/norm,w:q.w/norm};
+}
+function copyPrimitivePose(p:PrimitiveWorldPose):PrimitiveWorldPose{
+    if(!p||!poseVector(p.position))throw Error('Invalid primitive world pose.');
+    return {position:{...p.position},rotation:normalizedPoseQuaternion(p.rotation)};
+}
+/** World delta qTo * conjugate(qFrom), not local-space delta. */
+function poseQuaternionDelta(from:PrimitivePoseQuaternion,to:PrimitivePoseQuaternion):PrimitivePoseQuaternion{
+    const a={x:to.x,y:to.y,z:to.z},b={x:-from.x,y:-from.y,z:-from.z};
+    const v=plus(plus(times(a,from.w),times(b,to.w)),cross(a,b));
+    return normalizedPoseQuaternion({...v,w:to.w*from.w-dot(a,b)});
+}
+function rotatePoseVector(v:ProximityVec3,q:PrimitivePoseQuaternion):ProximityVec3{
+    const u={x:q.x,y:q.y,z:q.z},t=times(cross(u,v),2);
+    return plus(plus(v,times(t,q.w)),cross(u,t));
+}
+/** Reconstruct a world primitive from the original verified snapshot and
+ * two rigid poses. Avoid repeatedly rotating previously reconstructed
+ * shapes. Source geometry must actually be rigid relative to source pose. */
+export function rebasePrimitivePose(shape:ProximityPrimitive,source:PrimitiveWorldPose,
+    destination:PrimitiveWorldPose):ProximityPrimitive{
+    const from=copyPrimitivePose(source),to=copyPrimitivePose(destination);
+    primitiveEnclosure(shape);
+    const q=poseQuaternionDelta(from.rotation,to.rotation);
+    const point=(p:ProximityVec3)=>plus(to.position,rotatePoseVector(subtract(p,from.position),q));
+    let result:ProximityPrimitive;
+    if(shape.kind==='sphere')result={kind:'sphere',center:point(shape.center),radius:shape.radius};
+    else if(shape.kind==='capsule')result={kind:'capsule',capsule:{
+        a:point(shape.capsule.a),b:point(shape.capsule.b),radius:shape.capsule.radius}};
+    else result={kind:'obb',box:{center:point(shape.box.center),half:{...shape.box.half},
+        axes:[rotatePoseVector(shape.box.axes[0],q),rotatePoseVector(shape.box.axes[1],q),
+            rotatePoseVector(shape.box.axes[2],q)]}};
+    primitiveEnclosure(result);
+    return result;
+}
+/** Convert ordered pose samples into bounded explicit rigid segments.
+ * Fractions are caller coordinates (not elapsed seconds). Every segment
+ * uses a straight pivot and shortest quaternion arc with a fixed WORLD
+ * axis. Near half-turns are deliberately rejected rather than choosing
+ * an arbitrary spin. Equal endpoint quaternions cannot encode full turns;
+ * callers must supply intermediate samples for the intended winding.
+ * No clearance inference, native mutation, or automatic curve sampling. */
+export function compilePrimitivePoseMotion(shape:ProximityPrimitive,source:PrimitiveWorldPose,
+    samples:readonly PrimitivePoseSample[],maxAngularStep=Math.PI/2):PrimitivePoseMotionPlan{
+    if(!Array.isArray(samples)||samples.length<2||samples.length>65||
+        !finite(maxAngularStep)||maxAngularStep<=0||maxAngularStep>Math.PI-1e-6)
+        throw Error('Invalid primitive pose sampling budget or angular step.');
+    const anchor=copyPrimitivePose(source),enclosure=primitiveEnclosure(shape);
+    const orbit=(enclosure.radius+Math.hypot(enclosure.center.x-anchor.position.x,
+        enclosure.center.y-anchor.position.y,enclosure.center.z-anchor.position.z))*(1+1e-7);
+    if(!finite(orbit)||orbit<=0||orbit>100||!poseVector(enclosure.center))
+        throw Error('Invalid primitive pose orbit radius.');
+    let previous=-1;
+    const poses=samples.map(s=>{
+        if(!s||!finite(s.fraction)||s.fraction<0||s.fraction>1||s.fraction<=previous)
+            throw Error('Invalid primitive pose sample fraction.');
+        previous=s.fraction;
+        return {...copyPrimitivePose(s),fraction:s.fraction};
+    });
+    const segments:PrimitivePoseMotionSegment[]=[];
+    for(let i=1;i<poses.length;i++){
+        const from=poses[i-1],to=poses[i];
+        let q=poseQuaternionDelta(from.rotation,to.rotation);
+        // q and -q are the same orientation. Canonicalize to the shortest
+        // arc, retaining world-axis sign for reverse motion.
+        if(q.w<0)q={x:-q.x,y:-q.y,z:-q.z,w:-q.w};
+        const sine=Math.hypot(q.x,q.y,q.z);
+        const angle=2*Math.atan2(sine,q.w);
+        if(angle>maxAngularStep+1e-12)throw Error('Primitive pose angular step requires subdivision.');
+        const displacement=subtract(to.position,from.position);
+        if(!poseVector(displacement))throw Error('Invalid primitive pose displacement.');
+        const axis=sine>0?{x:q.x/sine,y:q.y/sine,z:q.z/sine}:{x:0,y:0,z:1};
+        const snapshot=rebasePrimitivePose(shape,anchor,from);
+        // Own each nested value so mutable pose/geometry inputs cannot
+        // retroactively change the plan. Shapes are fresh reconstruction.
+        if(snapshot.kind==='sphere')Object.freeze(snapshot.center);
+        else if(snapshot.kind==='capsule'){
+            Object.freeze(snapshot.capsule.a);Object.freeze(snapshot.capsule.b);Object.freeze(snapshot.capsule);
+        }else{
+            Object.freeze(snapshot.box.center);Object.freeze(snapshot.box.half);
+            snapshot.box.axes.forEach(v=>Object.freeze(v));Object.freeze(snapshot.box.axes);Object.freeze(snapshot.box);
+        }
+        segments.push(Object.freeze({fromFraction:from.fraction,toFraction:to.fraction,
+            shape:Object.freeze(snapshot),motion:Object.freeze({pivot:Object.freeze({...from.position}),
+                displacement:Object.freeze(displacement),axis:Object.freeze(axis),angle})}));
+    }
+    return Object.freeze({model:'linear-pivot-shortest-arc',segments:Object.freeze(segments)});
+}

@@ -2359,6 +2359,25 @@ export class SplineAnimate extends Component {
         }
         return worldRot;
     }
+    /** Shared orientation evaluator for pose sampling and final writes.
+     * TargetLocal up remains dependent on the current Target rotation;
+     * callers must not treat arbitrary samples as a certified rigid path. */
+    private alignedWorldRotation(spline:SplineContainer,p:number,roll:number,dir:Direction):Quat {
+        if(this.orient2D&&spline.dimension===SplineDimension.XY2D){
+            const local=spline.evaluateTangent(p),world=Vec3.transformQuat(new Vec3(),local,spline.node.worldRotation);
+            let angle=Math.atan2(world.y,world.x)*180/Math.PI;
+            if(this.forwardAxis===ForwardAxis.PositiveY)angle-=90;
+            else if(this.forwardAxis===ForwardAxis.NegativeY)angle+=90;
+            else if(this.forwardAxis===ForwardAxis.NegativeX)angle+=180;
+            if(dir===-1)angle+=180;
+            angle+=this.orient2DAngleOffset+this.rotationOffset.z;
+            return Quat.fromEuler(new Quat(),0,0,angle);
+        }
+        const rotation=this.alignRotation(spline,p);
+        if(roll)Quat.multiply(rotation,rotation,Quat.fromEuler(new Quat(),0,0,roll));
+        if(dir===-1)Quat.multiply(rotation,rotation,Quat.fromEuler(new Quat(),0,180,0));
+        return rotation;
+    }
     private apply(progress:number):void {
         const spline=this.source();if(!spline||spline.count<2)return;
         const t=clamp01(progress);
@@ -2370,23 +2389,7 @@ export class SplineAnimate extends Component {
         const modifier=this.readModifier(p),roll=modifier?.roll||0;
         const position=this.blendedWorldPosition(spline,p,undefined,modifier??null);
         target.setWorldPosition(position);
-        if(this.alignToSpline){
-            if(this.orient2D&&spline.dimension===SplineDimension.XY2D){
-                const local=spline.evaluateTangent(p),world=Vec3.transformQuat(new Vec3(),local,spline.node.worldRotation);
-                let angle=Math.atan2(world.y,world.x)*180/Math.PI;
-                // A sprite normally faces +X; +Y sprite art needs a -90 deg correction.
-                if(this.forwardAxis===ForwardAxis.PositiveY)angle-=90;
-                else if(this.forwardAxis===ForwardAxis.NegativeY)angle+=90;
-                else if(this.forwardAxis===ForwardAxis.NegativeX)angle+=180;
-                if(this._travelDirection===-1)angle+=180;
-                angle+=this.orient2DAngleOffset+this.rotationOffset.z;
-                target.setWorldRotation(Quat.fromEuler(new Quat(),0,0,angle));
-            } else {
-                const rotation=this.alignRotation(spline,p);
-                if(roll)Quat.multiply(rotation,rotation,Quat.fromEuler(new Quat(),0,0,roll));
-                if(this._travelDirection===-1)Quat.multiply(rotation,rotation,Quat.fromEuler(new Quat(),0,180,0));
-                target.setWorldRotation(rotation);
-            }
-        }
+        if(this.alignToSpline)
+            target.setWorldRotation(this.alignedWorldRotation(spline,p,roll,this._travelDirection));
     }
 }
