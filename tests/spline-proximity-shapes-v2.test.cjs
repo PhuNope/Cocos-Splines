@@ -175,6 +175,53 @@ try{
  assert.throws(()=>query({kind:'mesh'},p(1),ball),/Invalid/);
  assert.equal(movingBox.box.center.x,0);assert.equal(ball.center.x,5);
 
+ // Indexed own-shape query: samples refer to Target, not collider center.
+ const shapeReg=new SplineProximityRegistry(),shapeOwner={},shapeObstacle={};
+ shapeReg.set(shapeOwner,p(0),1);
+ shapeReg.set(shapeObstacle,p(5,1),.5);
+ let shapeSamples=0;
+ const anchored={kind:'obb',box:{center:p(1),half:p(2,.2,.2),axes}};
+ let shapeReport=shapeReg.limitPrimitive(shapeOwner,f=>{shapeSamples++;return p(f*10);},
+    anchored,p(0),0,16);
+ assert(!shapeReport.limited);assert.equal(shapeSamples,17);
+ assert.equal(shapeReg.getTelemetry().lastCandidates,1);
+ assert.equal(shapeReport.shapeSweep.pairTests,16);
+ assert(shapeReg.limit(shapeOwner,f=>p(f*10),3.1,0).limited);
+ shapeReg.set(shapeObstacle,p(5),.5);
+ shapeReport=shapeReg.limitPrimitive(shapeOwner,f=>p(f*10),anchored,p(0),0,16);
+ near(shapeReport.fraction,.15,2e-5);assert.equal(shapeReport.obstacle,shapeObstacle);
+ assert(!shapeReport.shapeSweep.budgetExhausted);
+ // A later window starts at x=1, but the snapshot anchor remains x=0.
+ shapeReport=shapeReg.limitPrimitive(shapeOwner,f=>p(1+f*4),anchored,p(0),0,16);
+ near(shapeReport.fraction,.125,2e-5);
+ const reused=p(0);
+ shapeReport=shapeReg.limitPrimitive(shapeOwner,f=>Object.assign(reused,p(f*10)),anchored,p(0),0,16);
+ near(shapeReport.fraction,.15,2e-5);
+ shapeReg.setObb(shapeObstacle,{center:p(5),half:p(1,.2,.2),axes});
+ shapeReport=shapeReg.limitPrimitive(shapeOwner,f=>p(f*10),anchored,p(0),0,16);
+ near(shapeReport.fraction,.1,2e-5);assert.equal(shapeReport.shapeSweep.fallbackTests,0);
+ shapeReg.setCapsule(shapeObstacle,{a:p(5),b:p(6),radius:.3});
+ shapeReport=shapeReg.limitPrimitive(shapeOwner,f=>p(f*10),anchored,p(0),0,16);
+ assert(shapeReport.limited&&shapeReport.shapeSweep.fallbackTests>0);
+ shapeReg.setMesh(shapeObstacle,[p(5,-1,-1),p(5,1,-1),p(5,0,1)],[0,1,2]);
+ shapeReport=shapeReg.limitPrimitive(shapeOwner,f=>p(f*10),anchored,p(0),0,16);
+ assert(shapeReport.limited&&shapeReport.shapeSweep.fallbackTests>0);
+ // AABB centered far from its registered position must not be culled by
+ // an undersized caller-supplied radius.
+ shapeReg.set(shapeObstacle,p(80),.1,{min:p(4,-1,-1),max:p(6,1,1)});
+ assert(shapeReg.limitPrimitive(shapeOwner,f=>p(f*10),anchored,p(0),0).limited);
+ shapeReg.set(shapeObstacle,p(5,1),.5);
+ const budgetReport=shapeReg.limitPrimitive(shapeOwner,f=>p(f*10),anchored,p(0),0,16,1);
+ assert(budgetReport.stopped&&budgetReport.shapeSweep.budgetExhausted);
+ assert.equal(budgetReport.obstacle,null);assert.equal(budgetReport.shapeSweep.pairTests,1);
+ // No obstacle candidates: even a zero pair budget may prove clear.
+ shapeReg.remove(shapeObstacle);
+ assert(!shapeReg.limitPrimitive(shapeOwner,f=>p(f*10),anchored,p(0),0,16,0).limited);
+ assert.throws(()=>shapeReg.limitPrimitive(shapeOwner,f=>p(f),anchored,p(0),0,16,4097),/budget/);
+ assert.throws(()=>shapeReg.limitPrimitive(shapeOwner,f=>p(f),anchored,p(200),0),/radius/);
+ assert.throws(()=>shapeReg.limitPrimitive(shapeOwner,f=>p(1e8),anchored,p(0),0),/position/);
+ assert.equal(anchored.box.center.x,1);assert.equal(shapeReg.size,1);shapeReg.clear();
+
  // Exact moving sphere against double-sided WORLD triangles.
  const tri=[p(4,-2,-2),p(4,2,-2),p(4,0,2)];
  near(sweptSphereTriangleEntry(p(0),p(10),...tri,.5),.35);

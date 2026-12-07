@@ -216,3 +216,7 @@ Enable Physical Motion, Proximity Avoidance, Use Collider Bounds and Align To Sp
 ### Fixed-orientation own primitive sweep foundation (3.6d4d1)
 
 Pure sweepTranslatedPrimitive accepts world sphere/OBB/capsule at a starting pose and an explicit translation displacement, stationary primitive and safety gap. Sphere pairs use relative motion; OBB pairs use continuous SAT (conservative gap padding); other capsule pairs use enclosing moving sphere fallback. The method is explicit, invalid inputs throw. Query does not mutate shapes or native poses. This slice adds no Inspector behavior and cannot admit follower movement; no rotating shapes or mesh pair sweep yet. Offline regression only, native NOT RUN. Next integrate with indexed registry and guarded fixed-orientation runtime.
+
+### Indexed fixed-orientation own primitive sweep (3.6d4d2)
+
+Registry.limitPrimitive accepts a WORLD primitive snapshot and matching Target anchor, then a sampled Target path. It preserves offsets even when the first point is a later lookahead window. Indexed broadphase uses the target-centered enclosing radius; AABB/mesh bounds are conservative and unsupported pairs retain sphere fallback. Pair dispatch budget exhaustion returns stopped with budgetExhausted and no obstacle, not clear. No native poses or reservation writes, no moving prediction; runtime activation remains separate. Verify lateral false-positive reduction, offset windows, mesh fallback, no owner self collision, budget and geometry changes. Native NOT RUN.

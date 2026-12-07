@@ -10,7 +10,7 @@ import {SplineOwnerMaximum} from './SplineOwnerMaximum';
 import {SplineProximityProfileSession,type ProximityProfileSummary} from './SplineProximityProfile';
 import {MAX_ROTATING_QUERY_DISPATCHES,MAX_ROTATING_QUERY_INTERVALS,MAX_ROTATING_QUERY_MESH_WORK,relativePredictionSegment,relativeAcceleratedPredictionSegment,accelerationEnvelopeChords,validPredictionVelocity,validPredictionAcceleration,validPredictionAngularSpeed,validPredictionAngularVelocity,validPredictionSeconds,predictionMagnitude,type PredictionPoint,type PredictionOptions} from './SplineProximityPrediction';
 import {buildProximityTriangleMesh,sweptSphereMeshEntry,type ProximityTriangleMesh} from './SplineProximityMesh';
-import {sweptSphereAabbEntry,validProximityAabb,sweptSphereObbEntry,validProximityObb,copyProximityObb,type ProximityAabb,type ProximityObb,sweptSphereCapsuleEntry,validProximityCapsule,copyProximityCapsule,type ProximityCapsule} from './SplineProximityShapes';
+import {sweptSphereAabbEntry,validProximityAabb,sweptSphereObbEntry,validProximityObb,copyProximityObb,type ProximityAabb,type ProximityObb,sweptSphereCapsuleEntry,validProximityCapsule,copyProximityCapsule,type ProximityCapsule,primitiveEnclosure,translateProximityPrimitive,sweepTranslatedPrimitive,type ProximityPrimitive} from './SplineProximityShapes';
 export interface ProximityPoint {x:number;y:number;z:number}
 /** Per-query or cumulative actual rotating work; candidates are owners,
  * all other counters describe segment dispatches or interval visits. */
@@ -60,6 +60,9 @@ export interface ProximityPlan {
     stopped:boolean;
     obstacle:object|null;
     nearestWorldDistance:number|null;
+    /** Present only for fixed-orientation shape queries. Budget exhaustion
+     * holds the entire requested prefix, including previously tested segments. */
+    shapeSweep?:Readonly<{pairTests:number;fallbackTests:number;budgetExhausted:boolean}>;
 }
 const finite=(x:number)=>Number.isFinite(x);
 const ownValid=(o:object)=>!!o&&typeof o==='object';
@@ -289,6 +292,70 @@ export function planSplineProximity(
         stopped:safeFraction===0,obstacle,
         nearestWorldDistance:nearest===Infinity?null:nearest};
 }
+export const MAX_PRIMITIVE_PAIR_TESTS=4096;
+interface PrimitiveQuery{
+    shape:ProximityPrimitive;anchor:ProximityPoint;maxPairTests:number;
+}
+const difference=(a:ProximityPoint,b:ProximityPoint):ProximityPoint=>
+    ({x:a.x-b.x,y:a.y-b.y,z:a.z-b.z});
+/** Static indexed shape admission. The moving primitive is a snapshot
+ * anchored to an explicit world point, not implicitly to the first sample.
+ * Thus subsequent lookahead windows preserve the same collider offset.
+ * Meshes use their enclosing AABB instead of an unbounded triangle sweep.
+ * Out-of-domain registered primitive pairs fall back to the registered
+ * enclosing sphere/AABB; malformed moving inputs are rejected upfront. */
+function planPrimitiveProximity(query:PrimitiveQuery,points:readonly ProximityPoint[],
+    occupants:ReadonlyMap<object,ProximityOccupant>,radius:number,gap:number,
+    metrics:{segmentTests:number}):ProximityPlan{
+    let first=1,nearest=Infinity,obstacle:object|null=null,pairTests=0,fallbackTests=0;
+    const result=(exhausted:boolean):ProximityPlan=>{
+        const fraction=exhausted||first<=1e-3?0:first;
+        return {fraction,limited:fraction<1-1e-8,stopped:fraction===0,
+            obstacle:exhausted?null:obstacle,nearestWorldDistance:nearest===Infinity?null:nearest,
+            shapeSweep:Object.freeze({pairTests,fallbackTests,budgetExhausted:exhausted})};
+    };
+    const samples=points.length-1;
+    const moved=points.slice(0,-1).map(pt=>translateProximityPrimitive(query.shape,difference(pt,query.anchor)));
+    const aabbBox=(b:ProximityAabb):ProximityPrimitive=>({kind:'obb',box:{
+        center:{x:b.min.x/2+b.max.x/2,y:b.min.y/2+b.max.y/2,z:b.min.z/2+b.max.z/2},
+        half:{x:b.max.x/2-b.min.x/2,y:b.max.y/2-b.min.y/2,z:b.max.z/2-b.min.z/2},
+        axes:[{x:1,y:0,z:0},{x:0,y:1,z:0},{x:0,y:0,z:1}],
+    }});
+    for(const [id,state] of occupants){
+        nearest=Math.min(nearest,Math.sqrt(d2(points[0],state.position)));
+        const bounds=state.mesh?.bounds??state.bounds;
+        const shape:ProximityPrimitive=state.obb?{kind:'obb',box:state.obb}:
+            state.capsule?{kind:'capsule',capsule:state.capsule}:bounds?aabbBox(bounds):
+            {kind:'sphere',center:state.position,radius:state.radius};
+        for(let j=0;j<samples;j++){
+            if(j/samples>first)break;
+            if(pairTests>=query.maxPairTests)return result(true);
+            pairTests++;metrics.segmentTests++;
+            let hit:number|null;
+            try{
+                const q=sweepTranslatedPrimitive(moved[j],difference(points[j+1],points[j]),shape,gap);
+                hit=q.fraction;
+                if(state.mesh||q.method==='sphere-fallback')fallbackTests++;
+            }catch{
+                // Domain restrictions of the precise kernel must not omit a
+                // registered candidate. Use target-centered sphere and
+                // actual obstacle bounds where available.
+                fallbackTests++;
+                const a=points[j],b=points[j+1],r=radius+gap;
+                hit=bounds?sweptSphereAabbEntry(a,b,bounds,r):state.obb?
+                    sweptSphereObbEntry(a,b,state.obb,r):state.capsule?
+                    sweptSphereCapsuleEntry(a,b,state.capsule,r):
+                    segmentEntry(a,b,state.position,r+state.radius);
+            }
+            if(hit!==null){
+                const fraction=(j+hit)/samples;
+                if(fraction<=first){first=Math.max(0,fraction-1e-5);obstacle=id;}
+                break;
+            }
+        }
+    }
+    return result(false);
+}
 export class SplineProximityRegistry {
     private readonly occupants=new Map<object,ProximityOccupant>();
     private readonly index=new SplineSpatialHash3D();
@@ -362,6 +429,14 @@ export class SplineProximityRegistry {
         if(!ownValid(owner)||!validPoint(position)||!finite(radius)||radius<=0||radius>100||
            (bounds!==undefined&&!validProximityAabb(bounds)))
             throw Error('Invalid spline proximity occupant.');
+        // Keep the center-based broadphase conservative even if a caller
+        // supplies a small radius for an off-center or oversized world AABB.
+        // Preserve the public registered radius (legacy prediction contract).
+        const indexedRadius=bounds?Math.max(radius,Math.hypot(
+            Math.max(Math.abs(bounds.min.x-position.x),Math.abs(bounds.max.x-position.x)),
+            Math.max(Math.abs(bounds.min.y-position.y),Math.abs(bounds.max.y-position.y)),
+            Math.max(Math.abs(bounds.min.z-position.z),Math.abs(bounds.max.z-position.z)))):radius;
+        if(!finite(indexedRadius))throw Error('Invalid proximity indexed bounds.');
         const previous=this.occupants.get(owner);
         this.occupants.set(owner,{position:{x:position.x,y:position.y,z:position.z},radius,
             ...(bounds?{bounds:{min:{...bounds.min},max:{...bounds.max}}}:{}),
@@ -370,7 +445,7 @@ export class SplineProximityRegistry {
             ...(previous?.angularSpeed!==undefined?{angularSpeed:previous.angularSpeed}:{}),
             ...(previous?.angularVelocity?{angularVelocity:{...previous.angularVelocity}}:{})});
         this.index.set(owner,position);
-        this.radii.set(owner,radius);
+        this.radii.set(owner,indexedRadius);
         // A shape refresh may have moved its pivot independently. Require
         // explicit republication against the current pose before exact mode.
         this.pivotOffsets.remove(owner);
@@ -510,6 +585,29 @@ export class SplineProximityRegistry {
     public limit(owner:object,points:(fraction:number)=>ProximityPoint,
         radius:number,safetyGap:number,samples=16,predictionSeconds=0,
         options:PredictionOptions={}):ProximityPlan{
+        return this.limitIndexed(owner,points,radius,safetyGap,samples,predictionSeconds,options);
+    }
+    /** Fixed-orientation static shape sweep, reusing the same spatial index
+     * and query telemetry as limit(). The anchor is the current target
+     * position corresponding to the supplied WORLD primitive snapshot.
+     * No prediction is implied; callers must separately check moving
+     * obstacle envelopes before materializing any pose. */
+    public limitPrimitive(owner:object,points:(fraction:number)=>ProximityPoint,
+        shape:ProximityPrimitive,anchor:ProximityPoint,safetyGap:number,samples=16,
+        maxPairTests=MAX_PRIMITIVE_PAIR_TESTS):ProximityPlan{
+        if(!validPoint(anchor)||[anchor.x,anchor.y,anchor.z].some(v=>Math.abs(v)>1e7)||
+            !Number.isInteger(maxPairTests)||maxPairTests<0||maxPairTests>MAX_PRIMITIVE_PAIR_TESTS)
+            throw Error('Invalid primitive query anchor or budget.');
+        const enclosure=primitiveEnclosure(shape);
+        const radius=(enclosure.radius+Math.sqrt(d2(enclosure.center,anchor)))*(1+1e-7);
+        if(!finite(radius)||radius<=0||radius>100)throw Error('Invalid anchored primitive radius.');
+        const snapshot=translateProximityPrimitive(shape,{x:0,y:0,z:0});
+        return this.limitIndexed(owner,points,radius,safetyGap,samples,0,{},
+            {shape:snapshot,anchor:{...anchor},maxPairTests});
+    }
+    private limitIndexed(owner:object,points:(fraction:number)=>ProximityPoint,
+        radius:number,safetyGap:number,samples:number,predictionSeconds:number,
+        options:PredictionOptions,primitive?:PrimitiveQuery):ProximityPlan{
         if(!ownValid(owner)||typeof points!=='function'||!finite(radius)||
            radius<=0||radius>100||!finite(safetyGap)||safetyGap<0||
            safetyGap>100||!Number.isInteger(samples)||samples<2||samples>64||
@@ -525,7 +623,9 @@ export class SplineProximityRegistry {
         for(let i=0;i<=samples;i++){
             const pt=points(i/samples);
             if(!validPoint(pt))throw Error('Invalid proximity path world position.');
-            sampled.push(pt);
+            if(primitive&&[pt.x,pt.y,pt.z].some(v=>Math.abs(v)>1e7))
+                throw Error('Invalid primitive path world position.');
+            sampled.push(primitive?{x:pt.x,y:pt.y,z:pt.z}:pt);
             min.x=Math.min(min.x,pt.x);min.y=Math.min(min.y,pt.y);min.z=Math.min(min.z,pt.z);
             max.x=Math.max(max.x,pt.x);max.y=Math.max(max.y,pt.y);max.z=Math.max(max.z,pt.z);
         }
@@ -571,9 +671,10 @@ export class SplineProximityRegistry {
                 !!(state.bounds||state.obb||state.capsule||state.mesh||validPivot(state.rotationPivot))))
                 rotationCandidates++;
         }
-        const report=planSplineProximity(owner,
-            fraction=>sampled[Math.min(samples,Math.max(0,Math.round(fraction*samples)))],
-            selected,radius,safetyGap,samples,metrics,predictionSeconds,options);
+        const report=primitive?planPrimitiveProximity(primitive,sampled,selected,radius,safetyGap,metrics):
+            planSplineProximity(owner,
+                fraction=>sampled[Math.min(samples,Math.max(0,Math.round(fraction*samples)))],
+                selected,radius,safetyGap,samples,metrics,predictionSeconds,options);
         this._queries++;
         if(fallback)this._fallbackQueries++;
         this._lastCandidates=selected.size;

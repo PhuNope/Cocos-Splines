@@ -210,7 +210,7 @@ export interface PrimitiveSweepResult {
      * Sphere fallback may stop early; never equate it to exact contact. */
     readonly method:'sphere-relative'|'box-sat'|'sphere-fallback';
 }
-function primitiveEnclosure(shape:ProximityPrimitive):{center:ProximityVec3;radius:number}{
+export function primitiveEnclosure(shape:ProximityPrimitive):{center:ProximityVec3;radius:number}{
     const bounded=(v:ProximityVec3)=>validVector(v)&&
         [v.x,v.y,v.z].every(x=>Math.abs(x)<=1e7);
     let center:ProximityVec3,radius:number;
@@ -296,4 +296,14 @@ export function sweepTranslatedPrimitive(moving:ProximityPrimitive,displacement:
         return result(translatedBoxSat(moving.box,displacement,stationary.box,safetyGap),'box-sat');
     return result(spherePrimitiveEntry(from.center,plus(from.center,displacement),
         from.radius+safetyGap,stationary),'sphere-fallback');
+}
+
+/** Copy the shape into a new world location by translation only. */
+export function translateProximityPrimitive(shape:ProximityPrimitive,delta:ProximityVec3):ProximityPrimitive{
+    primitiveEnclosure(shape);
+    if(!validVector(delta)||Math.hypot(delta.x,delta.y,delta.z)>2e7)
+        throw Error('Invalid primitive translation.');
+    if(shape.kind==='sphere')return {kind:'sphere',center:plus(shape.center,delta),radius:shape.radius};
+    if(shape.kind==='obb')return {kind:'obb',box:{...copyProximityObb(shape.box),center:plus(shape.box.center,delta)}};
+    return {kind:'capsule',capsule:{a:plus(shape.capsule.a,delta),b:plus(shape.capsule.b,delta),radius:shape.capsule.radius}};
 }
