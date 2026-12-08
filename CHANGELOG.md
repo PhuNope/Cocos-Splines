@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added automatic isolated frozen-frame QA fixture with six cases, Box/Capsule and forward/reverse options, bounded native readiness and owned cleanup.
+
 - Added installable paused-follower frozen-frame native diagnostic probe and six-case offline evidence review; no native acceptance or runtime activation claimed.
 
 - Added explicit position-then-rotation shadow admission diagnostics sharing the existing rigid pose compiler; fixed shadow runtime test registry initialization. Mandatory runtime orbit guard unchanged.

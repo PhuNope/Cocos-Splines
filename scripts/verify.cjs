@@ -155,6 +155,8 @@ checkRel('docs/native-qa/README.md');
 checkRel('docs/native-qa/review-frozen-frame.cjs');
 checkRel('docs/native-qa/FROZEN_FRAME_ACCEPTANCE.md');
 checkRel('examples/installable/Performance/NativeFrozenFrameProbe.ts');
+checkRel('examples/installable/Performance/NativeFrozenFrameFixture.ts');
+checkRel('examples/installable/Performance/NativeFrozenFrameFixtureMath.ts');
 checkRel('docs/native-qa/population-qa-acceptance.cjs');
 checkRel('docs/native-qa/placement-snapshot-diff.cjs');
 checkRel('docs/native-qa/compare-population-profiles.cjs');

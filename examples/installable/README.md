@@ -262,3 +262,5 @@ See [Performance/PopulationBenchmarkSetup.md](Performance/PopulationBenchmarkSet
 ## Frozen-frame native diagnostic
 
 Install Examples adds Performance/NativeFrozenFrameProbe.ts. Attach it to a scene node, assign a paused follower and capture one static QA case at a time. See extension docs/native-qa/FROZEN_FRAME_ACCEPTANCE.md. This does not enable new runtime admission.
+
+For an automatic isolated setup, add CocosSplinesNativeFrozenFrameFixture (Performance/NativeFrozenFrameFixture.ts), set full Build SHA, FF01–FF06, Reverse and Capsule, then Play. The fixture waits for native bounds, captures one case and cleans up only its owned scene nodes/registry entries.

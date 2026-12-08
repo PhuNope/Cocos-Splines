@@ -8,7 +8,7 @@ zero offsets, no modifiers or lanes/junctions. Use unit rigid source/target
 transforms. Native collider bounds must be synchronized before capture.
 Register static obstacles using existing proximity publishers. Do not use
 unregistered physics objects as expected obstacles. Disable prediction for this
-static test. No automatic fixture construction or motion is performed.
+static test. The manual probe does not construct fixtures or perform motion.
 
 Add CocosSplinesNativeFrozenFrameProbe from Performance/NativeFrozenFrameProbe.ts.
 Assign the follower, full SHA from PREVIEW_BUILD.txt, case ID and end progress.
@@ -46,3 +46,7 @@ The probe records unchanged sampled target pose, not all scene state or
 native physics interpolation. Native bounds, backend behavior, visual
 observations and repeatability must be reviewed separately. Orbit Sphere
 remains authoritative. Native execution: NOT RUN.
+
+## Automatic isolated fixture
+
+Install Examples again; add `CocosSplinesNativeFrozenFrameFixture` to an empty scene node. Set Build SHA, Case ID FF01–FF06, Reverse and Capsule (off = Box). Enable Auto Start and press Play. The fixture creates a straight +Z spline, paused follower with native collider and optional explicitly registered stationary sphere (not a physics response body). It waits for native bounds and registry readiness, then captures the same JSON as the manual probe, deactivates and destroys only owned nodes, removes owned registry entries and logs cleanup. It refuses a nonempty proximity registry; never clears foreign entries. A bounds timeout or changed state is BLOCKED, not PASS. Scene transform must be identity. Run fresh Play for each of 24 case/direction/shape combinations; preserve the probe and fixture logs separately. The fixture does not simulate actual moving native collisions or certify deferred destruction. Native NOT RUN.
