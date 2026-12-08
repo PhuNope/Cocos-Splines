@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add optional caller-owned recovery revision hints to wake pending broadphase retries without bypassing cohort quotas or hard caps; add paired recovery profiling.
+
 - Add opt-in retry cohort probe priority with isolated ordinary service frames, rotating due-owner selection and explicit zero-work deferral telemetry.
 
 - Add optional bounded exponential broadphase retry backoff with stable full-cap evidence, due-retry preservation and paired stress profiling.

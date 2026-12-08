@@ -6,11 +6,13 @@ import {SplineProximityRegistry,MAX_PRIMITIVE_PAIR_TESTS,MAX_RIGID_QUERY_INTERVA
 import type {PrimitiveRigidMotion,ProximityPrimitive} from './SplineProximityShapes';
 
 export const MAX_FRAME_QUERY_OWNERS=4096;
-export type FrameQueryRequest=
+/** Caller-owned recovery hint, not a geometry or clearance witness.
+ * Change only when query geometry or relevant obstacle cost changes materially. */
+export type FrameQueryRequest=Readonly<{recoveryRevision?:number}>&(
     Readonly<{owner:object;kind:'frozen';pieces:readonly FrozenFrameSweepPiece[];
         safetyGap:number;modelAllowance:number;maxPairTests?:number}>|
     Readonly<{owner:object;kind:'rigid';shape:ProximityPrimitive;motion:PrimitiveRigidMotion;
-        safetyGap:number;options?:FrameRigidQueryOptions}>;
+        safetyGap:number;options?:FrameRigidQueryOptions}>);
 export type ScheduledQueryStatus='clear'|'uncertain'|'budget'|'failed'|'stale';
 /** Optional cost learning; never raises caller or frame caps. */
 export interface AdaptiveFrameQueryOptions{
@@ -55,6 +57,7 @@ export interface ScheduledQueryAllocation{
     readonly broadphaseRetryProbeSelected?:boolean;
     readonly broadphaseRetryCohortDeferred?:boolean;
     readonly broadphaseRetryProbeWait?:number;
+    readonly broadphaseRecoveryWoken?:boolean;
 }
 interface BroadphaseCost{cells:number;candidates:number}
 interface AdaptiveOwnerState{
@@ -70,6 +73,7 @@ interface AdaptiveOwnerState{
     retryPending:boolean;
     retryStreak:number;
     retryProbeWait:number;
+    recoveryRevision:number|undefined;
 }
 export interface ScheduledQueryResult{
     readonly owner:object;
@@ -93,6 +97,7 @@ export interface ScheduledFrameResult{
     readonly fullBroadphaseBudgetExhaustions:number;
     readonly broadphaseRetryCohortDeferred:number;
     readonly broadphaseRetryProbeSelected:number;
+    readonly broadphaseRecoveryWoken:number;
     readonly nativeCertified:false;
     readonly runtimeAuthority:'orbit-sphere';
 }
@@ -123,6 +128,8 @@ export class SplineFrameQueryScheduler{
             if(!request||!request.owner||typeof request.owner!=='object'||
                 (request.kind!=='frozen'&&request.kind!=='rigid')||byOwner.has(request.owner))
                 throw Error('Invalid or duplicate frame scheduler owner.');
+            if(request.recoveryRevision!==undefined&&(!Number.isSafeInteger(request.recoveryRevision)||request.recoveryRevision<0))
+                throw Error('Invalid frame query recovery revision.');
             byOwner.set(request.owner,request);
         }
         const initialPair=adaptive?.initialPairTests??16,initialRigid=adaptive?.initialRigidIntervals??16,
@@ -153,16 +160,29 @@ export class SplineFrameQueryScheduler{
         // The base round-robin ring rotates independently of adaptive
         // priority, giving equal ages a deterministic rotating tie-break.
         const states=new Map<object,AdaptiveOwnerState>();
+        const recoveryWoken=new Set<object>();
         if(adaptive)for(const owner of ordered){
-            const kind=byOwner.get(owner)!.kind,prior=this.history.get(owner);
+            const request=byOwner.get(owner)!,kind=request.kind,prior=this.history.get(owner);
             states.set(owner,prior?.kind===kind&&prior.learning===learning?{...prior,
                 lastBroadphase:learnBroadphase?prior.lastBroadphase:null,retryKey,
                 retryRemaining:retryKey!==null&&prior.retryKey===retryKey?prior.retryRemaining:0,
                 retryPending:retryKey!==null&&prior.retryKey===retryKey?prior.retryPending:false,
                 retryStreak:retryKey!==null&&prior.retryKey===retryKey?prior.retryStreak:0,
-                retryProbeWait:retryKey!==null&&prior.retryKey===retryKey?prior.retryProbeWait:0}:{kind,deferredFrames:0,
+                retryProbeWait:retryKey!==null&&prior.retryKey===retryKey?prior.retryProbeWait:0,
+                recoveryRevision:retryKey!==null&&prior.retryKey===retryKey?prior.recoveryRevision:undefined}:{kind,deferredFrames:0,
                 nextCap:kind==='frozen'?initialPair:initialRigid,lowCostStreak:0,learning,lastCompletedWork:null,lastBroadphase:null,
-                retryKey,retryRemaining:0,retryPending:false,retryStreak:0,retryProbeWait:0});
+                retryKey,retryRemaining:0,retryPending:false,retryStreak:0,retryProbeWait:0,recoveryRevision:undefined});
+            const state=states.get(owner)!;
+            // A new caller hint removes obsolete cooldown/backoff but keeps
+            // the pending cohort and its probe wait. No bypass of frame caps
+            // or cohort quota; ordinary publication churn alone never wakes.
+            if(retryKey!==null&&request.recoveryRevision!==undefined){
+                if(state.retryPending&&state.recoveryRevision!==request.recoveryRevision){
+                    state.retryRemaining=0;state.retryStreak=0;recoveryWoken.add(owner);
+                    state.lastBroadphase=null;state.lastCompletedWork=null;
+                }
+                state.recoveryRevision=request.recoveryRevision;
+            }
         }
         let scheduled=adaptive?[...ordered].sort((a,b)=>
             states.get(b)!.deferredFrames-states.get(a)!.deferredFrames):ordered;
@@ -361,7 +381,7 @@ export class SplineFrameQueryScheduler{
                     ...(learnBroadphase?{estimatedBroadphase,usedBroadphase,broadphasePackingSkipped:broadphaseSkips.has(r.owner)}:{}),
                     ...(retryKey!==null?{fullBroadphaseBudgetExhausted:fullExhaustion,broadphaseRetrySkipped:retrySkipped,
                         broadphaseRetryRemaining:state.retryRemaining,broadphaseRetryStreak:state.retryStreak,
-                        broadphaseRetryPending:state.retryPending}:{ }),
+                        broadphaseRetryPending:state.retryPending,broadphaseRecoveryWoken:recoveryWoken.has(r.owner)}:{}),
                     ...(cohortEnabled?{broadphaseRetryProbeSelected:r.owner===probe,
                         broadphaseRetryCohortDeferred:cohortDeferrals.has(r.owner),broadphaseRetryProbeWait:state.retryProbeWait}:{})})});
             }):validated;
@@ -369,7 +389,8 @@ export class SplineFrameQueryScheduler{
             return Object.freeze({results:Object.freeze(final),budget:budget.close(),revisionBefore,revisionAfter,
                 stable,policy:adaptive?'adaptive':'round-robin',packingSkipped,broadphasePackingSkipped,
                 broadphaseRetrySkipped:retrySkips.size,fullBroadphaseBudgetExhaustions:stable?fullExhaustions.size:0,
-                broadphaseRetryCohortDeferred:cohortDeferrals.size,broadphaseRetryProbeSelected:probe?1:0,nativeCertified:false,runtimeAuthority:'orbit-sphere'});
+                broadphaseRetryCohortDeferred:cohortDeferrals.size,broadphaseRetryProbeSelected:probe?1:0,
+                broadphaseRecoveryWoken:recoveryWoken.size,nativeCertified:false,runtimeAuthority:'orbit-sphere'});
         }finally{budget.close();this.busy=false;}
     }
 }

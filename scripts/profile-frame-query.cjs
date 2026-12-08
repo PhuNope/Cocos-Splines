@@ -195,9 +195,10 @@ if(require.main===module){
   const broadphaseCollection=require('./profile-broadphase-collection.cjs').profileBroadphaseCollection(SplineSpatialHash3D);
   const cappedBroadphase=require('./profile-capped-broadphase.cjs').profileCappedBroadphase(SplineProximityRegistry,SplineFrameQueryScheduler);
   const broadphaseStress=require('./profile-broadphase-stress.cjs').profileBroadphaseStress(SplineProximityRegistry,SplineFrameQueryScheduler);
-  const report={schema:'cocos-splines/frame-query-profile/v12',environment:'node-headless-not-native-cocos',
+  const broadphaseRecovery=require('./profile-broadphase-recovery.cjs').profileBroadphaseRecovery(SplineProximityRegistry,SplineFrameQueryScheduler);
+  const report={schema:'cocos-splines/frame-query-profile/v13',environment:'node-headless-not-native-cocos',
    generatedAt:new Date().toISOString(),node:process.version,commit:process.env.GITHUB_SHA||process.env.BUILD_SHA||null,
-   notes:'Timing observational only. Deterministic work and fairness gates; partial cycles do not demonstrate complete service. No runtime clearance.',scenarios,comparison,exhaustiveComparison,hysteresisComparison,packingComparison,broadphaseCollection,cappedBroadphase,broadphaseStress};
+   notes:'Timing observational only. Deterministic work and fairness gates; partial cycles do not demonstrate complete service. No runtime clearance.',scenarios,comparison,exhaustiveComparison,hysteresisComparison,packingComparison,broadphaseCollection,cappedBroadphase,broadphaseStress,broadphaseRecovery};
   const output=path.join(root,'builds','frame-query-profile-v2.json');
   fs.mkdirSync(path.dirname(output),{recursive:true});fs.writeFileSync(output,JSON.stringify(report,null,2)+'\n');
   for(const [name,row] of Object.entries(scenarios))console.log('FRAME QUERY PROFILE',name,
@@ -251,6 +252,9 @@ if(require.main===module){
    'feasibleCompleted='+row.backoff.feasible.completed+'/'+row.cohort.feasible.completed,
    'noFeasibleServiceFrames='+row.backoff.framesWithoutFeasibleService+'/'+row.cohort.framesWithoutFeasibleService,
    'cohortProbes='+row.cohort.cohortProbes,'cohortDeferred='+row.cohort.cohortDeferred);
+  for(const [name,row] of Object.entries(broadphaseRecovery.scenarios))console.log('BROADPHASE RECOVERY',name,
+   'firstCompletedFrame='+row.baseline.recoveredAt+'/'+row.revisionHint.recoveredAt,
+   'holds='+row.baseline.holds+'/'+row.revisionHint.holds);
   console.log('FRAME QUERY PROFILE PASS: '+output);
  }finally{fs.rmSync(tmp,{recursive:true,force:true});}
 }

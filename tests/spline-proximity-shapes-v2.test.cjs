@@ -1263,6 +1263,50 @@ try{
  }
 
  {
+ // Recovery hint wakes a pending request, not a clearance witness.
+ const {profileBroadphaseRecovery}=require('../scripts/profile-broadphase-recovery.cjs');
+ const recovery=profileBroadphaseRecovery(SplineProximityRegistry,SplineFrameQueryScheduler);
+ for(const row of Object.values(recovery.scenarios)){
+   assert.equal(row.baseline.recoveredAt,5);assert.equal(row.revisionHint.recoveredAt,1);
+ }
+ const reg=new SplineProximityRegistry(),scheduler=new SplineFrameQueryScheduler(reg);
+ const make=(owner,x,length,revision)=>({owner,kind:'frozen',pieces:[{start:p(x),end:p(x+length),
+    shape:{kind:'sphere',center:p(x),radius:.2},padding:0}],safetyGap:0,modelAllowance:0,
+    ...(revision===undefined?{}:{recoveryRevision:revision})});
+ const a={},b={},cheap={};
+ const limits={maxDispatches:4,maxPairTests:64,maxRigidIntervals:64,maxBroadphaseCells:32,maxBroadphaseCandidates:64};
+ const policy={broadphaseRetryFrames:4,broadphaseRetryMaxFrames:16,broadphaseRetryProbePeriod:4};
+ const requests=(revision=0,length=80)=>[make(a,0,length,revision),make(b,120,length,revision),make(cheap,240,2)];
+ assert.equal(scheduler.runFrame(requests(),limits,policy).fullBroadphaseBudgetExhaustions,1);
+ assert.equal(scheduler.runFrame(requests(),limits,policy).fullBroadphaseBudgetExhaustions,1);
+ // Both get a new revision; at most one gets the mixed-frame probe.
+ const wake=scheduler.runFrame(requests(1,2),limits,policy);
+ assert.equal(wake.broadphaseRecoveryWoken,2);assert.equal(wake.broadphaseRetryProbeSelected,1);
+ assert.equal(wake.broadphaseRetryCohortDeferred,1);
+ assert.equal(wake.results.filter(r=>r.allocation.broadphaseRecoveryWoken).length,2);
+ const deferred=wake.results.find(r=>r.reason==='broadphase-retry-cohort');
+ assert.equal(deferred.report.clearedPieces,0);assert(deferred.allocation.broadphaseRetryPending);
+ const next=scheduler.runFrame(requests(1,2),limits,policy);
+ assert.equal(next.broadphaseRecoveryWoken,0);assert.equal(next.broadphaseRetryProbeSelected,0);
+ // Omission and unrelated registry publications do not wake old history.
+ scheduler.reset();const expensive=make(a,0,80,0);
+ scheduler.runFrame([expensive],limits,policy);
+ reg.set({},p(1000),.2);
+ const omitted=scheduler.runFrame([make(a,0,80)],limits,policy);
+ assert.equal(omitted.broadphaseRecoveryWoken,0);
+ assert.equal(omitted.results[0].reason,'broadphase-retry-cooldown');
+ assert.equal(scheduler.runFrame([expensive],limits,policy).broadphaseRecoveryWoken,0);
+ // New hint without cost reduction still cannot pass or raise caps.
+ const stillBlocked=scheduler.runFrame([make(a,0,80,1)],limits,policy);
+ assert.equal(stillBlocked.broadphaseRecoveryWoken,1);
+ assert.equal(stillBlocked.fullBroadphaseBudgetExhaustions,1);
+ assert.equal(stillBlocked.results[0].allocation.broadphaseRetryStreak,1);
+ assert.equal(stillBlocked.results[0].status,'budget');
+ assert.throws(()=>scheduler.runFrame([make(a,0,2,-1)],limits,policy),/recovery revision/);
+ assert.throws(()=>scheduler.runFrame([make(a,0,2,NaN)],limits,policy),/recovery revision/);
+ }
+
+ {
  const {profileFrames,comparePolicies}=require('../scripts/profile-frame-query.cjs');
  const stress=profileFrames(SplineProximityRegistry,SplineFrameQueryScheduler,{quick:true});
  const row=stress.sparse_64_full_cycle;
