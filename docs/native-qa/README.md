@@ -676,3 +676,24 @@ See [FROZEN_FRAME_ACCEPTANCE.md](FROZEN_FRAME_ACCEPTANCE.md) and `review-frozen-
 ## Native broadphase performance budget comparison
 
 Copy `docs/native-qa/broadphase-budget-template.json` to an evidence folder. Fill both exact build SHA and every environment field, choose explicit budget tolerances **before** collecting 3–30 fresh Play reports per build, same mode/policy/owner count/warmup/samples/clock. Both builds need probe schema v2. Run `node docs/native-qa/review-native-broadphase-budget.cjs manifest.json`. Required budgets: scheduler P95/P99 (lower), completed (higher), never-served (lower). For mixed-recovery add unrecovered and recoveryWindowPenaltyFrames rules (lower): null recovery is penalized as observation-window length + 1, not actual latency. Optional metrics include max wait, empty frames, exhaustion, total cell/candidate work and engine delta P95. Allowed regression = max(absolute tolerance, baseline median × percent / 100). Optional candidateBound is max for lower-is-better or min for higher-is-better. Null placeholders reject. Median of each run's metric, min/max retained. Within-build trace equality required; requireTraceParity defaults to true in template for pure performance changes, explicitly set false for intended scheduling changes and review service budgets. Exact duplicate bytes or canonical report payloads blocked, paths relative/no traversal or symlinks, up to 2 MiB/file and 64 MiB total. Exit 0 WITHIN_REPORTED_BUDGET; 1 OVER_BUDGET/NOT_COMPARABLE; 2 malformed. No native attestation, independence proof, runtime FPS or release approval. Do not omit failed runs.
+
+## Native broadphase acceptance matrix (NOT RUN)
+
+Create an acceptance manifest with `node docs/native-qa/review-native-broadphase-acceptance.cjs init acceptance.json`. Fill baseline/candidate SHA, operator, environment and workload. One manifest covers one owner count (64, 256 or 1024); repeat for all three, on each intended target/device. All nine mode × policy cases must reference raw budget manifests from the preceding procedure (3–30 reports per build per case, at least 54 reports per owner count). Keep null for unrun cases. Do not substitute a precomputed budget result. All cases must use the same sample/warmup count, environment and clock. Each budget manifest may choose its own explicit tolerances.
+
+Manual observations start NOT RUN:
+
+| Check | Required operator evidence |
+| --- | --- |
+| install-and-import | Exact preview install, Gizmos dependency, component import |
+| clean-console | No metadata warnings, missing scripts, or unexpected errors |
+| build-and-environment | PREVIEW_BUILD SHA and actual device/Creator settings |
+| independent-play-runs | Fresh Play runs, no selective omission |
+| sparse-and-dense-fixtures | Workloads run and reported predicates reviewed |
+| mixed-recovery-transition | Changed requests at midpoint, recovery trace reviewed |
+| budget-and-hold-diagnostics | Hard limits and fail-closed diagnostic holds reviewed |
+| cancel-disable-destroy | Cancellation, disable, destroy and restart tested |
+| isolated-registry-cleanup | Private registry zero and unrelated scene owners untouched |
+| production-traffic-smoke | Actual representative follower/traffic scene behavior checked; diagnostic scheduler is not clearance authority |
+
+Set PASS/FAIL only with notes and independent log/text/image evidence; BLOCKED needs notes; NOT RUN has no evidence. Paths relative to manifest, no traversal/symlinks. Review with `node docs/native-qa/review-native-broadphase-acceptance.cjs review acceptance.json result.json`. Result must not already exist. Recompute raw budget reports, reject duplicate report evidence across cases, compare SHA/config/environment, retain input hashes, block incomplete or over-budget cases. Exit 0 REPORTED_READY_FOR_MANUAL_REVIEW, 1 INCOMPLETE_OR_INCONSISTENT, 2 malformed. This is an evidence package for manual review, not native certification or release approval. No actual native tests have been run by this tool, and N01–N10 remain separate.

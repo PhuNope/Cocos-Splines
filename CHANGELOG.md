@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Assemble native broadphase acceptance evidence across nine workload/policy cases with manual observations and explicit non-certification.
+
 - Compare native broadphase reports across builds with explicit timing/service/recovery budgets, trace parity and duplicate evidence checks.
 
 - Retain native broadphase owner-completion traces and validate reported work, service, recovery and timing offline with explicit non-certification.

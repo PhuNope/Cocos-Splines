@@ -93,3 +93,64 @@ console.log('NATIVE BROADPHASE REVIEW PASS: synthetic evidence only; native NOT 
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
  }
  console.log('NATIVE BROADPHASE BUDGET PASS: synthetic reports only; native NOT RUN.');
+
+ {
+ const {CASES,CHECKS,template,reviewAcceptance}=require('../docs/native-qa/review-native-broadphase-acceptance.cjs');
+ const {ENV}=require('../docs/native-qa/review-native-broadphase-budget.cjs');
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'broadphase-acceptance-'));
+ try{
+  const m=template();assert.equal(CASES.length,9);assert.equal(CHECKS.length,10);
+  m.baselineBuild='a'.repeat(40);m.candidateBuild='b'.repeat(40);m.operator='synthetic only';
+  m.environment=Object.fromEntries(ENV.map(k=>[k,'test-'+k]));m.workload={owners:64,warmup:0,samples:16};
+  const review=()=>reviewAcceptance(m,dir);
+  assert.equal(review().status,'INCOMPLETE_OR_INCONSISTENT');assert.equal(review().totals.casesWithinBudget,0);
+  for(const c of CASES){
+   const group=(side,build)=>{
+    const reports=[];
+    for(let i=0;i<3;i++){
+     const r=fixture(c.mode,c.policy);r.buildSha=build;r.runLabel=c.id+'-'+side+i;
+     for(const row of r.samples)row.schedulerMs*=1+i*.01;
+     r.schedulerTiming=summarize(r.samples.map(x=>x.schedulerMs));
+     const rel=c.id+'-'+side+i+'.json';fs.writeFileSync(path.join(dir,rel),JSON.stringify(r));reports.push(rel);
+    }
+    return {build,environment:{...m.environment},reports};
+   };
+   const metrics=['schedulerTiming.p95Ms','schedulerTiming.p99Ms','completed','service.neverServed'];
+   if(c.mode==='mixed-recovery')metrics.push('unrecovered','recoveryWindowPenaltyFrames');
+   const manifest={schema:'cocos-splines-native-broadphase-budget-v1',baseline:group('a',m.baselineBuild),
+    candidate:group('b',m.candidateBuild),requireTraceParity:true,
+    budgets:metrics.map(metric=>({metric,maxRegressionAbsolute:0,maxRegressionPercent:0}))};
+   const rel=c.id+'-budget.json';fs.writeFileSync(path.join(dir,rel),JSON.stringify(manifest));
+   m.cases.find(x=>x.id===c.id).budgetManifest=rel;
+  }
+  assert.equal(review().totals.casesWithinBudget,9);
+  assert.equal(review().status,'INCOMPLETE_OR_INCONSISTENT');
+  for(const o of m.observations){
+   o.status='PASS';o.notes='Synthetic evidence only: '+o.id;o.evidence=[o.id+'.txt'];
+   fs.writeFileSync(path.join(dir,o.evidence[0]),o.notes);
+  }
+  const ready=review();assert.equal(ready.status,'REPORTED_READY_FOR_MANUAL_REVIEW');
+  assert.equal(ready.nativeAcceptance,'NOT_CERTIFIED');assert.equal(ready.releaseApproval,'NOT_GRANTED');
+  assert.equal(ready.cases.flatMap(c=>c.budget.evidence).length,54);
+  m.workload.owners=256;assert(review().issues.some(x=>x.includes('fixture configuration mismatch')));m.workload.owners=64;
+  m.environment.cpu='different';assert(review().issues.some(x=>x.includes('environment mismatch')));m.environment.cpu='test-cpu';
+  const o=m.observations[0];o.status='FAIL';assert.equal(review().status,'INCOMPLETE_OR_INCONSISTENT');o.status='PASS';
+  const original=o.evidence[0];
+  fs.copyFileSync(path.join(dir,m.observations[1].evidence[0]),path.join(dir,'duplicate.txt'));
+  o.evidence=['duplicate.txt'];assert(review().issues.some(x=>x.includes('Duplicate acceptance input bytes')));o.evidence=[original];
+  const first=m.cases[0].budgetManifest,second=m.cases[1].budgetManifest;
+  const secondFile=path.join(dir,second),secondBytes=fs.readFileSync(secondFile);
+  fs.copyFileSync(path.join(dir,first),secondFile);
+  assert(review().issues.some(x=>x.includes('raw report reused across evidence')));
+  fs.writeFileSync(secondFile,secondBytes);
+  const perf=JSON.parse(secondBytes);perf.budgets.find(x=>x.metric==='completed').candidateBound=999999;
+  fs.writeFileSync(secondFile,JSON.stringify(perf));assert(review().issues.some(x=>x.includes('OVER_BUDGET')));fs.writeFileSync(secondFile,secondBytes);
+  o.evidence=['../escape.txt'];assert.throws(review,/traversal/);o.evidence=[original];
+  fs.symlinkSync(path.join(dir,original),path.join(dir,'link.txt'));o.evidence=['link.txt'];assert.throws(review,/symlink/);o.evidence=[original];
+  const cli=path.resolve(__dirname,'../docs/native-qa/review-native-broadphase-acceptance.cjs'),manifest=path.join(dir,'acceptance.json'),out=path.join(dir,'result.json');
+  fs.writeFileSync(manifest,JSON.stringify(m));assert.equal(cp.spawnSync(process.execPath,[cli,'review',manifest,out]).status,0);
+  assert.equal(cp.spawnSync(process.execPath,[cli,'review',manifest,out]).status,2);
+  assert.equal(cp.spawnSync(process.execPath,[cli,'init',path.join(dir,'template.json')]).status,0);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+ }
+ console.log('NATIVE BROADPHASE ACCEPTANCE PASS: synthetic matrix only; native NOT RUN.');

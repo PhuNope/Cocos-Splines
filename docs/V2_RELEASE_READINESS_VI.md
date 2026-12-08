@@ -121,3 +121,5 @@ Installable `CocosSplinesNativeBroadphaseProbe` provides isolated Creator-hosted
 Broadphase evidence review now validates v2 owner-completion traces and raw timing/work aggregates offline. V1 requires recapture. This is not native certification; all manual checks and release approval remain outstanding.
 
 Native broadphase budget review supports paired same-config v2 reports with mandatory scheduler P95/P99, completion and never-served tolerances, mixed recovery guards and trace parity. Operator device metadata and thresholds required; native NOT RUN, no release approval.
+
+Broadphase native acceptance matrix assembles nine raw performance budget cases per owner count and ten operator observations, with build/environment/clock alignment and duplicate evidence checks. Run separately for 64/256/1024 owners on each intended device; all native checks remain NOT RUN. A ready evidence package is only eligible for manual review, not release approval.
