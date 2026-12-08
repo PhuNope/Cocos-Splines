@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Expand local SVG defs/use instances with forward references, per-instance transforms and bounded cycle-safe geometry preflight.
+
 - Accept common XML 1.0 UTF-8 declarations and well-formed SVG comments without relaxing geometry, external-resource or Scene preflight guards.
 
 - Import explicitly sized nested SVG viewports through existing opt-in viewBox mapping, preserving affine geometry and preflight bounds.

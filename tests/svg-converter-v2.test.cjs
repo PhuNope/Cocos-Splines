@@ -275,6 +275,61 @@ for(const attrs of ['viewBox="0 0 0 10"','viewBox="0 0 10 -1"','viewBox="0 0 10"
  assert.throws(()=>parseSvg('<svg '+attrs+'><line x2="1" y2="1"/></svg>',1,true),'Reject viewport '+attrs);
 assert.throws(()=>parseSvg(viewport,1,'true'),/Boolean/);
 
+ // Local reusable geometry: definition site is not rendered, and each
+ // instance composes its own transform and translation with target local.
+ {
+ const defs='<svg><defs><g transform="translate(100 200)"><path id="curve" transform="scale(2 3)" d="M 1 2 C 2 2 3 4 4 5"/></g></defs><use href="#curve" x="10" y="20" transform="scale(2)"/><use href="#curve" x="-2px"/></svg>';
+ const reused=parseSvgPaths(defs);
+ assert.equal(reused.sourcePaths,2);assert.equal(reused.splines.length,2);
+ const [a,b]=reused.splines[0].knots;
+ approx(a.position.x,24);approx(a.position.y,-52);
+ approx(b.position.x,36);approx(b.position.y,-70);
+ approx(a.tangentOut.x,4);approx(a.tangentOut.y,0);
+ approx(b.tangentIn.x,-4);approx(b.tangentIn.y,6);
+ approx(reused.splines[1].knots[0].position.x,0);
+ approx(reused.splines[1].knots[0].position.y,-6);
+ assert.throws(()=>parseSvg(defs),/exactly one/);
+ const forward='<svg xmlns:xlink="http://www.w3.org/1999/xlink"><use xlink:href="#group" x="5"/><defs><g id="group" transform="translate(2 3)"><line x2="4"/><use href="#later" y="7"/></g><circle id="later" r="2"/></defs></svg>';
+ const group=parseSvgPaths(forward);
+ assert.equal(group.splines.length,2);
+ approx(group.splines[0].knots[0].position.x,7);
+ approx(group.splines[0].knots[0].position.y,-3);
+ approx(group.splines[1].knots[0].position.x,9);
+ approx(group.splines[1].knots[0].position.y,-10);
+ assert(group.splines[1].closed);
+ const visible=parseSvgPaths('<svg><g transform="translate(10)"><line id="p" x2="2"/></g><use href="#p" x="30"/></svg>');
+ approx(visible.splines[0].knots[0].position.x,10);
+ approx(visible.splines[1].knots[0].position.x,30);
+ const nestedUse=parseSvg('<svg width="100" height="100" viewBox="0 0 50 50"><defs><line id="p" x2="1"/></defs><svg x="5" width="20" height="20" viewBox="0 0 10 10"><use href="#p" x="2"/></svg></svg>',1,true);
+ approx(nestedUse.knots[0].position.x,18);approx(nestedUse.knots[1].position.x,22);
+ assert.deepEqual(parseSvg('<svg><defs><line id="p" x2="2"/></defs><use href="#p"/></svg>'),parseSvg('M 0 0 L 2 0'));
+ for(const bad of [
+  '<svg><defs><line id="p" x2="1"/></defs></svg>',
+  '<svg><line id="p" x2="1"/><line id="p" x2="2"/></svg>',
+  '<svg><use href="#missing"/></svg>',
+  '<svg><defs id="d"><line x2="1"/></defs><use href="#d"/></svg>',
+  '<svg id="root"><use href="#root"/></svg>',
+  '<svg><use id="a" href="#a"/></svg>',
+  '<svg><defs><g id="a"><use href="#b"/></g><g id="b"><use href="#a"/></g></defs><line x2="1"/></svg>',
+  '<svg><use href="other.svg#p"/></svg>',
+  '<svg><use href="https://example.invalid/a.svg#p"/></svg>',
+  '<svg><use href="#p" xlink:href="#p"/><line id="p" x2="1"/></svg>',
+  '<svg><use xlink:href="#p"/><line id="p" x2="1"/></svg>',
+  '<svg xmlns:xlink="bad"><line x2="1"/></svg>',
+  '<svg><use href="#p" x="10%"/><line id="p" x2="1"/></svg>',
+  '<svg><use href="#p" width="10"/><line id="p" x2="1"/></svg>',
+  '<svg><use href="#p"><line x2="1"/></use><line id="p" x2="1"/></svg>',
+  '<svg><defs><line id="p" x2="1"/></defs>'+('<use href="#p"/>').repeat(33)+'</svg>',
+  '<svg><defs>'+Array.from({length:33},(_,i)=>'<use id="r'+i+'" href="#r'+(i+1)+'"/>').join('')+'<line id="r33" x2="1"/></defs><use href="#r0"/></svg>',
+  '<svg>'+('<g/>').repeat(4096)+'<line x2="1"/></svg>'
+ ])assert.throws(()=>parseSvgPaths(bad),bad.slice(0,80));
+ // A shared empty group can cause exponential visits without emitting
+ // geometry, so bound expansion work separately from the drawable limit.
+ const chain='<svg><defs><g id="g0"/>'+Array.from({length:13},(_,i)=>'<g id="g'+(i+1)+'"><use href="#g'+i+'"/><use href="#g'+i+'"/></g>').join('')+'</defs><use href="#g13"/><line x2="1"/></svg>';
+ assert.throws(()=>parseSvgPaths(chain),/4096 visits/);
+ }
+
+
  // Real exported XML wrappers are accepted without interpreting their contents.
  {
  const plain='<svg xmlns="http://www.w3.org/2000/svg"><g transform="translate(3 4)"><path d="M 0 0 C 1 2 3 4 5 6"/></g><line x2="2"/></svg>';
@@ -490,10 +545,13 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
     assert(calls.slice(viewportCalls).some(x=>x[0]==='set-property'&&x[1].path==='position'&&x[1].dump.value.x===50&&x[1].dump.value.y===0));
     selection=['selected-spline'];
     const nestedSvgCalls=calls.length;
-    result=await methods.importSVGGroup('<svg><svg x="10" y="5" width="20" height="10" viewBox="0 0 10 5"><line x2="2" y2="1"/></svg><line x2="3"/></svg>',1,true);
+    result=await methods.importSVGGroup('<svg><defs><line id="road" x2="2" y2="1"/></defs><svg x="10" y="5" width="20" height="10" viewBox="0 0 10 5"><use href="#road"/></svg><line x2="3"/></svg>',1,true);
     assert(result.ok,result.error);assert.equal(result.paths,2);assert.equal(shots,viewportShots+2);
     assert(calls.slice(nestedSvgCalls).some(x=>x[0]==='set-property'&&x[1].path==='position'&&x[1].dump.value.x===10&&x[1].dump.value.y===-5));
+    selection=['selected-spline'];
     const invalidNestedCount=created;
+    result=await methods.importSVGGroup('<svg><use href="#missing"/><line x2="1"/></svg>',1,true);
+    assert.equal(result.ok,false);assert.equal(created,invalidNestedCount);assert.equal(shots,viewportShots+2);
     result=await methods.importSVGGroup('<svg><svg width="10"><line x2="1"/></svg></svg>',1,true);
     assert.equal(result.ok,false);assert.equal(created,invalidNestedCount);assert.equal(shots,viewportShots+2);
     selection=['selected-spline'];
