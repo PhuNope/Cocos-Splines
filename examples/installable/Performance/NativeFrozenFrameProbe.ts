@@ -16,6 +16,7 @@ export class CocosSplinesNativeFrozenFrameProbe extends Component{
     @property({min:.0001,max:100}) modelAllowance=.001;
     @property({min:0,max:4096,step:1}) maxPairTests=4096;
     @property({min:0,max:256,step:1}) maxIntervals=256;
+    @property({min:2,max:257,step:1}) errorSamples=17;
     private reportJson='';
     public get lastReportJson():string{return this.reportJson;}
     /** Call from gameplay code or a Button click event, not edit mode. */
@@ -51,12 +52,13 @@ export class CocosSplinesNativeFrozenFrameProbe extends Component{
                 legs:write.legs.map(l=>({kind:l.kind,status:l.status,intervals:l.intervals,
                     pairTests:l.pairTests,obstacle:l.possibleObstacle!==null}))}:
                 {status:write.status,reason:write.reason};
+            const errorMeasurement=f.measureFrozenFrameNativeError(from,to,this.modelAllowance,this.errorSamples,dir);
             const after=pose();
-            this.reportJson=JSON.stringify({schema:'cocos-splines/frozen-frame-native-probe/v1',
+            this.reportJson=JSON.stringify({schema:'cocos-splines/frozen-frame-native-probe/v2',
                 buildSha:sha,caseId:this.caseId,runLabel:this.runLabel,from,to,dir,
-                options:{...options,maxIntervals:this.maxIntervals},before,after,
+                options:{...options,maxIntervals:this.maxIntervals,errorSamples:this.errorSamples},before,after,
                 poseUnchanged:before.every((v,i)=>Number.isFinite(v)&&v===after[i]),
-                shadow:shadowData,write:writeData,nativeAcceptance:'NOT_CERTIFIED'});
+                shadow:shadowData,write:writeData,errorMeasurement,nativeAcceptance:'NOT_CERTIFIED'});
             console.log('[CocosSplinesNativeFrozenFrame] '+this.reportJson);
             return true;
         }catch(e){console.warn('[CocosSplinesNativeFrozenFrame] capture failed: '+String(e));return false;}

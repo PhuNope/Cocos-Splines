@@ -73,3 +73,7 @@ node docs/native-qa/review-frozen-frame-matrix.cjs session session.json environm
 ```
 
 A complete matching session is labeled `same-session-screening-matched`, never `ready-for-manual-review`. Same-session repeats are not independent Play sessions and must not be split into independent-run evidence. Native execution remains NOT RUN. No motion admission changes.
+
+## Native error evidence (probe schema v2)
+
+The probe now records 17 intended native evaluator samples by default, plus actual current-start Target readback. Manual probes may choose 2–257 samples; the automatic fixture/matrix keeps 17 per run. The offline reviewer replays sample order, translation + pivot radius × frame discrepancy arithmetic, maximum and allowance flag. FF05 must reject alignment explicitly; other cases require a measurement within allowance. Legacy v1 reports are incomplete for this evidence and cannot satisfy the new review. The matrix and same-session reports summarize measured runs, sample count and observed maximum per cell. A measurement within allowance is not a continuous error bound, independent proof of native poses, or future transform readback. Orbit guard remains authoritative.

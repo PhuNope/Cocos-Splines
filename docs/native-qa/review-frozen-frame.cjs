@@ -7,8 +7,53 @@ const count=(v,max)=>Number.isInteger(v)&&v>=0&&v<=max;
 const finite=(v,min,max)=>Number.isFinite(v)&&v>=min&&v<=max;
 const unit=v=>finite(v,0,1);
 const text=v=>typeof v==='string'&&v.trim().length>0&&v.length<=256;
+/** Replay reported scalar arithmetic and sample order. The underlying
+ * native poses are not independently observed by this offline reviewer. */
+function inspectErrorMeasurement(r){
+ const o=r.options,e=r.errorMeasurement;
+ const issues=[],expect=(ok,msg)=>{if(!ok)issues.push(msg);};
+ if(r.schema==='cocos-splines/frozen-frame-native-probe/v1')
+  return {issues:['Native error measurement missing (legacy v1 evidence).'],observedMax:null,sampleCount:0};
+ assert(Number.isInteger(o.errorSamples)&&o.errorSamples>=2&&o.errorSamples<=257&&e&&
+    ['measured','unavailable'].includes(e.status)&&e.nativeCertified===false&&e.continuousBound===false,
+    'Invalid native error measurement header.');
+ if(e.status==='unavailable'){
+  assert(text(e.reason),'Missing native error reason.');
+  expect(r.caseId==='FF05'&&e.reason==='alignment-settings','Native error measurement unavailable: '+e.reason);
+  return {issues,observedMax:null,sampleCount:0};
+ }
+ expect(r.caseId!=='FF05','Unsupported alignment must not produce error samples.');
+ assert(e.scope==='evaluator-samples-and-current-start-readback'&&
+  finite(e.pivotRadius,Number.MIN_VALUE,100)&&e.modelAllowance===o.modelAllowance&&
+  Array.isArray(e.samples)&&e.samples.length===o.errorSamples&&
+  typeof e.observedWithinAllowance==='boolean'&&finite(e.observedMax,0,Number.MAX_VALUE),
+  'Invalid native error sample summary.');
+ const near=(a,b)=>Math.abs(a-b)<=1e-12*Math.max(1,Math.abs(a),Math.abs(b));
+ let observedMax=0;
+ function verifyRow(row){
+  assert(row&&['positionError','frameError','pointErrorEstimate','maxAxisError'].every(k=>
+    finite(row[k],0,Number.MAX_VALUE)),'Invalid native error row.');
+  const estimate=row.positionError+e.pivotRadius*row.frameError;
+  assert(Number.isFinite(estimate),'Native error estimate overflow.');
+  expect(near(estimate,row.pointErrorEstimate),'Point error arithmetic mismatch.');
+  expect(row.frameError+1e-12>=row.maxAxisError&&
+    row.frameError<=Math.sqrt(3)*row.maxAxisError+1e-12,'Frame/axis error mismatch.');
+  observedMax=Math.max(observedMax,estimate);
+ }
+ for(const [i,row] of e.samples.entries()){
+  const p=i===0?r.from:i===o.errorSamples-1?r.to:r.from+(r.to-r.from)*i/(o.errorSamples-1);
+  assert(row&&unit(row.progress),'Invalid native error progress.');
+  expect(near(row.progress,p),'Native error sample schedule mismatch.');
+  verifyRow(row);
+ }
+ verifyRow(e.actualStart);
+ expect(near(e.observedMax,observedMax),'Native error maximum mismatch.');
+ expect(e.observedWithinAllowance===(observedMax<=o.modelAllowance),'Native allowance flag mismatch.');
+ expect(observedMax<=o.modelAllowance,'Observed native error exceeds model allowance.');
+ return {issues,observedMax,sampleCount:e.samples.length};
+}
 function checkReport(r){
- assert(r&&r.schema==='cocos-splines/frozen-frame-native-probe/v1'&&
+ assert(r&&['cocos-splines/frozen-frame-native-probe/v1','cocos-splines/frozen-frame-native-probe/v2'].includes(r.schema)&&
     /^[a-f0-9]{40}$/.test(r.buildSha)&&IDS.includes(r.caseId)&&text(r.runLabel)&&
     r.nativeAcceptance==='NOT_CERTIFIED','Invalid probe identity.');
  const o=r.options,s=r.shadow,w=r.write;
@@ -62,6 +107,7 @@ function checkReport(r){
  case 'FF06':expect(o.maxPairTests===0&&o.maxIntervals===0&&sc&&wc&&
      s.frozen.status==='budget'&&w.writeStatus==='budget','Expected bounded work exhaustion.');break;
  }
+ issues.push(...inspectErrorMeasurement(r).issues);
  return issues;
 }
 function parse(raw){
@@ -86,7 +132,7 @@ function review(reports){
  return {buildSha:sha,status:issues.length?'incomplete-or-inconsistent':'ready-for-manual-review',
     nativeCertified:false,issues,cases,limitations:'Reported diagnostics only; no independent native execution, interpolation, scene or model allowance proof.'};
 }
-module.exports={checkReport,parse,review,IDS};
+module.exports={checkReport,inspectErrorMeasurement,parse,review,IDS};
 if(require.main===module){
  try{
   const args=process.argv.slice(2);assert(args.length<=6,'Expected up to six report files.');

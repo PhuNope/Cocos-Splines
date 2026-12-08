@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Collect native sampled error evidence in Frozen Frame Probe v2 and matrix reviews; replay allowance and sample arithmetic, keep legacy reports incomplete. No runtime admission change.
+
 - Added bounded sampled native evaluator/ideal-frame discrepancy diagnostics and actual start-pose readback; no continuous error certificate or runtime clearance relaxation.
 
 - Added restricted static frozen-frame admission candidate preflight with registry publication revision and dual-model diagnostics. Existing runtime orbit guard remains authoritative.

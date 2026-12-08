@@ -1,7 +1,7 @@
 'use strict';
 // Review operator-reported fixture runs. Never certify native execution.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
-const {checkReport,IDS}=require('./review-frozen-frame.cjs');
+const {checkReport,inspectErrorMeasurement,IDS}=require('./review-frozen-frame.cjs');
 const SCHEMA='cocos-splines/frozen-frame-matrix/v1';
 const RUN='cocos-splines/frozen-frame-fixture-run/v1';
 const ENV=['creator','gizmos','target','physicsBackend','os','device','scene','operator'];
@@ -45,7 +45,7 @@ function inspectRun(r,buildSha){
    near(k.obstacle.z,(from+to)*5)&&k.obstacle.radius===.2:k.obstacle===null,'Obstacle mismatch.');
  expect(r.ownedOccupantsRemoved,'Owned registry cleanup not observed.');
  const result={cell:cell(id,r.capsule,dir),runLabel:r.runLabel,reportedStatus:r.status,issues,
-   work:null};
+   work:null,errorMeasurement:null};
  if(r.status!=='captured'){
   check(r.probeJson===null&&str(r.reason,4096),'Blocked/canceled run needs reason and no probe.');
   issues.push(r.status+': '+r.reason);return result;
@@ -56,6 +56,9 @@ function inspectRun(r,buildSha){
  check(p&&p.buildSha===r.buildSha&&p.caseId===id&&p.runLabel===r.runLabel&&p.dir===dir,
   'Probe/cleanup identity mismatch.');
  issues.push(...checkReport(p));
+ const measured=inspectErrorMeasurement(p);
+ result.errorMeasurement={observedMax:measured.observedMax,sampleCount:measured.sampleCount};
+ expect(p.options.errorSamples===17,'Automatic fixture must use 17 error samples.');
  expect(near(p.from,from)&&near(p.to,to)&&p.options.tolerance===k.tolerance&&
   p.options.modelAllowance===k.modelAllowance&&p.options.maxPairTests===k.maxPairTests&&
   p.options.maxIntervals===k.maxIntervals,'Probe options/range mismatch.');
@@ -101,7 +104,10 @@ function reviewMatrix(manifest,read){
   const matched=runs.filter(r=>r.issues.length===0).length;
   if(runs.length<manifest.repeats)issues.push(id+': insufficient runs '+runs.length+'/'+manifest.repeats);
   for(const r of runs)for(const e of r.issues)issues.push(id+'/'+r.runLabel+': '+e);
-  cells.push({id,runs:runs.length,matched,work:{pieces:spread(runs,'pieces'),pairTests:spread(runs,'pairTests'),intervals:spread(runs,'intervals')},reports:runs});
+  const errorValues=runs.map(r=>r.errorMeasurement?.observedMax).filter(Number.isFinite);
+  cells.push({id,runs:runs.length,matched,errorMeasurement:{measuredRuns:errorValues.length,
+    sampleCount:runs.reduce((n,r)=>n+(r.errorMeasurement?.sampleCount??0),0),
+    observedMax:errorValues.length?Math.max(...errorValues):null},work:{pieces:spread(runs,'pieces'),pairTests:spread(runs,'pairTests'),intervals:spread(runs,'intervals')},reports:runs});
  }
  return {schema:'cocos-splines/frozen-frame-matrix-review/v1',buildSha:manifest.buildSha,
   environment:{...manifest.environment},requiredRepeats:manifest.repeats,requiredRuns:24*manifest.repeats,
