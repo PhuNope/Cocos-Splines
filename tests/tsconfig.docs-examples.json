@@ -31,6 +31,8 @@
     "../examples/installable/Events/EventTrackSetup.ts",
     "../examples/installable/Population/PoolLifecycleSetup.ts",
     "../examples/installable/Performance/NativeFrameWindow.ts",
+    "../examples/installable/Performance/NativeBroadphaseProbeMath.ts",
+    "../examples/installable/Performance/NativeBroadphaseProbe.ts",
     "../examples/installable/Performance/NativeTrainProbeMath.ts",
     "../examples/installable/Performance/NativeTrainProbe.ts",
     "../examples/installable/Performance/NativeGeometryProbeMath.ts",

@@ -65,6 +65,12 @@ try {
  assert(fs.readFileSync(path.join(first.folder,'Population/BatchControllerSetup.md'),'utf8').includes('SplinePopulationBatchController'));
  assert(fs.readFileSync(path.join(first.folder,'Performance/NativeProfilingSetup.ts'),'utf8').includes('CocosSplinesNativeProfilingV2'));
  assert(fs.existsSync(path.join(first.folder,'Performance/NativeFrameWindow.ts')));
+ for(const name of ['NativeBroadphaseProbeMath.ts','NativeBroadphaseProbe.ts']){
+  const rel='Performance/'+name;
+  assert(EXAMPLE_FILES.some(([target,source])=>target===rel&&source==='examples/installable/'+rel));
+  assert.deepEqual(fs.readFileSync(path.join(first.folder,rel)),fs.readFileSync(path.join(root,'examples/installable',rel)));
+  assert(JSON.parse(fs.readFileSync(path.join(root,'tests/tsconfig.docs-examples.json'),'utf8')).include.includes('../examples/installable/'+rel));
+ }
  for(const file of ['NativeTrainProbeMath.ts','NativeTrainProbe.ts','TrainBenchmarkSetup.md']){
   const rel='Performance/'+file;
   assert(EXAMPLE_FILES.some(([target,source])=>target===rel&&source==='examples/installable/'+rel));

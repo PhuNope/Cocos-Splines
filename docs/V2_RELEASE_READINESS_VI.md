@@ -113,3 +113,7 @@ Phase 3.8d2e adds Population/Diagnostics installable geometry, Graph, reference 
 ## Roadmap reconciliation after Train 5.3f1
 
 Train fixed/dynamic rigid, coupler, bogie, slack and braking stress regressions and installable example are implemented; CI 47618658124 PASS, DT01–DT08 native NOT RUN. Earlier density/material masks, population batch and graph, continuous proof, texture baking and placement CSV/index labels have subsequent implementation entries; the older scope bullets are historical, not proof that those capabilities are absent. Do not close native gates or infer exact rotating geometry/animated footprint/server authority from these entries. Noise preview (3.8a2) now has an opt-in selected-only drawer, pending its new CI and native verification. Remaining feature expansion must be distinguished from evidence collection and explicit release-scope approval.
+
+## Broadphase native QA handoff
+
+Installable `CocosSplinesNativeBroadphaseProbe` provides isolated Creator-hosted scheduler work/timing and recovery evidence for sparse, dense and mixed workloads (see Performance/NATIVE_QA.md). This does not measure follower motion, rendering, physics or native release acceptance. Record actual Creator/device/build SHA and three independent runs per configuration; all native checks remain NOT RUN. No tag or release approval.

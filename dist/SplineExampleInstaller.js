@@ -85,6 +85,8 @@ const FILES=Object.freeze([
  ['Population/Diagnostics/ExpectedGraphReport.csv','examples/installable/Population/Diagnostics/ExpectedGraphReport.csv'],
  ['Population/Diagnostics/PopulationDiagnosticsSetup.md','examples/installable/Population/Diagnostics/PopulationDiagnosticsSetup.md'],
  ['Performance/NativeFrameWindow.ts','examples/installable/Performance/NativeFrameWindow.ts'],
+ ['Performance/NativeBroadphaseProbeMath.ts','examples/installable/Performance/NativeBroadphaseProbeMath.ts'],
+ ['Performance/NativeBroadphaseProbe.ts','examples/installable/Performance/NativeBroadphaseProbe.ts'],
  ['Performance/NativeTrainProbeMath.ts','examples/installable/Performance/NativeTrainProbeMath.ts'],
  ['Performance/NativeTrainProbe.ts','examples/installable/Performance/NativeTrainProbe.ts'],
  ['Performance/TrainBenchmarkSetup.md','examples/installable/Performance/TrainBenchmarkSetup.md'],

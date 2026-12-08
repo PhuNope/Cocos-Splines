@@ -1307,6 +1307,26 @@ try{
  }
 
  {
+ // Exercise the installed native fixture against the actual headless core.
+ cp.execFileSync('tsc',['--strict','--target','ES2020','--module','commonjs','--outDir',path.join(out,'native-probe'),
+   path.join(root,'examples/installable/Performance/NativeBroadphaseProbeMath.ts')],{stdio:'pipe'});
+ const native=require(path.join(out,'native-probe/NativeBroadphaseProbeMath.js'));
+ for(let mode=0;mode<3;mode++)for(let policy=0;policy<3;policy++){
+   const fixture=native.makeBroadphaseFixture(native.validateBroadphaseConfig(mode,policy,64,0,16));
+   const registry=new SplineProximityRegistry(),scheduler=new SplineFrameQueryScheduler(registry);
+   for(const o of fixture.obstacles)registry.set(o.owner,o.position,.2);
+   for(let tick=0;tick<16;tick++){
+     const before=registry.getTelemetry().queries,frame=scheduler.runFrame(fixture.requests(tick),fixture.limits,fixture.adaptive);
+     const row=native.inspectBroadphaseFrame(fixture,tick,frame,registry.getTelemetry().queries-before);
+     assert.equal(row.clear+row.uncertain+row.held,64);
+     if(mode===0)assert.equal(row.clear,16);
+     if(mode===1)assert.equal(row.uncertain,2);
+     assert.throws(()=>native.inspectBroadphaseFrame(fixture,tick,frame,-1),/accounting/);
+   }
+   scheduler.reset();registry.clear();assert.equal(registry.getTelemetry().occupants,0);
+ }
+ assert.throws(()=>native.validateBroadphaseConfig(0,0,63,0,16),/configuration/);
+ assert.throws(()=>native.validateBroadphaseConfig(0,0,64,0,17),/configuration/);
  const {profileFrames,comparePolicies}=require('../scripts/profile-frame-query.cjs');
  const stress=profileFrames(SplineProximityRegistry,SplineFrameQueryScheduler,{quick:true});
  const row=stress.sparse_64_full_cycle;
