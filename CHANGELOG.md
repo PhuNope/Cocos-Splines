@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add paired broadphase collection profiling with independent cell oracle, ordered candidate parity, deterministic entry counts and observational timings for five workloads.
+
 - Stream ordered spatial hash candidates into proximity planner maps without redundant intermediate Sets; preserve detached query API and conservative full-scan fallback.
 
 - Add optional budget-aware tail packing with per-family and aged-owner protection, explicit zero-clearance deferrals and profiling.

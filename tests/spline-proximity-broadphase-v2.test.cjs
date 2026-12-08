@@ -149,5 +149,15 @@ try{
  assert(!('owners' in traffic.junction));
  splineTrafficGate.release(occupant);splineTrafficGate.release(waiter);
  splineHeadwayRegistry.clear();splineProximityRegistry.clear();
+ const profile=require('../scripts/profile-broadphase-collection.cjs').profileBroadphaseCollection(SplineSpatialHash3D,{quick:true});
+ assert.equal(profile.schema,'cocos-splines/broadphase-collection/v1');
+ assert.equal(Object.keys(profile.scenarios).length,5);
+ for(const row of Object.values(profile.scenarios)){
+   assert.equal(row.queries,32);assert.equal(row.streamedIntermediateEntries,0);
+   assert.equal(row.legacyIntermediateEntries,row.intermediateOwnerEntriesAvoided);
+ }
+ assert.equal(profile.scenarios.dense_bucket.maxCandidates,63);
+ assert.equal(profile.scenarios.oversized_fallback.fallbackQueries,32);
+ assert.equal(profile.scenarios.empty_cells.selectedCandidates,0);
  console.log('SPATIAL BROADPHASE PASS: sparse cells, moving occupants, curved paths, large-step fallback, radius safety, narrowphase efficiency and telemetry.');
 }finally{fs.rmSync(out,{recursive:true,force:true});}
