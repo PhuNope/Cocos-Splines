@@ -21,7 +21,7 @@ import {measuredPredictionAngularSpeed,measuredPredictionAngularVelocity,validPr
 import {colliderProximityRadius,colliderWorldObb,colliderWorldCapsule,uniformColliderParentMatrix,rigidBoxProximityRadius,rigidCapsuleProximityRadius,type ColliderWorldBounds} from '../Core/SplineColliderBounds';
 import {meshColliderWorldBvh} from '../Core/SplineMeshColliderAdapter';
 import type {ProximityTriangleMesh} from '../Core/SplineProximityMesh';
-import {aabbFromCenterHalfExtents,primitiveEnclosure,rebasePrimitivePose,compilePrimitivePoseMotion,snapshotTargetLocalPrimitive,sameFrozenGeometryValues,type ProximityAabb,type ProximityObb,type ProximityCapsule,type ProximityPrimitive} from '../Core/SplineProximityShapes';
+import {aabbFromCenterHalfExtents,primitiveEnclosure,rebasePrimitivePose,compilePrimitivePoseMotion,compilePositionThenRotation,snapshotTargetLocalPrimitive,sameFrozenGeometryValues,type ProximityAabb,type ProximityObb,type ProximityCapsule,type ProximityPrimitive} from '../Core/SplineProximityShapes';
 import { SplineModifiers } from './SplineModifiers';
 import {createModifierValues,type ModifierValues} from '../Core/SplineModifierMath';
 import {offsetFrameKey,buildSharedOffsetArc} from '../Core/SplineOffsetArcFrames';
@@ -1568,9 +1568,7 @@ export class SplineAnimate extends Component {
         const source={position:start,rotation};
         let plan:ReturnType<typeof compilePrimitivePoseMotion>;
         try{
-            plan=compilePrimitivePoseMotion(shape.primitive,source,[
-                {...source,fraction:0},{position:dest,rotation,fraction:.5},
-                {position:dest,rotation:final,fraction:1}]);
+            plan=compilePositionThenRotation(shape.primitive,source,{position:dest,rotation:final});
         }catch{return chord;}
         let remaining=256;
         for(const leg of plan.segments){
@@ -2640,6 +2638,71 @@ export class SplineAnimate extends Component {
                 pieceCount:plan.pieces.length,visited:plan.visited,modelAllowance:options.modelAllowance,
                 maxPadding:plan.pieces.reduce((max,p)=>Math.max(max,p.padding),0)});
         }catch{return unavailable('comparison-unavailable');}
+    }
+
+    /** Compare the mandatory pivot chord guard with the explicit two-write
+     * model. Separate from the continuous spline envelope comparison.
+     * Diagnostic only: no pose writes or authority to override the guard.
+     * A caller allowance is experimental, not a native arithmetic proof.
+     * The two legs share one bounded interval budget. */
+    public inspectFrozenFramePoseWrite(fromProgress:number,toProgress:number,modelAllowance:number,
+        maxIntervals=256,dir:Direction=this._travelDirection){
+        const unavailable=(reason:string)=>Object.freeze({status:'unavailable' as const,reason});
+        if(!Number.isFinite(modelAllowance)||modelAllowance<=0||modelAllowance>100||
+            !Number.isInteger(maxIntervals)||maxIntervals<0||maxIntervals>256||
+            !Number.isFinite(fromProgress)||!Number.isFinite(toProgress)||
+            fromProgress<0||fromProgress>1||toProgress<0||toProgress>1||
+            (dir!==1&&dir!==-1)||dir*(toProgress-fromProgress)<0)
+            return unavailable('settings');
+        try{
+            const witness=this.captureFrozenFrameGeometry(fromProgress,toProgress,dir);
+            if(witness.status!=='eligible')return unavailable(witness.reason);
+            const spline=witness.spline,target=witness.target;
+            const bounds=this.proximityBounds(),shape=this.physicalPrimitive(bounds);
+            if(!shape)return unavailable('native-bounds');
+            const radius=this.physicalProximityRadius(bounds,shape),gap=this.proximitySafetyGap;
+            const paddedGap=(gap+modelAllowance)*(1+1e-12)+1e-8;
+            if(!Number.isFinite(paddedGap)||paddedGap>100)return unavailable('sweep-domain');
+            const start={x:shape.anchor.x,y:shape.anchor.y,z:shape.anchor.z},q=target.worldRotation,
+                rotation={x:q.x,y:q.y,z:q.z,w:q.w};
+            const end=spline.evaluateWorldPosition(toProgress),
+                dest={x:end.x,y:end.y,z:end.z};
+            const final=this.alignedWorldRotation(spline,toProgress,0,dir);
+            let plan:ReturnType<typeof compilePositionThenRotation>;
+            try{plan=compilePositionThenRotation(shape.primitive,{position:start,rotation},
+                {position:dest,rotation:final});}catch{return unavailable('pose-write-model');}
+            if(!this.isFrozenFrameGeometryCurrent(witness))return unavailable('stale-witness');
+            const guard=splineProximityRegistry.limit(this,f=>({x:start.x+(dest.x-start.x)*f,
+                y:start.y+(dest.y-start.y)*f,z:start.z+(dest.z-start.z)*f}),radius,gap,2);
+            const legs:{kind:'translation'|'rotation';status:'clear'|'uncertain'|'budget';
+                intervals:number;pairTests:number;possibleObstacle:object|null}[]=[];
+            let remaining=maxIntervals;
+            for(const [i,leg] of plan.segments.entries()){
+                if(!this.isFrozenFrameGeometryCurrent(witness))return unavailable('stale-witness');
+                const report=splineProximityRegistry.limitRigidPrimitive(this,leg.shape,leg.motion,paddedGap,
+                    {maxIntervals:remaining});
+                const sweep=report.rigidShapeSweep;
+                if(!sweep)return unavailable('missing-sweep-evidence');
+                remaining-=sweep.intervals;
+                if(remaining<0)return unavailable('invalid-sweep-budget');
+                const status=sweep.status==='budget'?'budget':report.limited||report.obstacle!==null||
+                    sweep.status==='uncertain'?'uncertain':'clear';
+                legs.push(Object.freeze({kind:i===0?'translation':'rotation',status,
+                    intervals:sweep.intervals,pairTests:sweep.pairTests,possibleObstacle:report.obstacle}));
+                // No second-leg clearance inference when the first leg
+                // cannot be excluded. Never convert this into a progress fraction.
+                if(status!=='clear')break;
+            }
+            if(!this.isFrozenFrameGeometryCurrent(witness))return unavailable('stale-witness');
+            const writeStatus=legs.some(l=>l.status==='budget')?'budget':
+                legs.length===2&&legs.every(l=>l.status==='clear')?'clear':'uncertain';
+            return Object.freeze({status:'compared' as const,model:'position-then-rotation' as const,
+                guardLimited:guard.limited,guardObstacle:guard.obstacle,writeStatus,
+                legs:Object.freeze(legs),intervals:maxIntervals-remaining,modelAllowance,
+                comparison:writeStatus==='budget'?'inconclusive':guard.limited?
+                    (writeStatus==='clear'?'orbit-limited-only':'both-limited'):
+                    (writeStatus==='clear'?'both-clear':'write-uncertain-only')});
+        }catch{return unavailable('pose-write-unavailable');}
     }
     /** Shared orientation evaluator for pose sampling and final writes.
      * TargetLocal up remains dependent on the current Target rotation;

@@ -657,3 +657,14 @@ export function snapshotTargetLocalPrimitive(shape:ProximityPrimitive,source:Pri
 export function sameFrozenGeometryValues(a:readonly number[],b:readonly number[]):boolean{
     return a.length===b.length&&a.every((v,i)=>finite(v)&&finite(b[i])&&v===b[i]);
 }
+
+/** Model the two writes of SplineAnimate.apply(): translate at the old
+ * orientation, then rotate at the destination. This is NOT the cubic
+ * spline pose path, nor evidence that a native physics backend interpolates
+ * between writes this way. Keep both legs even for stationary poses. */
+export function compilePositionThenRotation(shape:ProximityPrimitive,source:PrimitiveWorldPose,
+    destination:PrimitiveWorldPose,maxAngularStep=Math.PI/2):PrimitivePoseMotionPlan{
+    return compilePrimitivePoseMotion(shape,source,[
+        {...source,fraction:0},{position:destination.position,rotation:source.rotation,fraction:.5},
+        {...destination,fraction:1}],maxAngularStep);
+}

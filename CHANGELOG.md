@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added explicit position-then-rotation shadow admission diagnostics sharing the existing rigid pose compiler; fixed shadow runtime test registry initialization. Mandatory runtime orbit guard unchanged.
+
 - Added explicit static shadow comparison of sampled orbit-sphere lookahead and frozen-frame envelope queries; no automatic runtime use or movement authority.
 
 - Added immutable same-pose target-local collider and hierarchy/transform witness diagnostics; fixed signed-zero regression assertion. Runtime admission unchanged.

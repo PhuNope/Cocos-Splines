@@ -5,7 +5,7 @@ const root=path.resolve(__dirname,'..'),out=fs.mkdtempSync(path.join(os.tmpdir()
 try{
  cp.execFileSync('tsc',['-p',path.join(root,'tsconfig.runtime.json'),
      '--noEmit','false','--outDir',out],{stdio:'pipe'});
- const {sweptSphereAabbEntry,aabbFromCenterHalfExtents,sweptSphereObbEntry,validProximityObb,sweptSphereCapsuleEntry,validProximityCapsule,sweepTranslatedPrimitive,sweepRigidPrimitive,compilePrimitivePoseMotion,rebasePrimitivePose,snapshotTargetLocalPrimitive,sameFrozenGeometryValues}=
+ const {sweptSphereAabbEntry,aabbFromCenterHalfExtents,sweptSphereObbEntry,validProximityObb,sweptSphereCapsuleEntry,validProximityCapsule,sweepTranslatedPrimitive,sweepRigidPrimitive,compilePrimitivePoseMotion,rebasePrimitivePose,compilePositionThenRotation,snapshotTargetLocalPrimitive,sameFrozenGeometryValues}=
      require(path.join(out,'Core/SplineProximityShapes.js'));
  const {SplineProximityRegistry}=require(path.join(out,'Core/SplineProximity.js'));
  const {boundCubicChordEnvelope,planPiecewiseChordEnvelope,planProgressChordEnvelope,boundCubicTangentEnvelope,boundCubicFixedUpEnvelope,planPiecewisePoseEnvelope,planProgressPoseEnvelope,compileFrozenFramePieces,inspectFixedUpWorldBasis,idealWorldUpAxes}=require(path.join(out,'Core/SplineCubicDeviation.js'));
@@ -818,6 +818,33 @@ try{
  assert(sameFrozenGeometryValues([0,2],[-0,2]));
  assert(!sameFrozenGeometryValues([0,2],[0,2+1e-12]));
  assert(!sameFrozenGeometryValues([NaN],[NaN]));
+ }
+
+ {
+ // The actual write sequence differs from simultaneous rigid motion.
+ const start={position:p(0),rotation:{x:0,y:0,z:0,w:1}};
+ const dest={position:p(5),rotation:{x:0,y:0,z:Math.SQRT1_2,w:Math.SQRT1_2}};
+ const shape={kind:'sphere',center:p(2),radius:.1};
+ const plan=compilePositionThenRotation(shape,start,dest);
+ assert.equal(plan.segments.length,2);
+ const [translation,rotation]=plan.segments;
+ near(translation.motion.angle,0);
+ assert.deepEqual(translation.motion.displacement,p(5));
+ near(rotation.motion.angle,Math.PI/2);
+ assert.deepEqual(rotation.motion.pivot,p(5));
+ assert.deepEqual(rotation.motion.displacement,p(0));
+ near(rotation.shape.center.x,7);
+ const reg=new SplineProximityRegistry(),owner={},blocker={};
+ // At the translated pivot, the offset sphere sweeps into a lateral
+ // blocker only during the second leg.
+ reg.set(blocker,p(5,2),.1);
+ assert.equal(reg.limitRigidPrimitive(owner,translation.shape,translation.motion,0).limited,false);
+ assert.equal(reg.limitRigidPrimitive(owner,rotation.shape,rotation.motion,0).limited,true);
+ const stationary=compilePositionThenRotation(shape,start,start);
+ assert.equal(stationary.segments.length,2);
+ assert(stationary.segments.every(x=>x.motion.angle===0));
+ assert.throws(()=>compilePositionThenRotation(shape,start,
+     {position:p(5),rotation:{x:0,y:1,z:0,w:0}}),/angular step/);
  }
 
  // Exact moving sphere against double-sided WORLD triangles.

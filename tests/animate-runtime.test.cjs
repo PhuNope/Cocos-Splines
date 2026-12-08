@@ -619,11 +619,13 @@ try {
       // Explicit diagnostic only. Mock compiler output here to test the
       // adapter/registry handoff independently of the native alignment stub.
       const originalCompiler=road.compileProgressFrozenFramePieces;
+      const {splineProximityRegistry}=require(path.join(out,'Core','SplineProximity.js'));
       const registryBefore=splineProximityRegistry.size;
       road.compileProgressFrozenFramePieces=(_from,_to,shape)=>({
         status:'bounded',reason:'proved',visited:1,pieces:[{
           start:{x:0,y:0,z:0},end:{x:2,y:0,z:0},shape,padding:.01}]});
       const opts={tolerance:.05,modelAllowance:.001};
+      f.proximitySafetyGap=.1;
       const shadow=f.compareFrozenFrameLookahead(0,.2,opts,1);
       assert.equal(shadow.status,'compared',shadow.reason);
       assert.equal(shadow.comparison,'both-clear');assert.equal(shadow.pieceCount,1);
@@ -636,7 +638,20 @@ try {
       assert.equal(narrow.comparison,'orbit-limited-only');
       const budget=f.compareFrozenFrameLookahead(0,.2,{...opts,maxPairTests:0},1);
       assert.equal(budget.comparison,'inconclusive');
+      const write=f.inspectFrozenFramePoseWrite(0,.2,.001,256,1);
+      assert.equal(write.status,'compared',write.reason);
+      assert.equal(write.comparison,'orbit-limited-only');
+      assert.equal(write.legs.length,2);
+      assert(write.legs.every(l=>l.status==='clear'));
+      const writeBudget=f.inspectFrozenFramePoseWrite(0,.2,.001,0,1);
+      assert.equal(writeBudget.writeStatus,'budget');assert.equal(writeBudget.legs.length,1);
+      assert.equal(writeBudget.intervals,0);
+      assert.equal(f.target.worldPosition.x,0);assert.equal(f.currentProgress,0);
+      assert.equal(f.inspectFrozenFramePoseWrite(0,.2,0,256,1).status,'unavailable');
       splineProximityRegistry.remove(shadowObstacle);
+      const stationaryWrite=f.inspectFrozenFramePoseWrite(0,0,.001,256,1);
+      assert.equal(stationaryWrite.writeStatus,'clear');
+      assert.equal(stationaryWrite.legs.length,2);
       road.compileProgressFrozenFramePieces=()=>({status:'unresolved',reason:'budget',
           visited:1,pieces:[],covered:{segment:0,u:0}});
       assert.equal(f.compareFrozenFrameLookahead(0,.2,opts,1).status,'incomplete');
