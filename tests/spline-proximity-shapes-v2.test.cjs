@@ -1134,6 +1134,20 @@ try{
  assert.equal(capped.scenarios.impossible_single_query.agePriority.completed,0);
  assert(capped.scenarios.mixed_fallback.roundRobin.broadphaseExhaustions>0);
  assert(capped.scenarios.changing_density.agePriority.broadphaseExhaustions>0);
+ const broadphaseStress=require('../scripts/profile-broadphase-stress.cjs').profileBroadphaseStress(
+    SplineProximityRegistry,SplineFrameQueryScheduler,{quick:true});
+ assert.equal(broadphaseStress.schema,'cocos-splines/broadphase-stress/v1');
+ assert.equal(broadphaseStress.scenarios.sparse_max_owners.packing.feasible.completed,256);
+ assert.equal(broadphaseStress.scenarios.dense_large_bucket.roundRobin.feasible.completed,32);
+ for(const name of ['mixed_impossible_cells','mixed_impossible_candidates']){
+   const row=broadphaseStress.scenarios[name];
+   for(const policy of [row.roundRobin,row.agePriority,row.packing]){
+     assert.equal(policy.impossible.completed,0);
+     assert.equal(policy.impossible.neverServed,2);
+     assert(policy.recovery);
+   }
+   assert(row.roundRobin.feasible.completed>0);
+ }
  }
 
  {

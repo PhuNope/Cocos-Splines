@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Stress broadphase scheduling at the 4096-owner limit and dense 2048-obstacle buckets, with mixed impossible/feasible cohort diagnostics and explicit larger-cap recovery.
+
 - Add opt-in broadphase-aware tail packing with stable measured cell/candidate estimates, protected attempts, zero-work deferrals and paired profiling.
 
 - Profile shared broadphase caps with mixed frozen/rigid workloads, start-contact oracle, hard work gates, fairness metrics and an impossible-cap stress case.
