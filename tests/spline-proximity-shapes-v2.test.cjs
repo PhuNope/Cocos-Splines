@@ -1075,6 +1075,13 @@ try{
     assert(policy.peakWork.dispatches<=compare.configuration.limits.maxDispatches);
  }
  assert.equal(compare.delta.completed,compare.adaptive.completed-compare.roundRobin.completed);
+ const capped=require('../scripts/profile-capped-broadphase.cjs').profileCappedBroadphase(SplineProximityRegistry,SplineFrameQueryScheduler,{quick:true});
+ assert.equal(capped.schema,'cocos-splines/capped-broadphase/v1');
+ assert.equal(capped.scenarios.sparse_cell_bound.roundRobin.completed,64);
+ assert.equal(capped.scenarios.dense_candidate_bound.agePriority.completed,32);
+ assert.equal(capped.scenarios.impossible_single_query.agePriority.completed,0);
+ assert(capped.scenarios.mixed_fallback.roundRobin.broadphaseExhaustions>0);
+ assert(capped.scenarios.changing_density.agePriority.broadphaseExhaustions>0);
  }
 
  {

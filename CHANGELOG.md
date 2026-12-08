@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Profile shared broadphase caps with mixed frozen/rigid workloads, start-contact oracle, hard work gates, fairness metrics and an impossible-cap stress case.
+
 - Add optional shared frame broadphase cell/candidate work caps with fail-closed incomplete collection, fallback accounting and scheduler diagnostics.
 
 - Add paired broadphase collection profiling with independent cell oracle, ordered candidate parity, deterministic entry counts and observational timings for five workloads.

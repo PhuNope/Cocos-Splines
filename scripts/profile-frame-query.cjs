@@ -193,9 +193,10 @@ if(require.main===module){
    {adaptivePolicy:{costLearning:'hysteresis',shrinkAfter:3,workPacking:true,protectAfter:8}});
   const {SplineSpatialHash3D}=require(path.join(tmp,'Core/SplineSpatialHash3D.js'));
   const broadphaseCollection=require('./profile-broadphase-collection.cjs').profileBroadphaseCollection(SplineSpatialHash3D);
-  const report={schema:'cocos-splines/frame-query-profile/v6',environment:'node-headless-not-native-cocos',
+  const cappedBroadphase=require('./profile-capped-broadphase.cjs').profileCappedBroadphase(SplineProximityRegistry,SplineFrameQueryScheduler);
+  const report={schema:'cocos-splines/frame-query-profile/v7',environment:'node-headless-not-native-cocos',
    generatedAt:new Date().toISOString(),node:process.version,commit:process.env.GITHUB_SHA||process.env.BUILD_SHA||null,
-   notes:'Timing observational only. Deterministic work and fairness gates; partial cycles do not demonstrate complete service. No runtime clearance.',scenarios,comparison,exhaustiveComparison,hysteresisComparison,packingComparison,broadphaseCollection};
+   notes:'Timing observational only. Deterministic work and fairness gates; partial cycles do not demonstrate complete service. No runtime clearance.',scenarios,comparison,exhaustiveComparison,hysteresisComparison,packingComparison,broadphaseCollection,cappedBroadphase};
   const output=path.join(root,'builds','frame-query-profile-v2.json');
   fs.mkdirSync(path.dirname(output),{recursive:true});fs.writeFileSync(output,JSON.stringify(report,null,2)+'\n');
   for(const [name,row] of Object.entries(scenarios))console.log('FRAME QUERY PROFILE',name,
@@ -220,6 +221,12 @@ if(require.main===module){
    'queries='+row.queries,'cells='+row.visitedCells,'fallback='+row.fallbackQueries,
    'candidates='+row.selectedCandidates,'entriesAvoided='+row.intermediateOwnerEntriesAvoided,
    'p95BatchMeanMs='+row.batchMeanMsPerQuery.legacy.p95.toFixed(4)+'/'+row.batchMeanMsPerQuery.streamed.p95.toFixed(4));
+  for(const [name,row] of Object.entries(cappedBroadphase.scenarios))console.log('CAPPED BROADPHASE',name,
+   'completed='+row.reference.completed+'/'+row.roundRobin.completed+'/'+row.agePriority.completed,
+   'maxWait='+row.roundRobin.service.maxConsecutiveDeferrals+'/'+row.agePriority.service.maxConsecutiveDeferrals,
+   'exhaustions='+row.roundRobin.broadphaseExhaustions+'/'+row.agePriority.broadphaseExhaustions,
+   'peakCells='+row.roundRobin.peakWork.cells+'/'+row.agePriority.peakWork.cells,
+   'peakCandidates='+row.roundRobin.peakWork.candidates+'/'+row.agePriority.peakWork.candidates);
   console.log('FRAME QUERY PROFILE PASS: '+output);
  }finally{fs.rmSync(tmp,{recursive:true,force:true});}
 }
