@@ -664,3 +664,7 @@ See [TRAIN_ACCEPTANCE.md](TRAIN_ACCEPTANCE.md) for the combined NT01–NT16 raw 
 ## Frozen-frame native diagnostic
 
 See [FROZEN_FRAME_ACCEPTANCE.md](FROZEN_FRAME_ACCEPTANCE.md) for the six-case operator-owned scene probe and offline evidence reviewer. Native NOT RUN; no automatic certification.
+
+## Native frozen-frame readback
+
+See [FROZEN_FRAME_ACCEPTANCE.md](FROZEN_FRAME_ACCEPTANCE.md) and `review-frozen-frame-readback.cjs` for eight-cell sampled readback review. Native NOT RUN.

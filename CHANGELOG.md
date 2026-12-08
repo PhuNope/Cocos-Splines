@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added offline actual transform readback evidence review with quaternion/axes, nominal AABB, sampled local geometry and error replay; eight-cell matrix and bounded evidence checks.
+
 - Added isolated native transform readback QA fixture and sampled local primitive discrepancy estimates; no runtime admission change.
 
 - Collect native sampled error evidence in Frozen Frame Probe v2 and matrix reviews; replay allowance and sample arithmetic, keep legacy reports incomplete. No runtime admission change.
