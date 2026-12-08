@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add opt-in broadphase-aware tail packing with stable measured cell/candidate estimates, protected attempts, zero-work deferrals and paired profiling.
+
 - Profile shared broadphase caps with mixed frozen/rigid workloads, start-contact oracle, hard work gates, fairness metrics and an impossible-cap stress case.
 
 - Add optional shared frame broadphase cell/candidate work caps with fail-closed incomplete collection, fallback accounting and scheduler diagnostics.

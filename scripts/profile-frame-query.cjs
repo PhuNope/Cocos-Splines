@@ -194,7 +194,7 @@ if(require.main===module){
   const {SplineSpatialHash3D}=require(path.join(tmp,'Core/SplineSpatialHash3D.js'));
   const broadphaseCollection=require('./profile-broadphase-collection.cjs').profileBroadphaseCollection(SplineSpatialHash3D);
   const cappedBroadphase=require('./profile-capped-broadphase.cjs').profileCappedBroadphase(SplineProximityRegistry,SplineFrameQueryScheduler);
-  const report={schema:'cocos-splines/frame-query-profile/v7',environment:'node-headless-not-native-cocos',
+  const report={schema:'cocos-splines/frame-query-profile/v8',environment:'node-headless-not-native-cocos',
    generatedAt:new Date().toISOString(),node:process.version,commit:process.env.GITHUB_SHA||process.env.BUILD_SHA||null,
    notes:'Timing observational only. Deterministic work and fairness gates; partial cycles do not demonstrate complete service. No runtime clearance.',scenarios,comparison,exhaustiveComparison,hysteresisComparison,packingComparison,broadphaseCollection,cappedBroadphase};
   const output=path.join(root,'builds','frame-query-profile-v2.json');
@@ -227,6 +227,11 @@ if(require.main===module){
    'exhaustions='+row.roundRobin.broadphaseExhaustions+'/'+row.agePriority.broadphaseExhaustions,
    'peakCells='+row.roundRobin.peakWork.cells+'/'+row.agePriority.peakWork.cells,
    'peakCandidates='+row.roundRobin.peakWork.candidates+'/'+row.agePriority.peakWork.candidates);
+  for(const [name,row] of Object.entries(cappedBroadphase.scenarios))console.log('BROADPHASE PACKING',name,
+   'completed='+row.agePriority.completed+'/'+row.broadphasePacking.completed,
+   'maxWait='+row.agePriority.service.maxConsecutiveDeferrals+'/'+row.broadphasePacking.service.maxConsecutiveDeferrals,
+   'exhaustions='+row.agePriority.broadphaseExhaustions+'/'+row.broadphasePacking.broadphaseExhaustions,
+   'skipped='+row.broadphasePacking.broadphasePackingSkipped);
   console.log('FRAME QUERY PROFILE PASS: '+output);
  }finally{fs.rmSync(tmp,{recursive:true,force:true});}
 }

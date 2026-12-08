@@ -31,7 +31,7 @@ function profileCappedBroadphase(Registry,Scheduler,{quick=false}={}){
    const reasons={broadphase:0,other:0};
    const total={dispatches:0,pairTests:0,rigidIntervals:0,cells:0,candidates:0},peak={...total};
    const times=[];let broadphaseExhaustions=0,framesWithBroadphaseExhaustion=0;
-   let knownContacts=0,completedContacts=0,zeroNarrowphaseHolds=0;
+   let knownContacts=0,completedContacts=0,zeroNarrowphaseHolds=0,broadphasePackingSkipped=0;
    for(let frame=0;frame<spec.frames;frame++){
     const contact=new Set(),requests=[];
     for(const owner of owners){
@@ -60,6 +60,7 @@ function profileCappedBroadphase(Registry,Scheduler,{quick=false}={}){
     assert.equal(new Set(result.results.map(r=>r.owner)).size,spec.owners);
     assert.equal(result.budget.failed,0);
     assert.equal(reg.getTelemetry().queries-before,result.budget.dispatches);
+    broadphasePackingSkipped+=result.broadphasePackingSkipped;
     const b=result.budget.broadphase;assert(b);
     assert.equal(b.remainingCells,caps.maxBroadphaseCells-b.cells);
     assert.equal(b.remainingCandidates,caps.maxBroadphaseCandidates-b.candidates);
@@ -110,7 +111,7 @@ function profileCappedBroadphase(Registry,Scheduler,{quick=false}={}){
    if(!policy&&spec.frames%spec.owners===0)assert(service.every(a=>a.first===spec.frames/spec.owners));
    scheduler.reset();reg.clear();
    return {counts,reasons,byKind,completed,completionRate:completed/(spec.owners*spec.frames),
-    knownContacts,completedContacts,zeroNarrowphaseHolds,broadphaseExhaustions,framesWithBroadphaseExhaustion,
+    knownContacts,completedContacts,zeroNarrowphaseHolds,broadphaseExhaustions,framesWithBroadphaseExhaustion,broadphasePackingSkipped,
     totalWork:total,peakWork:peak,
     service:{min:Math.min(...served),max:Math.max(...served),neverServed:served.filter(n=>n===0).length,
      maxConsecutiveDeferrals:Math.max(...service.map(a=>a.maxWait)),jain:square?completed*completed/(spec.owners*square):null},
@@ -136,9 +137,11 @@ function profileCappedBroadphase(Registry,Scheduler,{quick=false}={}){
    assert.equal(roundRobin.service.min,roundRobin.service.max);
    assert.equal(roundRobin.service.neverServed,0);
   }
-  scenarios[spec.name]={configuration:spec,limits,referenceLimits,reference,roundRobin,agePriority};
+  const broadphasePacking=measure(limits,{...adaptive,broadphasePacking:true});
+  assert(broadphasePacking.completed<=reference.completed);
+  scenarios[spec.name]={configuration:spec,limits,referenceLimits,reference,roundRobin,agePriority,broadphasePacking};
  }
- return {schema:'cocos-splines/capped-broadphase/v1',environment:'node-headless-not-native-cocos',
+ return {schema:'cocos-splines/capped-broadphase/v2',environment:'node-headless-not-native-cocos',
   notes:'High-cap metered round-robin baseline. Timings observational. Start-contact oracle only for constructed workload. No guarantee of service for requests larger than caps, native performance or motion admission.',adaptivePolicy:adaptive,scenarios};
 }
 module.exports={profileCappedBroadphase};

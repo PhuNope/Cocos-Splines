@@ -1062,6 +1062,58 @@ try{
  }
 
  {
+ // Broadphase packing learns only stable completed queries. A predicted
+ // expensive tail can defer without spending cells and leave work for cheap
+ // owners; the aged expensive owner receives the next frame's first attempt.
+ const reg=new SplineProximityRegistry(),scheduler=new SplineFrameQueryScheduler(reg);
+ const make=(x,length)=>({owner:{},kind:'frozen',pieces:[{start:p(x),end:p(x+length),
+    shape:{kind:'sphere',center:p(x),radius:.2},padding:0}],safetyGap:0,modelAllowance:0});
+ const cheap1=make(0,2),expensive=make(48,26),cheap2=make(120,2);
+ const requests=[cheap1,expensive,cheap2],limits={maxDispatches:3,maxPairTests:64,maxRigidIntervals:64,
+    maxBroadphaseCells:40,maxBroadphaseCandidates:64};
+ const policy={broadphasePacking:true,protectAfter:8};
+ // Warm then rotate ring to its original first slot (three requests).
+ for(let i=0;i<3;i++){
+   const warm=scheduler.runFrame(requests,limits,policy);
+   assert(warm.results.every(r=>r.status==='clear'));assert.equal(warm.broadphasePackingSkipped,0);
+ }
+ const constrained={...limits,maxBroadphaseCells:24};
+ const packed=scheduler.runFrame(requests,constrained,policy);
+ assert.equal(packed.results[0].owner,cheap1.owner);
+ const skipped=packed.results.find(r=>r.owner===expensive.owner);
+ assert.equal(skipped.status,'budget');assert.equal(skipped.reason,'broadphase-packing-tail');
+ assert.equal(skipped.report.clearedPieces,0);assert.equal(skipped.allocation.usedBroadphase,null);
+ assert.equal(skipped.allocation.estimatedBroadphase.cells,20);
+ assert.equal(packed.broadphasePackingSkipped,1);assert.equal(packed.packingSkipped,1);
+ assert.equal(packed.results.find(r=>r.owner===cheap2.owner).status,'clear');
+ assert.equal(packed.budget.broadphase.cells,16);assert.equal(packed.budget.broadphase.exhaustedQueries,0);
+ const next=scheduler.runFrame(requests,constrained,policy);
+ assert.equal(next.results[0].owner,expensive.owner);assert.equal(next.results[0].status,'clear');
+ // First per kind is protected, and disabling the feature forgets estimates.
+ const switched={owner:expensive.owner,kind:'rigid',shape:expensive.pieces[0].shape,
+    motion:{pivot:p(48),displacement:p(26),axis:p(0,1),angle:0},safetyGap:0};
+ const switchedFrame=scheduler.runFrame([switched],limits,policy);
+ assert.equal(switchedFrame.results[0].allocation.estimatedBroadphase,null);
+ assert.equal(switchedFrame.results[0].status,'clear');
+ scheduler.runFrame([switched],limits,{broadphasePacking:false});
+ const enabled=scheduler.runFrame([switched],limits,policy);
+ assert.equal(enabled.results[0].allocation.estimatedBroadphase,null);
+ assert.throws(()=>scheduler.runFrame([],limits,{broadphasePacking:'yes'}),/policy/);
+ // Candidate-only pressure, with the contact oracle behind the skipped tail.
+ const candidateScheduler=new SplineFrameQueryScheduler(reg);
+ const a=make(0,2),b=make(48,2),c=make(120,2);
+ reg.set({},p(0),.2);for(let i=0;i<4;i++)reg.set({},p(48),.2);reg.set({},p(120),.2);
+ const all=[a,b,c],candidateLimits={...limits,maxBroadphaseCandidates:6};
+ for(let i=0;i<3;i++)assert(candidateScheduler.runFrame(all,candidateLimits,policy).results.every(r=>r.status==='uncertain'));
+ const tail=candidateScheduler.runFrame(all,{...candidateLimits,maxBroadphaseCandidates:4},policy);
+ assert.equal(tail.broadphasePackingSkipped,1);assert.equal(tail.results[1].reason,'broadphase-packing-tail');
+ assert.equal(tail.results[1].allocation.estimatedBroadphase.candidates,4);
+ assert.equal(tail.results[2].status,'uncertain');assert.equal(tail.budget.broadphase.candidates,2);
+ const retry=candidateScheduler.runFrame(all,{...candidateLimits,maxBroadphaseCandidates:4},policy);
+ assert.equal(retry.results[0].owner,b.owner);assert.equal(retry.results[0].status,'uncertain');
+ }
+
+ {
  const {profileFrames,comparePolicies}=require('../scripts/profile-frame-query.cjs');
  const stress=profileFrames(SplineProximityRegistry,SplineFrameQueryScheduler,{quick:true});
  const row=stress.sparse_64_full_cycle;
@@ -1076,7 +1128,7 @@ try{
  }
  assert.equal(compare.delta.completed,compare.adaptive.completed-compare.roundRobin.completed);
  const capped=require('../scripts/profile-capped-broadphase.cjs').profileCappedBroadphase(SplineProximityRegistry,SplineFrameQueryScheduler,{quick:true});
- assert.equal(capped.schema,'cocos-splines/capped-broadphase/v1');
+ assert.equal(capped.schema,'cocos-splines/capped-broadphase/v2');
  assert.equal(capped.scenarios.sparse_cell_bound.roundRobin.completed,64);
  assert.equal(capped.scenarios.dense_candidate_bound.agePriority.completed,32);
  assert.equal(capped.scenarios.impossible_single_query.agePriority.completed,0);
