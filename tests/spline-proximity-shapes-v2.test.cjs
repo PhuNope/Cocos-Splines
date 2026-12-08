@@ -915,6 +915,43 @@ try{
  assert.equal(stale.results[0].allocation.nextWorkCap,6);
  }
 
+
+ {
+ // Hysteresis: learn a high cap with real pair work, preserve it across
+ // transient cheap start holds and empty corridors, then decay slowly.
+ const reg=new SplineProximityRegistry(),scheduler=new SplineFrameQueryScheduler(reg),owner={};
+ const shape={kind:'sphere',center:p(0),radius:.2},piece={start:p(0),end:p(2),shape,padding:0};
+ const request={owner,kind:'frozen',pieces:[piece],safetyGap:0,modelAllowance:0};
+ const policy={initialPairTests:2,initialRigidIntervals:2,headroom:1.5,costLearning:'hysteresis',shrinkAfter:3};
+ const limits={maxDispatches:1,maxPairTests:32,maxRigidIntervals:32};
+ const near=Array.from({length:4},()=>({}));
+ for(let i=0;i<4;i++)reg.set(near[i],p(.3+i*.3,.5),.2);
+ const run=(l=limits,r=request)=>scheduler.runFrame([r],l,policy).results[0];
+ const a=run();assert.equal(a.status,'budget');assert.equal(a.allocation.nextWorkCap,4);
+ const b=run();assert.equal(b.status,'budget');assert.equal(b.allocation.nextWorkCap,8);
+ const learned=run();assert.equal(learned.status,'clear');assert.equal(learned.report.pairTests,8);
+ assert.equal(learned.allocation.nextWorkCap,12);
+ // Frame clipping is not evidence that the owner needs more than its
+ // learned cap. Nor is an explicitly smaller caller cap.
+ const clipped=run({...limits,maxPairTests:2});
+ assert.equal(clipped.status,'budget');assert(clipped.allocation.frameClipped);
+ assert.equal(clipped.allocation.nextWorkCap,12);
+ const caller=run(limits,{...request,maxPairTests:2});
+ assert.equal(caller.status,'budget');assert(!caller.allocation.frameClipped);
+ assert.equal(caller.allocation.nextWorkCap,12);
+ for(const id of near)reg.remove(id);
+ const cheap1=run(),cheap2=run(),cheap3=run();
+ assert.equal(cheap1.status,'clear');assert.equal(cheap1.allocation.nextWorkCap,12);
+ assert.equal(cheap2.allocation.lowCostStreak,2);
+ assert.equal(cheap3.allocation.nextWorkCap,6);assert.equal(cheap3.allocation.lowCostStreak,0);
+ for(let i=0;i<3;i++)run();
+ const floor=run();assert(floor.allocation.nextWorkCap>=2);
+ // New learning policy resets prior cap and age; legacy remains default.
+ const old=scheduler.runFrame([request],limits,{initialPairTests:7}).results[0];
+ assert.equal(old.allocation.effectiveWorkCap,7);assert.equal(old.allocation.nextWorkCap,1);
+ assert.throws(()=>scheduler.runFrame([request],limits,{...policy,shrinkAfter:1}),/policy/);
+ }
+
  {
  const {profileFrames,comparePolicies}=require('../scripts/profile-frame-query.cjs');
  const stress=profileFrames(SplineProximityRegistry,SplineFrameQueryScheduler,{quick:true});

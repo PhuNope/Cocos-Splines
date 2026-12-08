@@ -84,7 +84,7 @@ function profileFrames(SplineProximityRegistry,SplineFrameQueryScheduler,options
  * requests prevent carry-over from one policy to the other. No timing
  * ratio or assumption that adaptive always wins is a correctness gate. */
 function comparePolicies(Registry,Scheduler,options={}){
- const policy={initialPairTests:4,initialRigidIntervals:4,headroom:1.5};
+ const policy={initialPairTests:4,initialRigidIntervals:4,headroom:1.5,...options.adaptivePolicy};
  const workloads=[
   {name:'mixed_cost',owners:64,frames:96,limits:{maxDispatches:16,maxPairTests:96,maxRigidIntervals:96}},
   {name:'changing_contention',owners:64,frames:128,limits:{maxDispatches:16,maxPairTests:64,maxRigidIntervals:64}},
@@ -186,9 +186,11 @@ if(require.main===module){
   const scenarios=profileFrames(SplineProximityRegistry,SplineFrameQueryScheduler);
   const comparison=comparePolicies(SplineProximityRegistry,SplineFrameQueryScheduler);
   const exhaustiveComparison=comparePolicies(SplineProximityRegistry,SplineFrameQueryScheduler,{stopAtStart:false});
-  const report={schema:'cocos-splines/frame-query-profile/v3',environment:'node-headless-not-native-cocos',
+  const hysteresisComparison=comparePolicies(SplineProximityRegistry,SplineFrameQueryScheduler,
+   {adaptivePolicy:{costLearning:'hysteresis',shrinkAfter:3}});
+  const report={schema:'cocos-splines/frame-query-profile/v4',environment:'node-headless-not-native-cocos',
    generatedAt:new Date().toISOString(),node:process.version,commit:process.env.GITHUB_SHA||process.env.BUILD_SHA||null,
-   notes:'Timing observational only. Deterministic work and fairness gates; partial cycles do not demonstrate complete service. No runtime clearance.',scenarios,comparison,exhaustiveComparison};
+   notes:'Timing observational only. Deterministic work and fairness gates; partial cycles do not demonstrate complete service. No runtime clearance.',scenarios,comparison,exhaustiveComparison,hysteresisComparison};
   const output=path.join(root,'builds','frame-query-profile-v2.json');
   fs.mkdirSync(path.dirname(output),{recursive:true});fs.writeFileSync(output,JSON.stringify(report,null,2)+'\n');
   for(const [name,row] of Object.entries(scenarios))console.log('FRAME QUERY PROFILE',name,
@@ -201,6 +203,10 @@ if(require.main===module){
   for(const [name,row] of Object.entries(exhaustiveComparison.scenarios))console.log('FRAME POLICY EXHAUSTIVE',name,
    'completed='+row.roundRobin.completed+'/'+row.adaptive.completed,
    'maxWait='+row.roundRobin.service.maxConsecutiveDeferrals+'/'+row.adaptive.service.maxConsecutiveDeferrals);
+  for(const [name,row] of Object.entries(hysteresisComparison.scenarios))console.log('FRAME POLICY HYSTERESIS',name,
+   'completed='+row.roundRobin.completed+'/'+row.adaptive.completed,
+   'maxWait='+row.roundRobin.service.maxConsecutiveDeferrals+'/'+row.adaptive.service.maxConsecutiveDeferrals,
+   'p95ms='+row.roundRobin.latencyMs.p95.toFixed(3)+'/'+row.adaptive.latencyMs.p95.toFixed(3));
   console.log('FRAME QUERY PROFILE PASS: '+output);
  }finally{fs.rmSync(tmp,{recursive:true,force:true});}
 }

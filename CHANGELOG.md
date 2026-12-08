@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add optional hysteretic adaptive query cost learning and paired profiling for changing workloads.
+
 - Optimize scheduler-only zero-prefix holds in mixed frozen/rigid queries; benchmark exhaustive baseline alongside fast path.
 
 - Add paired adaptive versus round-robin headless workload comparison, per-kind fairness/work metrics and CI profiling artifact.
