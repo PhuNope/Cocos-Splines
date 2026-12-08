@@ -38,6 +38,16 @@ jobs:
         run: npm test
       - name: Profile proximity complexity (headless, no native performance thresholds)
         run: npm run profile:proximity
+      - name: Profile frame query policies (headless, no native performance thresholds)
+        run: npm run profile:frame-query
+      - name: Upload V2 frame query profiling report
+        if: github.ref == 'refs/heads/v2'
+        uses: actions/upload-artifact@v4
+        with:
+          name: cocos-splines-frame-query-profile-${{ github.sha }}
+          path: builds/frame-query-profile-v2.json
+          if-no-files-found: error
+          retention-days: 90
       - name: Profile population graph (headless, no native performance thresholds)
         run: npm run profile:population
       - name: Upload V2 population profiling report

@@ -916,12 +916,19 @@ try{
  }
 
  {
- const {profileFrames}=require('../scripts/profile-frame-query.cjs');
+ const {profileFrames,comparePolicies}=require('../scripts/profile-frame-query.cjs');
  const stress=profileFrames(SplineProximityRegistry,SplineFrameQueryScheduler,{quick:true});
  const row=stress.sparse_64_full_cycle;
  assert.equal(row.statuses.clear,512);assert.equal(row.statuses.budget,3584);
  assert.equal(row.service.min,8);assert.equal(row.service.max,8);
  assert.equal(row.firstOpportunity.min,1);assert.equal(row.firstOpportunity.max,1);
+ const compare=comparePolicies(SplineProximityRegistry,SplineFrameQueryScheduler,{quick:true}).scenarios.mixed_cost;
+ for(const policy of [compare.roundRobin,compare.adaptive]){
+    assert.equal(policy.byKind.frozen.requests,192);assert.equal(policy.byKind.rigid.requests,192);
+    assert.equal(policy.counts.failed,0);assert.equal(policy.counts.stale,0);
+    assert(policy.peakWork.dispatches<=compare.configuration.limits.maxDispatches);
+ }
+ assert.equal(compare.delta.completed,compare.adaptive.completed-compare.roundRobin.completed);
  }
  // Frozen midpoint frame chords: padding is authoritative even when
  // the uninflated primitive misses; only whole pieces may be cleared.
