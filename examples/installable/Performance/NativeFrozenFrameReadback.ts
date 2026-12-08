@@ -46,7 +46,7 @@ export class CocosSplinesNativeFrozenFrameReadback extends Component{
             root=new Node('Frozen Frame Readback QA');root.active=false;
             let scene=this.node;while(scene.parent)scene=scene.parent;root.setParent(scene);
             const sourceNode=new Node('Readback spline');sourceNode.setParent(root);
-            const source=sourceNode.addComponent(SplineContainer);source.showGizmosAlways=false;
+            const source=sourceNode.addComponent(SplineContainer);source.showGizmosAlways=false;source.samplesPerCurve=32;
             for(const z of [0,10]){
                 const node=new Node('Knot '+z);node.setParent(sourceNode);node.setPosition(new Vec3(0,0,z));
                 const k=node.addComponent(SplineKnot);k.mode=this.curved?TangentMode.Broken:TangentMode.Linear;

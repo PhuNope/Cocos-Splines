@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Independently reconstruct fixed straight and curved readback fixture ideal poses in offline review, with pinned LUT resolution and allowance replay against the reference.
+
 - Added offline actual transform readback evidence review with quaternion/axes, nominal AABB, sampled local geometry and error replay; eight-cell matrix and bounded evidence checks.
 
 - Added isolated native transform readback QA fixture and sampled local primitive discrepancy estimates; no runtime admission change.

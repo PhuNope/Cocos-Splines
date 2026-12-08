@@ -19,6 +19,32 @@ const basisValid=(a,t=1e-6)=>Array.isArray(a)&&a.length===3&&a.every(v=>vec(v)&&
  Math.abs(dot(a[0],a[1]))<=t&&Math.abs(dot(a[0],a[2]))<=t&&Math.abs(dot(a[1],a[2]))<=t;
 const rightHanded=a=>basisValid(a)&&Math.abs(dot(cross(a[0],a[1]),a[2])-1)<=1e-6;
 const unit=[[1,0,0],[0,1,0],[0,0,1]];
+/** Independent fixed-fixture reference, using De Casteljau rather than
+ * runtime Bernstein evaluation. 32 chord intervals; not exact arc length. */
+function fixtureIdealReference(curved,progress,direction){
+ check(typeof curved==='boolean'&&finite(progress,0,1)&&[1,-1].includes(direction),'Invalid ideal reference settings.');
+ const controls=curved?[[0,0,0],[2,0,3],[2,0,7],[0,0,10]]:
+  [[0,0,0],[0,0,0],[0,0,10],[0,0,10]];
+ const lerp=(a,b,u)=>a.map((x,i)=>x+(b[i]-x)*u);
+ const position=u=>{
+  const a=lerp(controls[0],controls[1],u),b=lerp(controls[1],controls[2],u),c=lerp(controls[2],controls[3],u);
+  return lerp(lerp(a,b,u),lerp(b,c,u),u);
+ };
+ const steps=32,lengths=[0];let prev=position(0);
+ for(let i=1;i<=steps;i++){
+  const next=position(i/steps);lengths.push(lengths[i-1]+dist(prev,next));prev=next;
+ }
+ const distance=progress*lengths[steps];let i=1;
+ while(i<steps&&lengths[i]<distance)i++;
+ const u=(i-1+(distance-lengths[i-1])/(lengths[i]-lengths[i-1]))/steps;
+ const derivatives=controls.slice(1).map((p,j)=>mul(sub(p,controls[j]),3));
+ let tangent=lerp(lerp(derivatives[0],derivatives[1],u),lerp(derivatives[1],derivatives[2],u),u);
+ if(mag(tangent)<=1e-8)tangent=sub(controls[3],controls[0]);
+ const forward=mul(tangent,direction/mag(tangent)),raw=cross([0,1,0],forward);
+ check(mag(raw)>.05,'Degenerate fixture frame.');
+ const right=mul(raw,1/mag(raw)),up=cross(forward,right);
+ return {position:position(u),axes:[right,up,forward],u,chordLength:lengths[steps]};
+}
 function quatAxes(q){
  // Quaternion vector rotation; do not normalize away a reported norm error.
  const u=q.slice(0,3),w=q[3];
@@ -117,13 +143,16 @@ function inspect(r,manifest){
   expect(center.every((x,j)=>near(x,row.boundsCenter[j],1e-5))&&
    half.every((x,j)=>Math.abs(x-row.boundsHalf[j])<=1e-5+1e-4*Math.max(x,row.boundsHalf[j])),
    'Native AABB mismatch at '+i);
-  if(!r.curved){
-   expect(dist(row.idealPosition,[0,0,row.progress*10])<=1e-5,'Straight ideal position mismatch at '+i);
-   const expectedAxes=r.direction===1?unit:[[-1,0,0],[0,1,0],[0,0,-1]];
-   expect(row.idealAxes.every((a,j)=>dist(a,expectedAxes[j])<=1e-6),'Straight ideal frame mismatch at '+i);
-  }
-  expect(totalEstimate<=r.modelAllowance,'Observed readback exceeds allowance at '+i);
-  max=Math.max(max??0,totalEstimate);poseMax=Math.max(poseMax??0,pointErrorEstimate);
+  const independent=fixtureIdealReference(r.curved,row.progress,r.direction);
+  const label=r.curved?'Curved':'Straight';
+  expect(dist(row.idealPosition,independent.position)<=1e-8,label+' ideal position mismatch at '+i);
+  expect(row.idealAxes.every((a,j)=>dist(a,independent.axes[j])<=1e-8),label+' ideal frame mismatch at '+i);
+  const independentPose=dist(independent.position,row.position)+radius*
+    mag(independent.axes.map((a,j)=>dist(a,row.observedAxes[j])));
+  const independentTotal=independentPose+geometryError;
+  expect(totalEstimate<=r.modelAllowance&&independentTotal<=r.modelAllowance,
+    'Observed readback exceeds allowance at '+i);
+  max=Math.max(max??0,independentTotal);poseMax=Math.max(poseMax??0,independentPose);
   geometryMax=Math.max(geometryMax??0,geometryError);
  }
  return {cell:cell(r.curved,r.capsule,r.direction),runLabel:r.runLabel,reportedStatus:r.status,
@@ -161,13 +190,13 @@ function review(manifest,read){
   environment:manifest.environment,requiredRuns:8*manifest.repeats,suppliedRuns:manifest.runs.length,
   status:issues.length?'incomplete-or-inconsistent':'ready-for-manual-review',
   nativeCertified:false,continuousBound:false,issues,cells:summary,
-  limitations:'Reported samples only; curved ideal poses are not independently reconstructed, initial reference is checked against nominal fixture, deferred destruction and native execution are not attested. No clearance authority.'};
+  limitations:'Reported samples only; fixed 32-chord LUT references independently reconstruct both fixture curves, initial reference is checked against nominal fixture, deferred destruction and native execution are not attested. No clearance authority.'};
 }
 function readBounded(file,max){
  const st=fs.lstatSync(file);check(st.isFile()&&st.size>0&&st.size<=max,'Expected bounded regular file.');
  const b=fs.readFileSync(file);check(b.length>0&&b.length<=max,'File size changed.');return b.toString('utf8');
 }
-module.exports={template,inspect,review,parse,CELLS,ENV};
+module.exports={template,inspect,review,parse,CELLS,ENV,fixtureIdealReference};
 if(require.main===module){
  try{
   const [cmd,file]=process.argv.slice(2);
