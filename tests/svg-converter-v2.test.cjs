@@ -275,6 +275,43 @@ for(const attrs of ['viewBox="0 0 0 10"','viewBox="0 0 10 -1"','viewBox="0 0 10"
  assert.throws(()=>parseSvg('<svg '+attrs+'><line x2="1" y2="1"/></svg>',1,true),'Reject viewport '+attrs);
 assert.throws(()=>parseSvg(viewport,1,'true'),/Boolean/);
 
+ // Real exported XML wrappers are accepted without interpreting their contents.
+ {
+ const plain='<svg xmlns="http://www.w3.org/2000/svg"><g transform="translate(3 4)"><path d="M 0 0 C 1 2 3 4 5 6"/></g><line x2="2"/></svg>';
+ const wrapped='\uFEFF<?xml version="1.0" encoding="UTF-8" standalone="no"?>\n<!-- Exported by design tool: <script>ignored</script> -->'+
+  '<svg xmlns="http://www.w3.org/2000/svg"><!-- fake </svg> -->'+
+  '<g transform="translate(3 4)"><!-- <path d="invalid"/> -->'+
+  '<path d="M 0 0 C 1 2 3 4 5 6"><!-- ignored --></path></g><line x2="2"/></svg><!-- end -->';
+ assert.deepEqual(parseSvgPaths(wrapped),parseSvgPaths(plain));
+ assert.deepEqual(extractSvgPathRecords(wrapped),extractSvgPathRecords(plain));
+ const one='<svg><path d="M 0 0 L 1 2"/></svg>';
+ for(const prefix of ['<?xml version="1.0"?>','<?xml version = \'1.0\' encoding = \'utf-8\' standalone = "yes" ?>',
+  ' \uFEFF<?xml version="1.0" standalone="no"?>\n','<!-- leading -->\n','<!---->'])
+  assert.deepEqual(parseSvg(prefix+one+'<!-- trailing -->'),parseSvg(one));
+ assert.deepEqual(parseSvg('\uFEFF M 0 0 L 1 2'),parseSvg('M 0 0 L 1 2'));
+ // All XML wrappers are counted toward the existing source length limit.
+ assert.throws(()=>parseSvg('<!--'+'x'.repeat(200000)+'-->'+one),/200 KB/);
+ for(const bad of [
+  '<?xml version="1.1"?>'+one,'<?xml version="1.0" encoding="UTF-16"?>'+one,
+  '<?xml encoding="UTF-8" version="1.0"?>'+one,'<?xml version="1.0" standalone="maybe"?>'+one,
+  '<?xml version="1.0" version="1.0"?>'+one,'<?xml version="1.0" extra="x"?>'+one,
+  '<?xml version="1.0"?><?xml version="1.0"?>'+one,
+  '<!-- before --><?xml version="1.0"?>'+one,one+'<?xml version="1.0"?>',
+  '<?xml-stylesheet href="https://example.invalid/a.css"?>'+one,
+  '<!DOCTYPE svg>'+one,'<!DOCTYPE svg [<!ENTITY e SYSTEM "file:///secret">]>'+one,
+  '<svg><![CDATA[<path d="M 0 0 L 1 2"/>]]></svg>',
+  '<svg><g><?other test?><line x2="1"/></g></svg>',
+  '<!-- broken'+one,'<!-- bad--comment -->'+one,'<!-- bad--->'+one,
+  '<!-- nested <!-- comment --> -->'+one,'<!-- only comment -->',
+  '<svg><pa<!--split-->th d="M 0 0 L 1 2"/></svg>',
+  '<svg><path d="M 0 0 <!-- split --> L 1 2"/></svg>',
+  '<svg><path <!-- attr --> d="M 0 0 L 1 2"/></svg>',
+  '<svg><path d="M 0 0 &amp; L 1 2"/></svg>',
+  '<svg><!-- \x00 --><line x2="1"/></svg>',one+'<!-- end -->'+one
+ ])assert.throws(()=>parseSvgPaths(bad),bad.slice(0,80));
+ }
+
+
  // Nested SVG viewports compose outer transform, viewport translation,
  // viewBox and child transforms. Coordinates are flattened, never clipped.
  {
@@ -448,7 +485,7 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
     assert.equal(result.ok,false);assert.equal(created,shapeCount);assert.equal(shots,shapeShots+1);
     selection=['selected-spline'];
     const viewportShots=shots,viewportCalls=calls.length;
-    result=await methods.importSVG(viewport,1,true);
+    result=await methods.importSVG('<?xml version="1.0" encoding="UTF-8"?>\n<!-- Export -->'+viewport+'<!-- end -->',1,true);
     assert(result.ok,result.error);assert.equal(shots,viewportShots+1);
     assert(calls.slice(viewportCalls).some(x=>x[0]==='set-property'&&x[1].path==='position'&&x[1].dump.value.x===50&&x[1].dump.value.y===0));
     selection=['selected-spline'];
@@ -459,8 +496,12 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
     const invalidNestedCount=created;
     result=await methods.importSVGGroup('<svg><svg width="10"><line x2="1"/></svg></svg>',1,true);
     assert.equal(result.ok,false);assert.equal(created,invalidNestedCount);assert.equal(shots,viewportShots+2);
+    selection=['selected-spline'];
+    const invalidXmlCount=created;
+    result=await methods.importSVGGroup('<!DOCTYPE svg [<!ENTITY e SYSTEM "file:///secret">]><svg><line x2="1"/></svg>',1,true);
+    assert.equal(result.ok,false);assert.equal(created,invalidXmlCount);assert.equal(shots,viewportShots+2);
     const viewportGroupCalls=calls.length;
-    result=await methods.importSVGGroup(nestedViewport,1,true);
+    result=await methods.importSVGGroup('\uFEFF<?xml version="1.0"?>\n<!-- Export -->'+nestedViewport+'<!-- end -->',1,true);
     assert(result.ok,result.error);assert.equal(result.paths,2);assert.equal(shots,viewportShots+3);
     assert(calls.slice(viewportGroupCalls).some(x=>x[0]==='set-property'&&x[1].path==='position'&&x[1].dump.value.x===25&&x[1].dump.value.y===-17));
     selection=['selected-spline'];

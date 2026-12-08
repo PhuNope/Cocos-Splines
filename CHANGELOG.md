@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Accept common XML 1.0 UTF-8 declarations and well-formed SVG comments without relaxing geometry, external-resource or Scene preflight guards.
+
 - Import explicitly sized nested SVG viewports through existing opt-in viewBox mapping, preserving affine geometry and preflight bounds.
 
 - Assemble native broadphase acceptance evidence across nine workload/policy cases with manual observations and explicit non-certification.

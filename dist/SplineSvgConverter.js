@@ -183,6 +183,7 @@ function svgShapeToPath(name,values){
 }
 // Deliberately restricted XML grammar; no DOM, entities, DTD, CSS or URI
 // resolution. Parse quoted attributes before interpreting tag boundaries.
+// Only a leading XML 1.0 declaration and lexical comments are ignored.
 /** Opt-in viewport mapping; absent root sizes use the viewBox dimensions. */
 function svgViewportMatrix(values){
     const length=(key,fallback)=>{
@@ -235,14 +236,39 @@ function extractSvgPathRecords(input,mapViewport=false){
         throw Error('SVG document must be nonempty and at most 200 KB.');
     const raw=input.trim();
     if(!raw.startsWith('<'))return [{d:raw,matrix:IDENTITY.slice()}];
+    if(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/.test(input))
+        throw Error('Invalid XML character in SVG document.');
+    // Input is already decoded text. Accept the common UTF-8 declaration,
+    // not a promise to transcode another encoding. Outer paste whitespace
+    // (including a leading BOM) was trimmed above.
+    const declaration=/<\?xml[ \t\r\n]+version[ \t\r\n]*=[ \t\r\n]*(['"])1\.0\1(?:[ \t\r\n]+encoding[ \t\r\n]*=[ \t\r\n]*(['"])[Uu][Tt][Ff]-8\2)?(?:[ \t\r\n]+standalone[ \t\r\n]*=[ \t\r\n]*(['"])(?:yes|no)\3)?[ \t\r\n]*\?>/y;
+    let offset=0;
+    if(raw.startsWith('<?xml')){
+        const match=declaration.exec(raw);
+        if(!match)throw Error('Unsupported XML declaration; use XML 1.0 with optional UTF-8 encoding and standalone.');
+        offset=declaration.lastIndex;
+    }
     const tag=/<(\/?)(svg|g|path|rect|circle|ellipse|line|polyline|polygon)((?:\s+[A-Za-z_][\w:.-]*\s*=\s*(?:"[^"<>&]*"|'[^'<>&]*'))*)\s*(\/?)>/y;
     const attr=/\s+([A-Za-z_][\w:.-]*)\s*=\s*(?:"([^"<>&]*)"|'([^'<>&]*)')/gy;
     const presentation=new Set(['id','fill','fill-rule','fill-opacity','stroke','stroke-width','stroke-linecap','stroke-linejoin','stroke-miterlimit','stroke-opacity','stroke-dasharray','stroke-dashoffset','opacity']);
     const rootAttrs=new Set(['xmlns','viewBox','width','height','version','preserveAspectRatio']);
-    const stack=[],paths=[];let i=0,rootSeen=false,rootClosed=false;
+    const stack=[],paths=[];let i=offset,rootSeen=false,rootClosed=false;
     while(i<raw.length){
         while(i<raw.length&&/\s/.test(raw[i]))i++;
         if(i===raw.length)break;
+        // Skip comments only at token boundaries. Never remove text inside
+        // attributes or join partial XML tags; fake tags inside comments
+        // must have no effect on nesting, transforms or drawable budgets.
+        if(raw.startsWith('<!--',i)){
+            const end=raw.indexOf('-->',i+4);
+            if(end<0)throw Error('Unterminated SVG XML comment.');
+            const body=raw.slice(i+4,end);
+            if(body.includes('--')||body.endsWith('-'))
+                throw Error('Malformed SVG XML comment.');
+            i=end+3;continue;
+        }
+        if(raw.startsWith('<?',i)||raw.startsWith('<!',i))
+            throw Error('Unsupported XML processing instruction, declaration or markup.');
         tag.lastIndex=i;const match=tag.exec(raw);
         if(!match)throw Error('Unsupported or malformed SVG markup at offset '+i+'. Only svg, g, path and basic geometry shapes are supported.');
         i=tag.lastIndex;
