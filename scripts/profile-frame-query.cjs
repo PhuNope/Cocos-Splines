@@ -195,7 +195,7 @@ if(require.main===module){
   const broadphaseCollection=require('./profile-broadphase-collection.cjs').profileBroadphaseCollection(SplineSpatialHash3D);
   const cappedBroadphase=require('./profile-capped-broadphase.cjs').profileCappedBroadphase(SplineProximityRegistry,SplineFrameQueryScheduler);
   const broadphaseStress=require('./profile-broadphase-stress.cjs').profileBroadphaseStress(SplineProximityRegistry,SplineFrameQueryScheduler);
-  const report={schema:'cocos-splines/frame-query-profile/v9',environment:'node-headless-not-native-cocos',
+  const report={schema:'cocos-splines/frame-query-profile/v10',environment:'node-headless-not-native-cocos',
    generatedAt:new Date().toISOString(),node:process.version,commit:process.env.GITHUB_SHA||process.env.BUILD_SHA||null,
    notes:'Timing observational only. Deterministic work and fairness gates; partial cycles do not demonstrate complete service. No runtime clearance.',scenarios,comparison,exhaustiveComparison,hysteresisComparison,packingComparison,broadphaseCollection,cappedBroadphase,broadphaseStress};
   const output=path.join(root,'builds','frame-query-profile-v2.json');
@@ -238,6 +238,10 @@ if(require.main===module){
    'feasibleNeverServed='+[row.roundRobin,row.agePriority,row.packing].map(p=>p.feasible.neverServed).join('/'),
    'noFeasibleServiceFrames='+[row.roundRobin,row.agePriority,row.packing].map(p=>p.framesWithoutFeasibleService).join('/'),
    'maxWait='+[row.roundRobin,row.agePriority,row.packing].map(p=>p.feasible.maxConsecutiveDeferrals).join('/'));
+  for(const [name,row] of Object.entries(broadphaseStress.scenarios))console.log('BROADPHASE RETRY',name,
+   'feasibleCompleted='+row.packing.feasible.completed+'/'+row.retry.feasible.completed,
+   'noFeasibleServiceFrames='+row.packing.framesWithoutFeasibleService+'/'+row.retry.framesWithoutFeasibleService,
+   'fullExhaustions='+row.retry.fullExhaustions,'retrySkipped='+row.retry.retrySkipped);
   console.log('FRAME QUERY PROFILE PASS: '+output);
  }finally{fs.rmSync(tmp,{recursive:true,force:true});}
 }

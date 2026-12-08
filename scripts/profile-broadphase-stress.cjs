@@ -35,10 +35,10 @@ function profileBroadphaseStress(Registry,Scheduler,{quick=false}={}){
    if(mixed)for(const owner of owners)if(!impossible(owner.i)&&contact(owner.i))reg.set({},position(owner.i),.2);
    // 4096th sparse owner is within the supported frozen-frame world domain.
    assert(position(owners.length-1).x+2<=100000);
-   const service=owners.map(()=>({completed:0,wait:0,maxWait:0,first:0,attempted:0,broadphaseHolds:0,packed:0}));
+   const service=owners.map(()=>({completed:0,wait:0,maxWait:0,first:0,attempted:0,broadphaseHolds:0,packed:0,retrySkipped:0}));
    const total={dispatches:0,pairTests:0,rigidIntervals:0,cells:0,candidates:0},peak={...total};
    const counts={clear:0,uncertain:0,budget:0,failed:0,stale:0};
-   const times=[];let framesWithoutFeasibleService=0,framesFirstImpossible=0,exhaustions=0,packingSkipped=0;
+   const times=[];let framesWithoutFeasibleService=0,framesFirstImpossible=0,exhaustions=0,packingSkipped=0,retrySkipped=0,fullExhaustions=0;
    for(let f=0;f<spec.frames;f++){
     const requests=owners.map(request);if(f%2)requests.reverse();
     const before=reg.getTelemetry().queries,start=performance.now();
@@ -63,7 +63,7 @@ function profileBroadphaseStress(Registry,Scheduler,{quick=false}={}){
     const first=frame.results[0].owner.i;service[first].first++;
     if(!policy)assert.equal(first,f%owners.length);
     framesFirstImpossible+=Number(impossible(first));
-    let feasibleCompleted=0,held=0,packed=0,attempted=0;
+    let feasibleCompleted=0,held=0,packed=0,attempted=0,cooled=0;
     for(const row of frame.results){
      const i=row.owner.i,a=service[i];counts[row.status]++;
      const complete=row.status==='clear'||row.status==='uncertain';
@@ -87,11 +87,15 @@ function profileBroadphaseStress(Registry,Scheduler,{quick=false}={}){
       }else if(row.reason==='broadphase-packing-tail'){
        assert(!row.report.broadphaseBudgetExhausted);
        a.packed++;packed++;
+      }else if(row.reason==='broadphase-retry-cooldown'){
+       assert(!row.report.broadphaseBudgetExhausted);a.retrySkipped++;cooled++;
       }else assert.equal(row.reason,'','Unexpected deferral reason');
      }
     }
     assert.equal(held,b.exhaustedQueries);assert.equal(packed,frame.broadphasePackingSkipped);
     assert.equal(attempted,frame.budget.dispatches);
+    assert.equal(cooled,frame.broadphaseRetrySkipped);
+    retrySkipped+=cooled;fullExhaustions+=frame.fullBroadphaseBudgetExhaustions;
     exhaustions+=held;packingSkipped+=packed;
     framesWithoutFeasibleService+=Number(feasibleCompleted===0);
    }
@@ -105,6 +109,7 @@ function profileBroadphaseStress(Registry,Scheduler,{quick=false}={}){
      maxConsecutiveDeferrals:Math.max(...records.map(a=>a.maxWait)),
      broadphaseHolds:records.reduce((s,a)=>s+a.broadphaseHolds,0),
      packingSkips:records.reduce((s,a)=>s+a.packed,0),
+     retrySkips:records.reduce((s,a)=>s+a.retrySkipped,0),
      jain:square?completed*completed/(records.length*square):null};
    };
    const ids=owners.map(o=>o.i),feasible=cohort(ids.filter(i=>!impossible(i))),blocked=cohort(ids.filter(impossible));
@@ -131,13 +136,16 @@ function profileBroadphaseStress(Registry,Scheduler,{quick=false}={}){
    const sorted=times.sort((a,b)=>a-b),pct=q=>sorted[Math.ceil(q*sorted.length)-1];
    scheduler.reset();reg.clear();
    return {counts,feasible,impossible:blocked,framesFirstImpossible,framesWithoutFeasibleService,
-    exhaustions,packingSkipped,totalWork:total,peakWork:peak,recovery,
+    exhaustions,packingSkipped,retrySkipped,fullExhaustions,totalWork:total,peakWork:peak,recovery,
     latencyMs:{p50:pct(.5),p95:pct(.95),p99:pct(.99),max:sorted.at(-1)}};
   };
   const roundRobin=measure(undefined),agePriority=measure(age),packing=measure({...age,broadphasePacking:true});
-  scenarios[spec.name]={configuration:spec,limits,roundRobin,agePriority,packing};
+  const retry=measure({...age,broadphasePacking:true,broadphaseRetryFrames:4});
+  if(mixed)assert(retry.fullExhaustions>0&&retry.retrySkipped>0);
+  else assert.equal(retry.retrySkipped,0);
+  scenarios[spec.name]={configuration:spec,limits,roundRobin,agePriority,packing,retry};
  }
- return {schema:'cocos-splines/broadphase-stress/v1',environment:'node-headless-not-native-cocos',
+ return {schema:'cocos-splines/broadphase-stress/v2',environment:'node-headless-not-native-cocos',
   notes:'Partial cycles are not starvation proofs. Impossible cohorts known by constructed work cost; feasible no-service frames are observations, not policy correctness failures. Recovery uses explicit larger caps. No runtime clearance or native timing claim.',scenarios};
 }
 module.exports={profileBroadphaseStress};

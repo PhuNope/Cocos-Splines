@@ -1114,6 +1114,63 @@ try{
  }
 
  {
+ // Full-budget evidence only; clipped-tail failures never enter cooldown.
+ const reg=new SplineProximityRegistry(),scheduler=new SplineFrameQueryScheduler(reg);
+ const make=(x,length)=>({owner:{},kind:'frozen',pieces:[{start:p(x),end:p(x+length),
+    shape:{kind:'sphere',center:p(x),radius:.2},padding:0}],safetyGap:0,modelAllowance:0});
+ const expensive=make(0,80),cheap=make(240,2);
+ const limits={maxDispatches:4,maxPairTests:64,maxRigidIntervals:64,maxBroadphaseCells:32,maxBroadphaseCandidates:64};
+ const policy={broadphaseRetryFrames:2,broadphasePacking:true};
+ const first=scheduler.runFrame([expensive,cheap],limits,policy);
+ assert.equal(first.fullBroadphaseBudgetExhaustions,1);
+ assert.equal(first.results[0].allocation.fullBroadphaseBudgetExhausted,true);
+ assert.equal(first.results[0].allocation.broadphaseRetryRemaining,2);
+ assert.equal(first.results[1].allocation.fullBroadphaseBudgetExhausted,false);
+ for(let i=0;i<2;i++){
+    const f=scheduler.runFrame([expensive,cheap],limits,policy);
+    const held=f.results.find(r=>r.owner===expensive.owner);
+    assert.equal(held.reason,'broadphase-retry-cooldown');assert.equal(held.report.clearedPieces,0);
+    assert.equal(held.allocation.broadphaseRetryRemaining,1-i);
+    assert.equal(f.broadphaseRetrySkipped,1);assert.equal(f.budget.dispatches,1);
+    assert.equal(f.results.find(r=>r.owner===cheap.owner).status,'clear');
+ }
+ const retry=scheduler.runFrame([expensive,cheap],limits,policy);
+ assert.equal(retry.results[0].owner,expensive.owner);
+ assert.equal(retry.fullBroadphaseBudgetExhaustions,1);
+ // Changed caps cancel cooldown immediately; no permanent blacklist.
+ const recovery=scheduler.runFrame([expensive],{...limits,maxBroadphaseCells:128},policy);
+ assert.equal(recovery.results[0].status,'clear');assert.equal(recovery.broadphaseRetrySkipped,0);
+ // A cheaper fresh payload also recovers at the next eligible retry.
+ scheduler.reset();scheduler.runFrame([expensive],limits,policy);
+ const fresh={...make(0,2),owner:expensive.owner};
+ assert.equal(scheduler.runFrame([fresh],limits,policy).results[0].reason,'broadphase-retry-cooldown');
+ assert.equal(scheduler.runFrame([fresh],limits,policy).results[0].reason,'broadphase-retry-cooldown');
+ assert.equal(scheduler.runFrame([fresh],limits,policy).results[0].status,'clear');
+ // Tail failure after a cheap dispatch is not full-budget evidence.
+ scheduler.reset();
+ const clipped=scheduler.runFrame([cheap,expensive],limits,policy);
+ assert.equal(clipped.fullBroadphaseBudgetExhaustions,0);
+ assert.equal(clipped.results[1].allocation.broadphaseRetryRemaining,0);
+ // Candidate exhaustion, rigid zero-prefix hold, cap-only configuration.
+ scheduler.reset();for(let i=0;i<3;i++)reg.set({},p(0),.2);
+ const rigid={owner:expensive.owner,kind:'rigid',shape:expensive.pieces[0].shape,
+    motion:{pivot:p(0),displacement:p(2),axis:p(0,1),angle:0},safetyGap:0};
+ const candidateLimits={maxDispatches:4,maxPairTests:64,maxRigidIntervals:64,maxBroadphaseCandidates:2};
+ const blocked=scheduler.runFrame([rigid],candidateLimits,policy);
+ assert.equal(blocked.fullBroadphaseBudgetExhaustions,1);
+ const cooled=scheduler.runFrame([rigid],candidateLimits,policy);
+ assert.equal(cooled.results[0].report.fraction,0);assert.equal(cooled.budget.dispatches,0);
+ assert.equal(cooled.broadphaseRetrySkipped,1);
+ assert.equal(scheduler.runFrame([rigid],{...candidateLimits,maxBroadphaseCandidates:3},policy).results[0].status,'uncertain');
+ // Disabling cooldown or dropping the owner resets retry history.
+ scheduler.reset();scheduler.runFrame([rigid],candidateLimits,policy);
+ assert.equal(scheduler.runFrame([rigid],candidateLimits,{broadphaseRetryFrames:0}).broadphaseRetrySkipped,0);
+ scheduler.runFrame([rigid],candidateLimits,policy);scheduler.runFrame([],candidateLimits,policy);
+ assert.equal(scheduler.runFrame([rigid],candidateLimits,policy).broadphaseRetrySkipped,0);
+ assert.throws(()=>scheduler.runFrame([],limits,{broadphaseRetryFrames:33}),/policy/);
+ }
+
+ {
  const {profileFrames,comparePolicies}=require('../scripts/profile-frame-query.cjs');
  const stress=profileFrames(SplineProximityRegistry,SplineFrameQueryScheduler,{quick:true});
  const row=stress.sparse_64_full_cycle;
@@ -1136,12 +1193,12 @@ try{
  assert(capped.scenarios.changing_density.agePriority.broadphaseExhaustions>0);
  const broadphaseStress=require('../scripts/profile-broadphase-stress.cjs').profileBroadphaseStress(
     SplineProximityRegistry,SplineFrameQueryScheduler,{quick:true});
- assert.equal(broadphaseStress.schema,'cocos-splines/broadphase-stress/v1');
+ assert.equal(broadphaseStress.schema,'cocos-splines/broadphase-stress/v2');
  assert.equal(broadphaseStress.scenarios.sparse_max_owners.packing.feasible.completed,256);
  assert.equal(broadphaseStress.scenarios.dense_large_bucket.roundRobin.feasible.completed,32);
  for(const name of ['mixed_impossible_cells','mixed_impossible_candidates']){
    const row=broadphaseStress.scenarios[name];
-   for(const policy of [row.roundRobin,row.agePriority,row.packing]){
+   for(const policy of [row.roundRobin,row.agePriority,row.packing,row.retry]){
      assert.equal(policy.impossible.completed,0);
      assert.equal(policy.impossible.neverServed,2);
      assert(policy.recovery);

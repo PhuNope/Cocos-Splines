@@ -24,6 +24,9 @@ export interface AdaptiveFrameQueryOptions{
     readonly workPacking?:boolean;
     /** Learn completed broadphase work and defer predicted non-fitting tails. */
     readonly broadphasePacking?:boolean;
+    /** Skip this many subsequent frames after stable full-budget exhaustion.
+     * Zero (default) disables retry cooldown; maximum 32. */
+    readonly broadphaseRetryFrames?:number;
     readonly protectAfter?:number;
 }
 export interface ScheduledQueryAllocation{
@@ -39,6 +42,9 @@ export interface ScheduledQueryAllocation{
     readonly estimatedBroadphase?:Readonly<BroadphaseCost>|null;
     readonly usedBroadphase?:Readonly<BroadphaseCost>|null;
     readonly broadphasePackingSkipped?:boolean;
+    readonly fullBroadphaseBudgetExhausted?:boolean;
+    readonly broadphaseRetrySkipped?:boolean;
+    readonly broadphaseRetryRemaining?:number;
 }
 interface BroadphaseCost{cells:number;candidates:number}
 interface AdaptiveOwnerState{
@@ -49,6 +55,9 @@ interface AdaptiveOwnerState{
     learning:'immediate'|'hysteresis';
     lastCompletedWork:number|null;
     lastBroadphase:Readonly<BroadphaseCost>|null;
+    retryKey:string|null;
+    retryRemaining:number;
+    retryPending:boolean;
 }
 export interface ScheduledQueryResult{
     readonly owner:object;
@@ -68,6 +77,8 @@ export interface ScheduledFrameResult{
     readonly policy:'round-robin'|'adaptive';
     readonly packingSkipped:number;
     readonly broadphasePackingSkipped:number;
+    readonly broadphaseRetrySkipped:number;
+    readonly fullBroadphaseBudgetExhaustions:number;
     readonly nativeCertified:false;
     readonly runtimeAuthority:'orbit-sphere';
 }
@@ -101,17 +112,22 @@ export class SplineFrameQueryScheduler{
         const initialPair=adaptive?.initialPairTests??16,initialRigid=adaptive?.initialRigidIntervals??16,
             headroom=adaptive?.headroom??1.5,learning=adaptive?.costLearning??'immediate',
             shrinkAfter=adaptive?.shrinkAfter??3,packing=adaptive?.workPacking??false,
-            protectAfter=adaptive?.protectAfter??8,broadphasePacking=adaptive?.broadphasePacking??false;
+            protectAfter=adaptive?.protectAfter??8,broadphasePacking=adaptive?.broadphasePacking??false,
+            retryFrames=adaptive?.broadphaseRetryFrames??0;
         if(adaptive!==undefined&&(!adaptive||typeof adaptive!=='object'||
             !Number.isInteger(initialPair)||initialPair<1||initialPair>MAX_PRIMITIVE_PAIR_TESTS||
             !Number.isInteger(initialRigid)||initialRigid<1||initialRigid>MAX_RIGID_QUERY_INTERVALS||
             !Number.isFinite(headroom)||headroom<1||headroom>4||
             (learning!=='immediate'&&learning!=='hysteresis')||
             !Number.isInteger(shrinkAfter)||shrinkAfter<2||shrinkAfter>32||typeof packing!=='boolean'||typeof broadphasePacking!=='boolean'||
+            !Number.isInteger(retryFrames)||retryFrames<0||retryFrames>32||
             !Number.isInteger(protectAfter)||protectAfter<1||protectAfter>1000000))
             throw Error('Invalid adaptive frame query policy.');
         const budget=this.registry.createFrameQueryBudget(limits,{stopAtStart:this.stopAtStart});
-        const learnBroadphase=broadphasePacking&&budget.snapshot().broadphase!==undefined;
+        const metered=budget.snapshot().broadphase!==undefined;
+        const learnBroadphase=broadphasePacking&&metered;
+        const retryKey=retryFrames>0&&metered?JSON.stringify([retryFrames,limits.maxBroadphaseCells??null,
+            limits.maxBroadphaseCandidates??null]):null;
         const ordered=this.order.filter(owner=>byOwner.has(owner)),retained=new Set(ordered);
         for(const owner of byOwner.keys())if(!retained.has(owner))ordered.push(owner);
         // The base round-robin ring rotates independently of adaptive
@@ -120,14 +136,18 @@ export class SplineFrameQueryScheduler{
         if(adaptive)for(const owner of ordered){
             const kind=byOwner.get(owner)!.kind,prior=this.history.get(owner);
             states.set(owner,prior?.kind===kind&&prior.learning===learning?{...prior,
-                lastBroadphase:learnBroadphase?prior.lastBroadphase:null}:{kind,deferredFrames:0,
-                nextCap:kind==='frozen'?initialPair:initialRigid,lowCostStreak:0,learning,lastCompletedWork:null,lastBroadphase:null});
+                lastBroadphase:learnBroadphase?prior.lastBroadphase:null,retryKey,
+                retryRemaining:retryKey!==null&&prior.retryKey===retryKey?prior.retryRemaining:0,
+                retryPending:retryKey!==null&&prior.retryKey===retryKey?prior.retryPending:false}:{kind,deferredFrames:0,
+                nextCap:kind==='frozen'?initialPair:initialRigid,lowCostStreak:0,learning,lastCompletedWork:null,lastBroadphase:null,
+                retryKey,retryRemaining:0,retryPending:false});
         }
         const scheduled=adaptive?[...ordered].sort((a,b)=>
             states.get(b)!.deferredFrames-states.get(a)!.deferredFrames):ordered;
         const allocations=new Map<object,{requested:number;effective:number;used:number;frameClipped:boolean;cap:number;estimate:number|null;skipped:boolean}>();
         const attemptedKinds=new Set<FrameQueryRequest['kind']>();let packingSkipped=0,broadphasePackingSkipped=0;
         const broadphaseWork=new Map<object,Readonly<BroadphaseCost>>(),broadphaseSkips=new Set<object>();
+        const retrySkips=new Set<object>(),fullExhaustions=new Set<object>();
         const revisionBefore=this.registry.staticRevision,results:ScheduledQueryResult[]=[];
         this.busy=true;
         try{
@@ -169,17 +189,22 @@ export class SplineFrameQueryScheduler{
                             request.pieces.length<=available.remainingDispatches)&&
                         ((remaining.remainingCells!==null&&remaining.remainingCells>0&&estimateBroadphase.cells>remaining.remainingCells)||
                          (remaining.remainingCandidates!==null&&remaining.remainingCandidates>0&&estimateBroadphase.candidates>remaining.remainingCandidates));
-                    if(skip||broadphaseSkip){
+                    const retrySkip=retryKey!==null&&!!state&&state.retryRemaining>0;
+                    const retryDue=retryKey!==null&&!!state&&state.retryPending&&!retrySkip;
+                    if(retrySkip||(!retryDue&&(skip||broadphaseSkip))){
                         if(request.kind==='frozen')report=Object.freeze({status:'budget',clearedPieces:0,
                             pairTests:0,fallbackTests:0,possibleObstacle:null});
                         else report=Object.freeze({fraction:0,limited:true,stopped:true,obstacle:null,
                             nearestWorldDistance:null,rigidShapeSweep:Object.freeze({status:'budget' as const,
                                 intervals:0,pairTests:0,fallbackIntervals:0,fallbackCandidates:0})});
-                        allocations.set(owner,{requested,effective:0,used:0,frameClipped:true,cap,estimate,skipped:true});
-                        packingSkipped++;
-                        if(broadphaseSkip){broadphasePackingSkipped++;broadphaseSkips.add(owner);}
+                        allocations.set(owner,{requested,effective:0,used:0,frameClipped:!retrySkip,cap,estimate,skipped:!retrySkip});
+                        if(retrySkip)retrySkips.add(owner);
+                        else{
+                            packingSkipped++;
+                            if(broadphaseSkip){broadphasePackingSkipped++;broadphaseSkips.add(owner);}
+                        }
                         results.push(Object.freeze({owner,kind:request.kind,status:'budget',report,
-                            reason:broadphaseSkip?'broadphase-packing-tail':'packing-tail'}));
+                            reason:retrySkip?'broadphase-retry-cooldown':broadphaseSkip?'broadphase-packing-tail':'packing-tail'}));
                         continue;
                     }
                     let used=0;
@@ -197,6 +222,13 @@ export class SplineFrameQueryScheduler{
                         const after=budget.snapshot();
                         if(after.dispatches>available.dispatches){
                             attemptedKinds.add(request.kind);
+                            // Both configured broadphase dimensions must have
+                            // been untouched. A clipped tail is not evidence
+                            // that the request exceeded the full frame cap.
+                            if(retryKey!==null&&report.broadphaseBudgetExhausted&&available.broadphase&&
+                                (limits.maxBroadphaseCells===undefined||available.broadphase.cells===0)&&
+                                (limits.maxBroadphaseCandidates===undefined||available.broadphase.candidates===0))
+                                fullExhaustions.add(owner);
                             if(learnBroadphase&&available.broadphase&&after.broadphase)
                                 broadphaseWork.set(owner,Object.freeze({
                                     cells:after.broadphase.cells-available.broadphase.cells,
@@ -222,6 +254,12 @@ export class SplineFrameQueryScheduler{
                 const estimatedBroadphase=state.lastBroadphase,usedBroadphase=broadphaseWork.get(r.owner)??null;
                 const hard=state.kind==='frozen'?MAX_PRIMITIVE_PAIR_TESTS:MAX_RIGID_QUERY_INTERVALS;
                 const floor=state.kind==='frozen'?initialPair:initialRigid;
+                const fullExhaustion=stable&&fullExhaustions.has(r.owner),retrySkipped=retrySkips.has(r.owner);
+                if(retryKey!==null){
+                    if(retrySkipped)state.retryRemaining=Math.max(0,state.retryRemaining-1);
+                    else if(fullExhaustion){state.retryRemaining=retryFrames;state.retryPending=true;}
+                    else if(stable){state.retryRemaining=0;state.retryPending=false;}
+                }
                 if(r.status==='budget'){
                     state.deferredFrames=Math.min(1000000,age+1);
                     // A denied dispatch has no measured work. Hysteresis
@@ -260,11 +298,14 @@ export class SplineFrameQueryScheduler{
                     requestedWorkCap:a?.requested??0,effectiveWorkCap:a?.effective??0,nextWorkCap:state.nextCap,
                     learning,frameClipped:a?.frameClipped??false,lowCostStreak:state.lowCostStreak,
                     estimatedWork:a?.estimate??null,packingSkipped:a?.skipped??false,
-                    ...(learnBroadphase?{estimatedBroadphase,usedBroadphase,broadphasePackingSkipped:broadphaseSkips.has(r.owner)}:{})})});
+                    ...(learnBroadphase?{estimatedBroadphase,usedBroadphase,broadphasePackingSkipped:broadphaseSkips.has(r.owner)}:{}),
+                    ...(retryKey!==null?{fullBroadphaseBudgetExhausted:fullExhaustion,broadphaseRetrySkipped:retrySkipped,
+                        broadphaseRetryRemaining:state.retryRemaining}:{})})});
             }):validated;
             this.history=states;
             return Object.freeze({results:Object.freeze(final),budget:budget.close(),revisionBefore,revisionAfter,
-                stable,policy:adaptive?'adaptive':'round-robin',packingSkipped,broadphasePackingSkipped,nativeCertified:false,runtimeAuthority:'orbit-sphere'});
+                stable,policy:adaptive?'adaptive':'round-robin',packingSkipped,broadphasePackingSkipped,
+                broadphaseRetrySkipped:retrySkips.size,fullBroadphaseBudgetExhaustions:stable?fullExhaustions.size:0,nativeCertified:false,runtimeAuthority:'orbit-sphere'});
         }finally{budget.close();this.busy=false;}
     }
 }
