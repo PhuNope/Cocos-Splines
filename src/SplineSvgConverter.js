@@ -183,7 +183,7 @@ function svgShapeToPath(name,values){
 }
 // Deliberately restricted XML grammar; no DOM, entities, DTD, CSS or URI
 // resolution. Parse quoted attributes before interpreting tag boundaries.
-/** Opt-in root viewport mapping; absent sizes use the viewBox dimensions. */
+/** Opt-in viewport mapping; absent root sizes use the viewBox dimensions. */
 function svgViewportMatrix(values){
     const length=(key,fallback)=>{
         if(!values.has(key))return fallback;
@@ -214,6 +214,21 @@ function svgViewportMatrix(values){
     }
     return checkedMatrix([sx,0,0,sy,dx-minX*sx,dy-minY*sy]);
 }
+/** A nested viewport requires explicit positive user-unit/px dimensions.
+ * Percentage/default sizing requires document layout, which is unsupported.
+ * Map its own user space into its parent user space, without clipping. */
+function nestedSvgViewportMatrix(values){
+    const offset=key=>{
+        if(!values.has(key))return 0;
+        const raw=values.get(key).trim().replace(/px$/,'');
+        if(!SHAPE_NUMBER.test(raw)||!finite(Number(raw)))
+            throw Error('Nested SVG viewport '+key+' requires finite user units or px.');
+        return Number(raw);
+    };
+    if(!values.has('width')||!values.has('height'))
+        throw Error('Nested SVG viewport requires explicit width and height.');
+    return multiplySvgMatrix([1,0,0,1,offset('x'),offset('y')],svgViewportMatrix(values));
+}
 function extractSvgPathRecords(input,mapViewport=false){
     if(typeof mapViewport!=='boolean')throw Error('SVG viewport mapping must be Boolean.');
     if(typeof input!=='string'||!input.trim()||input.length>MAX_SOURCE)
@@ -235,28 +250,32 @@ function extractSvgPathRecords(input,mapViewport=false){
         if(rootClosed)throw Error('Unexpected content after SVG root.');
         if(closing){
             if(attributes||selfClosing||stack.pop()?.name!==name)throw Error('Mismatched SVG closing tag.');
-            if(name==='svg')rootClosed=true;
+            if(name==='svg'&&!stack.length)rootClosed=true;
             continue;
         }
+        const nestedViewport=rootSeen&&name==='svg';
         if(!rootSeen){
             if(name!=='svg'||selfClosing)throw Error('Expected an SVG document root.');
             rootSeen=true;
-        }else if(name==='svg'||!stack.length||Object.hasOwn(SHAPE_ATTRS,stack.at(-1)?.name))
+        }else if(!stack.length||Object.hasOwn(SHAPE_ATTRS,stack.at(-1)?.name))
             throw Error('Invalid SVG element nesting.');
+        if(nestedViewport&&!mapViewport)
+            throw Error('Nested SVG viewports require opt-in viewport mapping.');
         if(stack.length>=16)throw Error('SVG group nesting exceeds 16 levels.');
         const values=new Map();
         attr.lastIndex=0;let part;
         while((part=attr.exec(attributes))){
             const key=part[1],value=part[2]??part[3];
             if(values.has(key))throw Error('Duplicate SVG attribute '+key+'.');
-            if(!(presentation.has(key)||key==='transform'||(name==='svg'&&rootAttrs.has(key))||(Object.hasOwn(SHAPE_ATTRS,name)&&SHAPE_ATTRS[name].includes(key)))||
+            if(!(presentation.has(key)||key==='transform'||(name==='svg'&&rootAttrs.has(key))||(nestedViewport&&(key==='x'||key==='y'))||(Object.hasOwn(SHAPE_ATTRS,name)&&SHAPE_ATTRS[name].includes(key)))||
                 /url\s*\(/i.test(value))throw Error('Unsupported SVG attribute '+key+'; remove references/styles first.');
             values.set(key,value);
         }
         if(values.has('xmlns')&&values.get('xmlns')!=='http://www.w3.org/2000/svg')throw Error('Invalid SVG namespace.');
         const local=values.has('transform')?parseSvgTransform(values.get('transform')):IDENTITY;
-        // Root transform acts outside the viewBox mapping.
-        const own=name==='svg'&&mapViewport?multiplySvgMatrix(local,svgViewportMatrix(values)):local;
+        // SVG transform acts outside the viewport placement and mapping.
+        const own=name==='svg'&&mapViewport?multiplySvgMatrix(local,
+            nestedViewport?nestedSvgViewportMatrix(values):svgViewportMatrix(values)):local;
         const matrix=multiplySvgMatrix(stack.at(-1)?.matrix||IDENTITY,own);
         if(Object.hasOwn(SHAPE_ATTRS,name)){
             const d=svgShapeToPath(name,values);

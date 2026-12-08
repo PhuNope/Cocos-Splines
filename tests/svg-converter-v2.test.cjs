@@ -274,6 +274,42 @@ for(const attrs of ['viewBox="0 0 0 10"','viewBox="0 0 10 -1"','viewBox="0 0 10"
  'viewBox="0 0 .000000001 1" width="10000000" preserveAspectRatio="none"'])
  assert.throws(()=>parseSvg('<svg '+attrs+'><line x2="1" y2="1"/></svg>',1,true),'Reject viewport '+attrs);
 assert.throws(()=>parseSvg(viewport,1,'true'),/Boolean/);
+
+ // Nested SVG viewports compose outer transform, viewport translation,
+ // viewBox and child transforms. Coordinates are flattened, never clipped.
+ {
+ const nested='<svg width="200" height="100" viewBox="0 0 100 50"><g transform="translate(3 4)"><svg x="10px" y="5" width="40" height="20" viewBox="10 20 10 10" transform="translate(2 1)"><path d="M 10 20 C 12 20 18 30 20 30"/></svg><line x2="1" y2="1"/></g></svg>';
+ const result=parseSvgPaths(nested,1,true);
+ assert.equal(result.splines.length,2);
+ const [a,b]=result.splines[0].knots;
+ // root scale 2; child meet scale 2 with 10 units horizontal centering.
+ approx(a.position.x,50);approx(a.position.y,-20);
+ approx(b.position.x,90);approx(b.position.y,-60);
+ approx(a.tangentOut.x,8);approx(a.tangentOut.y,0);
+ approx(b.tangentIn.x,-8);approx(b.tangentIn.y,0);
+ approx(result.splines[1].knots[0].position.x,6);
+ approx(result.splines[1].knots[0].position.y,-8);
+ assert.throws(()=>parseSvgPaths(nested),/opt-in viewport/);
+ const deep=parseSvg('<svg><svg x="-2" y="3" width="20" height="10"><g transform="scale(2)"><svg x="4" y="5" width="8" height="4" viewBox="0 0 2 2" preserveAspectRatio="none"><line x1="1" y1="1" x2="2" y2="2"/></svg></g></svg></svg>',.5,true);
+ approx(deep.knots[0].position.x,7);approx(deep.knots[0].position.y,-8.5);
+ approx(deep.knots[1].position.x,11);approx(deep.knots[1].position.y,-10.5);
+ const slice=parseSvg('<svg><svg width="10" height="20" viewBox="0 0 10 10" preserveAspectRatio="xMidYMid slice"><line x2="10" y2="10"/></svg></svg>',1,true);
+ approx(slice.knots[0].position.x,-5);approx(slice.knots[1].position.x,15);
+ approx(slice.knots[1].position.y,-20);
+ const empty=parseSvg('<svg><svg width="5" height="5"/><line x2="3"/></svg>',1,true);
+ approx(empty.knots[1].position.x,3);
+ for(const attrs of ['width="10"','height="10"','width="100%" height="10"','width="0" height="10"',
+  'width="10" height="-1"','width="10" height="10" x="5%"','width="10" height="10" y="2cm"',
+  'width="10" height="10" viewBox="0 0 0 1"','width="10" height="10" transform="scale(0)"'])
+   assert.throws(()=>parseSvg('<svg><svg '+attrs+'><line x2="1"/></svg></svg>',1,true),attrs);
+ for(const bad of ['<svg><svg width="10" height="10"><line x2="1"/></svg>',
+  '<svg><path d="M 0 0 L 1 1"><svg width="10" height="10"><line x2="1"/></svg></path></svg>',
+  '<svg><svg width="10" height="10"><line x2="1"/></svg></svg><svg><line x2="1"/></svg>',
+  '<svg>'+('<svg width="10" height="10">').repeat(16)+'<line x2="1"/>'+('</svg>').repeat(17),
+  '<svg><svg width="10" height="10">'+('<line x2="1"/>').repeat(33)+'</svg></svg>'])
+   assert.throws(()=>parseSvgPaths(bad,1,true));
+ }
+
 // Group export must preserve World positions and linear tangents, not
 // simply concatenate each spline's local SVG text.
 const {exportSvgGroup,collectSvgGroupGeometry}=require('../src/SplineSvgConverter');
@@ -416,14 +452,21 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
     assert(result.ok,result.error);assert.equal(shots,viewportShots+1);
     assert(calls.slice(viewportCalls).some(x=>x[0]==='set-property'&&x[1].path==='position'&&x[1].dump.value.x===50&&x[1].dump.value.y===0));
     selection=['selected-spline'];
+    const nestedSvgCalls=calls.length;
+    result=await methods.importSVGGroup('<svg><svg x="10" y="5" width="20" height="10" viewBox="0 0 10 5"><line x2="2" y2="1"/></svg><line x2="3"/></svg>',1,true);
+    assert(result.ok,result.error);assert.equal(result.paths,2);assert.equal(shots,viewportShots+2);
+    assert(calls.slice(nestedSvgCalls).some(x=>x[0]==='set-property'&&x[1].path==='position'&&x[1].dump.value.x===10&&x[1].dump.value.y===-5));
+    const invalidNestedCount=created;
+    result=await methods.importSVGGroup('<svg><svg width="10"><line x2="1"/></svg></svg>',1,true);
+    assert.equal(result.ok,false);assert.equal(created,invalidNestedCount);assert.equal(shots,viewportShots+2);
     const viewportGroupCalls=calls.length;
     result=await methods.importSVGGroup(nestedViewport,1,true);
-    assert(result.ok,result.error);assert.equal(result.paths,2);assert.equal(shots,viewportShots+2);
+    assert(result.ok,result.error);assert.equal(result.paths,2);assert.equal(shots,viewportShots+3);
     assert(calls.slice(viewportGroupCalls).some(x=>x[0]==='set-property'&&x[1].path==='position'&&x[1].dump.value.x===25&&x[1].dump.value.y===-17));
     selection=['selected-spline'];
     const invalidViewportCount=created;
     result=await methods.importSVGGroup('<svg viewBox="0 0 0 1"><line x2="1"/></svg>',1,true);
-    assert.equal(result.ok,false);assert.equal(created,invalidViewportCount);assert.equal(shots,viewportShots+2);
+    assert.equal(result.ok,false);assert.equal(created,invalidViewportCount);assert.equal(shots,viewportShots+3);
     selection=['group-node'];
     const exportCount=created,exportShots=shots,exportCalls=calls.length;
     result=await methods.exportSVGGroup();
