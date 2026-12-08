@@ -25,6 +25,7 @@ import {aabbFromCenterHalfExtents,primitiveEnclosure,rebasePrimitivePose,compile
 import { SplineModifiers } from './SplineModifiers';
 import {createModifierValues,type ModifierValues} from '../Core/SplineModifierMath';
 import {offsetFrameKey,buildSharedOffsetArc} from '../Core/SplineOffsetArcFrames';
+import {inspectFixedUpWorldBasis,idealWorldUpAxes} from '../Core/SplineCubicDeviation';
 import {SplineSpeedProfile} from './SplineSpeedProfile';
 import {rampPlaybackRate,playbackRampTime} from '../Core/SplineSpeedProfileMath';
 import { SplineEventCallbacks, type SplineEventCallback } from '../Core/SplineEventCallbacks';
@@ -2448,6 +2449,57 @@ export class SplineAnimate extends Component {
             Quat.multiply(worldRot,worldRot,Quat.fromEuler(new Quat(),o.x,o.y,o.z));
         }
         return worldRot;
+    }
+
+    /** Read-only eligibility diagnostic for a proposed normalized LOCAL
+     * arc-progress span. No collision query, pose write, or authority to
+     * narrow existing runtime clearance. Recheck on any context change. */
+    public inspectFrozenFrameAlignment(fromProgress:number,toProgress:number,dir:Direction=this._travelDirection){
+        const reject=(reason:string)=>Object.freeze({status:'unsupported' as const,reason});
+        const spline=this.source(),target=this.target||this.node;
+        const zero=(v:Vec3)=>v.x===0&&v.y===0&&v.z===0;
+        if(!spline||spline.count<2||spline.closed||target===spline.node||
+            spline.dimension!==SplineDimension.Space3D||!this.alignToSpline||
+            this.upMode!==SplineUpMode.World||this.forwardAxis!==ForwardAxis.PositiveZ||
+            !zero(this.rotationOffset)||!zero(this.splineOffset)||!zero(this.worldOffset)||
+            this.modifiers||this.enableLanePlacement||this.enableLaneChange||this.laneTransition||
+            this._junctionOffsetBlend||this.junctionMode!==JunctionMode.Off||
+            this.enableTrafficCapacity||this.easing!==Easing.Linear)
+            return reject('alignment-settings');
+        if(!Number.isFinite(fromProgress)||fromProgress<0||fromProgress>1||
+            !Number.isFinite(toProgress)||toProgress<0||toProgress>1||dir!==1&&dir!==-1)
+            return reject('progress-range');
+        const m=spline.node.worldMatrix,q=spline.node.worldRotation;
+        const unitAxes=[new Vec3(1,0,0),new Vec3(0,1,0),new Vec3(0,0,1)];
+        const nativeAxes=unitAxes.map(v=>Vec3.transformQuat(new Vec3(),v,q));
+        const witness=inspectFixedUpWorldBasis(
+            [m.m00,m.m04,m.m08,m.m01,m.m05,m.m09,m.m02,m.m06,m.m10],nativeAxes);
+        if(witness.status!=='eligible')return reject(witness.status);
+        const from=spline.evaluateByDistance(fromProgress),to=spline.evaluateByDistance(toProgress);
+        if(from.segment!==to.segment)return reject('knot-transition');
+        const bound=spline.boundSegmentFixedUpFrame(from.segment,witness.localUp,from.u,to.u,dir);
+        // The continuous bound excludes tiny derivatives and the native
+        // |up dot tangent| > .999 fallback (cross threshold .05).
+        if(bound.status!=='bounded')return reject(bound.reason);
+        let maxAxisError=0;
+        const mid=(fromProgress+toProgress)/2;
+        for(const p of [fromProgress,mid,toProgress]){
+            const tangent=Vec3.transformQuat(new Vec3(),spline.evaluateTangent(p),q);
+            const ideal=idealWorldUpAxes(tangent,dir);
+            if(!ideal)return reject('native-up-fallback');
+            const native=this.alignedWorldRotation(spline,p,0,dir);
+            for(let i=0;i<3;i++){
+                const v=Vec3.transformQuat(new Vec3(),unitAxes[i],native),expected=ideal[i];
+                const error=Math.hypot(v.x-expected.x,v.y-expected.y,v.z-expected.z);
+                if(!Number.isFinite(error)||error>1e-5)return reject('native-frame-mismatch');
+                maxAxisError=Math.max(maxAxisError,error);
+            }
+        }
+        // Samples are diagnostic witnesses only, not a continuous bound
+        // on Cocos quaternion/transform implementation errors.
+        return Object.freeze({status:'eligible' as const,model:'world-up-positive-z' as const,
+            localUp:witness.localUp,segment:from.segment,fromU:from.u,toU:to.u,direction:dir,
+            minUpCross:bound.minUpCross,maxAxisError,revision:spline.getRevision()});
     }
     /** Shared orientation evaluator for pose sampling and final writes.
      * TargetLocal up remains dependent on the current Target rotation;

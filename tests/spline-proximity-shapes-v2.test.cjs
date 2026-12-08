@@ -8,7 +8,7 @@ try{
  const {sweptSphereAabbEntry,aabbFromCenterHalfExtents,sweptSphereObbEntry,validProximityObb,sweptSphereCapsuleEntry,validProximityCapsule,sweepTranslatedPrimitive,sweepRigidPrimitive,compilePrimitivePoseMotion,rebasePrimitivePose}=
      require(path.join(out,'Core/SplineProximityShapes.js'));
  const {SplineProximityRegistry}=require(path.join(out,'Core/SplineProximity.js'));
- const {boundCubicChordEnvelope,planPiecewiseChordEnvelope,planProgressChordEnvelope,boundCubicTangentEnvelope,boundCubicFixedUpEnvelope,planPiecewisePoseEnvelope,planProgressPoseEnvelope,compileFrozenFramePieces}=require(path.join(out,'Core/SplineCubicDeviation.js'));
+ const {boundCubicChordEnvelope,planPiecewiseChordEnvelope,planProgressChordEnvelope,boundCubicTangentEnvelope,boundCubicFixedUpEnvelope,planPiecewisePoseEnvelope,planProgressPoseEnvelope,compileFrozenFramePieces,inspectFixedUpWorldBasis,idealWorldUpAxes}=require(path.join(out,'Core/SplineCubicDeviation.js'));
  const {bezier,segment,buildArcLUT,parameterAtDistance,bezierTangent,norm,cross,sub,mag,mul}=require(path.join(out,'Core/SplineMath.js'));
  const {buildProximityTriangleMesh,sweptSphereTriangleEntry,sweptSphereMeshEntry}=
      require(path.join(out,'Core/SplineProximityMesh.js'));
@@ -742,6 +742,7 @@ try{
  assert.equal(frozenRegistry.limitFrozenFramePieces(frozenOwner,[{...frozenBox,padding:.8}],0,0).status,'uncertain');
 
 
+ {
  // Restricted compiler reconstructs the target-local shape at each
  // ideal midpoint frame in world coordinates, not the endpoint frame.
  const rigidMatrix=[0,-1,0,1,0,0,0,0,1],rigidOrigin=p(10,20,3);
@@ -754,7 +755,7 @@ try{
  const mapRigid=v=>p(-v.y,v.x,v.z);
  const compiledControl=segment(poseLut.knots,0,false);
  const referencePlan=planPiecewisePoseEnvelope(poseLut,.1,.4,{
-     ...compileOpts,worldLinear:rigidMatrix,pivotRadius:1.1000001100000003});
+     ...compileOpts,worldLinear:rigidMatrix,pivotRadius:1.1*(1+1e-7)+Number.EPSILON});
  for(let i=0;i<compiled.pieces.length;i++){
      const piece=compiled.pieces[i],ref=referencePlan.pieces[i];
      const fw=mapRigid(frameAt(compiledControl,ref.frame.referenceU)[2]);
@@ -782,6 +783,26 @@ try{
  assert.equal(compiledRegistry.limitFrozenFramePieces({},compiled.pieces,0,.0001).status,'clear');
  compiledRegistry.set({},compiled.pieces[0].start,.3);
  assert.equal(compiledRegistry.limitFrozenFramePieces({},compiled.pieces,0,.0001).status,'uncertain');
+
+ }
+
+
+ {
+ // Native basis eligibility and ideal forward/reverse conventions.
+ const nativeMatrix=[0,-1,0,1,0,0,0,0,1],basis=[p(0,1),p(-1),p(0,0,1)];
+ const witness=inspectFixedUpWorldBasis(nativeMatrix,basis);
+ assert.equal(witness.status,'eligible');assert.deepEqual(witness.localUp,p(1));
+ assert(Object.isFrozen(witness.localUp));
+ assert.equal(inspectFixedUpWorldBasis(nativeMatrix,[p(1),p(0,1),p(0,0,1)]).status,'unsupported-transform');
+ assert.equal(inspectFixedUpWorldBasis([2,0,0,0,1,0,0,0,1],[p(1),p(0,1),p(0,0,1)]).status,'unsupported-transform');
+ assert.equal(inspectFixedUpWorldBasis([-1,0,0,0,1,0,0,0,1],[p(-1),p(0,1),p(0,0,1)]).status,'unsupported-transform');
+ assert.equal(idealWorldUpAxes(p(0,1),1),null);
+ assert.equal(idealWorldUpAxes(p(.01,1),1),null);
+ const positive=idealWorldUpAxes(p(1,0,1),1),negative=idealWorldUpAxes(p(1,0,1),-1);
+ near(mag(sub(positive[1],negative[1])),0);
+ near(mag(p(positive[0].x+negative[0].x,positive[0].y+negative[0].y,positive[0].z+negative[0].z)),0);
+ near(mag(p(positive[2].x+negative[2].x,positive[2].y+negative[2].y,positive[2].z+negative[2].z)),0);
+ }
 
  // Exact moving sphere against double-sided WORLD triangles.
  const tri=[p(4,-2,-2),p(4,2,-2),p(4,0,2)];

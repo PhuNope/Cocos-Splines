@@ -1117,3 +1117,36 @@ export function compileFrozenFramePieces(lut:ArcLUT,fromT:number,toT:number,
     }
     return finish(plan.reason);
 }
+
+/** Check that the engine's observed world quaternion basis agrees with the
+ * affine linear map used for positions. This is an eligibility witness,
+ * not an interval proof of native floating-point arithmetic. */
+export function inspectFixedUpWorldBasis(matrix:AffineLinearMetric,worldAxes:readonly V3[]):
+    Readonly<{status:'eligible';localUp:Readonly<V3>}|{status:'unsupported-transform'}>{
+    const m=snapshotAffineLinear(matrix);
+    const columns=[{x:m[0],y:m[3],z:m[6]},{x:m[1],y:m[4],z:m[7]},{x:m[2],y:m[5],z:m[8]}];
+    const dot=(a:V3,b:V3)=>a.x*b.x+a.y*b.y+a.z*b.z;
+    const reject=()=>Object.freeze({status:'unsupported-transform' as const});
+    if(!Array.isArray(worldAxes)||worldAxes.length!==3||
+        worldAxes.some(v=>!v||!axes.every(k=>Number.isFinite(v[k])))||
+        columns.some((v,i)=>Math.abs(dot(v,v)-1)>1e-8||
+            columns.some((w,j)=>i!==j&&Math.abs(dot(v,w))>1e-8))||
+        Math.abs(dot(M.cross(columns[0],columns[1]),columns[2])-1)>1e-8||
+        worldAxes.some((v,i)=>Math.abs(dot(v,v)-1)>1e-6||M.mag(M.sub(v,columns[i]))>1e-6))
+        return reject();
+    const right=M.norm(columns[0]),forward=M.norm(M.cross(right,columns[1])),
+        correctedUp=M.cross(forward,right);
+    return Object.freeze({status:'eligible' as const,localUp:Object.freeze({
+        x:right.y,y:correctedUp.y,z:forward.y})});
+}
+/** Ideal World-Up axes, following the same forward/negative-Z convention
+ * as the restricted SplineAnimate World-Up model. No fallback branch. */
+export function idealWorldUpAxes(worldTangent:V3,direction:1|-1):readonly V3[]|null{
+    if(!worldTangent||!axes.every(k=>Number.isFinite(worldTangent[k]))||
+        direction!==1&&direction!==-1||M.mag(worldTangent)<=M.EPS)return null;
+    const forward=M.norm(M.mul(worldTangent,direction)),upHint={x:0,y:1,z:0};
+    const raw=M.cross(upHint,forward);
+    if(M.mag(raw)<=.05)return null;
+    const right=M.norm(raw),correctedUp=M.cross(forward,right);
+    return [right,correctedUp,forward];
+}

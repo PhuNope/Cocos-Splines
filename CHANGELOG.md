@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added read-only restricted World Up alignment eligibility diagnostics; fixed compiler regression duplicate test declaration. Runtime safety policy unchanged.
+
 - Added restricted ideal fixed-up world-chord compiler from a rigid target-local primitive and proper world transform; cross-knot and unsupported transforms remain excluded, runtime unchanged.
 
 - Added indexed frozen-frame piece admission with explicit envelope/model padding and shared pair-test budget; no runtime activation or native pose certificate.
