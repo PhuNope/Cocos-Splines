@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add outward-interval endpoint knot frame continuity analysis and bounded traversal diagnostics; preserve full orbit guards.
+
 - Add experimental open cross-knot frozen-frame model with stationary full-orbit guards, shared budgets and unchanged runtime eligibility.
 
 - Add deterministic operator capture plan and original-log intake for unified native frozen-frame QA, including missing/next coverage and strict run identity checks.

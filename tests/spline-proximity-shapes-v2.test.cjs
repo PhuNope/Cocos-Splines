@@ -8,7 +8,7 @@ try{
  const {sweptSphereAabbEntry,aabbFromCenterHalfExtents,sweptSphereObbEntry,validProximityObb,sweptSphereCapsuleEntry,validProximityCapsule,sweepTranslatedPrimitive,sweepRigidPrimitive,compilePrimitivePoseMotion,rebasePrimitivePose,compilePositionThenRotation,snapshotTargetLocalPrimitive,sameFrozenGeometryValues,measureLocalPrimitiveDiscrepancy}=
      require(path.join(out,'Core/SplineProximityShapes.js'));
  const {SplineProximityRegistry}=require(path.join(out,'Core/SplineProximity.js'));
- const {boundCubicChordEnvelope,planPiecewiseChordEnvelope,planProgressChordEnvelope,boundCubicTangentEnvelope,boundCubicFixedUpEnvelope,planPiecewisePoseEnvelope,planProgressPoseEnvelope,compileFrozenFramePieces,compileCrossKnotFrozenFramePieces,inspectFixedUpWorldBasis,idealWorldUpAxes,sampleIdealFrozenFrame,measureFrozenFrameSampleError}=require(path.join(out,'Core/SplineCubicDeviation.js'));
+ const {boundCubicChordEnvelope,planPiecewiseChordEnvelope,planProgressChordEnvelope,boundCubicTangentEnvelope,boundCubicFixedUpEnvelope,planPiecewisePoseEnvelope,planProgressPoseEnvelope,compileFrozenFramePieces,compileCrossKnotFrozenFramePieces,analyzeKnotFrameContinuity,analyzeCrossKnotFrameContinuity,inspectFixedUpWorldBasis,idealWorldUpAxes,sampleIdealFrozenFrame,measureFrozenFrameSampleError}=require(path.join(out,'Core/SplineCubicDeviation.js'));
  const {bezier,segment,buildArcLUT,parameterAtDistance,bezierTangent,norm,cross,sub,mag,mul}=require(path.join(out,'Core/SplineMath.js'));
  const {buildProximityTriangleMesh,sweptSphereTriangleEntry,sweptSphereMeshEntry}=
      require(path.join(out,'Core/SplineProximityMesh.js'));
@@ -640,6 +640,45 @@ try{
     {position:p(6,0),tangentIn:p(-1,0),tangentOut:p(0),mode:4}
  ];
  const poseLut=buildArcLUT(poseKnots,false,32);
+ {
+ const opts={upHint:p(0,1,0)},left=[p(-3),p(-2),p(-1),p(0)],
+     aligned=[p(0),p(2),p(3),p(4)],corner=[p(0),p(0,0,1),p(0,0,2),p(0,0,3)],
+     reversal=[p(0),p(-1),p(-2),p(-3)];
+ const a=analyzeKnotFrameContinuity(left,aligned,opts);
+ assert.equal(a.status,'bounded');assert.equal(a.classification,'aligned');
+ assert(a.frameUpper<1e-6);assert(a.outgoingMinDerivative>a.incomingMinDerivative);
+ assert(Object.isFrozen(a));
+ const b=analyzeKnotFrameContinuity(left,corner,opts);
+ assert.equal(b.status,'bounded');assert.equal(b.classification,'corner');
+ assert(b.tangentLower<=Math.SQRT2&&b.tangentUpper>=Math.SQRT2);
+ assert(b.frameUpper>=Math.SQRT2&&b.frameUpper<=2);
+ const reverse=analyzeKnotFrameContinuity(left,aligned,{...opts,direction:-1});
+ assert.equal(reverse.classification,'aligned');assert(reverse.incomingMinDerivative>reverse.outgoingMinDerivative);
+ const rev=analyzeKnotFrameContinuity(left,reversal,opts);
+ assert.equal(rev.classification,'reversal');assert.equal(rev.frameUpper,2);
+ const oblique=[p(0),p(.3,.4,1),p(1,1,2),p(2,1,3)];
+ const ob=analyzeKnotFrameContinuity(left,oblique,opts);
+ assert.equal(ob.status,'bounded');
+ const f1=frameAt(left,1,1,opts.upHint),f2=frameAt(oblique,0,1,opts.upHint);
+ for(const v of [p(1),p(0,1),p(0,0,1),norm(p(1,2,3))]){
+  const transform=basis=>p(...['x','y','z'].map(k=>basis[0][k]*v.x+basis[1][k]*v.y+basis[2][k]*v.z));
+  assert(mag(sub(transform(f1),transform(f2)))<=ob.frameUpper+1e-12);
+ }
+ assert.equal(analyzeKnotFrameContinuity(left,[p(0),p(0),p(1),p(2)],opts).reason,'degenerate-tangent');
+ assert.equal(analyzeKnotFrameContinuity(left,[p(0),p(0,1),p(0,2),p(0,3)],opts).reason,'parallel-up');
+ assert.equal(analyzeKnotFrameContinuity(left,[p(.01),p(1),p(2),p(3)],opts).reason,'disconnected');
+ assert.throws(()=>analyzeKnotFrameContinuity(left,aligned,{...opts,alignedTolerance:1}),/threshold/);
+ const span=analyzeCrossKnotFrameContinuity(poseLut,.1,.9,{upHint:planarUp});
+ assert.equal(span.status,'bounded');assert.equal(span.expectedKnots,1);assert.equal(span.knots[0].knot,1);
+ assert.equal(span.knots[0].continuity.classification,'aligned');
+ assert(Object.isFrozen(span.knots));
+ const backward=analyzeCrossKnotFrameContinuity(poseLut,.5,.25,{upHint:planarUp,direction:-1});
+ assert.equal(backward.examined,1);assert.equal(backward.status,'bounded');
+ assert.equal(analyzeCrossKnotFrameContinuity(poseLut,.25,.5,{upHint:planarUp,maxKnots:0}).reason,'budget');
+ assert.equal(analyzeCrossKnotFrameContinuity(poseLut,.5,.5,{upHint:planarUp}).examined,0);
+ assert.equal(analyzeCrossKnotFrameContinuity(poseLut,.9,.1,{upHint:planarUp}).reason,'unsupported-range');
+ }
+
  const poseOpts={tolerance:.05,upHint:planarUp,pivotRadius:2,maxNodes:2048,maxPieces:256};
  const poseEnvelope=planPiecewisePoseEnvelope(poseLut,.1,.9,poseOpts);
  assert.equal(poseEnvelope.status,'bounded',poseEnvelope.reason);

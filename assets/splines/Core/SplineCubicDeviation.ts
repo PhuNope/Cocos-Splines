@@ -958,6 +958,104 @@ export function boundCubicFixedUpEnvelope(controls:CubicControls,upHint:V3,
         frameDisplacementFactor:Math.min(2,up(Math.sqrt(frobenius2)))});
 }
 
+
+/** Endpoint-only comparison of the two exact ideal constant-up frames
+ * associated with a shared knot. The displacement factor bounds the
+ * difference between these TWO rotations on a unit-radius point. It
+ * does not bound arbitrary intermediate rotations, nor prove C1
+ * derivative continuity, engine interpolation or native arithmetic. */
+export interface KnotFrameContinuityOptions{
+    readonly upHint:V3;
+    readonly direction?:1|-1;
+    readonly minUpCross?:number;
+    /** Diagnostic label threshold in unit-forward chord distance. */
+    readonly alignedTolerance?:number;
+}
+export type KnotFrameContinuity=
+    Readonly<{status:'unresolved';reason:'disconnected'|'degenerate-tangent'|'parallel-up'|'numeric-range'}>|
+    Readonly<{status:'bounded';reason:'proved';classification:'aligned'|'corner'|'reversal'|'indeterminate';
+        tangentLower:number;tangentUpper:number;frameUpper:number;
+        incomingMinDerivative:number;outgoingMinDerivative:number;
+        incomingMinUpCross:number;outgoingMinUpCross:number}>;
+/** Left/right controls refer to increasing parameter order. Direction
+ * changes both signed tangents and which side is incoming. Classification
+ * uses outward chord-distance intervals, not an acos threshold. */
+export function analyzeKnotFrameContinuity(left:CubicControls,right:CubicControls,
+    options:KnotFrameContinuityOptions):KnotFrameContinuity{
+    if(!finiteCubic(left)||!finiteCubic(right)||!options||!options.upHint||
+        !axes.every(k=>Number.isFinite(options.upHint[k]))||
+        options.direction!==undefined&&options.direction!==1&&options.direction!==-1)
+        throw Error('Invalid knot frame settings.');
+    const direction=options.direction??1,minUpCross=options.minUpCross??.05,
+        tolerance=options.alignedTolerance??1e-6;
+    if(!Number.isFinite(minUpCross)||minUpCross<=0||minUpCross>=1||
+        !Number.isFinite(tolerance)||tolerance<=0||tolerance>=.5)
+        throw Error('Invalid knot frame threshold.');
+    const fail=(reason:Extract<KnotFrameContinuity,{status:'unresolved'}>['reason']):KnotFrameContinuity=>
+        Object.freeze({status:'unresolved',reason});
+    if(!axes.every(k=>left[3][k]===right[0][k]))return fail('disconnected');
+    // Exact binary64 input controls; no rounded tangent is used as a
+    // certificate. The shared position must be identical.
+    const hint=axes.map(k=>[options.upHint[k],options.upHint[k]] as Interval) as unknown as IPoint;
+    const upUnit=normalizeIntervalPoint(hint,M.EPS);
+    if(!upUnit)return fail('parallel-up');
+    const derivative=(a:V3,b:V3)=>axes.map(k=>signedScale(difference(b[k],a[k]),3*direction)) as unknown as IPoint;
+    const a=derivative(left[2],left[3]),b=derivative(right[0],right[1]);
+    if(!finiteIntervalPoint(a)||!finiteIntervalPoint(b)||
+        !Number.isFinite(squared(a,true))||!Number.isFinite(squared(b,true)))return fail('numeric-range');
+    const first=normalizeIntervalPoint(direction===1?a:b,M.EPS),
+        second=normalizeIntervalPoint(direction===1?b:a,M.EPS);
+    if(!first||!second)return fail('degenerate-tangent');
+    const r1=normalizeIntervalPoint(intervalCross(upUnit.unit,first.unit),minUpCross),
+        r2=normalizeIntervalPoint(intervalCross(upUnit.unit,second.unit),minUpCross);
+    if(!r1||!r2)return fail('parallel-up');
+    const delta=intervalPointDifference(first.unit,second.unit);
+    const lower2=squared(delta,false),upper2=squared(delta,true);
+    const up1=intervalCross(first.unit,r1.unit),up2=intervalCross(second.unit,r2.unit);
+    const total2=up(up(squared(intervalPointDifference(r1.unit,r2.unit),true)+
+        squared(intervalPointDifference(up1,up2),true))+upper2);
+    if(![lower2,upper2,total2].every(Number.isFinite))return fail('numeric-range');
+    const tangentLower=Math.max(0,down(Math.sqrt(lower2))),tangentUpper=Math.min(2,up(Math.sqrt(upper2)));
+    const classification=tangentUpper<=tolerance?'aligned':
+        tangentLower>=2-tolerance?'reversal':
+        tangentLower>tolerance&&tangentUpper<2-tolerance?'corner':'indeterminate';
+    return Object.freeze({status:'bounded',reason:'proved',classification,tangentLower,tangentUpper,
+        frameUpper:Math.min(2,up(Math.sqrt(total2))),incomingMinDerivative:first.lower,
+        outgoingMinDerivative:second.lower,incomingMinUpCross:r1.lower,outgoingMinUpCross:r2.lower});
+}
+/** Bounded traversal over interior knots only. Exact boundary ownership
+ * matches the cross-knot compiler (zero-width side pieces included).
+ * Report every examined knot, including failures; a budget prefix is
+ * never a full range assessment. Closed wrap is not supported. */
+export function analyzeCrossKnotFrameContinuity(lut:ArcLUT,fromT:number,toT:number,
+    options:KnotFrameContinuityOptions&{maxKnots?:number}){
+    if(!lut||!Array.isArray(lut.knots)||!Number.isInteger(lut.segments)||lut.segments<1||
+        lut.segments!==M.segmentCount(lut.knots,lut.closed)||
+        !Number.isFinite(fromT)||fromT<0||fromT>1||!Number.isFinite(toT)||toT<0||toT>1||
+        !options||!options.upHint||!axes.every(k=>Number.isFinite(options.upHint[k]))||
+        options.direction!==undefined&&options.direction!==1&&options.direction!==-1||
+        options.minUpCross!==undefined&&(!Number.isFinite(options.minUpCross)||options.minUpCross<=0||options.minUpCross>=1)||
+        options.alignedTolerance!==undefined&&(!Number.isFinite(options.alignedTolerance)||options.alignedTolerance<=0||options.alignedTolerance>=.5))
+        throw Error('Invalid knot continuity range or settings.');
+    const maxKnots=options.maxKnots??127,direction=options.direction??1;
+    if(!Number.isInteger(maxKnots)||maxKnots<0||maxKnots>255)throw Error('Invalid knot continuity budget.');
+    const locate=(t:number)=>Math.min(lut.segments-1,Math.floor(t*lut.segments));
+    const from=locate(fromT),to=locate(toT),expectedKnots=Math.abs(to-from);
+    const knots:Readonly<{knot:number;continuity:KnotFrameContinuity}>[]=[];
+    const finish=(reason:'proved'|'budget'|'unsupported-range'|'unresolved-knot')=>
+        Object.freeze({status:reason==='proved'?'bounded' as const:'unresolved' as const,reason,
+            expectedKnots,examined:knots.length,knots:Object.freeze(knots)});
+    if(lut.closed||(fromT!==toT&&direction!==(toT>fromT?1:-1)))return finish('unsupported-range');
+    for(let i=from;direction*(to-i)>0;i+=direction){
+        if(knots.length>=maxKnots)return finish('budget');
+        const knot=direction===1?i+1:i;
+        const continuity=analyzeKnotFrameContinuity(M.segment(lut.knots,knot-1,false),
+            M.segment(lut.knots,knot,false),options);
+        knots.push(Object.freeze({knot,continuity}));
+    }
+    return finish(knots.some(k=>k.continuity.status==='unresolved')?'unresolved-knot':'proved');
+}
+
 /** Combined bound for a rigid primitive whose pivot follows a cubic and
  * whose orientation is an ideal constant-up frame. Position may be mapped
  * by a supplied affine metric; the frame is still LOCAL, with a common
