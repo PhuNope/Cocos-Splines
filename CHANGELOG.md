@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add unified raw native evidence gate across 68 positive, readback and rejection cells; fixed configuration, shared build/environment and cross-group duplicate rejection. No runtime admission change.
+
 - Add offline negative transform rejection evidence replay across 28 cells, including independent matrix and diagnostic consistency checks.
 
 - Add isolated unsupported transform rejection fixtures and negative witness regression; repair readback test aliasing.

@@ -113,3 +113,12 @@ node docs/native-qa/review-frozen-frame-rejection.cjs review rejection.json > re
 ```
 
 Fill exact build SHA, environment, repeats (1–5, default 3) and relative paths to all rejection completion logs. Default coverage is 84 reports across 28 cells. Reviewer reconstructs baseline straight 32-chord LUT pose, expected mutation matrices, independent determinant, scale and shear checks, all six diagnostic outcomes, unchanged sampled pose and owned registry cleanup. Keep blocked/canceled runs. Exit 0 means ready for manual review only, 1 malformed, 2 incomplete/inconsistent. This is not native certification or proof of deferred destruction; the original Orbit Sphere guard remains authoritative.
+
+## Unified native evidence gate
+
+```sh
+node docs/native-qa/review-frozen-frame-unified.cjs template > native-evidence.json
+node docs/native-qa/review-frozen-frame-unified.cjs review native-evidence.json > native-evidence-review.json
+```
+
+Fill one full build SHA and environment, then add raw relative report paths to the four groups: positive (24 cells), identity readback (8), hierarchy readback (8), rejection (28). The default 3 independent Play repeats require 204 raw reports across 68 cells; allowed repeats 3–5. Gate pins readback sample count 17, settle 8, timeout 120, allowance .001. Both readback profiles require schema v2 world matrices. The tool replays the existing reviewers directly, rejects summaries/session blobs, reused paths, duplicate raw bytes and mixed builds, and keeps failures. Exit 0 means ready for manual review only, 1 malformed, 2 incomplete/inconsistent. Scope is operator-reported independent Play; do not extract same-session records as independent evidence. Hashes cannot attest provenance. Native execution and continuous arithmetic/physics interpolation proof remain mandatory before considering admission relaxation. No runtime permission is granted by this gate.
