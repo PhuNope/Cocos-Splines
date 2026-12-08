@@ -3,8 +3,9 @@ import { SplineKnot, TangentMode } from './SplineKnot';
 import * as M from './SplineMath';
 import {resampleSpline, adaptiveResampleSpline, ResampleOptions, ResampleResult, AdaptiveResampleOptions, AdaptiveResampleResult} from './SplineResampleMath';
 import {simplifySpline, SimplifyOptions} from './SplineSimplifyMath';
-import {verifyTopologyReadback,DEFAULT_ADAPTIVE_CORNER_ANGLE,boundCubicChordEnvelope,planProgressChordEnvelope,boundCubicTangentEnvelope,boundCubicFixedUpEnvelope,planProgressPoseEnvelope} from './SplineCubicDeviation';
-import type {AffineLinearMetric,PiecewiseDeviationBound,PiecewiseChordOptions,PiecewisePoseOptions} from './SplineCubicDeviation';
+import {verifyTopologyReadback,DEFAULT_ADAPTIVE_CORNER_ANGLE,boundCubicChordEnvelope,planProgressChordEnvelope,boundCubicTangentEnvelope,boundCubicFixedUpEnvelope,planProgressPoseEnvelope,compileFrozenFramePieces} from './SplineCubicDeviation';
+import type {AffineLinearMetric,PiecewiseDeviationBound,PiecewiseChordOptions,PiecewisePoseOptions,FrozenFrameCompileOptions} from './SplineCubicDeviation';
+import type {ProximityPrimitive} from './SplineProximityShapes';
 import { registerGizmos } from 'db://cocos-gizmos/RegisterGizmos';
 import { SplineContainerGizmos } from '../Editor/SplineContainerGizmos';
 import { closestParameter } from './SplineProjectionMath';
@@ -197,6 +198,20 @@ export class SplineContainer extends Component {
         const worldLinear:AffineLinearMetric|undefined=worldMetric?
             [m.m00,m.m04,m.m08,m.m01,m.m05,m.m09,m.m02,m.m06,m.m10]:undefined;
         return planProgressPoseEnvelope(lut,fromProgress,toProgress,{...options,worldLinear});
+    }
+    /** Compile using the same resolved LUT and world transform as the
+     * evaluator. Progress is normalized LOCAL arc distance, never a
+     * linear interpolation of cubic parameter or world travel distance. */
+    public compileProgressFrozenFramePieces(fromProgress:number,toProgress:number,
+        localShape:ProximityPrimitive,options:Omit<FrozenFrameCompileOptions,'worldLinear'|'worldOrigin'>){
+        if(!Number.isFinite(fromProgress)||fromProgress<0||fromProgress>1||
+            !Number.isFinite(toProgress)||toProgress<0||toProgress>1)
+            throw Error('Invalid frozen-frame compiler progress.');
+        const lut=this.ensure(),m=this.node.worldMatrix;
+        return compileFrozenFramePieces(lut,M.parameterAtDistance(lut,fromProgress*lut.total),
+            M.parameterAtDistance(lut,toProgress*lut.total),localShape,{...options,
+                worldLinear:[m.m00,m.m04,m.m08,m.m01,m.m05,m.m09,m.m02,m.m06,m.m10],
+                worldOrigin:{x:m.m12,y:m.m13,z:m.m14}});
     }
     public get length():number{return this.ensure().total;}
     public get count():number{return this.knots.length;}

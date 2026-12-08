@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added explicit static shadow comparison of sampled orbit-sphere lookahead and frozen-frame envelope queries; no automatic runtime use or movement authority.
+
 - Added immutable same-pose target-local collider and hierarchy/transform witness diagnostics; fixed signed-zero regression assertion. Runtime admission unchanged.
 
 - Added read-only restricted World Up alignment eligibility diagnostics; fixed compiler regression duplicate test declaration. Runtime safety policy unchanged.

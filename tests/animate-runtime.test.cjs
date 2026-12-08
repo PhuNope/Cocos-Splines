@@ -615,6 +615,34 @@ try {
       body.enabled=false;assert(!f.isFrozenFrameGeometryCurrent(witness));body.enabled=true;
       f.target.worldPosition.x=.01;assert(!f.isFrozenFrameGeometryCurrent(witness));f.target.worldPosition.x=0;
       road.node.worldMatrix.m12=.001;assert(!f.isFrozenFrameGeometryCurrent(witness));
+      road.node.worldMatrix.m12=0;
+      // Explicit diagnostic only. Mock compiler output here to test the
+      // adapter/registry handoff independently of the native alignment stub.
+      const originalCompiler=road.compileProgressFrozenFramePieces;
+      const registryBefore=splineProximityRegistry.size;
+      road.compileProgressFrozenFramePieces=(_from,_to,shape)=>({
+        status:'bounded',reason:'proved',visited:1,pieces:[{
+          start:{x:0,y:0,z:0},end:{x:2,y:0,z:0},shape,padding:.01}]});
+      const opts={tolerance:.05,modelAllowance:.001};
+      const shadow=f.compareFrozenFrameLookahead(0,.2,opts,1);
+      assert.equal(shadow.status,'compared',shadow.reason);
+      assert.equal(shadow.comparison,'both-clear');assert.equal(shadow.pieceCount,1);
+      assert.equal(f.currentProgress,0);assert.equal(f.target.worldPosition.x,0);
+      assert.equal(splineProximityRegistry.size,registryBefore);
+      const shadowObstacle={};
+      splineProximityRegistry.set(shadowObstacle,new Vec3(1,.8,0),.05);
+      const narrow=f.compareFrozenFrameLookahead(0,.2,opts,1);
+      assert.equal(narrow.status,'compared',narrow.reason);
+      assert.equal(narrow.comparison,'orbit-limited-only');
+      const budget=f.compareFrozenFrameLookahead(0,.2,{...opts,maxPairTests:0},1);
+      assert.equal(budget.comparison,'inconclusive');
+      splineProximityRegistry.remove(shadowObstacle);
+      road.compileProgressFrozenFramePieces=()=>({status:'unresolved',reason:'budget',
+          visited:1,pieces:[],covered:{segment:0,u:0}});
+      assert.equal(f.compareFrozenFrameLookahead(0,.2,opts,1).status,'incomplete');
+      assert.equal(f.compareFrozenFrameLookahead(0,.2,{...opts,modelAllowance:0},1).status,'unavailable');
+      assert.equal(f.compareFrozenFrameLookahead(.2,0,opts,1).status,'unavailable');
+      road.compileProgressFrozenFramePieces=originalCompiler;
       road.node.worldMatrix=saved;f.onDisable();
     }
     // Physical headway treats registered positions as stationary during

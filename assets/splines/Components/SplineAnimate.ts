@@ -26,6 +26,7 @@ import { SplineModifiers } from './SplineModifiers';
 import {createModifierValues,type ModifierValues} from '../Core/SplineModifierMath';
 import {offsetFrameKey,buildSharedOffsetArc} from '../Core/SplineOffsetArcFrames';
 import {inspectFixedUpWorldBasis,idealWorldUpAxes} from '../Core/SplineCubicDeviation';
+import type {FrozenFrameCompileOptions} from '../Core/SplineCubicDeviation';
 import {SplineSpeedProfile} from './SplineSpeedProfile';
 import {rampPlaybackRate,playbackRampTime} from '../Core/SplineSpeedProfileMath';
 import { SplineEventCallbacks, type SplineEventCallback } from '../Core/SplineEventCallbacks';
@@ -2581,6 +2582,64 @@ export class SplineAnimate extends Component {
             next.collider===witness.collider&&next.alignment.revision===witness.alignment.revision&&
             next.nodes.length===witness.nodes.length&&next.nodes.every((n,i)=>n===witness.nodes[i])&&
             sameFrozenGeometryValues(next.values,witness.values);
+    }
+
+    /** Explicit shadow diagnostic; not called by update(), does not
+     * grant permission to move or mutate reservations, poses or occupants.
+     * The sampled static orbit-sphere forecast is the comparison baseline,
+     * not a continuous oracle. Both queries contribute registry telemetry.
+     * Positive caller-supplied modelAllowance is an experimental value,
+     * not a proof of native arithmetic or pose-write interpolation error. */
+    public compareFrozenFrameLookahead(fromProgress:number,toProgress:number,
+        options:Pick<FrozenFrameCompileOptions,'tolerance'|'maxDepth'|'maxNodes'|'maxPieces'>&{
+            modelAllowance:number;maxPairTests?:number},dir:Direction=this._travelDirection){
+        const unavailable=(reason:string)=>Object.freeze({status:'unavailable' as const,reason});
+        if(!options||!Number.isFinite(options.modelAllowance)||options.modelAllowance<=0||
+            options.modelAllowance>100||!Number.isFinite(options.tolerance)||options.tolerance<=0||
+            options.maxPairTests!==undefined&&(!Number.isInteger(options.maxPairTests)||
+                options.maxPairTests<0||options.maxPairTests>MAX_PRIMITIVE_PAIR_TESTS))
+            return unavailable('settings');
+        if(!Number.isFinite(fromProgress)||!Number.isFinite(toProgress)||
+            fromProgress<0||fromProgress>1||toProgress<0||toProgress>1||
+            (dir!==1&&dir!==-1)||dir*(toProgress-fromProgress)<0)
+            return unavailable('progress-range');
+        try{
+            const witness=this.captureFrozenFrameGeometry(fromProgress,toProgress,dir);
+            if(witness.status!=='eligible')return unavailable(witness.reason);
+            const spline=witness.spline;
+            const plan=spline.compileProgressFrozenFramePieces(fromProgress,toProgress,witness.localShape,{
+                tolerance:options.tolerance,maxDepth:options.maxDepth,maxNodes:options.maxNodes,
+                maxPieces:options.maxPieces,upHint:witness.alignment.localUp,direction:dir});
+            if(!this.isFrozenFrameGeometryCurrent(witness))return unavailable('stale-witness');
+            // Never compare a certified prefix as if it were the entire
+            // request. Keep the unresolved reason and bounded work evidence.
+            if(plan.status!=='bounded'||plan.pieces.length===0)
+                return Object.freeze({status:'incomplete' as const,reason:plan.reason,
+                    pieceCount:plan.pieces.length,visited:plan.visited,covered:plan.covered});
+            const span=trafficArcSpan(compileTrafficWorldArc(headwayWorldArc(spline)),fromProgress,dir,toProgress);
+            if(span.availableDistance===0&&fromProgress!==toProgress)return unavailable('zero-world-arc');
+            const radius=this.physicalProximityRadius(),gap=this.proximitySafetyGap;
+            if(!this.isFrozenFrameGeometryCurrent(witness))return unavailable('stale-witness');
+            // The existing lookahead skips stationary spans. Explicitly
+            // check a stationary orbit sphere here to compare overlap.
+            const baseline=span.availableDistance===0?(()=>{
+                const report=splineProximityRegistry.limit(this,()=>spline.evaluateWorldPosition(fromProgress),radius,gap,2);
+                return Object.freeze({reason:report.limited?'obstacle' as const:'clear' as const,
+                    requestedDistance:0,coveredDistance:0,availableDistance:0,obstacle:report.obstacle,windows:1});
+            })():forecastTrafficProximity({owner:this,span,registry:splineProximityRegistry,
+                evaluateWorldPosition:p=>spline.evaluateWorldPosition(p),requestedDistance:span.availableDistance,
+                radius,safetyGap:gap,samples:this.proximitySweepSamples,predictionSeconds:0});
+            if(!this.isFrozenFrameGeometryCurrent(witness))return unavailable('stale-witness');
+            const frozen=splineProximityRegistry.limitFrozenFramePieces(this,plan.pieces,gap,
+                options.modelAllowance,options.maxPairTests);
+            if(!this.isFrozenFrameGeometryCurrent(witness))return unavailable('stale-witness');
+            const comparison=baseline.reason==='budget'||frozen.status==='budget'?'inconclusive':
+                baseline.reason==='clear'?(frozen.status==='clear'?'both-clear':'frozen-uncertain-only'):
+                frozen.status==='clear'?'orbit-limited-only':'both-limited';
+            return Object.freeze({status:'compared' as const,comparison,baseline,frozen,
+                pieceCount:plan.pieces.length,visited:plan.visited,modelAllowance:options.modelAllowance,
+                maxPadding:plan.pieces.reduce((max,p)=>Math.max(max,p.padding),0)});
+        }catch{return unavailable('comparison-unavailable');}
     }
     /** Shared orientation evaluator for pose sampling and final writes.
      * TargetLocal up remains dependent on the current Target rotation;
