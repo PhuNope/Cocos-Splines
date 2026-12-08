@@ -153,6 +153,7 @@ checkRel('examples/installable/GeometryGraph/NativeLodQaFixture.md');
 checkRel('docs/native-qa/comparison-template.json');
 checkRel('docs/native-qa/README.md');
 checkRel('docs/native-qa/review-frozen-frame.cjs');
+checkRel('docs/native-qa/review-frozen-frame-matrix.cjs');
 checkRel('docs/native-qa/FROZEN_FRAME_ACCEPTANCE.md');
 checkRel('examples/installable/Performance/NativeFrozenFrameProbe.ts');
 checkRel('examples/installable/Performance/NativeFrozenFrameFixture.ts');

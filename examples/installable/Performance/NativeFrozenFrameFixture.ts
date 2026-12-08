@@ -10,7 +10,7 @@ const {ccclass,property}=_decorator;
 interface FixtureRun{
     root:Node;follower:SplineAnimate;probe:CocosSplinesNativeFrozenFrameProbe;
     source:SplineContainer;obstacle:Node|null;config:ReturnType<typeof frozenFrameFixture>;
-    frames:number;warmup:number;timeout:number;
+    frames:number;warmup:number;timeout:number;buildSha:string;runLabel:string;
 }
 /** One case per Play session. No global registry clear, no user node
  * changes, no automatic motion admission. Wait for native bounds. */
@@ -79,7 +79,7 @@ export class CocosSplinesNativeFrozenFrameFixture extends Component{
             follower.setCurrentSpline(source,config.from,config.direction);follower.pause();
             if(obstacle&&config.obstacle)splineProximityRegistry.set(obstacle,obstacle.worldPosition,config.obstacle.radius);
             this.run={root,follower,probe,source,obstacle,config,frames:0,
-                warmup:this.warmupFrames,timeout:this.timeoutFrames};
+                warmup:this.warmupFrames,timeout:this.timeoutFrames,buildSha:sha,runLabel:probe.runLabel};
             return true;
         }catch(e){
             if(obstacle)splineProximityRegistry.remove(obstacle);
@@ -115,8 +115,11 @@ export class CocosSplinesNativeFrozenFrameFixture extends Component{
         r.root.active=false;splineProximityRegistry.remove(r.follower);
         r.root.removeFromParent();r.root.destroy();
         console.log('[CocosSplinesFrozenFrameFixture] '+JSON.stringify({
-            caseId:r.config.caseId,status,reason,frames:r.frames,capsule:r.config.capsule,
-            direction:r.config.direction,ownedOccupantsRemoved:!splineProximityRegistry.get(r.follower)&&
+            schema:'cocos-splines/frozen-frame-fixture-run/v1',buildSha:r.buildSha,runLabel:r.runLabel,
+            caseId:r.config.caseId,status,reason,frames:r.frames,warmupFrames:r.warmup,timeoutFrames:r.timeout,
+            capsule:r.config.capsule,direction:r.config.direction,config:r.config,
+            probeJson:status==='captured'?this.reportJson:null,
+            ownedOccupantsRemoved:!splineProximityRegistry.get(r.follower)&&
                 (!r.obstacle||!splineProximityRegistry.get(r.obstacle)),nativeAcceptance:'NOT_CERTIFIED'}));
     }
     public cancelFixture():void{this.finish('canceled','Operator canceled.');}

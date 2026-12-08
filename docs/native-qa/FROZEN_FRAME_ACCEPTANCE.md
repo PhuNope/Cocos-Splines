@@ -50,3 +50,16 @@ remains authoritative. Native execution: NOT RUN.
 ## Automatic isolated fixture
 
 Install Examples again; add `CocosSplinesNativeFrozenFrameFixture` to an empty scene node. Set Build SHA, Case ID FF01–FF06, Reverse and Capsule (off = Box). Enable Auto Start and press Play. The fixture creates a straight +Z spline, paused follower with native collider and optional explicitly registered stationary sphere (not a physics response body). It waits for native bounds and registry readiness, then captures the same JSON as the manual probe, deactivates and destroys only owned nodes, removes owned registry entries and logs cleanup. It refuses a nonempty proximity registry; never clears foreign entries. A bounds timeout or changed state is BLOCKED, not PASS. Scene transform must be identity. Run fresh Play for each of 24 case/direction/shape combinations; preserve the probe and fixture logs separately. The fixture does not simulate actual moving native collisions or certify deferred destruction. Native NOT RUN.
+
+## Multi-run matrix review
+
+Use the updated fixture with embedded probe/cleanup record schema `cocos-splines/frozen-frame-fixture-run/v1`. Save exactly one `[CocosSplinesFrozenFrameFixture]` completion line (or its JSON) per file. It now embeds the exact probe JSON and build/config identity; older fixture logs cannot establish this pairing. Give each fresh Play repeat a distinct Run Label within its case/shape/direction cell (r01, r02, r03). Retain blocked/canceled runs, do not discard failures. Setup failures before a fixture run is created are console warnings and must be documented separately; missing cells remain incomplete.
+
+From extension directory:
+
+```sh
+node docs/native-qa/review-frozen-frame-matrix.cjs template > matrix.json
+node docs/native-qa/review-frozen-frame-matrix.cjs review matrix.json > matrix-review.json
+```
+
+Fill full Build SHA, environment, repeats (2–5; default 3 = 72 runs), and `runs` with relative paths to all completion logs. One manifest per exact build/environment. The reviewer verifies all 24 cells, identity, fixed configuration, pose, diagnostic predicates, work budgets, cleanup, unique labels and hashes. It summarizes min/median/max work counts, not performance timings. Exit 0 means ready for manual review only, 1 malformed, 2 incomplete/inconsistent. Synthetic fixtures are not native evidence; independent execution and deferred cleanup are not attested. Orbit Sphere remains authoritative.
