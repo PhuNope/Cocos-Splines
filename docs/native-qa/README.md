@@ -660,3 +660,7 @@ See [TRAIN_PERFORMANCE.md](TRAIN_PERFORMANCE.md). `gate-native-train.cjs init bu
 
 ### Native Train acceptance pack
 See [TRAIN_ACCEPTANCE.md](TRAIN_ACCEPTANCE.md) for the combined NT01–NT16 raw performance/budget matrix and 12 candidate-build manual observations. `review-native-train-acceptance.cjs` never grants native certification or release approval.
+
+## Frozen-frame native diagnostic
+
+See [FROZEN_FRAME_ACCEPTANCE.md](FROZEN_FRAME_ACCEPTANCE.md) for the six-case operator-owned scene probe and offline evidence reviewer. Native NOT RUN; no automatic certification.

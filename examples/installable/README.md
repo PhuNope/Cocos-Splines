@@ -258,3 +258,7 @@ See [Performance/PopulationBenchmarkSetup.md](Performance/PopulationBenchmarkSet
 **Portable Object Bender V28:** [ObjectBender/PortableBenderV28Setup.md](ObjectBender/PortableBenderV28Setup.md) and PortableBenderV28.json provide a persistent Edit Mode authoring fixture with nested nodes and shared saved assets. Map placeholder UUIDs to actual Mesh/Material assets before import. Native OB01–OB09 NOT RUN.
 
 **Rotating Proximity:** Traffic/RotatingProximityExample.ts runs an isolated envelope/OBB/mesh comparison; Traffic/RotatingProximitySetup.md describes the separate visual native scene and RC01–RC08 acceptance checklist.
+
+## Frozen-frame native diagnostic
+
+Install Examples adds Performance/NativeFrozenFrameProbe.ts. Attach it to a scene node, assign a paused follower and capture one static QA case at a time. See extension docs/native-qa/FROZEN_FRAME_ACCEPTANCE.md. This does not enable new runtime admission.
