@@ -8,7 +8,7 @@ try{
  const {sweptSphereAabbEntry,aabbFromCenterHalfExtents,sweptSphereObbEntry,validProximityObb,sweptSphereCapsuleEntry,validProximityCapsule,sweepTranslatedPrimitive,sweepRigidPrimitive,compilePrimitivePoseMotion,rebasePrimitivePose,compilePositionThenRotation,snapshotTargetLocalPrimitive,sameFrozenGeometryValues,measureLocalPrimitiveDiscrepancy}=
      require(path.join(out,'Core/SplineProximityShapes.js'));
  const {SplineProximityRegistry}=require(path.join(out,'Core/SplineProximity.js'));
- const {boundCubicChordEnvelope,planPiecewiseChordEnvelope,planProgressChordEnvelope,boundCubicTangentEnvelope,boundCubicFixedUpEnvelope,planPiecewisePoseEnvelope,planProgressPoseEnvelope,compileFrozenFramePieces,compileCrossKnotFrozenFramePieces,compileAdaptiveKnotFrozenFramePieces,analyzeKnotFrameContinuity,analyzeCrossKnotFrameContinuity,inspectFixedUpWorldBasis,idealWorldUpAxes,sampleIdealFrozenFrame,measureFrozenFrameSampleError}=require(path.join(out,'Core/SplineCubicDeviation.js'));
+ const {boundCubicChordEnvelope,planPiecewiseChordEnvelope,planProgressChordEnvelope,boundCubicTangentEnvelope,boundCubicFixedUpEnvelope,planPiecewisePoseEnvelope,planProgressPoseEnvelope,compileFrozenFramePieces,compileCrossKnotFrozenFramePieces,compileAdaptiveKnotFrozenFramePieces,compileClosedLoopFrozenFramePieces,analyzeKnotFrameContinuity,analyzeCrossKnotFrameContinuity,inspectFixedUpWorldBasis,idealWorldUpAxes,sampleIdealFrozenFrame,measureFrozenFrameSampleError}=require(path.join(out,'Core/SplineCubicDeviation.js'));
  const {bezier,segment,buildArcLUT,parameterAtDistance,bezierTangent,norm,cross,sub,mag,mul}=require(path.join(out,'Core/SplineMath.js'));
  const {buildProximityTriangleMesh,sweptSphereTriangleEntry,sweptSphereMeshEntry}=
      require(path.join(out,'Core/SplineProximityMesh.js'));
@@ -897,6 +897,60 @@ try{
  const offsetBridge=offsetPlan.pieces.find(x=>x.start.x===x.end.x&&x.start.y===x.end.y&&x.start.z===x.end.z);
  near(mag(sub(offsetBridge.shape.center,offsetBridge.start)),.5);
  assert(offsetBridge.padding<=cornerOpts.tolerance);
+
+ {
+ // Closed rectangle, constant nonzero derivatives on both sides of
+ // every corner, Y-up. Distinct seam frames must not be omitted.
+ const loop=buildArcLUT([
+    {position:p(0),tangentIn:p(0,0,1),tangentOut:p(1),mode:4},
+    {position:p(3),tangentIn:p(-1),tangentOut:p(0,0,1),mode:4},
+    {position:p(3,0,3),tangentIn:p(0,0,-1),tangentOut:p(-1),mode:4},
+    {position:p(0,0,3),tangentIn:p(1),tangentOut:p(0,0,-1),mode:4}],true,32);
+ const opts={...cornerOpts,wrap:true};
+ const seam=compileClosedLoopFrozenFramePieces(loop,.9,.1,localCapsule,opts);
+ assert.equal(seam.status,'bounded',seam.reason);
+ assert.equal(seam.seamBridges,1);assert.equal(seam.knotBridges,0);assert.equal(seam.coveredSpan,1);
+ const bridge=seam.pieces.find(x=>x.shape.kind==='sphere');
+ assert.deepEqual(bridge.start,p(0));assert.deepEqual(bridge.end,p(0));
+ assert(bridge.shape.radius>=1.1);assert(Object.isFrozen(bridge.shape));
+ for(let i=1;i<seam.pieces.length;i++)assert.deepEqual(seam.pieces[i-1].end,seam.pieces[i].start);
+ const reverse=compileClosedLoopFrozenFramePieces(loop,.1,.9,localCapsule,{...opts,direction:-1});
+ assert.equal(reverse.status,'bounded',reverse.reason);assert.equal(reverse.seamBridges,1);
+ assert.deepEqual(reverse.pieces[0].start,seam.pieces.at(-1).end);
+ assert.deepEqual(reverse.pieces.at(-1).end,seam.pieces[0].start);
+ const stationary=compileClosedLoopFrozenFramePieces(loop,.5,.5,localCapsule,{...opts,wrap:false});
+ assert.equal(stationary.status,'bounded',stationary.reason);assert.equal(stationary.seamBridges,0);
+ const full=compileClosedLoopFrozenFramePieces(loop,.5,.5,localCapsule,opts);
+ assert.equal(full.status,'bounded',full.reason);assert.equal(full.seamBridges,1);assert.equal(full.knotBridges,3);
+ assert.deepEqual(full.from,full.to);assert.equal(full.coveredSpan,1);
+ const boundary=compileClosedLoopFrozenFramePieces(loop,1,0,localCapsule,opts);
+ assert.equal(boundary.status,'bounded',boundary.reason);assert.equal(boundary.pieces.length,3);
+ assert.equal(boundary.seamBridges,1);
+ const backBoundary=compileClosedLoopFrozenFramePieces(loop,0,1,localCapsule,{...opts,direction:-1});
+ assert.equal(backBoundary.status,'bounded',backBoundary.reason);assert.equal(backBoundary.pieces.length,3);
+ const noWrap=compileClosedLoopFrozenFramePieces(loop,.1,.6,localCapsule,{...opts,wrap:false});
+ assert.equal(noWrap.status,'bounded',noWrap.reason);assert.equal(noWrap.knotBridges,2);assert.equal(noWrap.seamBridges,0);
+ assert.equal(compileClosedLoopFrozenFramePieces(loop,.1,.9,localCapsule,opts).reason,'knot-transition');
+ assert.equal(compileClosedLoopFrozenFramePieces(loop,.9,.1,localCapsule,{...opts,wrap:false}).reason,'knot-transition');
+ assert.equal(compileClosedLoopFrozenFramePieces(loop,.9,.1,localCapsule,{...opts,maxPieces:2}).reason,'budget');
+ const limited=compileClosedLoopFrozenFramePieces(loop,.9,.1,localCapsule,{...opts,maxPieces:3,maxNodes:2});
+ assert.equal(limited.status,'bounded',limited.reason);assert.equal(limited.pieces.length,3);assert.equal(limited.visited,2);
+ const partial=compileClosedLoopFrozenFramePieces(loop,.9,.6,localCapsule,{...opts,maxPieces:3,maxNodes:2});
+ assert.equal(partial.status,'unresolved');assert.equal(partial.reason,'budget');assert.equal(partial.coveredSpan,0);
+ assert(partial.pieces.length<=3);assert(partial.visited<=2);
+ assert.equal(compileCrossKnotFrozenFramePieces(loop,.1,.6,localCapsule,opts).reason,'knot-transition');
+ const reg=new SplineProximityRegistry(),obstacle={};
+ assert.equal(reg.limitFrozenFramePieces({},seam.pieces,0,.001).status,'clear');
+ reg.set(obstacle,p(0,.8),.1);
+ const hit=reg.limitFrozenFramePieces({},seam.pieces,0,.001);
+ assert.equal(hit.status,'uncertain');assert.equal(hit.clearedPieces,seam.pieces.indexOf(bridge));
+ assert.equal(hit.possibleObstacle,obstacle);
+ const transformed=compileClosedLoopFrozenFramePieces(loop,.9,.1,localCapsule,{...opts,
+    worldLinear:[0,-1,0,1,0,0,0,0,1],worldOrigin:p(10,-5,3)});
+ assert.equal(transformed.status,'bounded',transformed.reason);
+ assert.deepEqual(transformed.pieces.find(x=>x.shape.kind==='sphere').start,p(10,-5,3));
+ assert.throws(()=>compileClosedLoopFrozenFramePieces(straightLut,.9,.1,localCapsule,opts),/settings/);
+ }
 
  // Independent fixed-axis geodesic replay. Do not use the production
  // continuity analyzer, frame evaluator or padding arithmetic as oracle.

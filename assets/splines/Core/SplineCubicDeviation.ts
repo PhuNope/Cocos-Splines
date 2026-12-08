@@ -1180,7 +1180,7 @@ export function compileAdaptiveKnotFrozenFramePieces(lut:ArcLUT,fromT:number,toT
 }
 function compileFrozenFrameModel(lut:ArcLUT,fromT:number,toT:number,
     localShape:ProximityPrimitive,options:FrozenFrameCompileOptions,allowKnots:boolean,
-    adaptive=false):FrozenFrameCompileResult{
+    adaptive=false,allowClosed=false):FrozenFrameCompileResult{
     if(!lut||!Array.isArray(lut.knots)||!Number.isInteger(lut.segments)||lut.segments<1||
         lut.segments!==M.segmentCount(lut.knots,lut.closed)||
         !Number.isFinite(fromT)||fromT<0||fromT>1||!Number.isFinite(toT)||toT<0||toT>1||
@@ -1206,7 +1206,7 @@ function compileFrozenFrameModel(lut:ArcLUT,fromT:number,toT:number,
         Math.abs(dot(M.cross(columns[0],columns[1]),columns[2])-1)>1e-8)
         return finish('unsupported-transform');
     if(!allowKnots&&from.segment!==to.segment)return finish('knot-transition');
-    if(allowKnots&&(lut.closed||
+    if(allowKnots&&((lut.closed&&!allowClosed)||
         (fromT!==toT&&(options.direction??1)!==(toT>fromT?1:-1))))
         return finish('knot-transition');
     // Reserve every bridge up front. At least one cubic piece per
@@ -1292,6 +1292,89 @@ function compileFrozenFrameModel(lut:ArcLUT,fromT:number,toT:number,
     }
     if(plan.status==='bounded'&&allowKnots&&knotBridges!==transitions)return finish('knot-transition');
     return finish(plan.reason);
+}
+
+
+/** Closed-loop range with explicit seam crossing. wrap=false preserves
+ * the selected parameter side at 0/1. wrap=true crosses the seam once;
+ * equal parameters mean one lap, except 1->0 (forward) or 0->1
+ * (reverse), which are a seam-side change at a stationary pivot.
+ * Only monotone, at most one-lap ranges are supported. */
+export interface ClosedLoopFrozenFrameOptions extends FrozenFrameCompileOptions{
+    readonly wrap:boolean;
+}
+export interface ClosedLoopFrozenFrameResult extends FrozenFrameCompileResult{
+    readonly wrap:boolean;
+    readonly seamBridges:number;
+    /** Last consecutively covered span: 0 before the seam, 1 after it. */
+    readonly coveredSpan:0|1;
+}
+/** Experimental offline compiler, with one shared subdivision/piece
+ * budget over both sides. All internal knots and the seam use full
+ * orbit guards; there is no assumption about native seam interpolation. */
+export function compileClosedLoopFrozenFramePieces(lut:ArcLUT,fromT:number,toT:number,
+    localShape:ProximityPrimitive,options:ClosedLoopFrozenFrameOptions):ClosedLoopFrozenFrameResult{
+    if(!lut||!lut.closed||!Array.isArray(lut.knots)||!Number.isInteger(lut.segments)||lut.segments<1||
+        lut.segments!==M.segmentCount(lut.knots,true)||
+        !Number.isFinite(fromT)||fromT<0||fromT>1||!Number.isFinite(toT)||toT<0||toT>1||
+        !options||typeof options.wrap!=='boolean'||!options.worldOrigin||
+        !axes.every(k=>Number.isFinite(options.worldOrigin[k]))||
+        !options.upHint||!axes.every(k=>Number.isFinite(options.upHint[k]))||
+        !Number.isFinite(options.tolerance)||options.tolerance<=0||
+        options.direction!==undefined&&options.direction!==1&&options.direction!==-1||
+        options.minUpCross!==undefined&&(!Number.isFinite(options.minUpCross)||options.minUpCross<=0||options.minUpCross>=1))
+        throw Error('Invalid closed-loop frozen-frame settings.');
+    const maxPieces=options.maxPieces??256,maxNodes=options.maxNodes??2048,maxDepth=options.maxDepth??16;
+    if(!Number.isInteger(maxPieces)||maxPieces<1||maxPieces>256||
+        !Number.isInteger(maxNodes)||maxNodes<1||maxNodes>65535||
+        !Number.isInteger(maxDepth)||maxDepth<0||maxDepth>24)
+        throw Error('Invalid closed-loop frozen-frame budget.');
+    const m=snapshotAffineLinear(options.worldLinear),origin={...options.worldOrigin},hint={...options.upHint},
+        direction=options.direction??1;
+    const locate=(t:number):Readonly<CubicPathLocation>=>{
+        const scaled=t*lut.segments,segment=Math.min(lut.segments-1,Math.floor(scaled));
+        return Object.freeze({segment,u:scaled-segment});
+    };
+    const from=locate(fromT),to=locate(toT),pieces:FrozenFrameSweepPiece[]=[];
+    let covered=from,visited=0,knotBridges=0,seamBridges=0,coveredSpan:0|1=0;
+    const finish=(reason:FrozenFrameCompileResult['reason']):ClosedLoopFrozenFrameResult=>
+        Object.freeze({model:'ideal-fixed-up-world-chords',status:reason==='proved'?'bounded':'unresolved',
+            reason,from,to,covered,visited,pieces:Object.freeze(pieces),knotBridges,adaptiveBridges:0,
+            bridgeModel:'full-orbit',wrap:options.wrap,seamBridges,coveredSpan});
+    if(options.wrap?direction*(toT-fromT)>0:direction*(toT-fromT)<0)return finish('knot-transition');
+    const args={...options,worldLinear:m,worldOrigin:origin,upHint:hint,direction};
+    const append=(r:FrozenFrameCompileResult)=>{
+        pieces.push(...r.pieces);visited+=r.visited;knotBridges+=r.knotBridges;covered=r.covered;
+    };
+    if(!options.wrap){
+        const one=compileFrozenFrameModel(lut,fromT,toT,localShape,args,true,false,true);
+        append(one);return finish(one.reason);
+    }
+    // Reserve a seam piece and at least one post-seam cubic piece;
+    // the second span consumes only the remaining actual work budget.
+    if(maxPieces<3||maxNodes<2)return finish('budget');
+    const seamOut=direction===1?1:0,seamIn=direction===1?0:1;
+    const first=compileFrozenFrameModel(lut,fromT,seamOut,localShape,
+        {...args,maxPieces:maxPieces-2,maxNodes:maxNodes-1},true,false,true);
+    append(first);
+    if(first.status!=='bounded')return finish(first.reason);
+    const remaining=maxPieces-pieces.length-1,remainingNodes=maxNodes-visited;
+    if(remaining<1||remainingNodes<1)return finish('budget');
+    const second=compileFrozenFrameModel(lut,seamIn,toT,localShape,
+        {...args,maxPieces:remaining,maxNodes:remainingNodes},true,false,true);
+    if(!second.pieces.length){visited+=second.visited;return finish(second.reason==='proved'?'knot-transition':second.reason);}
+    const end=pieces[pieces.length-1]?.end,start=second.pieces[0].start;
+    // No tolerance-based snap: both spans must meet at the same pivot.
+    if(!end||!axes.every(k=>end[k]===start[k])){
+        visited+=second.visited;return finish('knot-transition');
+    }
+    const enclosure=primitiveEnclosure(localShape),
+        radius=up((enclosure.radius+M.mag(enclosure.center))*(1+1e-7));
+    if(!Number.isFinite(radius)||radius<=0||radius>100){visited+=second.visited;return finish('sweep-domain');}
+    const center=Object.freeze({...start}),shape:ProximityPrimitive=Object.freeze({kind:'sphere',center,radius});
+    pieces.push(Object.freeze({start:center,end:center,shape,padding:0}));
+    seamBridges=1;coveredSpan=1;append(second);
+    return finish(second.reason);
 }
 
 /** Check that the engine's observed world quaternion basis agrees with the
