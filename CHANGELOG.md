@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add opt-in age-prioritized adaptive frame query allocation with measured work caps, hard budget enforcement and per-owner telemetry.
+
 - Add mixed-query population stress profiling and deterministic scheduler fairness/work gates; restore missing scheduler TypeScript metadata.
 
 - Add opt-in round-robin frame query scheduler for fresh frozen/rigid requests with shared budgets and stale publication detection.

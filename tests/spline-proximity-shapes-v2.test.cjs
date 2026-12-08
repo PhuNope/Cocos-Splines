@@ -863,6 +863,58 @@ try{
  assert.equal(scheduler.runFrame([requests[3],requests[0]],limits).results[0].owner,owners[3]);
  }
 
+
+ {
+ // Adaptive learning is opt-in. A real indexed pair query needs two
+ // segment tests; initially allow one, then escalate after exhaustion.
+ const reg=new SplineProximityRegistry(),scheduler=new SplineFrameQueryScheduler(reg);
+ const a={},b={},c={},piece={start:p(0),end:p(2),shape:{kind:'sphere',center:p(0),radius:.2},padding:0};
+ reg.set({},p(1,.5),.2);
+ const request=(owner,part=piece)=>({owner,kind:'frozen',pieces:[part],safetyGap:0,modelAllowance:0});
+ const cheap={...piece,start:p(30),end:p(32),shape:{...piece.shape,center:p(30)}};
+ const requests=[request(a),request(b,cheap),request(c,cheap)],limits={maxDispatches:2,maxPairTests:8,maxRigidIntervals:8};
+ const policy={initialPairTests:1,initialRigidIntervals:1,headroom:1.5};
+ const first=scheduler.runFrame(requests,limits,policy);
+ assert.equal(first.policy,'adaptive');
+ assert.equal(first.results[0].status,'budget');assert.equal(first.results[0].report.pairTests,1);
+ assert.equal(first.results[0].allocation.nextWorkCap,2);
+ assert.equal(first.results[1].status,'clear');assert.equal(first.results[2].status,'budget');
+ assert.equal(first.results[2].allocation.nextWorkCap,1);
+ const second=scheduler.runFrame([...requests].reverse(),limits,policy);
+ assert.equal(second.results[0].owner,c);assert.equal(second.results[1].owner,a);
+ assert.equal(second.results[1].status,'clear');assert.equal(second.results[1].allocation.effectiveWorkCap,2);
+ assert.equal(second.results[1].allocation.nextWorkCap,3);
+ assert.equal(second.results[0].allocation.deferredFrames,1);
+ assert(Object.isFrozen(second.results[1].allocation));
+ // Explicit caller caps remain authoritative even as history grows.
+ const clamped=scheduler.runFrame([{...requests[0],maxPairTests:1}],limits,policy);
+ assert.equal(clamped.results[0].allocation.effectiveWorkCap,1);
+ assert.equal(clamped.results[0].status,'budget');
+ assert(clamped.budget.pairTests<=limits.maxPairTests);
+ // Absent owners lose history; changing kind also resets the estimate.
+ const again=scheduler.runFrame([requests[1]],limits,policy);
+ assert.equal(again.results[0].allocation.deferredFrames,0);
+ assert.equal(again.results[0].allocation.effectiveWorkCap,1);
+ const rigid={owner:b,kind:'rigid',shape:cheap.shape,
+    motion:{pivot:cheap.start,displacement:p(2),axis:p(0,1),angle:0},safetyGap:0};
+ const switched=scheduler.runFrame([rigid],limits,{...policy,initialRigidIntervals:5});
+ assert.equal(switched.results[0].allocation.effectiveWorkCap,5);
+ assert.equal(switched.results[0].status,'clear');
+ const rr=scheduler.runFrame([requests[0]],limits);
+ assert.equal(rr.policy,'round-robin');assert.equal(rr.results[0].allocation,undefined);
+ const reset=scheduler.runFrame([requests[0]],limits,policy);
+ assert.equal(reset.results[0].allocation.effectiveWorkCap,1);
+ assert.throws(()=>scheduler.runFrame(requests,limits,{headroom:0}),/policy/);
+ // Stale results must not lower a learned cap, even when zero work
+ // was observed. Publication happens inside an indexed query.
+ scheduler.reset();let calls=0;
+ reg.startProfiling(()=>{if(++calls===2)reg.set({},p(100),.2);return calls;});
+ const stale=scheduler.runFrame([request(b,cheap)],limits,{...policy,initialPairTests:6});
+ reg.stopProfiling();
+ assert.equal(stale.results[0].status,'stale');
+ assert.equal(stale.results[0].allocation.nextWorkCap,6);
+ }
+
  {
  const {profileFrames}=require('../scripts/profile-frame-query.cjs');
  const stress=profileFrames(SplineProximityRegistry,SplineFrameQueryScheduler,{quick:true});
