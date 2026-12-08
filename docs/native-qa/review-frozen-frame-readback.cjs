@@ -21,7 +21,7 @@ const rightHanded=a=>basisValid(a)&&Math.abs(dot(cross(a[0],a[1]),a[2])-1)<=1e-6
 const unit=[[1,0,0],[0,1,0],[0,0,1]];
 /** Independent fixed-fixture reference, using De Casteljau rather than
  * runtime Bernstein evaluation. 32 chord intervals; not exact arc length. */
-function fixtureIdealReference(curved,progress,direction){
+function fixtureIdealReference(curved,progress,direction,profile='identity'){
  check(typeof curved==='boolean'&&finite(progress,0,1)&&[1,-1].includes(direction),'Invalid ideal reference settings.');
  const controls=curved?[[0,0,0],[2,0,3],[2,0,7],[0,0,10]]:
   [[0,0,0],[0,0,0],[0,0,10],[0,0,10]];
@@ -40,10 +40,12 @@ function fixtureIdealReference(curved,progress,direction){
  const derivatives=controls.slice(1).map((p,j)=>mul(sub(p,controls[j]),3));
  let tangent=lerp(lerp(derivatives[0],derivatives[1],u),lerp(derivatives[1],derivatives[2],u),u);
  if(mag(tangent)<=1e-8)tangent=sub(controls[3],controls[0]);
- const forward=mul(tangent,direction/mag(tangent)),raw=cross([0,1,0],forward);
+ check(['identity','hierarchy'].includes(profile),'Invalid transform profile.');
+ const rotate=v=>profile==='hierarchy'?[v[2],v[1],-v[0]]:v;
+ const forward=rotate(mul(tangent,direction/mag(tangent))),raw=cross([0,1,0],forward);
  check(mag(raw)>.05,'Degenerate fixture frame.');
  const right=mul(raw,1/mag(raw)),up=cross(forward,right);
- return {position:position(u),axes:[right,up,forward],u,chordLength:lengths[steps]};
+ return {position:add(rotate(position(u)),profile==='hierarchy'?[4,2,-3]:[0,0,0]),axes:[right,up,forward],u,chordLength:lengths[steps]};
 }
 function quatAxes(q){
  // Quaternion vector rotation; do not normalize away a reported norm error.
@@ -71,8 +73,8 @@ function discrepancy(a,b,capsule){
    return sum+Math.min(dist(x,y),dist(x,mul(y,-1)));
  },0);
 }
-function nominal(capsule){
- const center=[.15,.1,.2],half=[.2,.2,2];
+function nominal(capsule,profile){
+ const center=profile==='hierarchy'?[.4,.225,-.3]:[.15,.1,.2],half=[.2,.2,2];
  if(capsule)return {center,a:add(center,[0,0,-1.8]),b:add(center,[0,0,1.8]),capRadius:.203};
  const pad=.001+.001*mag(half);
  return {center,half:half.map(x=>x+pad),axes:unit};
@@ -81,7 +83,7 @@ const cell=(curved,capsule,dir)=>(curved?'curved':'straight')+'/'+(capsule?'caps
 const CELLS=[false,true].flatMap(c=>[false,true].flatMap(s=>[1,-1].map(d=>cell(c,s,d))));
 function template(){
  return {schema:SCHEMA,buildSha:'',environment:Object.fromEntries(ENV.map(k=>[k,''])),repeats:3,
-   samples:17,settleFrames:8,timeoutFrames:120,modelAllowance:.001,runs:[]};
+   profile:'identity',samples:17,settleFrames:8,timeoutFrames:120,modelAllowance:.001,runs:[]};
 }
 function parse(raw){
  const prefix='[CocosSplinesFrozenFrameReadback]',s=raw.trim();
@@ -91,7 +93,7 @@ function parse(raw){
  return JSON.parse(lines[0].slice(lines[0].indexOf(prefix)+prefix.length).trim());
 }
 function inspect(r,manifest){
- check(r&&r.schema==='cocos-splines/frozen-frame-readback/v1'&&sha(r.buildSha)&&r.buildSha===manifest.buildSha&&
+ check(r&&['cocos-splines/frozen-frame-readback/v1','cocos-splines/frozen-frame-readback/v2'].includes(r.schema)&&sha(r.buildSha)&&r.buildSha===manifest.buildSha&&
   str(r.runLabel,100)&&typeof r.curved==='boolean'&&typeof r.capsule==='boolean'&&[1,-1].includes(r.direction)&&
   ['captured','blocked','canceled'].includes(r.status)&&typeof r.reason==='string'&&r.reason.length<=4096&&
   r.nativeCertified===false&&r.continuousBound===false&&typeof r.ownedOccupantRemoved==='boolean',
@@ -100,6 +102,8 @@ function inspect(r,manifest){
   r.timeoutFrames===manifest.timeoutFrames&&r.modelAllowance===manifest.modelAllowance&&
   Array.isArray(r.rows)&&r.rows.length<=r.schedule.length,'Readback configuration mismatch.');
  const issues=[],expect=(ok,msg)=>{if(!ok)issues.push(msg);};
+ const profile=r.schema.endsWith('/v1')?'identity':r.profile;
+ check(['identity','hierarchy'].includes(profile)&&profile===(manifest.profile??'identity'),'Readback transform profile mismatch.');
  const from=r.direction===1?.2:.8,to=r.direction===1?.8:.2;
  r.schedule.forEach((p,i)=>{
   check(finite(p,0,1),'Invalid progress.');
@@ -110,7 +114,7 @@ function inspect(r,manifest){
  if(r.status==='captured')expect(r.rows.length===r.schedule.length&&r.reason==='','Incomplete capture.');
  else{check(str(r.reason,4096),'Missing blocked/canceled reason.');issues.push(r.status+': '+r.reason);}
  let max=null,poseMax=null,geometryMax=null;
- const expected=nominal(r.capsule);
+ const expected=nominal(r.capsule,profile);
  let ref=null,radius=0;
  if(r.reference!==null){
   ref=primitive(r.reference,r.capsule);radius=(ref.radius+mag(ref.center))*(1+1e-7);
@@ -128,6 +132,16 @@ function inspect(r,manifest){
   expect(Math.abs(mag(row.quaternion)-1)<=1e-6,'Quaternion norm mismatch at '+i);
   const axes=quatAxes(row.quaternion);
   expect(axes.every((a,j)=>dist(a,row.observedAxes[j])<=1e-6),'Quaternion/axes mismatch at '+i);
+  if(r.schema.endsWith('/v2')){
+   const source=profile==='hierarchy'?[0,0,-1,0,1,0,1,0,0,4,2,-3]:[1,0,0,0,1,0,0,0,1,0,0,0];
+   const parent=profile==='hierarchy'?[0,0,1,0,1,0,-1,0,0,-2,1,3]:[1,0,0,0,1,0,0,0,1,0,0,0];
+   const childOrigin=profile==='hierarchy'?add(row.position,axes.reduce((sum,a,j)=>add(sum,mul(a,[.25,.125,-.5][j])),[0,0,0])):row.position;
+   const collider=[...axes.flat(),...childOrigin];
+   for(const [name,expected] of [['sourceMatrix',source],['parentMatrix',parent],['colliderMatrix',collider]]){
+    check(vec(row[name],12),'Invalid '+name+' at '+i);
+    expect(row[name].every((x,j)=>Math.abs(x-expected[j])<=1e-5),name+' mismatch at '+i);
+   }
+  }
   const actual=primitive(row.localShape,r.capsule);
   if(i===0)expect(discrepancy(ref,actual,r.capsule)<=1e-10,'First row/reference mismatch.');
   const positionError=dist(row.idealPosition,row.position),axisErrors=row.idealAxes.map((a,j)=>dist(a,row.observedAxes[j])),
@@ -143,7 +157,7 @@ function inspect(r,manifest){
   expect(center.every((x,j)=>near(x,row.boundsCenter[j],1e-5))&&
    half.every((x,j)=>Math.abs(x-row.boundsHalf[j])<=1e-5+1e-4*Math.max(x,row.boundsHalf[j])),
    'Native AABB mismatch at '+i);
-  const independent=fixtureIdealReference(r.curved,row.progress,r.direction);
+  const independent=fixtureIdealReference(r.curved,row.progress,r.direction,profile);
   const label=r.curved?'Curved':'Straight';
   expect(dist(row.idealPosition,independent.position)<=1e-8,label+' ideal position mismatch at '+i);
   expect(row.idealAxes.every((a,j)=>dist(a,independent.axes[j])<=1e-8),label+' ideal frame mismatch at '+i);
@@ -161,7 +175,7 @@ function inspect(r,manifest){
 function review(manifest,read){
  check(manifest&&manifest.schema===SCHEMA&&sha(manifest.buildSha)&&
   manifest.environment&&ENV.every(k=>str(manifest.environment[k]))&&integer(manifest.repeats,1,5)&&
-  integer(manifest.samples,2,65)&&integer(manifest.settleFrames,2,120)&&
+  ['identity','hierarchy'].includes(manifest.profile??'identity')&&integer(manifest.samples,2,65)&&integer(manifest.settleFrames,2,120)&&
   integer(manifest.timeoutFrames,manifest.settleFrames+2,600)&&finite(manifest.modelAllowance,Number.MIN_VALUE,100)&&
   Array.isArray(manifest.runs)&&manifest.runs.length<=80&&typeof read==='function','Invalid readback manifest.');
  const cells=new Map(CELLS.map(k=>[k,[]])),seen=new Set(),hashes=new Set(),labels=new Set();let bytes=0;
@@ -187,7 +201,7 @@ function review(manifest,read){
     poseMax:maximum(runs,'poseMax'),geometryMax:maximum(runs,'geometryMax'),reports:runs});
  }
  return {schema:'cocos-splines/frozen-frame-readback-review-result/v1',buildSha:manifest.buildSha,
-  environment:manifest.environment,requiredRuns:8*manifest.repeats,suppliedRuns:manifest.runs.length,
+  environment:manifest.environment,profile:manifest.profile??'identity',requiredRuns:8*manifest.repeats,suppliedRuns:manifest.runs.length,
   status:issues.length?'incomplete-or-inconsistent':'ready-for-manual-review',
   nativeCertified:false,continuousBound:false,issues,cells:summary,
   limitations:'Reported samples only; fixed 32-chord LUT references independently reconstruct both fixture curves, initial reference is checked against nominal fixture, deferred destruction and native execution are not attested. No clearance authority.'};

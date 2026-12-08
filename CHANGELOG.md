@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add optional transformed hierarchy readback fixture and profile-bound offline matrix verification; fix signed-zero JSON roundtrip regression.
+
 - Independently reconstruct fixed straight and curved readback fixture ideal poses in offline review, with pinned LUT resolution and allowance replay against the reference.
 
 - Added offline actual transform readback evidence review with quaternion/axes, nominal AABB, sampled local geometry and error replay; eight-cell matrix and bounded evidence checks.

@@ -12,6 +12,7 @@ interface Run{
     root:Node;source:SplineContainer;follower:SplineAnimate;target:Node;body:BoxCollider|CapsuleCollider;
     schedule:readonly number[];direction:1|-1;index:number;frames:number;settle:number;timeout:number;
     buildSha:string;runLabel:string;allowance:number;curved:boolean;capsule:boolean;
+    profile:'identity'|'hierarchy';parent:Node;bodyNode:Node;
     reference:ProximityPrimitive|null;radius:number;rows:unknown[];sourceRevision:ReturnType<SplineContainer['getRevision']>;
 }
 /** Separate owned fixture. Explicit seeks bypass motion admission for QA;
@@ -24,6 +25,7 @@ export class CocosSplinesNativeFrozenFrameReadback extends Component{
     @property capsule=false;
     @property reverse=false;
     @property curved=false;
+    @property hierarchy=false;
     @property({min:2,max:65,step:1}) samples=17;
     @property({min:2,max:120,step:1}) settleFrames=8;
     @property({min:8,max:600,step:1}) timeoutFrames=120;
@@ -46,14 +48,20 @@ export class CocosSplinesNativeFrozenFrameReadback extends Component{
             root=new Node('Frozen Frame Readback QA');root.active=false;
             let scene=this.node;while(scene.parent)scene=scene.parent;root.setParent(scene);
             const sourceNode=new Node('Readback spline');sourceNode.setParent(root);
+            const profile=this.hierarchy?'hierarchy' as const:'identity' as const;
+            if(profile==='hierarchy'){sourceNode.setPosition(new Vec3(4,2,-3));sourceNode.setRotationFromEuler(0,90,0);}
             const source=sourceNode.addComponent(SplineContainer);source.showGizmosAlways=false;source.samplesPerCurve=32;
             for(const z of [0,10]){
                 const node=new Node('Knot '+z);node.setParent(sourceNode);node.setPosition(new Vec3(0,0,z));
                 const k=node.addComponent(SplineKnot);k.mode=this.curved?TangentMode.Broken:TangentMode.Linear;
                 if(this.curved){k.tangentIn=new Vec3(2,0,-3);k.tangentOut=new Vec3(2,0,3);}
             }
-            const target=new Node('Readback target');target.setParent(root);
-            const body=this.capsule?target.addComponent(CapsuleCollider):target.addComponent(BoxCollider);
+            const parent=profile==='hierarchy'?new Node('Readback target parent'):root;
+            if(profile==='hierarchy'){parent.setParent(root);parent.setPosition(new Vec3(-2,1,3));parent.setRotationFromEuler(0,-90,0);}
+            const target=new Node('Readback target');target.setParent(parent);
+            const bodyNode=profile==='hierarchy'?new Node('Readback collider child'):target;
+            if(profile==='hierarchy'){bodyNode.setParent(target);bodyNode.setPosition(new Vec3(.25,.125,-.5));}
+            const body=this.capsule?bodyNode.addComponent(CapsuleCollider):bodyNode.addComponent(BoxCollider);
             body.center=new Vec3(.15,.1,.2);
             if(body instanceof CapsuleCollider){body.radius=.2;body.cylinderHeight=3.6;body.direction=2;}
             else body.size=new Vec3(.4,.4,4);
@@ -67,7 +75,7 @@ export class CocosSplinesNativeFrozenFrameReadback extends Component{
             root.active=true;source.refresh();
             const direction:1|-1=this.reverse?-1:1;
             follower.setCurrentSpline(source,schedule[0],direction);follower.pause();
-            this.run={root,source,follower,target,body,schedule,direction,index:0,frames:0,
+            this.run={root,source,follower,target,body,parent,bodyNode,profile,schedule,direction,index:0,frames:0,
                 settle:this.settleFrames,timeout:this.timeoutFrames,buildSha:sha,runLabel:this.runLabel,
                 allowance:this.modelAllowance,curved:this.curved,capsule:this.capsule,reference:null,radius:0,
                 rows:[],sourceRevision:source.getRevision()};
@@ -84,6 +92,8 @@ export class CocosSplinesNativeFrozenFrameReadback extends Component{
             const p=r.schedule[r.index],f=r.follower;
             if(!r.root.isValid||!r.root.activeInHierarchy||!f.enabled||f.isPlaying||
                 f.target!==r.target||f.proximityCollider!==r.body||f.travelDirection!==r.direction||
+                r.target.parent!==r.parent||r.body.node!==r.bodyNode||
+                (r.profile==='hierarchy'&&r.bodyNode.parent!==r.target)||
                 r.source.getRevision()!==r.sourceRevision||Math.abs(f.currentProgress-p)>1e-8||
                 splineProximityRegistry.size>1)throw Error('Fixture state changed.');
             r.frames++;
@@ -108,7 +118,8 @@ export class CocosSplinesNativeFrozenFrameReadback extends Component{
                 .map(v=>Vec3.transformQuat(new Vec3(),v,q));
             const poseError=measureFrozenFrameSampleError(ideal.position,ideal.axes,pos,basis,r.radius);
             const b=r.body.worldBounds,xyz=(v:{x:number;y:number;z:number})=>[v.x,v.y,v.z];
-            const row={progress:p,frames:r.frames,position:xyz(pos),quaternion:[q.x,q.y,q.z,q.w],
+            const matrix=(n:Node)=>{const m=n.worldMatrix;return [m.m00,m.m01,m.m02,m.m04,m.m05,m.m06,m.m08,m.m09,m.m10,m.m12,m.m13,m.m14];};
+            const row={progress:p,frames:r.frames,sourceMatrix:matrix(r.source.node),parentMatrix:matrix(r.parent),colliderMatrix:matrix(r.bodyNode),position:xyz(pos),quaternion:[q.x,q.y,q.z,q.w],
                 idealPosition:xyz(ideal.position),idealAxes:ideal.axes.map(xyz),observedAxes:basis.map(xyz),
                 boundsCenter:xyz(b.center),boundsHalf:xyz(b.halfExtents),localShape:w.localShape,
                 ...poseError,geometryError,totalEstimate:poseError.pointErrorEstimate+geometryError};
@@ -125,7 +136,7 @@ export class CocosSplinesNativeFrozenFrameReadback extends Component{
         const r=this.run;if(!r)return;this.run=null;
         r.root.active=false;splineProximityRegistry.remove(r.follower);
         r.root.removeFromParent();this.cleanupRoot=r.root;r.root.destroy();
-        this.reportJson=JSON.stringify({schema:'cocos-splines/frozen-frame-readback/v1',status,reason,
+        this.reportJson=JSON.stringify({schema:'cocos-splines/frozen-frame-readback/v2',profile:r.profile,status,reason,
             buildSha:r.buildSha,runLabel:r.runLabel,curved:r.curved,capsule:r.capsule,direction:r.direction,
             schedule:r.schedule,settleFrames:r.settle,timeoutFrames:r.timeout,modelAllowance:r.allowance,
             reference:r.reference,pivotRadius:r.radius,rows:r.rows,

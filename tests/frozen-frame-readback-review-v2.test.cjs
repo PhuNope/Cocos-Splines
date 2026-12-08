@@ -40,7 +40,8 @@ assert.equal(run().status,'ready-for-manual-review');assert.equal(run().cells.le
 assert.equal(run().requiredRuns,24);assert.equal(run().nativeCertified,false);assert.equal(run().continuousBound,false);
 assert.equal(run().cells[0].samples,9);assert(run().cells[0].observedMax<1e-10);
 const first=fixture(CELLS[0],1);
-assert.deepEqual(parse('[CocosSplinesFrozenFrameReadback] '+JSON.stringify(first)),first);
+// JSON canonicalizes -0 to 0; compare to the serialized value, not the pre-JSON object.
+assert.deepEqual(parse('[CocosSplinesFrozenFrameReadback] '+JSON.stringify(first)),JSON.parse(JSON.stringify(first)));
 assert(inspect({...first,pivotRadius:1},m).issues.some(x=>x.includes('radius mismatch')));
 const changed=structuredClone(first);changed.rows[1].position[0]=.01;changed.rows[1].boundsCenter[0]+=.01;
 assert(inspect(changed,m).issues.some(x=>x.includes('exceeds allowance')));
@@ -67,4 +68,38 @@ forged.rows[1].boundsCenter[0]+=.01;
 assert(inspect(forged,m).issues.some(x=>x.includes('Curved ideal position')));
 assert(inspect(forged,m).issues.some(x=>x.includes('exceeds allowance')));
 assert(inspect({...first,curved:true},m).issues.some(x=>x.includes('Curved ideal')));
-console.log('FROZEN FRAME READBACK REVIEW PASS: 24 synthetic reports; native NOT RUN.');
+// Hierarchy fixture: independently transform the local polynomial samples.
+function hierarchyFixture(id,repeat){
+ const result=structuredClone(fixture(id,repeat));result.schema='cocos-splines/frozen-frame-readback/v2';result.profile='hierarchy';
+ const shift=[.25,.125,-.5],move=p=>{p.x+=shift[0];p.y+=shift[1];p.z+=shift[2];};
+ if(result.capsule){move(result.reference.capsule.a);move(result.reference.capsule.b);}
+ else move(result.reference.box.center);
+ result.pivotRadius=((result.capsule?2.003:Math.hypot(.2+pad,.2+pad,2+pad))+Math.hypot(.4,.225,-.3))*(1+1e-7);
+ for(const row of result.rows){
+  const rotate=([x,y,z])=>[z,y,-x],pos=rotate(row.position).map((x,i)=>x+[4,2,-3][i]);
+  const a=row.observedAxes.map(rotate),yaw=Math.atan2(a[2][0],a[2][2]);
+  row.position=pos;row.idealPosition=[...pos];row.idealAxes=a;row.observedAxes=a;
+  row.quaternion=[0,Math.sin(yaw/2),0,Math.cos(yaw/2)];
+  const offset=(local)=>pos.map((x,j)=>x+a.reduce((sum,v,i)=>sum+v[j]*local[i],0));
+  row.boundsCenter=offset([.4,.225,-.3]);
+  row.boundsHalf=[0,1,2].map(j=>result.capsule?Math.abs(a[2][j])*1.8+.2:
+    a.reduce((sum,v,k)=>sum+Math.abs(v[j])*[.2,.2,2][k],0));
+  row.sourceMatrix=[0,0,-1,0,1,0,1,0,0,4,2,-3];
+  row.parentMatrix=[0,0,1,0,1,0,-1,0,0,-2,1,3];
+  row.colliderMatrix=[...a.flat(),...offset(shift)];
+  row.localShape=structuredClone(result.reference);
+ }
+ return result;
+}
+const hierarchyManifest={...m,profile:'hierarchy'};
+const hierarchyFiles=new Map(m.runs.map((name,i)=>[name,JSON.stringify(hierarchyFixture(CELLS[Math.floor(i/3)],i%3+1))]));
+const h=review(hierarchyManifest,name=>hierarchyFiles.get(name));
+assert.equal(h.status,'ready-for-manual-review');assert.equal(h.profile,'hierarchy');
+assert.throws(()=>inspect(first,hierarchyManifest),/profile mismatch/);
+const badHierarchy=hierarchyFixture('curved/capsule/reverse',1);
+badHierarchy.rows[1].colliderMatrix[9]+=.02;
+assert(inspect(badHierarchy,hierarchyManifest).issues.some(x=>x.includes('colliderMatrix mismatch')));
+const badParent=hierarchyFixture('straight/box/forward',1);
+badParent.rows[0].parentMatrix[0]=1;
+assert(inspect(badParent,hierarchyManifest).issues.some(x=>x.includes('parentMatrix mismatch')));
+console.log('FROZEN FRAME READBACK REVIEW PASS: 48 synthetic identity/hierarchy reports; native NOT RUN.');
