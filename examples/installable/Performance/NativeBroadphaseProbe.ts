@@ -6,7 +6,7 @@ import {summarizeTimings} from './NativeFrameWindow';
 import {validateBroadphaseConfig,makeBroadphaseFixture,inspectBroadphaseFrame,type BroadphaseConfig} from './NativeBroadphaseProbeMath';
 const {ccclass,property}=_decorator;
 type Fixture=ReturnType<typeof makeBroadphaseFixture>;
-type Row=Omit<ReturnType<typeof inspectBroadphaseFrame>,'completedIds'>&{schedulerMs:number;engineDeltaMs:number};
+type Row=ReturnType<typeof inspectBroadphaseFrame>&{schedulerMs:number;engineDeltaMs:number};
 interface Run{
     config:BroadphaseConfig;buildSha:string;runLabel:string;fixture:Fixture;registry:SplineProximityRegistry;
     scheduler:SplineFrameQueryScheduler;clock:()=>number;clockName:string;warm:number;rows:Row[];
@@ -65,12 +65,12 @@ export class CocosSplinesNativeBroadphaseProbe extends Component{
                 if(r.config.mode==='mixed-recovery'&&id<4&&tick>=r.fixture.recoveryFrame&&r.firstRecovery[id]===null)
                     r.firstRecovery[id]=tick-r.fixture.recoveryFrame+1;
             }
-            r.rows.push({...row,schedulerMs,engineDeltaMs:dt*1000});
+            r.rows.push({...row,completedIds,schedulerMs,engineDeltaMs:dt*1000});
             if(r.rows.length===r.config.samples)this.finish('matched','');
         }catch(e){this.finish('blocked',String(e).slice(0,512));}
     }
     private publish(data:object):void{
-        this.reportJson=JSON.stringify({schema:'cocos-splines-native-broadphase-v1',nativeAcceptance:'NOT_CERTIFIED',...data});
+        this.reportJson=JSON.stringify({schema:'cocos-splines-native-broadphase-v2',nativeAcceptance:'NOT_CERTIFIED',...data});
         console.log('[CocosSplinesNativeBroadphase] '+this.reportJson);
     }
     private finish(status:string,reason:string):void{

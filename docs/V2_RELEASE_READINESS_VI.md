@@ -117,3 +117,5 @@ Train fixed/dynamic rigid, coupler, bogie, slack and braking stress regressions 
 ## Broadphase native QA handoff
 
 Installable `CocosSplinesNativeBroadphaseProbe` provides isolated Creator-hosted scheduler work/timing and recovery evidence for sparse, dense and mixed workloads (see Performance/NATIVE_QA.md). This does not measure follower motion, rendering, physics or native release acceptance. Record actual Creator/device/build SHA and three independent runs per configuration; all native checks remain NOT RUN. No tag or release approval.
+
+Broadphase evidence review now validates v2 owner-completion traces and raw timing/work aggregates offline. V1 requires recapture. This is not native certification; all manual checks and release approval remain outstanding.

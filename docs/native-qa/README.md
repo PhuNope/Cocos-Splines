@@ -668,3 +668,7 @@ See [FROZEN_FRAME_ACCEPTANCE.md](FROZEN_FRAME_ACCEPTANCE.md) for the six-case op
 ## Native frozen-frame readback
 
 See [FROZEN_FRAME_ACCEPTANCE.md](FROZEN_FRAME_ACCEPTANCE.md) and `review-frozen-frame-readback.cjs` for eight-cell sampled readback review. Native NOT RUN.
+
+## Broadphase scheduler evidence review
+
+`node docs/native-qa/review-native-broadphase.cjs report.json` accepts schema v2 JSON or one tagged Console line, up to 2 MiB. Validates fixture config/caps, ordered sample indices, owner IDs, impossible-prefix and contact classification, aggregate accounting, timing summaries, cleanup and recovery. Recomputes service distribution and trace SHA-256 separately from input SHA-256. Blocks incomplete/canceled runs, insufficient clock resolution and legacy v1 missing owner IDs. Exit 0 CONSISTENT_REPORTED_EVIDENCE; 1 NOT_REVIEWABLE; 2 malformed. No native origin, independence, held-owner geometry or device attestation. Retain all reports and operator environment metadata. Budget comparison and manual acceptance remain separate.

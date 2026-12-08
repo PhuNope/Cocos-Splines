@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Retain native broadphase owner-completion traces and validate reported work, service, recovery and timing offline with explicit non-certification.
+
 - Add installable Creator-hosted broadphase scheduler probe with bounded workload, work/contact checks, timing and recovery diagnostics; native verification remains pending.
 
 - Add optional caller-owned recovery revision hints to wake pending broadphase retries without bypassing cohort quotas or hard caps; add paired recovery profiling.
