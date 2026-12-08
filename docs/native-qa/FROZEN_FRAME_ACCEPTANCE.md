@@ -63,3 +63,13 @@ node docs/native-qa/review-frozen-frame-matrix.cjs review matrix.json > matrix-r
 ```
 
 Fill full Build SHA, environment, repeats (2–5; default 3 = 72 runs), and `runs` with relative paths to all completion logs. One manifest per exact build/environment. The reviewer verifies all 24 cells, identity, fixed configuration, pose, diagnostic predicates, work budgets, cleanup, unique labels and hashes. It summarizes min/median/max work counts, not performance timings. Exit 0 means ready for manual review only, 1 malformed, 2 incomplete/inconsistent. Synthetic fixtures are not native evidence; independent execution and deferred cleanup are not attested. Orbit Sphere remains authoritative.
+
+## Automatic matrix runner (same-session screening)
+
+Install Examples again. In an empty scene attach `CocosSplinesNativeFrozenFrameMatrixRunner` (do not attach an auto-start fixture alongside it), set full Build SHA, Run Label, Repeats 2–5 (default 3) and Play. The runner executes the 24 combinations in repeat-major order, waits for each fixture's deferred root invalidation, configured cleanup frames and empty registry, and records every completed or blocked case. Setup/cleanup failure stops the session. Save the final `[CocosSplinesFrozenFrameMatrix]` JSON line to a file. The session result is not a native PASS. Create environment.json containing the environment object from the matrix template and fill actual values, then run:
+
+```sh
+node docs/native-qa/review-frozen-frame-matrix.cjs session session.json environment.json > session-review.json
+```
+
+A complete matching session is labeled `same-session-screening-matched`, never `ready-for-manual-review`. Same-session repeats are not independent Play sessions and must not be split into independent-run evidence. Native execution remains NOT RUN. No motion admission changes.

@@ -26,11 +26,16 @@ export class CocosSplinesNativeFrozenFrameFixture extends Component{
     @property({min:8,max:600,step:1}) timeoutFrames=120;
     private run:FixtureRun|null=null;
     private reportJson='';
+    private completionJson='';
+    private cleanupRoot:Node|null=null;
+    public get isFixtureRunning():boolean{return this.run!==null;}
+    public get lastCompletionJson():string{return this.completionJson;}
+    public get isFixtureCleanupSettled():boolean{return !this.run&&(!this.cleanupRoot||!this.cleanupRoot.isValid);}
     public get lastReportJson():string{return this.reportJson;}
     start():void{if(this.autoStart)this.startFixture();}
     public startFixture():boolean{
-        if(EDITOR_NOT_IN_PREVIEW||this.run)return false;
-        this.reportJson='';
+        if(EDITOR_NOT_IN_PREVIEW||this.run||!this.isFixtureCleanupSettled)return false;
+        this.reportJson='';this.completionJson='';this.cleanupRoot=null;
         let root:Node|null=null,follower:SplineAnimate|null=null,obstacle:Node|null=null;
         try{
             const config=frozenFrameFixture(this.caseId,this.reverse,this.capsule);
@@ -84,7 +89,7 @@ export class CocosSplinesNativeFrozenFrameFixture extends Component{
         }catch(e){
             if(obstacle)splineProximityRegistry.remove(obstacle);
             if(root){root.active=false;if(follower)splineProximityRegistry.remove(follower);
-                root.removeFromParent();root.destroy();}
+                root.removeFromParent();this.cleanupRoot=root;root.destroy();}
             console.warn('[CocosSplinesFrozenFrameFixture] blocked: '+String(e));return false;
         }
     }
@@ -113,14 +118,15 @@ export class CocosSplinesNativeFrozenFrameFixture extends Component{
         const r=this.run;if(!r)return;this.run=null;
         if(r.obstacle)splineProximityRegistry.remove(r.obstacle);
         r.root.active=false;splineProximityRegistry.remove(r.follower);
-        r.root.removeFromParent();r.root.destroy();
-        console.log('[CocosSplinesFrozenFrameFixture] '+JSON.stringify({
+        r.root.removeFromParent();this.cleanupRoot=r.root;r.root.destroy();
+        this.completionJson=JSON.stringify({
             schema:'cocos-splines/frozen-frame-fixture-run/v1',buildSha:r.buildSha,runLabel:r.runLabel,
             caseId:r.config.caseId,status,reason,frames:r.frames,warmupFrames:r.warmup,timeoutFrames:r.timeout,
             capsule:r.config.capsule,direction:r.config.direction,config:r.config,
             probeJson:status==='captured'?this.reportJson:null,
             ownedOccupantsRemoved:!splineProximityRegistry.get(r.follower)&&
-                (!r.obstacle||!splineProximityRegistry.get(r.obstacle)),nativeAcceptance:'NOT_CERTIFIED'}));
+                (!r.obstacle||!splineProximityRegistry.get(r.obstacle)),nativeAcceptance:'NOT_CERTIFIED'});
+        console.log('[CocosSplinesFrozenFrameFixture] '+this.completionJson);
     }
     public cancelFixture():void{this.finish('canceled','Operator canceled.');}
     onDisable():void{this.cancelFixture();}

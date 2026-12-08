@@ -158,6 +158,8 @@ checkRel('docs/native-qa/FROZEN_FRAME_ACCEPTANCE.md');
 checkRel('examples/installable/Performance/NativeFrozenFrameProbe.ts');
 checkRel('examples/installable/Performance/NativeFrozenFrameFixture.ts');
 checkRel('examples/installable/Performance/NativeFrozenFrameFixtureMath.ts');
+checkRel('examples/installable/Performance/NativeFrozenFrameMatrixRunner.ts');
+checkRel('examples/installable/Performance/NativeFrozenFrameMatrixMath.ts');
 checkRel('docs/native-qa/population-qa-acceptance.cjs');
 checkRel('docs/native-qa/placement-snapshot-diff.cjs');
 checkRel('docs/native-qa/compare-population-profiles.cjs');

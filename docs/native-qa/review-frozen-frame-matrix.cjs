@@ -113,7 +113,34 @@ function readFile(file,max){
  const st=fs.lstatSync(file);check(st.isFile()&&st.size>0&&st.size<=max,'Expected bounded regular file.');
  const data=fs.readFileSync(file);check(data.length>0&&data.length<=max,'File size changed.');return data.toString('utf8');
 }
-module.exports={template,reviewMatrix,inspectRun,parseRun,CELLS,ENV};
+/** One Play session is useful screening, never independent-run acceptance. */
+function reviewSession(session,environment){
+ check(session&&session.schema==='cocos-splines/frozen-frame-matrix-session/v1'&&
+  session.sessionScope==='single-play'&&session.nativeAcceptance==='NOT_CERTIFIED'&&sha(session.buildSha)&&
+  str(session.runLabel,64)&&integer(session.repeats,2,5)&&session.expectedRuns===24*session.repeats&&
+  ['completed','blocked','canceled'].includes(session.status)&&typeof session.reason==='string'&&
+  integer(session.cleanupFrames,2,120)&&integer(session.settledRuns,0,session.expectedRuns)&&
+  Array.isArray(session.records)&&session.records.length>=session.settledRuns&&
+  session.records.length<=Math.min(session.expectedRuns,session.settledRuns+1),'Invalid session record.');
+ const manifest={...template(),buildSha:session.buildSha,repeats:session.repeats,environment,
+  runs:session.records.map((_,i)=>'session-'+i+'.json')};
+ const result=reviewMatrix(manifest,file=>session.records[Number(file.slice(8,-5))]);
+ // Bind records to the repeat-major schedule, including labels. A partial
+ // capture may contain at most one unsettled terminal record.
+ for(let i=0;i<session.records.length;i++){
+  const r=parseRun(session.records[i]),expected=CELLS[i%24],repeat=Math.floor(i/24)+1;
+  check(cell(r.caseId,r.capsule,r.direction)===expected&&
+   r.runLabel===session.runLabel+'-r'+repeat+'-'+(r.capsule?'capsule':'box')+'-'+
+      (r.direction===1?'forward':'reverse'),'Session schedule or label mismatch.');
+ }
+ if(session.status!=='completed'||session.settledRuns!==session.expectedRuns||
+    session.records.length!==session.expectedRuns||session.reason!=='')
+  result.issues.push('Session incomplete or cleanup not settled: '+session.status+' '+session.reason);
+ return {...result,status:result.issues.length?'incomplete-or-inconsistent':'same-session-screening-matched',
+  sessionScope:'single-play',independentRuns:false,nativeCertified:false,
+  limitations:result.limitations+' Same-session repeats cannot substitute for independent Play sessions.'};
+}
+module.exports={template,reviewMatrix,reviewSession,inspectRun,parseRun,CELLS,ENV};
 if(require.main===module){
  try{
   const [command,file]=process.argv.slice(2);
@@ -125,6 +152,15 @@ if(require.main===module){
     return readFile(p,256*1024);
    });
    console.log(JSON.stringify(result,null,2));if(result.issues.length)process.exitCode=2;
-  }else throw Error('Usage: node review-frozen-frame-matrix.cjs template | review manifest.json');
+  }else if(command==='session'&&file&&process.argv[4]){
+   const raw=readFile(file,32*1024*1024),prefix='[CocosSplinesFrozenFrameMatrix]';
+   const trimmed=raw.trim();
+   const lines=trimmed.split(/\r?\n/).filter(l=>l.includes(prefix));
+   check(trimmed.startsWith('{')||lines.length===1,'Expected one session report.');
+   const session=JSON.parse(trimmed.startsWith('{')?trimmed:lines[0].slice(lines[0].indexOf(prefix)+prefix.length).trim());
+   const environment=JSON.parse(readFile(process.argv[4],256*1024));
+   const result=reviewSession(session,environment);console.log(JSON.stringify(result,null,2));
+   if(result.issues.length)process.exitCode=2;
+  }else throw Error('Usage: node review-frozen-frame-matrix.cjs template | review manifest.json | session session.json environment.json');
  }catch(e){console.error(String(e));process.exitCode=1;}
 }
