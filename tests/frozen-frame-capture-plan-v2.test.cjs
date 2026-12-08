@@ -1,0 +1,34 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {template,ENV}=require('../docs/native-qa/review-frozen-frame-unified.cjs');
+const {plan,inspectLog,collect}=require('../docs/native-qa/collect-frozen-frame-evidence.cjs');
+const m=template();m.buildSha='a'.repeat(40);for(const k of ENV)m.environment[k]='synthetic';
+const steps=plan(m);
+assert.equal(steps.length,204);assert.equal(new Set(steps.map(s=>s.file)).size,204);
+assert.equal(plan({...m,repeats:5}).length,340);
+assert.equal(steps[0].component,'CocosSplinesNativeFrozenFrameFixture');
+assert.equal(steps[0].expectedRunLabel,steps[0].inspector.runLabel+'-box-forward');
+assert.equal(steps[68].repeat,2);
+assert.equal(steps.filter(x=>x.group==='hierarchy').length,24);
+assert(steps.filter(x=>x.group==='hierarchy').every(x=>x.inspector.hierarchy));
+assert.throws(()=>plan({...m,groups:{...m.groups,positive:['old.log']}}),/empty unified/);
+const empty=collect(m,()=>null);
+assert.equal(empty.missing.length,204);assert.equal(empty.review.status,'incomplete-or-inconsistent');
+assert.equal(empty.next.index,1);assert.equal(empty.review.nativeCertified,false);
+const step=steps.find(x=>x.group==='rejection');
+const [id,shape,dir]=step.cell.split('/');
+const record={schema:'cocos-splines/frozen-frame-rejection/v1',status:'blocked',reason:'baseline timeout',
+ buildSha:m.buildSha,caseId:id,capsule:shape==='capsule',direction:dir==='forward'?1:-1,runLabel:step.expectedRunLabel,
+ baseline:null,evidence:null,ownedOccupantRemoved:true,nativeCertified:false,runtimeAuthority:'orbit-sphere'};
+const raw='[Scene] [CocosSplinesFrozenFrameRejection] '+JSON.stringify(record);
+assert.equal(inspectLog(raw,step,m.buildSha).status,'blocked');
+const partial=collect(m,file=>file===step.file?raw:null);
+assert.deepEqual(partial.manifest.groups.rejection,[step.file]);
+assert.equal(partial.received.length,1);assert.equal(partial.missing.length,203);
+assert(partial.review.issues.some(x=>x.includes('baseline timeout')));
+assert.throws(()=>inspectLog(raw+'\n'+raw,step,m.buildSha),/exactly one/);
+assert.throws(()=>inspectLog(raw+'\n[CocosSplinesFrozenFrameMatrix] {}',step,m.buildSha),/screening-only/);
+assert.throws(()=>inspectLog(JSON.stringify(record),step,m.buildSha),/completion marker/);
+assert.throws(()=>inspectLog(raw,step,'b'.repeat(40)),/build or run label/);
+assert.throws(()=>collect(m,file=>file===steps[0].file?raw:null),/completion marker/);
+console.log('FROZEN FRAME CAPTURE PLAN PASS: 204/340 slots, partial/blocked log intake; native NOT RUN.');

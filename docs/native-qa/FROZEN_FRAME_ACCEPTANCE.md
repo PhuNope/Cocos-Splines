@@ -122,3 +122,21 @@ node docs/native-qa/review-frozen-frame-unified.cjs review native-evidence.json 
 ```
 
 Fill one full build SHA and environment, then add raw relative report paths to the four groups: positive (24 cells), identity readback (8), hierarchy readback (8), rejection (28). The default 3 independent Play repeats require 204 raw reports across 68 cells; allowed repeats 3–5. Gate pins readback sample count 17, settle 8, timeout 120, allowance .001. Both readback profiles require schema v2 world matrices. The tool replays the existing reviewers directly, rejects summaries/session blobs, reused paths, duplicate raw bytes and mixed builds, and keeps failures. Exit 0 means ready for manual review only, 1 malformed, 2 incomplete/inconsistent. Scope is operator-reported independent Play; do not extract same-session records as independent evidence. Hashes cannot attest provenance. Native execution and continuous arithmetic/physics interpolation proof remain mandatory before considering admission relaxation. No runtime permission is granted by this gate.
+
+## Operator capture plan and log intake
+
+Create an empty unified configuration beside a new captures directory. Fill Build SHA and all environment fields. Generate the repeat-major plan:
+
+```sh
+node docs/native-qa/review-frozen-frame-unified.cjs template > native-evidence-config.json
+node docs/native-qa/collect-frozen-frame-evidence.cjs plan native-evidence-config.json > capture-plan.json
+```
+
+For each step use the named component and exact Inspector settings. Use a fresh Play session in an empty identity scene, save the original console output with its single completion marker at the planned `captures/...log` path, and stop Play. Preserve failed/canceled captures; do not overwrite or relabel to hide failures. Setup errors without a completion record cannot be imported; preserve their logs separately for manual review. Do not use Matrix Runner logs for independent capture. The collector rejects visible session markers, multiple completion records, wrong labels, unexpected files, wrong build/profile and raw JSON summaries. It cannot attest session independence if log text is edited or incomplete.
+
+```sh
+node docs/native-qa/collect-frozen-frame-evidence.cjs collect native-evidence-config.json > native-evidence.json
+node docs/native-qa/review-frozen-frame-unified.cjs review native-evidence.json > native-evidence-review.json
+```
+
+Keep config, manifest and captures under the same directory. The collector writes only the manifest to stdout, reports received/missing/next and review issues to stderr; exit 2 denotes incomplete or inconsistent evidence, 1 malformed input. It does not execute Creator, create or modify logs or grant clearance. Native NOT RUN.

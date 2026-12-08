@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add deterministic operator capture plan and original-log intake for unified native frozen-frame QA, including missing/next coverage and strict run identity checks.
+
 - Add unified raw native evidence gate across 68 positive, readback and rejection cells; fixed configuration, shared build/environment and cross-group duplicate rejection. No runtime admission change.
 
 - Add offline negative transform rejection evidence replay across 28 cells, including independent matrix and diagnostic consistency checks.
