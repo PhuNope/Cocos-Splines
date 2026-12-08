@@ -249,7 +249,7 @@ function extractSvgPathRecords(input,mapViewport=false){
         if(!match)throw Error('Unsupported XML declaration; use XML 1.0 with optional UTF-8 encoding and standalone.');
         offset=declaration.lastIndex;
     }
-    const tag=/<(\/?)(svg|g|defs|use|path|rect|circle|ellipse|line|polyline|polygon)((?:\s+[A-Za-z_][\w:.-]*\s*=\s*(?:"[^"<>&]*"|'[^'<>&]*'))*)\s*(\/?)>/y;
+    const tag=/<(\/?)(svg|g|defs|symbol|use|path|rect|circle|ellipse|line|polyline|polygon)((?:\s+[A-Za-z_][\w:.-]*\s*=\s*(?:"[^"<>&]*"|'[^'<>&]*'))*)\s*(\/?)>/y;
     const attr=/\s+([A-Za-z_][\w:.-]*)\s*=\s*(?:"([^"<>&]*)"|'([^'<>&]*)')/gy;
     const presentation=new Set(['id','fill','fill-rule','fill-opacity','stroke','stroke-width','stroke-linecap','stroke-linejoin','stroke-miterlimit','stroke-opacity','stroke-dasharray','stroke-dashoffset','opacity']);
     const rootAttrs=new Set(['xmlns','viewBox','width','height','version','preserveAspectRatio']);
@@ -271,7 +271,7 @@ function extractSvgPathRecords(input,mapViewport=false){
         if(raw.startsWith('<?',i)||raw.startsWith('<!',i))
             throw Error('Unsupported XML processing instruction, declaration or markup.');
         tag.lastIndex=i;const match=tag.exec(raw);
-        if(!match)throw Error('Unsupported or malformed SVG markup at offset '+i+'. Only svg, g, defs, use, path and basic geometry shapes are supported.');
+        if(!match)throw Error('Unsupported or malformed SVG markup at offset '+i+'. Only svg, g, defs, symbol, use, path and basic geometry shapes are supported.');
         i=tag.lastIndex;
         const [,closing,name,attributes,selfClosing]=match;
         if(rootClosed)throw Error('Unexpected content after SVG root.');
@@ -288,13 +288,15 @@ function extractSvgPathRecords(input,mapViewport=false){
             throw Error('Invalid SVG element nesting.');
         if(nestedViewport&&!mapViewport)
             throw Error('Nested SVG viewports require opt-in viewport mapping.');
+        if(name==='symbol'&&!mapViewport)
+            throw Error('SVG symbol requires opt-in viewport mapping.');
         if(stack.length>=16)throw Error('SVG group nesting exceeds 16 levels.');
         const values=new Map();
         attr.lastIndex=0;let part;
         while((part=attr.exec(attributes))){
             const key=part[1],value=part[2]??part[3];
             if(values.has(key))throw Error('Duplicate SVG attribute '+key+'.');
-            if(!(presentation.has(key)||key==='transform'||(name==='svg'&&rootAttrs.has(key))||(nestedViewport&&(key==='x'||key==='y'))||(!nestedViewport&&name==='svg'&&key==='xmlns:xlink')||(name==='use'&&['href','xlink:href','x','y'].includes(key))||(Object.hasOwn(SHAPE_ATTRS,name)&&SHAPE_ATTRS[name].includes(key)))||
+            if(!(presentation.has(key)||key==='transform'||(name==='svg'&&rootAttrs.has(key))||(nestedViewport&&(key==='x'||key==='y'))||(!nestedViewport&&name==='svg'&&key==='xmlns:xlink')||(name==='symbol'&&['viewBox','preserveAspectRatio'].includes(key))||(name==='use'&&['href','xlink:href','x','y','width','height'].includes(key))||(Object.hasOwn(SHAPE_ATTRS,name)&&SHAPE_ATTRS[name].includes(key)))||
                 /url\s*\(/i.test(value))throw Error('Unsupported SVG attribute '+key+'; remove references/styles first.');
             values.set(key,value);
         }
@@ -323,6 +325,23 @@ function extractSvgPathRecords(input,mapViewport=false){
             own=multiplySvgMatrix(local,[1,0,0,1,position('x'),position('y')]);
         }
         const node={name,own,reference,children:[],d:Object.hasOwn(SHAPE_ATTRS,name)?svgShapeToPath(name,values):null};
+        if(name==='symbol'){
+            if(!values.has('id')||!values.has('viewBox'))
+                throw Error('SVG symbol requires id and viewBox.');
+            // Validate definition even if it is never instantiated.
+            svgViewportMatrix(values);
+            node.viewport=new Map([['viewBox',values.get('viewBox')]]);
+            if(values.has('preserveAspectRatio'))node.viewport.set('preserveAspectRatio',values.get('preserveAspectRatio'));
+        }
+        if(name==='use'){
+            node.size=new Map();
+            for(const key of ['width','height'])if(values.has(key)){
+                const v=values.get(key).trim().replace(/px$/,'');
+                if(!SHAPE_NUMBER.test(v)||!finite(Number(v))||Number(v)<=0)
+                    throw Error('SVG use '+key+' requires positive user units or px.');
+                node.size.set(key,values.get(key));
+            }
+        }
         nodes.push(node);
         if(nodes.length>MAX_XML_ELEMENTS)throw Error('SVG document exceeds 4096 elements.');
         if(values.has('id')){
@@ -335,12 +354,17 @@ function extractSvgPathRecords(input,mapViewport=false){
     }
     if(!rootSeen||!rootClosed||stack.length)throw Error('SVG document requires a closed root and at least one drawable path or shape.');
     // Resolve after parsing so forward references work. Only geometry,
-    // groups and use nodes may be targets, never a viewport or defs root.
+    // groups, use nodes and explicitly sized symbols may be targets,
+    // never a nested svg viewport or defs root.
     for(const node of nodes)if(node.reference!==null){
         const target=ids.get(node.reference);
-        if(!target||!(target.name==='g'||target.name==='use'||target.d!==null))
+        if(!target||!(target.name==='g'||target.name==='use'||target.name==='symbol'||target.d!==null))
             throw Error('Missing or unsupported SVG use target: '+node.reference);
         node.target=target;
+        if(target.name==='symbol'){
+            if(node.size.size!==2)throw Error('SVG symbol use requires explicit width and height.');
+            node.symbolViewport=svgViewportMatrix(new Map([...target.viewport,...node.size]));
+        }else if(node.size.size)throw Error('SVG use width and height are only supported for symbol targets.');
     }
     // Validate the entire reference graph, including unused definitions.
     // Memoized longest paths bound recursion without exponential expansion.
@@ -361,16 +385,18 @@ function extractSvgPathRecords(input,mapViewport=false){
     depth(root);
     // Expand in document/instance order. A referenced node carries its
     // own transform, not transforms of ancestors at its definition site.
-    // defs is non-rendered; ordinary visible targets are still emitted.
+    // defs and uninstantiated symbols are non-rendered. Each symbol use
+    // supplies its own viewport; never mutate the shared definition.
     let visits=0;
-    const emit=(node,parent)=>{
+    const emit=(node,parent,instanceViewport=null)=>{
         if(++visits>MAX_XML_ELEMENTS)throw Error('SVG reference expansion exceeds 4096 visits.');
-        if(node.name==='defs')return;
-        const matrix=multiplySvgMatrix(parent,node.own);
+        if(node.name==='defs'||node.name==='symbol'&&!instanceViewport)return;
+        let matrix=multiplySvgMatrix(parent,node.own);
+        if(instanceViewport)matrix=multiplySvgMatrix(matrix,instanceViewport);
         if(node.d!==null){
             paths.push({d:node.d,matrix});
             if(paths.length>MAX_PATHS)throw Error('SVG group exceeds 32 paths.');
-        }else if(node.target)emit(node.target,matrix);
+        }else if(node.target)emit(node.target,matrix,node.symbolViewport??null);
         else for(const child of node.children)emit(child,matrix);
     };
     emit(root,IDENTITY);

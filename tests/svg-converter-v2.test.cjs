@@ -275,6 +275,50 @@ for(const attrs of ['viewBox="0 0 0 10"','viewBox="0 0 10 -1"','viewBox="0 0 10"
  assert.throws(()=>parseSvg('<svg '+attrs+'><line x2="1" y2="1"/></svg>',1,true),'Reject viewport '+attrs);
 assert.throws(()=>parseSvg(viewport,1,'true'),/Boolean/);
 
+ // Symbol instances each own a viewport. The definition is never emitted
+ // directly, and its definition-site ancestor transforms do not leak.
+ {
+ const svg='<svg><defs><g transform="translate(900 900)"><symbol id="road" viewBox="10 20 10 10"><path d="M 10 20 C 12 20 18 30 20 30"/></symbol></g></defs><use href="#road" x="5" y="7" width="40" height="20"/><use href="#road" x="100" width="20px" height="40px"/></svg>';
+ const result=parseSvgPaths(svg,1,true);
+ assert.equal(result.splines.length,2);
+ const [a,b]=result.splines[0].knots,[c,d]=result.splines[1].knots;
+ approx(a.position.x,15);approx(a.position.y,-7);
+ approx(b.position.x,35);approx(b.position.y,-27);
+ approx(a.tangentOut.x,4);approx(b.tangentIn.x,-4);
+ approx(c.position.x,100);approx(c.position.y,-10);
+ approx(d.position.x,120);approx(d.position.y,-30);
+ assert.throws(()=>parseSvgPaths(svg),/opt-in viewport/);
+ const stretch=parseSvg('<svg width="100" height="100" viewBox="0 0 50 50"><symbol id="s" viewBox="0 0 10 10" preserveAspectRatio="none" transform="translate(1 2)"><g transform="translate(1 1)"><path d="M 0 0 C 1 2 3 4 5 6"/></g></symbol><use href="#s" x="3" y="4" width="20" height="30" transform="scale(2)"/></svg>',1,true);
+ // root scale 2 * use scale 2 * (placement + symbol translation + mapped child).
+ approx(stretch.knots[0].position.x,24);approx(stretch.knots[0].position.y,-36);
+ approx(stretch.knots[1].position.x,64);approx(stretch.knots[1].position.y,-108);
+ approx(stretch.knots[0].tangentOut.x,8);approx(stretch.knots[0].tangentOut.y,-24);
+ const slice=parseSvg('<svg><symbol id="s" viewBox="0 0 10 10" preserveAspectRatio="xMaxYMin slice"><line x2="10" y2="10"/></symbol><use href="#s" width="10" height="20"/></svg>',1,true);
+ approx(slice.knots[0].position.x,-10);approx(slice.knots[1].position.x,10);
+ approx(slice.knots[1].position.y,-20);
+ const nested=parseSvg('<svg><defs><symbol id="inner" viewBox="0 0 2 2"><line x2="2"/></symbol><symbol id="outer" viewBox="0 0 10 10"><use href="#inner" x="1" y="2" width="4" height="4"/></symbol></defs><use href="#outer" x="5" width="20" height="20"/></svg>',1,true);
+ approx(nested.knots[0].position.x,7);approx(nested.knots[0].position.y,-4);
+ approx(nested.knots[1].position.x,15);approx(nested.knots[1].position.y,-4);
+ const hidden=parseSvg('<svg><symbol id="s" viewBox="0 0 10 10"><circle r="2"/></symbol><line x2="3"/></svg>',1,true);
+ approx(hidden.knots[1].position.x,3);
+ const base='<symbol id="s" viewBox="0 0 10 10"><line x2="1"/></symbol>';
+ for(const bad of [
+  '<svg>'+base+'<use href="#s"/></svg>',
+  '<svg>'+base+'<use href="#s" width="10"/></svg>',
+  '<svg>'+base+'<use href="#s" width="10%" height="10"/></svg>',
+  '<svg>'+base+'<use href="#s" width="0" height="10"/></svg>',
+  '<svg>'+base+'<use href="#s" width="10" height="-1"/></svg>',
+  '<svg><symbol id="s"><line x2="1"/></symbol><line x2="2"/></svg>',
+  '<svg><symbol viewBox="0 0 10 10"><line x2="1"/></symbol><line x2="2"/></svg>',
+  '<svg><symbol id="s" viewBox="0 0 0 10"><line x2="1"/></symbol><line x2="2"/></svg>',
+  '<svg><symbol id="s" viewBox="0 0 10 10" preserveAspectRatio="bad"><line x2="1"/></symbol><line x2="2"/></svg>',
+  '<svg><symbol id="s" viewBox="0 0 10 10"><use href="#s" width="10" height="10"/></symbol><line x2="1"/></svg>',
+  '<svg><line id="p" x2="1"/><use href="#p" width="10" height="10"/></svg>',
+  '<svg>'+base+('<use href="#s" width="10" height="10"/>').repeat(33)+'</svg>'
+ ])assert.throws(()=>parseSvgPaths(bad,1,true),bad.slice(0,100));
+ }
+
+
  // Local reusable geometry: definition site is not rendered, and each
  // instance composes its own transform and translation with target local.
  {
@@ -545,11 +589,13 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
     assert(calls.slice(viewportCalls).some(x=>x[0]==='set-property'&&x[1].path==='position'&&x[1].dump.value.x===50&&x[1].dump.value.y===0));
     selection=['selected-spline'];
     const nestedSvgCalls=calls.length;
-    result=await methods.importSVGGroup('<svg><defs><line id="road" x2="2" y2="1"/></defs><svg x="10" y="5" width="20" height="10" viewBox="0 0 10 5"><use href="#road"/></svg><line x2="3"/></svg>',1,true);
+    result=await methods.importSVGGroup('<svg><defs><symbol id="road" viewBox="0 0 10 5"><line x2="2" y2="1"/></symbol></defs><use href="#road" x="10" y="5" width="20" height="10"/><line x2="3"/></svg>',1,true);
     assert(result.ok,result.error);assert.equal(result.paths,2);assert.equal(shots,viewportShots+2);
     assert(calls.slice(nestedSvgCalls).some(x=>x[0]==='set-property'&&x[1].path==='position'&&x[1].dump.value.x===10&&x[1].dump.value.y===-5));
     selection=['selected-spline'];
     const invalidNestedCount=created;
+    result=await methods.importSVGGroup('<svg><symbol id="s" viewBox="0 0 10 10"><line x2="1"/></symbol><use href="#s" width="10"/></svg>',1,true);
+    assert.equal(result.ok,false);assert.equal(created,invalidNestedCount);assert.equal(shots,viewportShots+2);
     result=await methods.importSVGGroup('<svg><use href="#missing"/><line x2="1"/></svg>',1,true);
     assert.equal(result.ok,false);assert.equal(created,invalidNestedCount);assert.equal(shots,viewportShots+2);
     result=await methods.importSVGGroup('<svg><svg width="10"><line x2="1"/></svg></svg>',1,true);
