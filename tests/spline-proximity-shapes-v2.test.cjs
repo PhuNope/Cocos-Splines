@@ -8,7 +8,7 @@ try{
  const {sweptSphereAabbEntry,aabbFromCenterHalfExtents,sweptSphereObbEntry,validProximityObb,sweptSphereCapsuleEntry,validProximityCapsule,sweepTranslatedPrimitive,sweepRigidPrimitive,compilePrimitivePoseMotion,rebasePrimitivePose,compilePositionThenRotation,snapshotTargetLocalPrimitive,sameFrozenGeometryValues}=
      require(path.join(out,'Core/SplineProximityShapes.js'));
  const {SplineProximityRegistry}=require(path.join(out,'Core/SplineProximity.js'));
- const {boundCubicChordEnvelope,planPiecewiseChordEnvelope,planProgressChordEnvelope,boundCubicTangentEnvelope,boundCubicFixedUpEnvelope,planPiecewisePoseEnvelope,planProgressPoseEnvelope,compileFrozenFramePieces,inspectFixedUpWorldBasis,idealWorldUpAxes}=require(path.join(out,'Core/SplineCubicDeviation.js'));
+ const {boundCubicChordEnvelope,planPiecewiseChordEnvelope,planProgressChordEnvelope,boundCubicTangentEnvelope,boundCubicFixedUpEnvelope,planPiecewisePoseEnvelope,planProgressPoseEnvelope,compileFrozenFramePieces,inspectFixedUpWorldBasis,idealWorldUpAxes,sampleIdealFrozenFrame,measureFrozenFrameSampleError}=require(path.join(out,'Core/SplineCubicDeviation.js'));
  const {bezier,segment,buildArcLUT,parameterAtDistance,bezierTangent,norm,cross,sub,mag,mul}=require(path.join(out,'Core/SplineMath.js'));
  const {buildProximityTriangleMesh,sweptSphereTriangleEntry,sweptSphereMeshEntry}=
      require(path.join(out,'Core/SplineProximityMesh.js'));
@@ -860,6 +860,21 @@ try{
      {position:p(5),rotation:{x:0,y:1,z:0,w:0}}),/angular step/);
  }
 
+ {
+ const identity=[1,0,0,0,1,0,0,0,1],basis=[p(1),p(0,1),p(0,0,1)];
+ const err=measureFrozenFrameSampleError(p(0),basis,p(.01),basis,2);
+ near(err.positionError,.01);near(err.pointErrorEstimate,.01);
+ const turned=[p(0,1),p(-1),p(0,0,1)];
+ const rotated=measureFrozenFrameSampleError(p(0),basis,p(0),turned,2);
+ near(rotated.frameError,2);near(rotated.pointErrorEstimate,4);
+ assert.throws(()=>measureFrozenFrameSampleError(p(0),basis,p(NaN),basis,2),/Invalid/);
+ const ideal=sampleIdealFrozenFrame(poseLut,.2,identity,p(10),planarUp,1);
+ assert(ideal);assert.equal(ideal.axes.length,3);
+ const reverse=sampleIdealFrozenFrame(poseLut,.2,identity,p(10),planarUp,-1);
+ near(mag(sub(ideal.axes[1],reverse.axes[1])),0);
+ near(mag(p(ideal.axes[2].x+reverse.axes[2].x,ideal.axes[2].y+reverse.axes[2].y,ideal.axes[2].z+reverse.axes[2].z)),0);
+ assert.equal(sampleIdealFrozenFrame(poseLut,.2,[2,0,0,0,1,0,0,0,1],p(0),planarUp,1),null);
+ }
  // Exact moving sphere against double-sided WORLD triangles.
  const tri=[p(4,-2,-2),p(4,2,-2),p(4,0,2)];
  near(sweptSphereTriangleEntry(p(0),p(10),...tri,.5),.35);

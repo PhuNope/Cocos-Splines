@@ -1150,3 +1150,44 @@ export function idealWorldUpAxes(worldTangent:V3,direction:1|-1):readonly V3[]|n
     const right=M.norm(raw),correctedUp=M.cross(forward,right);
     return [right,correctedUp,forward];
 }
+
+/** Point sample of the SAME ideal frame convention used by the frozen
+ * compiler. Binary64 evaluation only; not an outward interval bound. */
+export function sampleIdealFrozenFrame(lut:ArcLUT,progress:number,matrix:AffineLinearMetric,
+    origin:V3,localUp:V3,direction:1|-1){
+    if(!lut||lut.segments<1||!Number.isFinite(progress)||progress<0||progress>1||
+        !origin||!localUp||!axes.every(k=>Number.isFinite(origin[k])&&Number.isFinite(localUp[k]))||
+        (direction!==1&&direction!==-1))throw Error('Invalid ideal frame sample.');
+    const m=snapshotAffineLinear(matrix),columns=[{x:m[0],y:m[3],z:m[6]},
+        {x:m[1],y:m[4],z:m[7]},{x:m[2],y:m[5],z:m[8]}];
+    if(inspectFixedUpWorldBasis(m,columns).status!=='eligible')return null;
+    const right=M.norm(columns[0]),forward=M.norm(M.cross(right,columns[1])),
+        correctedUp=M.cross(forward,right);
+    const rotate=(p:V3)=>M.add(M.add(M.mul(right,p.x),M.mul(correctedUp,p.y)),M.mul(forward,p.z));
+    const t=M.parameterAtDistance(lut,progress*lut.total),scaled=t*lut.segments,
+        segment=Math.min(lut.segments-1,Math.floor(scaled)),u=scaled-segment;
+    const controls=M.segment(lut.knots,segment,lut.closed),derivative=M.bezierTangent(...controls,u);
+    if(M.mag(derivative)<=M.EPS)return null;
+    const f=M.norm(M.mul(derivative,direction)),cross=M.cross(M.norm(localUp),f);
+    if(M.mag(cross)<=.05)return null;
+    const r=M.norm(cross),up=M.cross(f,r);
+    return {position:M.add(origin,applyAffineLinear(m,M.bezier(...controls,u))),
+        axes:[rotate(r),rotate(up),rotate(f)],segment,u};
+}
+/** Sampled point displacement estimate: translation plus Frobenius
+ * matrix difference times pivot radius. Exact-arithmetic inequality for
+ * the supplied sample matrices, NOT a certified floating-point bound or
+ * an estimate of unobserved samples. */
+export function measureFrozenFrameSampleError(idealPosition:V3,idealAxes:readonly V3[],
+    observedPosition:V3,observedAxes:readonly V3[],pivotRadius:number){
+    if(!Number.isFinite(pivotRadius)||pivotRadius<0||pivotRadius>100||
+        idealAxes.length!==3||observedAxes.length!==3||
+        [idealPosition,observedPosition,...idealAxes,...observedAxes].some(p=>!p||!axes.every(k=>Number.isFinite(p[k]))))
+        throw Error('Invalid frozen-frame sample error input.');
+    const positionError=M.mag(M.sub(idealPosition,observedPosition));
+    const axisErrors=idealAxes.map((v,i)=>M.mag(M.sub(v,observedAxes[i])));
+    const frameError=Math.hypot(...axisErrors);
+    const pointErrorEstimate=positionError+pivotRadius*frameError;
+    if(!Number.isFinite(pointErrorEstimate))throw Error('Frozen-frame sample error overflow.');
+    return Object.freeze({positionError,frameError,pointErrorEstimate,maxAxisError:Math.max(...axisErrors)});
+}

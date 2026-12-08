@@ -631,6 +631,20 @@ try {
       assert.equal(shadow.comparison,'both-clear');assert.equal(shadow.pieceCount,1);
       assert.equal(f.currentProgress,0);assert.equal(f.target.worldPosition.x,0);
       assert.equal(splineProximityRegistry.size,registryBefore);
+      // Mock ideal samples only; native evaluator and current readback
+      // are measured independently without writing a pose.
+      const oldAlign=f.inspectFrozenFrameAlignment,oldIdeal=road.sampleProgressIdealFrozenFrame;
+      f.inspectFrozenFrameAlignment=()=>({status:'eligible',revision:'fixture',segment:0,localUp:new Vec3(0,1,0)});
+      road.sampleProgressIdealFrozenFrame=p=>({position:new Vec3(p*10+.002,0,0),
+          axes:[new Vec3(1,0,0),new Vec3(0,1,0),new Vec3(0,0,1)],segment:0,u:p});
+      const measured=f.measureFrozenFrameNativeError(0,.2,.001,5,1);
+      assert.equal(measured.status,'measured',measured.reason);
+      assert.equal(measured.samples.length,5);near(measured.observedMax,.002);
+      assert.equal(measured.observedWithinAllowance,false);assert.equal(measured.continuousBound,false);
+      assert.equal(measured.nativeCertified,false);assert.equal(f.target.worldPosition.x,0);
+      assert.equal(f.measureFrozenFrameNativeError(0,.2,.003,5,1).observedWithinAllowance,true);
+      assert.equal(f.measureFrozenFrameNativeError(0,.2,.003,258,1).status,'unavailable');
+      f.inspectFrozenFrameAlignment=oldAlign;road.sampleProgressIdealFrozenFrame=oldIdeal;
       const candidate=f.inspectFrozenFrameAdmissionCandidate(0,.2,opts,1);
       assert.equal(candidate.status,'candidate-clear',candidate.reason);
       assert.equal(candidate.runtimeAuthority,'orbit-sphere');assert.equal(candidate.nativeCertified,false);

@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added bounded sampled native evaluator/ideal-frame discrepancy diagnostics and actual start-pose readback; no continuous error certificate or runtime clearance relaxation.
+
 - Added restricted static frozen-frame admission candidate preflight with registry publication revision and dual-model diagnostics. Existing runtime orbit guard remains authoritative.
 
 - Added automatic same-session frozen-frame matrix screening runner with deferred fixture cleanup gate and distinct offline session review; independent native acceptance still required.

@@ -25,7 +25,7 @@ import {aabbFromCenterHalfExtents,primitiveEnclosure,rebasePrimitivePose,compile
 import { SplineModifiers } from './SplineModifiers';
 import {createModifierValues,type ModifierValues} from '../Core/SplineModifierMath';
 import {offsetFrameKey,buildSharedOffsetArc} from '../Core/SplineOffsetArcFrames';
-import {inspectFixedUpWorldBasis,idealWorldUpAxes} from '../Core/SplineCubicDeviation';
+import {inspectFixedUpWorldBasis,idealWorldUpAxes,measureFrozenFrameSampleError} from '../Core/SplineCubicDeviation';
 import type {FrozenFrameCompileOptions} from '../Core/SplineCubicDeviation';
 import {SplineSpeedProfile} from './SplineSpeedProfile';
 import {rampPlaybackRate,playbackRampTime} from '../Core/SplineSpeedProfileMath';
@@ -2749,6 +2749,53 @@ export class SplineAnimate extends Component {
                 runtimeAuthority:'orbit-sphere' as const,nativeCertified:false as const,
                 orbitLimited:shadow.baseline.reason!=='clear'||write.guardLimited});
         }catch{return unavailable('candidate-unavailable');}
+    }
+    /** Measure intended native evaluator poses at evenly spaced progress
+     * samples and actual Target readback at the current start only.
+     * Never seek or write poses. Not a continuous or native arithmetic
+     * error certificate; cannot grant clearance. */
+    public measureFrozenFrameNativeError(fromProgress:number,toProgress:number,
+        modelAllowance:number,samples=17,dir:Direction=this._travelDirection){
+        const unavailable=(reason:string)=>Object.freeze({status:'unavailable' as const,reason,
+            nativeCertified:false as const,continuousBound:false as const});
+        try{
+            if(!Number.isInteger(samples)||samples<2||samples>257||
+                !Number.isFinite(modelAllowance)||modelAllowance<=0||modelAllowance>100||
+                !Number.isFinite(fromProgress)||!Number.isFinite(toProgress)||
+                fromProgress<0||fromProgress>1||toProgress<0||toProgress>1||
+                (dir!==1&&dir!==-1)||dir*(toProgress-fromProgress)<0)
+                return unavailable('settings');
+            if(dir!==this._travelDirection||Math.abs(this.currentProgress-fromProgress)>1e-8)
+                return unavailable('current-pose-required');
+            const witness=this.captureFrozenFrameGeometry(fromProgress,toProgress,dir);
+            if(witness.status!=='eligible')return unavailable(witness.reason);
+            const spline=witness.spline,target=witness.target,local=witness.localShape;
+            const enclosure=primitiveEnclosure(local);
+            const radius=(enclosure.radius+Math.hypot(enclosure.center.x,enclosure.center.y,enclosure.center.z))*(1+1e-7);
+            if(!Number.isFinite(radius)||radius<=0||radius>100)return unavailable('sweep-domain');
+            const basis=(q:Quat)=>[new Vec3(1,0,0),new Vec3(0,1,0),new Vec3(0,0,1)]
+                .map(v=>Vec3.transformQuat(new Vec3(),v,q));
+            const rows:{progress:number;positionError:number;frameError:number;pointErrorEstimate:number;maxAxisError:number}[]=[];
+            let actualStart:ReturnType<typeof measureFrozenFrameSampleError>|null=null;
+            for(let i=0;i<samples;i++){
+                const progress=i===0?fromProgress:i===samples-1?toProgress:
+                    fromProgress+(toProgress-fromProgress)*i/(samples-1);
+                const ideal=spline.sampleProgressIdealFrozenFrame(progress,witness.alignment.localUp,dir);
+                if(!ideal||ideal.segment!==witness.alignment.segment)return unavailable('ideal-sample');
+                const native=this.blendedWorldPosition(spline,progress,undefined,null);
+                const q=this.alignedWorldRotation(spline,progress,0,dir);
+                rows.push(Object.freeze({progress,...measureFrozenFrameSampleError(
+                    ideal.position,ideal.axes,native,basis(q),radius)}));
+                if(i===0)actualStart=measureFrozenFrameSampleError(ideal.position,ideal.axes,
+                    target.worldPosition,basis(target.worldRotation),radius);
+            }
+            if(!this.isFrozenFrameGeometryCurrent(witness))return unavailable('stale-witness');
+            const observedMax=Math.max(actualStart!.pointErrorEstimate,...rows.map(r=>r.pointErrorEstimate));
+            return Object.freeze({status:'measured' as const,scope:'evaluator-samples-and-current-start-readback' as const,
+                samples:Object.freeze(rows),actualStart:actualStart!,pivotRadius:radius,modelAllowance,
+                observedMax,observedWithinAllowance:observedMax<=modelAllowance,
+                nativeCertified:false as const,continuousBound:false as const});
+        }catch{return unavailable('measurement-unavailable');}
     }
     /** Shared orientation evaluator for pose sampling and final writes.
      * TargetLocal up remains dependent on the current Target rotation;
