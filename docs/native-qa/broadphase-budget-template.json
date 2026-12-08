@@ -1,0 +1,72 @@
+{
+  "schema": "cocos-splines-native-broadphase-budget-v1",
+  "baseline": {
+    "build": "REPLACE_WITH_BASELINE_SHA",
+    "environment": {
+      "creator": "3.8.8",
+      "gizmos": "REPLACE",
+      "target": "REPLACE",
+      "os": "REPLACE",
+      "cpu": "REPLACE",
+      "gpu": "REPLACE",
+      "ram": "REPLACE",
+      "resolution": "REPLACE",
+      "fpsCap": "REPLACE",
+      "vsync": "REPLACE",
+      "powerMode": "REPLACE",
+      "scene": "REPLACE",
+      "settings": "REPLACE"
+    },
+    "reports": [
+      "baseline/run1.json",
+      "baseline/run2.json",
+      "baseline/run3.json"
+    ]
+  },
+  "candidate": {
+    "build": "REPLACE_WITH_CANDIDATE_SHA",
+    "environment": {
+      "creator": "3.8.8",
+      "gizmos": "REPLACE",
+      "target": "REPLACE",
+      "os": "REPLACE",
+      "cpu": "REPLACE",
+      "gpu": "REPLACE",
+      "ram": "REPLACE",
+      "resolution": "REPLACE",
+      "fpsCap": "REPLACE",
+      "vsync": "REPLACE",
+      "powerMode": "REPLACE",
+      "scene": "REPLACE",
+      "settings": "REPLACE"
+    },
+    "reports": [
+      "candidate/run1.json",
+      "candidate/run2.json",
+      "candidate/run3.json"
+    ]
+  },
+  "requireTraceParity": true,
+  "budgets": [
+    {
+      "metric": "schedulerTiming.p95Ms",
+      "maxRegressionAbsolute": null,
+      "maxRegressionPercent": null
+    },
+    {
+      "metric": "schedulerTiming.p99Ms",
+      "maxRegressionAbsolute": null,
+      "maxRegressionPercent": null
+    },
+    {
+      "metric": "completed",
+      "maxRegressionAbsolute": null,
+      "maxRegressionPercent": null
+    },
+    {
+      "metric": "service.neverServed",
+      "maxRegressionAbsolute": null,
+      "maxRegressionPercent": null
+    }
+  ]
+}

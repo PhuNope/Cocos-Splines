@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Compare native broadphase reports across builds with explicit timing/service/recovery budgets, trace parity and duplicate evidence checks.
+
 - Retain native broadphase owner-completion traces and validate reported work, service, recovery and timing offline with explicit non-certification.
 
 - Add installable Creator-hosted broadphase scheduler probe with bounded workload, work/contact checks, timing and recovery diagnostics; native verification remains pending.

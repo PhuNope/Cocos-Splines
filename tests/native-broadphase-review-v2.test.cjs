@@ -46,3 +46,50 @@ try{
  fs.writeFileSync(file,'{}');assert.equal(cp.spawnSync(process.execPath,[cli,file]).status,2);
 }finally{fs.rmSync(dir,{recursive:true,force:true});}
 console.log('NATIVE BROADPHASE REVIEW PASS: synthetic evidence only; native NOT RUN.');
+
+ // Budget gate uses original report bytes, recomputes each report, and
+ // compares the same deterministic workload with explicit service budgets.
+ {
+ const {reviewBudget,ENV}=require('../docs/native-qa/review-native-broadphase-budget.cjs');
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'broadphase-budget-'));
+ try{
+  const env=Object.fromEntries(ENV.map(k=>[k,'test-'+k]));
+  const group=(side,build,scale,mode='sparse')=>{
+   const reports=[];
+   for(let i=0;i<3;i++){
+    const r=fixture(mode,mode==='mixed-recovery'?'cohort-recovery':'round-robin');
+    r.buildSha=build;r.runLabel=side+i;
+    for(const row of r.samples)row.schedulerMs*=scale+i*.01;
+    r.schedulerTiming=summarize(r.samples.map(s=>s.schedulerMs));
+    const rel=side+i+'.json';fs.writeFileSync(path.join(dir,rel),JSON.stringify(r));reports.push(rel);
+   }
+   return {build,environment:{...env},reports};
+  };
+  const rules=['schedulerTiming.p95Ms','schedulerTiming.p99Ms','completed','service.neverServed'].map(metric=>({metric,maxRegressionAbsolute:.02,maxRegressionPercent:0}));
+  const m={schema:'cocos-splines-native-broadphase-budget-v1',baseline:group('a','a'.repeat(40),1),
+   candidate:group('b','b'.repeat(40),1.02),budgets:rules,requireTraceParity:true};
+  const review=()=>reviewBudget(m,dir);
+  assert.equal(review().status,'WITHIN_REPORTED_BUDGET');assert.equal(review().nativeAcceptance,'NOT_CERTIFIED');
+  assert.equal(review().evidence.length,6);assert.equal(review().checks.length,4);
+  m.budgets[2].candidateBound=257;
+  assert.equal(review().status,'OVER_BUDGET');delete m.budgets[2].candidateBound;
+  m.budgets[0].maxRegressionAbsolute=0;
+  assert.equal(review().status,'OVER_BUDGET');m.budgets[0].maxRegressionAbsolute=.02;
+  m.candidate.environment.cpu='different';assert.equal(review().status,'NOT_COMPARABLE');m.candidate.environment.cpu=env.cpu;
+  const rel=m.candidate.reports[0],file=path.join(dir,rel),original=fs.readFileSync(file,'utf8');
+  fs.writeFileSync(file,'[CocosSplinesNativeBroadphase] '+fs.readFileSync(path.join(dir,m.baseline.reports[0]),'utf8'));
+  assert(review().blockers.some(s=>s.includes('Duplicate report evidence')));fs.writeFileSync(file,original);
+  m.candidate.reports[0]='../outside.json';assert.throws(review,/relative evidence/);m.candidate.reports[0]=rel;
+  fs.symlinkSync(file,path.join(dir,'alias.json'));m.candidate.reports[0]='alias.json';assert.throws(review,/symlink/);m.candidate.reports[0]=rel;
+  const bad=JSON.parse(original);bad.samples[0].completedIds.reverse();fs.writeFileSync(file,JSON.stringify(bad));
+  assert(review().blockers.some(s=>s.includes('traces differ within build')));fs.writeFileSync(file,original);
+  const cli=path.resolve(__dirname,'../docs/native-qa/review-native-broadphase-budget.cjs'),manifest=path.join(dir,'manifest.json');
+  fs.writeFileSync(manifest,JSON.stringify(m));assert.equal(cp.spawnSync(process.execPath,[cli,manifest]).status,0);
+  m.budgets[0].maxRegressionAbsolute=null;assert.throws(review,/tolerances/);m.budgets[0].maxRegressionAbsolute=.02;
+  m.baseline=group('ma','a'.repeat(40),1,'mixed-recovery');m.candidate=group('mb','b'.repeat(40),1,'mixed-recovery');
+  assert.throws(review,/Mixed recovery/);
+  m.budgets.push(...['unrecovered','recoveryWindowPenaltyFrames'].map(metric=>({metric,maxRegressionAbsolute:0,maxRegressionPercent:0})));
+  assert.equal(review().status,'WITHIN_REPORTED_BUDGET');
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+ }
+ console.log('NATIVE BROADPHASE BUDGET PASS: synthetic reports only; native NOT RUN.');
