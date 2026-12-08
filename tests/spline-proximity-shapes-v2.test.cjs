@@ -897,6 +897,118 @@ try{
  const offsetBridge=offsetPlan.pieces.find(x=>x.start.x===x.end.x&&x.start.y===x.end.y&&x.start.z===x.end.z);
  near(mag(sub(offsetBridge.shape.center,offsetBridge.start)),.5);
  assert(offsetBridge.padding<=cornerOpts.tolerance);
+
+ // Independent fixed-axis geodesic replay. Do not use the production
+ // continuity analyzer, frame evaluator or padding arithmetic as oracle.
+ // Directly test actual points against the reconstructed bridge primitive.
+ {
+ const arr=v=>[v.x,v.y,v.z],vec=a=>p(...a),plus=(a,b)=>a.map((x,i)=>x+b[i]),
+    minus=(a,b)=>a.map((x,i)=>x-b[i]),scale=(a,s)=>a.map(x=>x*s),
+    length=a=>Math.hypot(...a),dot=(a,b)=>a.reduce((sum,x,i)=>sum+x*b[i],0),
+    crossA=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],
+    unit=a=>scale(a,1/length(a));
+ const basis=(tangent,dir)=>{
+    const f=unit(scale(tangent,dir)),r=unit(crossA([0,1,0],f));
+    return [r,crossA(f,r),f];
+ };
+ const map=(b,v)=>b.reduce((sum,a,i)=>plus(sum,scale(a,v[i])),[0,0,0]);
+ const rotate=(v,axis,a)=>plus(plus(scale(v,Math.cos(a)),scale(crossA(axis,v),Math.sin(a))),
+    scale(axis,dot(axis,v)*(1-Math.cos(a))));
+ const distanceTo=(point,shape)=>{
+    if(shape.kind==='sphere')return Math.max(0,length(minus(point,arr(shape.center)))-shape.radius);
+    if(shape.kind==='capsule'){
+        const a=arr(shape.capsule.a),b=arr(shape.capsule.b),delta=minus(b,a),offset=minus(point,a);
+        const u=Math.max(0,Math.min(1,dot(offset,delta)/dot(delta,delta)));
+        return Math.max(0,length(minus(offset,scale(delta,u)))-shape.capsule.radius);
+    }
+    const b=shape.box,offset=minus(point,arr(b.center)),half=arr(b.half);
+    return Math.hypot(...b.axes.map((a,i)=>Math.max(0,Math.abs(dot(offset,arr(a)))-half[i])));
+ };
+ const directions=[];
+ for(let i=0;i<=6;i++)for(let j=0;j<12;j++){
+    const phi=Math.PI*i/6,theta=2*Math.PI*j/12;
+    directions.push([Math.sin(phi)*Math.cos(theta),Math.cos(phi),Math.sin(phi)*Math.sin(theta)]);
+ }
+ const probes=shape=>{
+    if(shape.kind==='sphere')return directions.map(d=>plus(arr(shape.center),scale(d,shape.radius)));
+    if(shape.kind==='capsule')return [shape.capsule.a,shape.capsule.b].flatMap(a=>
+        directions.map(d=>plus(arr(a),scale(d,shape.capsule.radius))));
+    const b=shape.box,half=arr(b.half),basis=b.axes.map(arr),points=[];
+    for(const x of [-1,0,1])for(const y of [-1,0,1])for(const z of [-1,0,1])
+        points.push(plus(arr(b.center),map(basis,[x*half[0],y*half[1],z*half[2]])));
+    return points;
+ };
+ const shapes=[
+    {kind:'sphere',center:p(.31,-.12,.44),radius:.15},
+    {kind:'capsule',capsule:{a:p(.1,-.1,-.8),b:p(.2,.1,.9),radius:.12}},
+    {kind:'obb',box:{center:p(.2,.15,.3),half:p(.22,.11,.75),
+        axes:[p(Math.SQRT1_2,Math.SQRT1_2),p(-Math.SQRT1_2,Math.SQRT1_2),p(0,0,1)]}}
+ ];
+ const worldCases=[
+    {worldLinear:[1,0,0,0,1,0,0,0,1],worldOrigin:p(0),map:v=>v},
+    {worldLinear:[0,-1,0,1,0,0,0,0,1],worldOrigin:p(10,-5,3),map:([x,y,z])=>[-y,x,z]}
+ ];
+ let checked=0,nonzero=0,neededPadding=0;
+ for(const tangent of [[1,0,0],[1,.004,.007],[1,-.006,.012]]) {
+    // Each side is a linear cubic with nonzero derivative; make a
+    // genuine 3D corner without any tangent-parallel Up singularity.
+    const knot=[3,0,0],last=plus(knot,scale(tangent,3));
+    const lut=buildArcLUT([
+        {position:p(0),tangentIn:p(0),tangentOut:p(1),mode:4},
+        {position:vec(knot),tangentIn:p(-1),tangentOut:vec(tangent),mode:4},
+        {position:vec(last),tangentIn:vec(scale(tangent,-1)),tangentOut:p(0),mode:4}],false,32);
+    for(const dir of [1,-1])for(const world of worldCases)for(const shape of shapes){
+        const opts={tolerance:.08,upHint:p(0,1),worldLinear:world.worldLinear,
+            worldOrigin:world.worldOrigin,direction:dir,maxPieces:256};
+        const from=dir===1?.2:.8,to=dir===1?.8:.2;
+        const plan=compileAdaptiveKnotFrozenFramePieces(lut,from,to,shape,opts);
+        assert.equal(plan.status,'bounded',plan.reason);
+        assert.equal(plan.knotBridges,1);assert.equal(plan.adaptiveBridges,1);
+        const pivot=plus(arr(world.worldOrigin),world.map(knot));
+        const bridges=plan.pieces.filter(x=>length(minus(arr(x.start),arr(x.end)))===0);
+        assert.equal(bridges.length,1);
+        const bridge=bridges[0];
+        assert.equal(bridge.shape.kind,shape.kind);
+        assert(length(minus(arr(bridge.start),pivot))<1e-12);
+        assert(bridge.padding>=0&&bridge.padding<=opts.tolerance);
+        const f1=basis(dir===1?[1,0,0]:tangent,dir).map(world.map),
+            f2=basis(dir===1?tangent:[1,0,0],dir).map(world.map);
+        // R = F2 * F1^T; sum of basis crosses is 2*sin(theta)*axis.
+        const skew=f1.reduce((sum,a,i)=>plus(sum,crossA(a,f2[i])),[0,0,0]);
+        const sin=length(skew)/2,cos=Math.max(-1,Math.min(1,(f1.reduce((n,a,i)=>n+dot(a,f2[i]),0)-1)/2));
+        const angle=Math.atan2(sin,cos),axis=sin>1e-12?unit(skew):[0,1,0];
+        if(angle>1e-6)nonzero++;
+        for(let j=0;j<=64;j++){
+            const a=angle*j/64;
+            for(const local of probes(shape)){
+                const moved=rotate(map(f1,local),axis,a),point=plus(pivot,moved),
+                    error=distanceTo(point,bridge.shape);
+                assert(error<=bridge.padding+1e-9,'Shortest rotation escapes padded bridge: '+error+' > '+bridge.padding);
+                if(error>1e-7)neededPadding++;
+                if(j===64)assert(length(minus(moved,map(f2,local)))<1e-9,'Independent rotation endpoint mismatch');
+                checked++;
+            }
+        }
+        // A known surface point at an intermediate pose must not be
+        // declared clear by the real padded bridge narrowphase.
+        const contact=plus(pivot,rotate(map(f1,probes(shape)[0]),axis,angle/2));
+        const reg=new SplineProximityRegistry();
+        reg.set({},vec(contact),.01);
+        assert.equal(reg.limitFrozenFramePieces({},[bridge],0,.0001).status,'uncertain');
+    }
+ }
+ assert.equal(nonzero,24);assert(checked>100000);assert(neededPadding>0);
+ // Exact reversal is outside the adaptive model's selection; the full
+ // orbit remains even though both one-sided constant frames are valid.
+ const reversalLut=buildArcLUT([
+    {position:p(0),tangentIn:p(0),tangentOut:p(1),mode:4},
+    {position:p(3),tangentIn:p(-1),tangentOut:p(-1),mode:4},
+    {position:p(0),tangentIn:p(1),tangentOut:p(0),mode:4}],false,32);
+ const reversal=compileAdaptiveKnotFrozenFramePieces(reversalLut,.2,.8,shapes[1],cornerOpts);
+ assert.equal(reversal.status,'bounded',reversal.reason);assert.equal(reversal.adaptiveBridges,0);
+ assert.equal(reversal.knotBridges,1);
+ }
+
  for(const bad of [[2,0,0,0,1,0,0,0,1],[-1,0,0,0,1,0,0,0,1],[1,.1,0,0,1,0,0,0,1]]){
      const rejected=compileFrozenFramePieces(poseLut,.1,.4,localCapsule,{...compileOpts,worldLinear:bad});
      assert.equal(rejected.reason,'unsupported-transform');assert.equal(rejected.pieces.length,0);

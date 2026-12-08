@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add independent shortest-rotation adaptive bridge surface coverage and mid-rotation registry contact regressions, including oblique corners and reversal fallback.
+
 - Add explicit shortest fixed-pivot adaptive knot bridge model with full-orbit fallback; repair parallel-up corner fixture regression.
 
 - Add outward-interval endpoint knot frame continuity analysis and bounded traversal diagnostics; preserve full orbit guards.
