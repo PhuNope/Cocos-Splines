@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add offline negative transform rejection evidence replay across 28 cells, including independent matrix and diagnostic consistency checks.
+
 - Add isolated unsupported transform rejection fixtures and negative witness regression; repair readback test aliasing.
 
 - Add optional transformed hierarchy readback fixture and profile-bound offline matrix verification; fix signed-zero JSON roundtrip regression.

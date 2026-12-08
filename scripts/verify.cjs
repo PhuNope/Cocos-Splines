@@ -164,6 +164,7 @@ checkRel('examples/installable/Performance/NativeFrozenFrameReadback.ts');
 checkRel('examples/installable/Performance/NativeFrozenFrameReadbackMath.ts');
 checkRel('examples/installable/Performance/NativeFrozenFrameRejection.ts');
 checkRel('docs/native-qa/review-frozen-frame-readback.cjs');
+checkRel('docs/native-qa/review-frozen-frame-rejection.cjs');
 checkRel('docs/native-qa/population-qa-acceptance.cjs');
 checkRel('docs/native-qa/placement-snapshot-diff.cjs');
 checkRel('docs/native-qa/compare-population-profiles.cjs');
