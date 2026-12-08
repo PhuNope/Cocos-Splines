@@ -8,7 +8,7 @@ try{
  const {sweptSphereAabbEntry,aabbFromCenterHalfExtents,sweptSphereObbEntry,validProximityObb,sweptSphereCapsuleEntry,validProximityCapsule,sweepTranslatedPrimitive,sweepRigidPrimitive,compilePrimitivePoseMotion,rebasePrimitivePose,compilePositionThenRotation,snapshotTargetLocalPrimitive,sameFrozenGeometryValues,measureLocalPrimitiveDiscrepancy}=
      require(path.join(out,'Core/SplineProximityShapes.js'));
  const {SplineProximityRegistry}=require(path.join(out,'Core/SplineProximity.js'));
- const {boundCubicChordEnvelope,planPiecewiseChordEnvelope,planProgressChordEnvelope,boundCubicTangentEnvelope,boundCubicFixedUpEnvelope,planPiecewisePoseEnvelope,planProgressPoseEnvelope,compileFrozenFramePieces,compileCrossKnotFrozenFramePieces,compileAdaptiveKnotFrozenFramePieces,compileClosedLoopFrozenFramePieces,analyzeKnotFrameContinuity,analyzeCrossKnotFrameContinuity,inspectFixedUpWorldBasis,idealWorldUpAxes,sampleIdealFrozenFrame,measureFrozenFrameSampleError}=require(path.join(out,'Core/SplineCubicDeviation.js'));
+ const {boundCubicChordEnvelope,planPiecewiseChordEnvelope,planProgressChordEnvelope,boundCubicTangentEnvelope,boundCubicFixedUpEnvelope,planPiecewisePoseEnvelope,planProgressPoseEnvelope,compileFrozenFramePieces,compileCrossKnotFrozenFramePieces,compileAdaptiveKnotFrozenFramePieces,compileClosedLoopFrozenFramePieces,compileAdaptiveClosedLoopFrozenFramePieces,analyzeClosedLoopSeamContinuity,analyzeKnotFrameContinuity,analyzeCrossKnotFrameContinuity,inspectFixedUpWorldBasis,idealWorldUpAxes,sampleIdealFrozenFrame,measureFrozenFrameSampleError}=require(path.join(out,'Core/SplineCubicDeviation.js'));
  const {bezier,segment,buildArcLUT,parameterAtDistance,bezierTangent,norm,cross,sub,mag,mul}=require(path.join(out,'Core/SplineMath.js'));
  const {buildProximityTriangleMesh,sweptSphereTriangleEntry,sweptSphereMeshEntry}=
      require(path.join(out,'Core/SplineProximityMesh.js'));
@@ -950,6 +950,72 @@ try{
  assert.equal(transformed.status,'bounded',transformed.reason);
  assert.deepEqual(transformed.pieces.find(x=>x.shape.kind==='sphere').start,p(10,-5,3));
  assert.throws(()=>compileClosedLoopFrozenFramePieces(straightLut,.9,.1,localCapsule,opts),/settings/);
+
+ // Sharp seam remains full-orbit under the explicit shortest model.
+ const adaptiveCornerSeam=compileAdaptiveClosedLoopFrozenFramePieces(loop,.9,.1,localCapsule,opts);
+ assert.equal(adaptiveCornerSeam.status,'bounded',adaptiveCornerSeam.reason);
+ assert.equal(adaptiveCornerSeam.adaptiveSeamBridges,0);
+ assert.deepEqual(adaptiveCornerSeam.pieces,seam.pieces);
+ assert.equal(analyzeClosedLoopSeamContinuity(loop,{upHint:p(0,1)}).classification,'corner');
+ // Smooth seam is placed mid-edge, not at a rectangle corner. All
+ // other knots are sharp and must still use the orbit fallback.
+ const smoothLoop=buildArcLUT([
+    {position:p(0),tangentIn:p(-1),tangentOut:p(1),mode:4},
+    {position:p(3),tangentIn:p(-1),tangentOut:p(0,0,1),mode:4},
+    {position:p(3,0,3),tangentIn:p(0,0,-1),tangentOut:p(-2),mode:4},
+    {position:p(-3,0,3),tangentIn:p(2),tangentOut:p(0,0,-1),mode:4},
+    {position:p(-3),tangentIn:p(0,0,1),tangentOut:p(1),mode:4}],true,32);
+ const smooth=analyzeClosedLoopSeamContinuity(smoothLoop,{upHint:p(0,1)});
+ assert.equal(smooth.status,'bounded');assert.equal(smooth.classification,'aligned');
+ assert(smooth.frameUpper<1e-6);
+ const legacy=compileClosedLoopFrozenFramePieces(smoothLoop,.9,.1,localCapsule,opts);
+ const optimized=compileAdaptiveClosedLoopFrozenFramePieces(smoothLoop,.9,.1,localCapsule,opts);
+ assert.equal(optimized.status,'bounded',optimized.reason);assert.equal(optimized.adaptiveSeamBridges,1);
+ assert.equal(optimized.adaptiveBridges,1);assert.equal(optimized.pieces.length,legacy.pieces.length);
+ const seamIndex=legacy.pieces.findIndex(x=>x.shape.kind==='sphere');
+ const optimizedBridge=optimized.pieces[seamIndex];
+ assert.equal(optimizedBridge.shape.kind,'capsule');assert(optimizedBridge.padding<=opts.tolerance);
+ assert.deepEqual(optimizedBridge.start,p(0));assert.deepEqual(optimizedBridge.end,p(0));
+ assert(Object.isFrozen(optimizedBridge.shape.capsule.a));
+ const r2=new SplineProximityRegistry(),side={};
+ r2.set(side,p(0,.8),.1);
+ assert.equal(r2.limitFrozenFramePieces({},legacy.pieces,0,.001).status,'uncertain');
+ assert.equal(r2.limitFrozenFramePieces({},optimized.pieces,0,.001).status,'clear');
+ r2.set(side,p(0,.05),.1);
+ assert.equal(r2.limitFrozenFramePieces({},optimized.pieces,0,.001).status,'uncertain');
+ const back=compileAdaptiveClosedLoopFrozenFramePieces(smoothLoop,.1,.9,localCapsule,{...opts,direction:-1});
+ assert.equal(back.status,'bounded',back.reason);assert.equal(back.adaptiveSeamBridges,1);
+ const lap=compileAdaptiveClosedLoopFrozenFramePieces(smoothLoop,.1,.1,localCapsule,opts);
+ assert.equal(lap.status,'bounded',lap.reason);assert.equal(lap.knotBridges,4);
+ assert.equal(lap.adaptiveSeamBridges,1);assert.equal(lap.adaptiveBridges,1);
+ const exact=compileAdaptiveClosedLoopFrozenFramePieces(smoothLoop,1,0,localCapsule,opts);
+ assert.equal(exact.status,'bounded',exact.reason);assert.equal(exact.pieces.length,3);
+ assert.equal(exact.adaptiveSeamBridges,1);
+ const scarce=compileAdaptiveClosedLoopFrozenFramePieces(smoothLoop,.9,.1,localCapsule,{...opts,maxPieces:2});
+ assert.equal(scarce.reason,'budget');assert.equal(scarce.adaptiveSeamBridges,0);
+ const noSeam=compileAdaptiveClosedLoopFrozenFramePieces(smoothLoop,.1,.1,localCapsule,{...opts,wrap:false});
+ assert.equal(noSeam.status,'bounded');assert.equal(noSeam.adaptiveSeamBridges,0);
+ // Nonzero seam angle: choose explicit side-change endpoints so the
+ // independent yaw rotation is isolated from chord interpolation.
+ const smallAngle=.01,tangent=p(Math.cos(smallAngle),0,Math.sin(smallAngle));
+ const smallLoop=buildArcLUT([
+    {position:p(0),tangentIn:p(-1),tangentOut:tangent,mode:4},
+    {position:p(3),tangentIn:p(-1),tangentOut:p(-1),mode:4},
+    {position:p(-3),tangentIn:p(1),tangentOut:p(1),mode:4}],true,32);
+ const sphere={kind:'sphere',center:p(0,0,.5),radius:.1};
+ for(const direction of [1,-1]){
+    const from=direction===1?1:0,to=direction===1?0:1;
+    const b=compileAdaptiveClosedLoopFrozenFramePieces(smallLoop,from,to,sphere,{...opts,direction});
+    assert.equal(b.status,'bounded',b.reason);assert.equal(b.adaptiveSeamBridges,1);
+    const bridge=b.pieces[1];
+    assert(bridge.padding>0&&bridge.padding<=opts.tolerance);
+    for(let j=0;j<=64;j++){
+        const a=direction===1?smallAngle*j/64:smallAngle*(1-j/64);
+        const actual=p(direction*.5*Math.cos(a),0,direction*.5*Math.sin(a));
+        assert(mag(sub(actual,bridge.shape.center))<=bridge.padding+1e-9);
+    }
+ }
+ assert.throws(()=>analyzeClosedLoopSeamContinuity(straightLut,{upHint:p(0,1)}),/LUT/);
  }
 
  // Independent fixed-axis geodesic replay. Do not use the production

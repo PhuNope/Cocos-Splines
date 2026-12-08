@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add experimental adaptive closed-loop seam and seam continuity API using shared stationary bridge selection; preserve full-orbit fallback and runtime behavior.
+
 - Add experimental closed-loop frozen-frame seam compiler with explicit wrap, shared budgets and stationary full-orbit seam guards.
 
 - Add independent shortest-rotation adaptive bridge surface coverage and mid-rotation registry contact regressions, including oblique corners and reversal fallback.
