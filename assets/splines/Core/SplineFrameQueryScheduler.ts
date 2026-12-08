@@ -27,6 +27,8 @@ export interface AdaptiveFrameQueryOptions{
     /** Skip this many subsequent frames after stable full-budget exhaustion.
      * Zero (default) disables retry cooldown; maximum 32. */
     readonly broadphaseRetryFrames?:number;
+    /** Opt-in exponential cooldown ceiling (base..32). Omit for fixed retry. */
+    readonly broadphaseRetryMaxFrames?:number;
     readonly protectAfter?:number;
 }
 export interface ScheduledQueryAllocation{
@@ -45,6 +47,8 @@ export interface ScheduledQueryAllocation{
     readonly fullBroadphaseBudgetExhausted?:boolean;
     readonly broadphaseRetrySkipped?:boolean;
     readonly broadphaseRetryRemaining?:number;
+    readonly broadphaseRetryStreak?:number;
+    readonly broadphaseRetryPending?:boolean;
 }
 interface BroadphaseCost{cells:number;candidates:number}
 interface AdaptiveOwnerState{
@@ -58,6 +62,7 @@ interface AdaptiveOwnerState{
     retryKey:string|null;
     retryRemaining:number;
     retryPending:boolean;
+    retryStreak:number;
 }
 export interface ScheduledQueryResult{
     readonly owner:object;
@@ -113,7 +118,8 @@ export class SplineFrameQueryScheduler{
             headroom=adaptive?.headroom??1.5,learning=adaptive?.costLearning??'immediate',
             shrinkAfter=adaptive?.shrinkAfter??3,packing=adaptive?.workPacking??false,
             protectAfter=adaptive?.protectAfter??8,broadphasePacking=adaptive?.broadphasePacking??false,
-            retryFrames=adaptive?.broadphaseRetryFrames??0;
+            retryFrames=adaptive?.broadphaseRetryFrames??0,
+            retryMax=adaptive?.broadphaseRetryMaxFrames??retryFrames;
         if(adaptive!==undefined&&(!adaptive||typeof adaptive!=='object'||
             !Number.isInteger(initialPair)||initialPair<1||initialPair>MAX_PRIMITIVE_PAIR_TESTS||
             !Number.isInteger(initialRigid)||initialRigid<1||initialRigid>MAX_RIGID_QUERY_INTERVALS||
@@ -121,12 +127,13 @@ export class SplineFrameQueryScheduler{
             (learning!=='immediate'&&learning!=='hysteresis')||
             !Number.isInteger(shrinkAfter)||shrinkAfter<2||shrinkAfter>32||typeof packing!=='boolean'||typeof broadphasePacking!=='boolean'||
             !Number.isInteger(retryFrames)||retryFrames<0||retryFrames>32||
+            !Number.isInteger(retryMax)||retryMax<retryFrames||retryMax>32||(retryFrames===0&&retryMax!==0)||
             !Number.isInteger(protectAfter)||protectAfter<1||protectAfter>1000000))
             throw Error('Invalid adaptive frame query policy.');
         const budget=this.registry.createFrameQueryBudget(limits,{stopAtStart:this.stopAtStart});
         const metered=budget.snapshot().broadphase!==undefined;
         const learnBroadphase=broadphasePacking&&metered;
-        const retryKey=retryFrames>0&&metered?JSON.stringify([retryFrames,limits.maxBroadphaseCells??null,
+        const retryKey=retryFrames>0&&metered?JSON.stringify([retryFrames,retryMax,limits.maxBroadphaseCells??null,
             limits.maxBroadphaseCandidates??null]):null;
         const ordered=this.order.filter(owner=>byOwner.has(owner)),retained=new Set(ordered);
         for(const owner of byOwner.keys())if(!retained.has(owner))ordered.push(owner);
@@ -138,9 +145,10 @@ export class SplineFrameQueryScheduler{
             states.set(owner,prior?.kind===kind&&prior.learning===learning?{...prior,
                 lastBroadphase:learnBroadphase?prior.lastBroadphase:null,retryKey,
                 retryRemaining:retryKey!==null&&prior.retryKey===retryKey?prior.retryRemaining:0,
-                retryPending:retryKey!==null&&prior.retryKey===retryKey?prior.retryPending:false}:{kind,deferredFrames:0,
+                retryPending:retryKey!==null&&prior.retryKey===retryKey?prior.retryPending:false,
+                retryStreak:retryKey!==null&&prior.retryKey===retryKey?prior.retryStreak:0}:{kind,deferredFrames:0,
                 nextCap:kind==='frozen'?initialPair:initialRigid,lowCostStreak:0,learning,lastCompletedWork:null,lastBroadphase:null,
-                retryKey,retryRemaining:0,retryPending:false});
+                retryKey,retryRemaining:0,retryPending:false,retryStreak:0});
         }
         const scheduled=adaptive?[...ordered].sort((a,b)=>
             states.get(b)!.deferredFrames-states.get(a)!.deferredFrames):ordered;
@@ -257,8 +265,18 @@ export class SplineFrameQueryScheduler{
                 const fullExhaustion=stable&&fullExhaustions.has(r.owner),retrySkipped=retrySkips.has(r.owner);
                 if(retryKey!==null){
                     if(retrySkipped)state.retryRemaining=Math.max(0,state.retryRemaining-1);
-                    else if(fullExhaustion){state.retryRemaining=retryFrames;state.retryPending=true;}
-                    else if(stable){state.retryRemaining=0;state.retryPending=false;}
+                    else if(fullExhaustion){
+                        state.retryStreak=Math.min(32,state.retryStreak+1);
+                        state.retryRemaining=Math.min(retryMax,retryFrames*2**Math.min(5,state.retryStreak-1));
+                        state.retryPending=true;
+                    }else if(stable){
+                        // A clipped or denied retry is not a fresh full-cap
+                        // observation. Adaptive backoff keeps it eligible for
+                        // retry, without increasing the streak or cooldown.
+                        if(retryMax===retryFrames||r.status!=='budget'||!state.retryPending){
+                            state.retryRemaining=0;state.retryPending=false;state.retryStreak=0;
+                        }
+                    }
                 }
                 if(r.status==='budget'){
                     state.deferredFrames=Math.min(1000000,age+1);
@@ -300,7 +318,8 @@ export class SplineFrameQueryScheduler{
                     estimatedWork:a?.estimate??null,packingSkipped:a?.skipped??false,
                     ...(learnBroadphase?{estimatedBroadphase,usedBroadphase,broadphasePackingSkipped:broadphaseSkips.has(r.owner)}:{}),
                     ...(retryKey!==null?{fullBroadphaseBudgetExhausted:fullExhaustion,broadphaseRetrySkipped:retrySkipped,
-                        broadphaseRetryRemaining:state.retryRemaining}:{})})});
+                        broadphaseRetryRemaining:state.retryRemaining,broadphaseRetryStreak:state.retryStreak,
+                        broadphaseRetryPending:state.retryPending}:{})})});
             }):validated;
             this.history=states;
             return Object.freeze({results:Object.freeze(final),budget:budget.close(),revisionBefore,revisionAfter,

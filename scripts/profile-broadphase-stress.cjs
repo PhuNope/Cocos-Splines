@@ -143,9 +143,12 @@ function profileBroadphaseStress(Registry,Scheduler,{quick=false}={}){
   const retry=measure({...age,broadphasePacking:true,broadphaseRetryFrames:4});
   if(mixed)assert(retry.fullExhaustions>0&&retry.retrySkipped>0);
   else assert.equal(retry.retrySkipped,0);
-  scenarios[spec.name]={configuration:spec,limits,roundRobin,agePriority,packing,retry};
+  const backoff=measure({...age,broadphasePacking:true,broadphaseRetryFrames:4,broadphaseRetryMaxFrames:16});
+  if(mixed)assert(backoff.fullExhaustions>0&&backoff.retrySkipped>0);
+  else assert.equal(backoff.retrySkipped,0);
+  scenarios[spec.name]={configuration:spec,limits,roundRobin,agePriority,packing,retry,backoff};
  }
- return {schema:'cocos-splines/broadphase-stress/v2',environment:'node-headless-not-native-cocos',
+ return {schema:'cocos-splines/broadphase-stress/v3',environment:'node-headless-not-native-cocos',
   notes:'Partial cycles are not starvation proofs. Impossible cohorts known by constructed work cost; feasible no-service frames are observations, not policy correctness failures. Recovery uses explicit larger caps. No runtime clearance or native timing claim.',scenarios};
 }
 module.exports={profileBroadphaseStress};

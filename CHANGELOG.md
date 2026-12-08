@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add optional bounded exponential broadphase retry backoff with stable full-cap evidence, due-retry preservation and paired stress profiling.
+
 - Add opt-in bounded broadphase retry cooldown after stable full-budget exhaustion, with explicit holds, cap-change recovery and paired stress profiling.
 
 - Stress broadphase scheduling at the 4096-owner limit and dense 2048-obstacle buckets, with mixed impossible/feasible cohort diagnostics and explicit larger-cap recovery.

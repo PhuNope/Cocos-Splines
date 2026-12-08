@@ -1171,6 +1171,50 @@ try{
  }
 
  {
+ // Optional backoff doubles only on repeated stable full-cap failures.
+ // A clipped/denied retry neither grows the streak nor clears due status.
+ const reg=new SplineProximityRegistry(),scheduler=new SplineFrameQueryScheduler(reg);
+ const make=(x,length)=>({owner:{},kind:'frozen',pieces:[{start:p(x),end:p(x+length),
+    shape:{kind:'sphere',center:p(x),radius:.2},padding:0}],safetyGap:0,modelAllowance:0});
+ const expensive=make(0,80),cheap=make(240,2);
+ const limits={maxDispatches:4,maxPairTests:64,maxRigidIntervals:64,maxBroadphaseCells:32,maxBroadphaseCandidates:64};
+ const policy={broadphaseRetryFrames:1,broadphaseRetryMaxFrames:4,broadphasePacking:true};
+ const run=(request=expensive,caps=limits)=>scheduler.runFrame([request],caps,policy).results[0];
+ for(const [index,delay] of [1,2,4,4].entries()){
+   const exhausted=run();
+   assert.equal(exhausted.allocation.fullBroadphaseBudgetExhausted,true);
+   assert.equal(exhausted.allocation.broadphaseRetryStreak,index+1);
+   assert.equal(exhausted.allocation.broadphaseRetryRemaining,delay);
+   for(let i=0;i<delay;i++){
+     const held=run();
+     assert.equal(held.reason,'broadphase-retry-cooldown');
+     assert.equal(held.allocation.broadphaseRetryRemaining,delay-i-1);
+     assert.equal(held.allocation.broadphaseRetryStreak,index+1);
+   }
+ }
+ // Denial by dispatch cap keeps the due retry pending, without learning.
+ const denied=run(expensive,{...limits,maxDispatches:0});
+ assert.equal(denied.status,'budget');assert.equal(denied.allocation.fullBroadphaseBudgetExhausted,false);
+ assert.equal(denied.allocation.broadphaseRetryStreak,4);
+ assert.equal(denied.allocation.broadphaseRetryRemaining,0);
+ assert.equal(denied.allocation.broadphaseRetryPending,true);
+ const fresh={...make(0,2),owner:expensive.owner};
+ const recovered=run(fresh);
+ assert.equal(recovered.status,'clear');assert.equal(recovered.allocation.broadphaseRetryStreak,0);
+ assert.equal(recovered.allocation.broadphaseRetryPending,false);
+ assert.equal(run().allocation.broadphaseRetryRemaining,1);
+ // Change caps or policy cancels the retained backoff.
+ assert.equal(run(expensive,{...limits,maxBroadphaseCells:128}).status,'clear');
+ scheduler.reset();
+ const first=scheduler.runFrame([cheap,expensive],limits,policy);
+ assert.equal(first.fullBroadphaseBudgetExhaustions,0);
+ assert.equal(first.results[1].allocation.broadphaseRetryStreak,0);
+ assert.throws(()=>scheduler.runFrame([],limits,{broadphaseRetryFrames:4,broadphaseRetryMaxFrames:2}),/policy/);
+ assert.throws(()=>scheduler.runFrame([],limits,{broadphaseRetryMaxFrames:4}),/policy/);
+ assert.throws(()=>scheduler.runFrame([],limits,{broadphaseRetryFrames:1,broadphaseRetryMaxFrames:33}),/policy/);
+ }
+
+ {
  const {profileFrames,comparePolicies}=require('../scripts/profile-frame-query.cjs');
  const stress=profileFrames(SplineProximityRegistry,SplineFrameQueryScheduler,{quick:true});
  const row=stress.sparse_64_full_cycle;
@@ -1193,12 +1237,12 @@ try{
  assert(capped.scenarios.changing_density.agePriority.broadphaseExhaustions>0);
  const broadphaseStress=require('../scripts/profile-broadphase-stress.cjs').profileBroadphaseStress(
     SplineProximityRegistry,SplineFrameQueryScheduler,{quick:true});
- assert.equal(broadphaseStress.schema,'cocos-splines/broadphase-stress/v2');
+ assert.equal(broadphaseStress.schema,'cocos-splines/broadphase-stress/v3');
  assert.equal(broadphaseStress.scenarios.sparse_max_owners.packing.feasible.completed,256);
  assert.equal(broadphaseStress.scenarios.dense_large_bucket.roundRobin.feasible.completed,32);
  for(const name of ['mixed_impossible_cells','mixed_impossible_candidates']){
    const row=broadphaseStress.scenarios[name];
-   for(const policy of [row.roundRobin,row.agePriority,row.packing,row.retry]){
+   for(const policy of [row.roundRobin,row.agePriority,row.packing,row.retry,row.backoff]){
      assert.equal(policy.impossible.completed,0);
      assert.equal(policy.impossible.neverServed,2);
      assert(policy.recovery);
