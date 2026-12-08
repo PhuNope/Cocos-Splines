@@ -4,7 +4,7 @@
  * tunneling across the sampled polyline of a follower's candidate path.
  * NOT a rigid-body collision solver or a multiplayer authoritative system.
  */
-import {SplineSpatialHash3D} from './SplineSpatialHash3D';
+import {SplineSpatialHash3D,type SpatialWorkMeter} from './SplineSpatialHash3D';
 import {sweepRotatingProximity,type RotatingProximityShape} from './SplineRotatingProximity';
 import {SplineOwnerMaximum} from './SplineOwnerMaximum';
 import {SplineProximityProfileSession,type ProximityProfileSummary} from './SplineProximityProfile';
@@ -60,6 +60,8 @@ export interface ProximityPlan {
     stopped:boolean;
     obstacle:object|null;
     nearestWorldDistance:number|null;
+    /** Explicit diagnostic hold: candidate collection was incomplete. */
+    broadphaseBudgetExhausted?:true;
     /** Present only for fixed-orientation shape queries. Budget exhaustion
      * holds the entire requested prefix, including previously tested segments. */
     shapeSweep?:Readonly<{pairTests:number;fallbackTests:number;budgetExhausted:boolean}>;
@@ -382,6 +384,7 @@ export interface FrozenFrameSweepReport{
     readonly pairTests:number;
     readonly fallbackTests:number;
     readonly possibleObstacle:object|null;
+    readonly broadphaseBudgetExhausted?:true;
 }
 export const MAX_RIGID_QUERY_INTERVALS=4096;
 interface RigidPrimitiveQuery{
@@ -751,7 +754,7 @@ export class SplineProximityRegistry {
      * obstacle envelopes before materializing any pose. */
     public limitPrimitive(owner:object,points:(fraction:number)=>ProximityPoint,
         shape:ProximityPrimitive,anchor:ProximityPoint,safetyGap:number,samples=16,
-        maxPairTests=MAX_PRIMITIVE_PAIR_TESTS,stopAtStart=false):ProximityPlan{
+        maxPairTests=MAX_PRIMITIVE_PAIR_TESTS,stopAtStart=false,meter?:SpatialWorkMeter):ProximityPlan{
         if(!validPoint(anchor)||[anchor.x,anchor.y,anchor.z].some(v=>Math.abs(v)>1e7)||
             !Number.isInteger(maxPairTests)||maxPairTests<0||maxPairTests>MAX_PRIMITIVE_PAIR_TESTS)
             throw Error('Invalid primitive query anchor or budget.');
@@ -760,7 +763,7 @@ export class SplineProximityRegistry {
         if(!finite(radius)||radius<=0||radius>100)throw Error('Invalid anchored primitive radius.');
         const snapshot=translateProximityPrimitive(shape,{x:0,y:0,z:0});
         return this.limitIndexed(owner,points,radius,safetyGap,samples,0,{},
-            {shape:snapshot,anchor:{...anchor},maxPairTests,stopAtStart});
+            {shape:snapshot,anchor:{...anchor},maxPairTests,stopAtStart},undefined,meter);
     }
     /** Static indexed admission of explicit WORLD frozen-frame envelopes.
      * Checks only the supplied pieces, not an omitted/unresolved suffix.
@@ -770,7 +773,7 @@ export class SplineProximityRegistry {
      * shared across pieces; each piece reuses the existing spatial index.
      */
     public limitFrozenFramePieces(owner:object,pieces:readonly FrozenFrameSweepPiece[],
-        safetyGap:number,modelAllowance:number,maxPairTests=MAX_PRIMITIVE_PAIR_TESTS,stopAtStart=false):FrozenFrameSweepReport{
+        safetyGap:number,modelAllowance:number,maxPairTests=MAX_PRIMITIVE_PAIR_TESTS,stopAtStart=false,meter?:SpatialWorkMeter):FrozenFrameSweepReport{
         if(!ownValid(owner)||!Array.isArray(pieces)||pieces.length<1||
             pieces.length>MAX_FROZEN_FRAME_PIECES||!finite(safetyGap)||safetyGap<0||
             !finite(modelAllowance)||modelAllowance<0||
@@ -795,16 +798,17 @@ export class SplineProximityRegistry {
                 shape:translateProximityPrimitive(piece.shape,{x:0,y:0,z:0}),gap};
         });
         let clearedPieces=0,pairTests=0,fallbackTests=0;
-        const finish=(status:FrozenFrameSweepReport['status'],possibleObstacle:object|null=null)=>
-            Object.freeze({status,clearedPieces,pairTests,fallbackTests,possibleObstacle});
+        const finish=(status:FrozenFrameSweepReport['status'],possibleObstacle:object|null=null,broadphase=false):FrozenFrameSweepReport=>
+            Object.freeze({status,clearedPieces,pairTests,fallbackTests,possibleObstacle,
+                ...(broadphase?{broadphaseBudgetExhausted:true as const}:{})});
         for(const piece of snapshots){
             const report=this.limitPrimitive(owner,f=>f===0?piece.start:f===1?piece.end:
                 {x:(piece.start.x+piece.end.x)/2,y:(piece.start.y+piece.end.y)/2,
                     z:(piece.start.z+piece.end.z)/2},
-                piece.shape,piece.start,piece.gap,2,maxPairTests-pairTests,stopAtStart);
+                piece.shape,piece.start,piece.gap,2,maxPairTests-pairTests,stopAtStart,meter);
             const work=report.shapeSweep!;
             pairTests+=work.pairTests;fallbackTests+=work.fallbackTests;
-            if(work.budgetExhausted)return finish('budget');
+            if(work.budgetExhausted)return finish('budget',null,report.broadphaseBudgetExhausted===true);
             if(report.obstacle!==null||report.fraction<1)return finish('uncertain',report.obstacle);
             clearedPieces++;
         }
@@ -814,7 +818,7 @@ export class SplineProximityRegistry {
      * pivot). Shared interval budget across all indexed candidates; no
      * moving-obstacle prediction or arbitrary spline interpolation. */
     public limitRigidPrimitive(owner:object,shape:ProximityPrimitive,motion:PrimitiveRigidMotion,
-        safetyGap:number,options:{maxIntervals?:number;fractionTolerance?:number;stopAtStart?:boolean}={}):ProximityPlan{
+        safetyGap:number,options:{maxIntervals?:number;fractionTolerance?:number;stopAtStart?:boolean}={},meter?:SpatialWorkMeter):ProximityPlan{
         const maxIntervals=options.maxIntervals??MAX_RIGID_QUERY_INTERVALS,
             fractionTolerance=options.fractionTolerance??1e-3;
         if(!Number.isInteger(maxIntervals)||maxIntervals<0||maxIntervals>MAX_RIGID_QUERY_INTERVALS)
@@ -830,11 +834,11 @@ export class SplineProximityRegistry {
         return this.limitIndexed(owner,f=>({x:copied.pivot.x+f*copied.displacement.x,
             y:copied.pivot.y+f*copied.displacement.y,z:copied.pivot.z+f*copied.displacement.z}),
             radius,safetyGap,2,0,{},undefined,
-            {shape:snapshot,motion:copied,maxIntervals,fractionTolerance,stopAtStart:options.stopAtStart});
+            {shape:snapshot,motion:copied,maxIntervals,fractionTolerance,stopAtStart:options.stopAtStart},meter);
     }
     private limitIndexed(owner:object,points:(fraction:number)=>ProximityPoint,
         radius:number,safetyGap:number,samples:number,predictionSeconds:number,
-        options:PredictionOptions,primitive?:PrimitiveQuery,rigid?:RigidPrimitiveQuery):ProximityPlan{
+        options:PredictionOptions,primitive?:PrimitiveQuery,rigid?:RigidPrimitiveQuery,meter?:SpatialWorkMeter):ProximityPlan{
         if(!ownValid(owner)||typeof points!=='function'||!finite(radius)||
            radius<=0||radius>100||!finite(safetyGap)||safetyGap<0||
            safetyGap>100||!Number.isInteger(samples)||samples<2||samples>64||
@@ -877,11 +881,18 @@ export class SplineProximityRegistry {
             if(id===owner)return;
             const state=this.occupants.get(id);
             if(state)selected.set(id,state);
-        }):null;
+        },meter):null;
         const fallback=query===null||query.fallback;
+        let broadphaseExhausted=query?.exhausted===true;
         if(fallback){
-            for(const [id,state] of this.occupants)if(id!==owner)selected.set(id,state);
+            for(const [id,state] of this.occupants){
+                if(meter&&!meter.takeCandidate()){broadphaseExhausted=true;break;}
+                if(id!==owner)selected.set(id,state);
+            }
         }
+        // Partial collection is never a valid narrowphase input.
+        // Discard it and retain work already charged to the frame.
+        if(broadphaseExhausted)selected.clear();
         const metrics={segmentTests:0,triangleTests:0,bvhNodes:0,rotating:emptyRotating()};
         let predictedCandidates=0,acceleratedCandidates=0,rotationCandidates=0;
         if(predictionSeconds>0)for(const state of selected.values()){
@@ -898,7 +909,13 @@ export class SplineProximityRegistry {
                 !!(state.bounds||state.obb||state.capsule||state.mesh||validPivot(state.rotationPivot))))
                 rotationCandidates++;
         }
-        const report=rigid?planRigidPrimitiveProximity(rigid,selected,radius,safetyGap,metrics):
+        const report:ProximityPlan=broadphaseExhausted?{
+            fraction:0,limited:true,stopped:true,obstacle:null,nearestWorldDistance:null,
+            broadphaseBudgetExhausted:true,
+            ...(rigid?{rigidShapeSweep:Object.freeze({status:'budget' as const,intervals:0,pairTests:0,
+                fallbackIntervals:0,fallbackCandidates:0})}:{}),
+            ...(primitive?{shapeSweep:Object.freeze({pairTests:0,fallbackTests:0,budgetExhausted:true})}:{})
+        }:rigid?planRigidPrimitiveProximity(rigid,selected,radius,safetyGap,metrics):
             primitive?planPrimitiveProximity(primitive,sampled,selected,radius,safetyGap,metrics):
             planSplineProximity(owner,
                 fraction=>sampled[Math.min(samples,Math.max(0,Math.round(fraction*samples)))],
@@ -948,12 +965,15 @@ export class SplineProximityRegistry {
     }
 }
 /** Counts indexed dispatches, translated primitive pair tests and
- * rigid subdivision intervals separately. A dispatch may still have
- * variable broadphase/index cost. Not a wall-clock or total CPU bound. */
+ * rigid subdivision intervals separately. Optional broadphase caps count
+ * cell lookups and owner entries (including self and fallback scans).
+ * Not a wall-clock or total CPU bound. */
 export interface FrameQueryBudgetLimits{
     readonly maxDispatches:number;
     readonly maxPairTests:number;
     readonly maxRigidIntervals:number;
+    readonly maxBroadphaseCells?:number;
+    readonly maxBroadphaseCandidates?:number;
 }
 /** Opt-in diagnostic early stop; direct registry calls default to exhaustive candidate handling. */
 export interface FrameQueryBudgetOptions{readonly stopAtStart?:boolean}
@@ -968,6 +988,8 @@ export interface FrameQueryBudgetSnapshot{
     readonly remainingRigidIntervals:number;
     readonly denied:number;
     readonly failed:number;
+    readonly broadphase?:Readonly<{cells:number;candidates:number;remainingCells:number|null;
+        remainingCandidates:number|null;exhaustedQueries:number}>;
 }
 export interface FrameRigidQueryOptions{
     readonly maxIntervals?:number;
@@ -988,12 +1010,30 @@ export class SplineFrameQueryBudget{
     private closed=false;
     private busy=false;
     private readonly stopAtStart:boolean;
+    private readonly meter?:SpatialWorkMeter;
+    private broadphaseCells=0;
+    private broadphaseCandidates=0;
+    private broadphaseExhaustedQueries=0;
     constructor(private readonly registry:SplineProximityRegistry,limits:FrameQueryBudgetLimits,options:FrameQueryBudgetOptions={}){
         if(!registry||!limits||![limits.maxDispatches,limits.maxPairTests,limits.maxRigidIntervals]
             .every(v=>Number.isInteger(v)&&v>=0&&v<=1000000))
             throw Error('Invalid shared frame query budget.');
         if(!options||options.stopAtStart!==undefined&&typeof options.stopAtStart!=='boolean')throw Error('Invalid frame query options.');
+        for(const cap of [limits.maxBroadphaseCells,limits.maxBroadphaseCandidates])
+            if(cap!==undefined&&(!Number.isInteger(cap)||cap<0||cap>1000000))
+                throw Error('Invalid shared broadphase work budget.');
         this.caps=Object.freeze({...limits});this.stopAtStart=options.stopAtStart??false;
+        if(this.caps.maxBroadphaseCells!==undefined||this.caps.maxBroadphaseCandidates!==undefined)
+            this.meter={
+                takeCell:()=>{
+                    if(this.caps.maxBroadphaseCells!==undefined&&this.broadphaseCells>=this.caps.maxBroadphaseCells)return false;
+                    this.broadphaseCells++;return true;
+                },
+                takeCandidate:()=>{
+                    if(this.caps.maxBroadphaseCandidates!==undefined&&this.broadphaseCandidates>=this.caps.maxBroadphaseCandidates)return false;
+                    this.broadphaseCandidates++;return true;
+                }
+            };
     }
     public snapshot():FrameQueryBudgetSnapshot{
         return Object.freeze({closed:this.closed,busy:this.busy,dispatches:this.dispatches,
@@ -1001,7 +1041,11 @@ export class SplineFrameQueryBudget{
             remainingDispatches:this.caps.maxDispatches-this.dispatches,
             remainingPairTests:this.caps.maxPairTests-this.pairTests,
             remainingRigidIntervals:this.caps.maxRigidIntervals-this.rigidIntervals,
-            denied:this.denied,failed:this.failed});
+            denied:this.denied,failed:this.failed,
+            ...(this.meter?{broadphase:Object.freeze({cells:this.broadphaseCells,candidates:this.broadphaseCandidates,
+                remainingCells:this.caps.maxBroadphaseCells===undefined?null:this.caps.maxBroadphaseCells-this.broadphaseCells,
+                remainingCandidates:this.caps.maxBroadphaseCandidates===undefined?null:this.caps.maxBroadphaseCandidates-this.broadphaseCandidates,
+                exhaustedQueries:this.broadphaseExhaustedQueries})}:{})});
     }
     /** Idempotent; closed sessions never reopen. */
     public close():FrameQueryBudgetSnapshot{this.closed=true;return this.snapshot();}
@@ -1018,12 +1062,13 @@ export class SplineFrameQueryBudget{
         }
         this.busy=true;this.dispatches+=count;this.pairTests+=cap;
         try{
-            const r=this.registry.limitFrozenFramePieces(owner,pieces,safetyGap,modelAllowance,cap,this.stopAtStart);
+            const r=this.registry.limitFrozenFramePieces(owner,pieces,safetyGap,modelAllowance,cap,this.stopAtStart,this.meter);
             const used=r.status==='clear'?count:r.clearedPieces+1;
             if(!Number.isInteger(r.pairTests)||r.pairTests<0||r.pairTests>cap||
                 !Number.isInteger(used)||used<1||used>count)
                 throw Error('Invalid shared frozen-frame work report.');
             this.dispatches-=count-used;this.pairTests-=cap-r.pairTests;
+            if(r.broadphaseBudgetExhausted)this.broadphaseExhaustedQueries++;
             return r;
         }catch(e){this.failed++;throw e;}finally{this.busy=false;}
     }
@@ -1041,11 +1086,12 @@ export class SplineFrameQueryBudget{
         }
         this.busy=true;this.dispatches++;this.rigidIntervals+=cap;
         try{
-            const r=this.registry.limitRigidPrimitive(owner,shape,motion,safetyGap,{...options,maxIntervals:cap,stopAtStart:this.stopAtStart});
+            const r=this.registry.limitRigidPrimitive(owner,shape,motion,safetyGap,{...options,maxIntervals:cap,stopAtStart:this.stopAtStart},this.meter);
             const work=r.rigidShapeSweep;
             if(!work||!Number.isInteger(work.intervals)||work.intervals<0||work.intervals>cap)
                 throw Error('Invalid shared rigid work report.');
             this.rigidIntervals-=cap-work.intervals;
+            if(r.broadphaseBudgetExhausted)this.broadphaseExhaustedQueries++;
             return r;
         }catch(e){this.failed++;throw e;}finally{this.busy=false;}
     }

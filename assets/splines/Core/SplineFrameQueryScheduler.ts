@@ -168,7 +168,8 @@ export class SplineFrameQueryScheduler{
                     }
                     if(available&&budget.snapshot().dispatches>available.dispatches)attemptedKinds.add(request.kind);
                     if(state)allocations.set(owner,{requested,effective,used,frameClipped:effective<cap,cap,estimate,skipped:false});
-                    results.push(Object.freeze({owner,kind:request.kind,status,report,reason:''}));
+                    results.push(Object.freeze({owner,kind:request.kind,status,report,
+                        reason:report.broadphaseBudgetExhausted?'broadphase-budget':''}));
                 }catch(e){
                     results.push(Object.freeze({owner,kind:request.kind,status:'failed',report:null,
                         reason:String(e).slice(0,512)}));
@@ -189,7 +190,7 @@ export class SplineFrameQueryScheduler{
                     // A denied dispatch has no measured work. Hysteresis
                     // also refuses to interpret a clipped frame remainder
                     // or a caller's smaller cap as an estimate failure.
-                    if(stable&&a&&a.used>0&&a.used>=a.effective){
+                    if(stable&&!r.report?.broadphaseBudgetExhausted&&a&&a.used>0&&a.used>=a.effective){
                         if(learning==='immediate')state.nextCap=Math.min(hard,Math.max(state.nextCap,a.used*2));
                         else if(!a.frameClipped&&a.cap===state.nextCap){
                             state.nextCap=Math.min(hard,Math.max(floor,state.nextCap*2));

@@ -9,6 +9,18 @@ export interface SpatialQuery3 {
     visitedCells:number;
     fallback:boolean;
 }
+/** Optional synchronous work meter; charge before each cell lookup or
+ * candidate visit, including the requesting owner. No mutation/reentry. */
+export interface SpatialWorkMeter{
+    takeCell():boolean;
+    takeCandidate():boolean;
+}
+export interface SpatialVisitResult{
+    visitedCells:number;
+    fallback:boolean;
+    /** Partial candidates MUST NOT be used for a clearance decision. */
+    exhausted?:true;
+}
 const valid=(p:SpatialPoint3)=>p&&Number.isFinite(p.x)&&Number.isFinite(p.y)&&Number.isFinite(p.z);
 export class SplineSpatialHash3D {
     private readonly buckets=new Map<string,Set<object>>();
@@ -50,7 +62,7 @@ export class SplineSpatialHash3D {
      * intermediate owner Set. Oversized queries visit nothing and explicitly
      * request a caller-owned full scan. The visitor must not mutate the grid.
      * Each owner occupies exactly one cell, so deduplication is unnecessary. */
-    public visitCandidates(min:SpatialPoint3,max:SpatialPoint3,visit:(owner:object)=>void):Omit<SpatialQuery3,'owners'>{
+    public visitCandidates(min:SpatialPoint3,max:SpatialPoint3,visit:(owner:object)=>void,meter?:SpatialWorkMeter):SpatialVisitResult{
         if(typeof visit!=='function')throw Error('Invalid spatial query visitor.');
         if(!valid(min)||!valid(max)||min.x>max.x||min.y>max.y||min.z>max.z)
             throw Error('Invalid spatial query bounds.');
@@ -62,13 +74,19 @@ export class SplineSpatialHash3D {
            lo.some(n=>!Number.isSafeInteger(n))||hi.some(n=>!Number.isSafeInteger(n))){
             return {visitedCells:0,fallback:true};
         }
+        let visitedCells=0;
         for(let x=lo[0];x<=hi[0];x++)
             for(let y=lo[1];y<=hi[1];y++)
                 for(let z=lo[2];z<=hi[2];z++){
+                    if(meter&&!meter.takeCell())return {visitedCells,fallback:false,exhausted:true};
+                    visitedCells++;
                     const bucket=this.buckets.get(this.key(x,y,z));
-                    if(bucket)for(const owner of bucket)visit(owner);
+                    if(bucket)for(const owner of bucket){
+                        if(meter&&!meter.takeCandidate())return {visitedCells,fallback:false,exhausted:true};
+                        visit(owner);
+                    }
                 }
-        return {visitedCells:count,fallback:false};
+        return {visitedCells,fallback:false};
     }
     /** Compatibility API: return a detached Set, including all owners on fallback. */
     public query(min:SpatialPoint3,max:SpatialPoint3):SpatialQuery3{

@@ -815,6 +815,71 @@ try{
 
 
  {
+ // Shared broadphase budget: charge cell lookups and owner entries before
+ // work, including self. Never run narrowphase on an incomplete candidate map.
+ const reg=new SplineProximityRegistry(),owner={},other={},late={};
+ const shape={kind:'sphere',center:p(0),radius:.2},piece={start:p(0),end:p(2),shape,padding:0};
+ const motion={pivot:p(0),displacement:p(2),axis:p(0,1),angle:0};
+ const limits={maxDispatches:8,maxPairTests:32,maxRigidIntervals:32};
+ const zero=reg.createFrameQueryBudget({...limits,maxBroadphaseCells:0});
+ assert.equal(zero.limitFrozenFramePieces(owner,[piece],0,0).broadphaseBudgetExhausted,true);
+ assert.equal(zero.snapshot().broadphase.cells,0);
+ assert.equal(zero.snapshot().pairTests,0);assert.equal(zero.snapshot().dispatches,1);
+ reg.set(owner,p(0),.2);reg.set(other,p(1,.5),.2);reg.set(late,p(1),.2);
+ const cap=reg.createFrameQueryBudget({...limits,maxBroadphaseCandidates:2});
+ const partial=cap.limitFrozenFramePieces(owner,[piece],0,0);
+ assert.equal(partial.status,'budget');assert.equal(partial.broadphaseBudgetExhausted,true);
+ assert.equal(partial.clearedPieces,0);assert.equal(partial.pairTests,0);
+ assert.equal(cap.snapshot().broadphase.candidates,2);
+ assert.equal(cap.snapshot().broadphase.remainingCandidates,0);
+ const rigid=cap.limitRigidPrimitive(other,shape,motion,0);
+ assert.equal(rigid.fraction,0);assert.equal(rigid.rigidShapeSweep.status,'budget');
+ assert.equal(rigid.broadphaseBudgetExhausted,true);
+ assert.equal(cap.snapshot().broadphase.exhaustedQueries,2);
+ assert.equal(cap.snapshot().broadphase.candidates,2);
+ assert.equal(cap.snapshot().rigidIntervals,0);
+ assert(Object.isFrozen(cap.close().broadphase));
+ // Exactly sufficient budget completes and retains the late obstacle.
+ const enough=reg.createFrameQueryBudget({...limits,maxBroadphaseCells:8,maxBroadphaseCandidates:3});
+ const expected=reg.limitFrozenFramePieces(owner,[piece],0,0);
+ assert.equal(expected.status,'uncertain');
+ assert.deepEqual(enough.limitFrozenFramePieces(owner,[piece],0,0),expected);
+ assert.equal(enough.snapshot().broadphase.cells,8);
+ assert.equal(enough.snapshot().broadphase.candidates,3);
+ assert.equal(enough.snapshot().broadphase.remainingCells,0);
+ // Oversized query falls back to all entries; no cell lookup is charged.
+ const far={...piece,end:p(100000)};
+ const fallback=reg.createFrameQueryBudget({...limits,maxBroadphaseCells:0,maxBroadphaseCandidates:2});
+ assert.equal(fallback.limitFrozenFramePieces(owner,[far],0,0).broadphaseBudgetExhausted,true);
+ assert.equal(fallback.snapshot().broadphase.cells,0);
+ assert.equal(fallback.snapshot().broadphase.candidates,2);
+ assert(reg.getTelemetry().lastFallback);
+ const completeFallback=reg.createFrameQueryBudget({...limits,maxBroadphaseCells:0,maxBroadphaseCandidates:3});
+ assert.equal(completeFallback.limitFrozenFramePieces(owner,[far],0,0).status,'uncertain');
+ assert.equal(completeFallback.snapshot().broadphase.candidates,3);
+ // Multi-piece budget preserves diagnostic prefix accounting but no full
+ // clearance; second dispatch may not use its incomplete candidate map.
+ const multi=new SplineProximityRegistry();
+ multi.set(late,p(100),.2);
+ const second={start:p(2),end:p(100),shape:{...shape,center:p(2)},padding:0};
+ const shared=multi.createFrameQueryBudget({...limits,maxBroadphaseCandidates:0});
+ const prefix=shared.limitFrozenFramePieces(owner,[piece,second],0,0);
+ assert.equal(prefix.status,'budget');assert.equal(prefix.clearedPieces,1);
+ assert.equal(prefix.broadphaseBudgetExhausted,true);assert.equal(shared.snapshot().dispatches,2);
+ // Scheduler propagates the reason and does not treat broadphase failure
+ // as evidence for increasing the narrowphase learned cap.
+ const scheduler=new SplineFrameQueryScheduler(reg);
+ const scheduled=scheduler.runFrame([{owner,kind:'frozen',pieces:[piece],safetyGap:0,modelAllowance:0}],
+    {...limits,maxBroadphaseCandidates:0},{initialPairTests:4});
+ assert.equal(scheduled.results[0].reason,'broadphase-budget');
+ assert.equal(scheduled.results[0].allocation.nextWorkCap,4);
+ assert.equal(scheduled.budget.broadphase.exhaustedQueries,1);
+ assert.equal(reg.createFrameQueryBudget(limits).snapshot().broadphase,undefined);
+ assert.throws(()=>reg.createFrameQueryBudget({...limits,maxBroadphaseCells:-1}),/broadphase/);
+ assert.throws(()=>reg.createFrameQueryBudget({...limits,maxBroadphaseCandidates:1.5}),/broadphase/);
+ }
+
+ {
  // Round-robin opportunity, independent of input ordering and budget
  // exhaustion. Use real registry queries, not mocked query costs.
  const reg=new SplineProximityRegistry(),scheduler=new SplineFrameQueryScheduler(reg);
