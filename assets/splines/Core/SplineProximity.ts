@@ -868,19 +868,19 @@ export class SplineProximityRegistry {
         const lower={x:min.x-margin,y:min.y-margin,z:min.z-margin};
         const upper={x:max.x+margin,y:max.y+margin,z:max.z+margin};
         const safe=[...Object.values(lower),...Object.values(upper)].every(Number.isFinite);
-        const query=safe?this.index.query(lower,upper):null;
-        const fallback=query===null||query.fallback;
         // Index is center-based. Expanding by the largest known radius
-        // guarantees an overlapping sphere center is a candidate.
+        // guarantees an overlapping sphere center is a candidate. Populate
+        // the planner map directly, preserving cell/bucket order and avoiding
+        // a redundant Set (including a full owner copy on grid fallback).
         const selected=new Map<object,ProximityOccupant>();
+        const query=safe?this.index.visitCandidates(lower,upper,id=>{
+            if(id===owner)return;
+            const state=this.occupants.get(id);
+            if(state)selected.set(id,state);
+        }):null;
+        const fallback=query===null||query.fallback;
         if(fallback){
             for(const [id,state] of this.occupants)if(id!==owner)selected.set(id,state);
-        }else{
-            for(const id of query.owners){
-                if(id===owner)continue;
-                const state=this.occupants.get(id);
-                if(state)selected.set(id,state);
-            }
         }
         const metrics={segmentTests:0,triangleTests:0,bvhNodes:0,rotating:emptyRotating()};
         let predictedCandidates=0,acceleratedCandidates=0,rotationCandidates=0;

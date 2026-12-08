@@ -19,10 +19,27 @@ try{
  assert(!grid.query(p(-8,-1,-1),p(0,1,1)).owners.has(b));
  grid.set(a,p(30));assert.equal(grid.cellCount,1);
  assert.equal(grid.query(p(30,-1,-1),p(32,1,1)).owners.size,3);
+ // Direct visitation is equivalent to the detached compatibility Set,
+ // including deterministic cell/bucket ordering and same-cell moves.
+ const visited=[],bounds=[p(24,-1,-1),p(32,1,1)];
+ const direct=grid.visitCandidates(...bounds,owner=>visited.push(owner));
+ const copied=grid.query(...bounds);
+ assert.deepEqual(visited,[...copied.owners]);assert.equal(new Set(visited).size,visited.length);
+ assert.deepEqual(direct,{visitedCells:copied.visitedCells,fallback:false});
+ grid.set(b,p(31));assert.deepEqual([...grid.query(...bounds).owners],visited);
+ copied.owners.clear();assert.equal(grid.query(...bounds).owners.size,3);
  grid.remove(c);assert.equal(grid.size,2);
  const fallback=grid.query(p(-200,0,0),p(200,0,0));
  assert.equal(fallback.fallback,true);
  assert.equal(fallback.owners.size,2);
+ let fallbackVisits=0;
+ assert.deepEqual(grid.visitCandidates(p(-200),p(200),()=>fallbackVisits++),{visitedCells:0,fallback:true});
+ assert.equal(fallbackVisits,0,'Fallback must not allocate or visit partial candidates.');
+ assert.throws(()=>grid.visitCandidates(p(0),p(1),null),/Invalid/);
+ assert.throws(()=>grid.visitCandidates(p(2),p(1),()=>{}),/Invalid/);
+ // Unsafe cell coordinates also require a full scan, with no partial visits.
+ assert.equal(grid.visitCandidates(p(1e30),p(1e30),()=>fallbackVisits++).fallback,true);
+ assert.equal(fallbackVisits,0);
  assert.throws(()=>new SplineSpatialHash3D(0),/Invalid/);
  assert.throws(()=>grid.query(p(2),p(1)),/Invalid/);
  grid.clear();assert.equal(grid.cellCount,0);
@@ -97,6 +114,25 @@ try{
  assert.throws(()=>reg.limit(moving,t=>p(NaN),.5,0),/Invalid/);
  assert.throws(()=>reg.limit(moving,t=>p(0),.5,0,65),/Invalid/);
  reg.clear();assert.equal(reg.getTelemetry().queries,0);
+ // Registry must not use the Set-returning compatibility path, for
+ // normal indexed queries OR full-scan fallback. Restore prototype even
+ // if a regression fails. Equal contact candidates preserve owner order.
+ const originalQuery=SplineSpatialHash3D.prototype.query;
+ SplineSpatialHash3D.prototype.query=function(){throw Error('Intermediate candidate Set used');};
+ try{
+   const first={},second={},other={};
+   reg.set(first,p(5),.5);reg.set(second,p(5),.5);
+   let indexed=reg.limit(other,t=>p(t*10),.5,0);
+   assert.equal(indexed.obstacle,first);
+   assert.equal(reg.getTelemetry().lastCandidates,2);
+   let full=reg.limit(other,t=>p(t*1000000),.5,0);
+   assert.equal(full.obstacle,first);assert(reg.getTelemetry().lastFallback);
+   const shape={kind:'sphere',center:p(0),radius:.5};
+   const frozen=reg.limitFrozenFramePieces(other,[{start:p(0),end:p(10),shape,padding:0}],0,0);
+   assert.equal(frozen.status,'uncertain');assert.equal(frozen.possibleObstacle,first);
+   const rigid=reg.limitRigidPrimitive(other,shape,{pivot:p(0),displacement:p(10),axis:p(0,1),angle:0},0);
+   assert.equal(rigid.rigidShapeSweep.status,'uncertain');assert.equal(rigid.obstacle,first);
+ }finally{SplineSpatialHash3D.prototype.query=originalQuery;reg.clear();}
  // Cross-subsystem read-only telemetry, no scene traversal / owner identity.
  splineTrafficGate.clear();splineHeadwayRegistry.clear();splineProximityRegistry.clear();
  const junction={},occupant={},waiter={},vehicle={},spline={};

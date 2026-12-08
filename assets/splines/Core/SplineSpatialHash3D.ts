@@ -46,7 +46,12 @@ export class SplineSpatialHash3D {
         bucket?.delete(owner);
         if(bucket?.size===0)this.buckets.delete(key);
     }
-    public query(min:SpatialPoint3,max:SpatialPoint3):SpatialQuery3{
+    /** Visit indexed candidates once, in cell/bucket order, without an
+     * intermediate owner Set. Oversized queries visit nothing and explicitly
+     * request a caller-owned full scan. The visitor must not mutate the grid.
+     * Each owner occupies exactly one cell, so deduplication is unnecessary. */
+    public visitCandidates(min:SpatialPoint3,max:SpatialPoint3,visit:(owner:object)=>void):Omit<SpatialQuery3,'owners'>{
+        if(typeof visit!=='function')throw Error('Invalid spatial query visitor.');
         if(!valid(min)||!valid(max)||min.x>max.x||min.y>max.y||min.z>max.z)
             throw Error('Invalid spatial query bounds.');
         const lo=[min.x,min.y,min.z].map(n=>Math.floor(n/this.cellSize));
@@ -55,15 +60,21 @@ export class SplineSpatialHash3D {
         const count=dims[0]*dims[1]*dims[2];
         if(!Number.isSafeInteger(count)||count>this.maxQueryCells||
            lo.some(n=>!Number.isSafeInteger(n))||hi.some(n=>!Number.isSafeInteger(n))){
-            return {owners:new Set(this.all),visitedCells:0,fallback:true};
+            return {visitedCells:0,fallback:true};
         }
-        const owners=new Set<object>();
         for(let x=lo[0];x<=hi[0];x++)
             for(let y=lo[1];y<=hi[1];y++)
-                for(let z=lo[2];z<=hi[2];z++)
-                    for(const owner of this.buckets.get(this.key(x,y,z))??[])
-                        owners.add(owner);
-        return {owners,visitedCells:count,fallback:false};
+                for(let z=lo[2];z<=hi[2];z++){
+                    const bucket=this.buckets.get(this.key(x,y,z));
+                    if(bucket)for(const owner of bucket)visit(owner);
+                }
+        return {visitedCells:count,fallback:false};
+    }
+    /** Compatibility API: return a detached Set, including all owners on fallback. */
+    public query(min:SpatialPoint3,max:SpatialPoint3):SpatialQuery3{
+        const owners=new Set<object>();
+        const result=this.visitCandidates(min,max,owner=>owners.add(owner));
+        return {...result,owners:result.fallback?new Set(this.all):owners};
     }
     public get size():number{return this.cells.size;}
     public get cellCount():number{return this.buckets.size;}
