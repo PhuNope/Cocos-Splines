@@ -456,7 +456,7 @@ export type RigidPrimitiveSweepResult=
  * Bounded pair dispatches; no native transform or registry writes. */
 export function sweepRigidPrimitive(moving:ProximityPrimitive,motion:PrimitiveRigidMotion,
     stationary:ProximityPrimitive,safetyGap=0,
-    options:{fractionTolerance?:number;maxIntervals?:number}={}):RigidPrimitiveSweepResult{
+    options:{fractionTolerance?:number;maxIntervals?:number;stopAtStart?:boolean}={}):RigidPrimitiveSweepResult{
     const tolerance=options.fractionTolerance??1e-3,cap=options.maxIntervals??MAX_RIGID_PRIMITIVE_INTERVALS;
     const bounded=(v:ProximityVec3)=>validVector(v)&&[v.x,v.y,v.z].every(x=>Math.abs(x)<=1e5);
     if(!motion||!bounded(motion.pivot)||!bounded(motion.displacement)||!bounded(motion.axis)||
@@ -519,6 +519,12 @@ export function sweepRigidPrimitive(moving:ProximityPrimitive,motion:PrimitiveRi
                 radius:orbit},delta,stationary,safetyGap).fraction;
         }
         if(hit===null)continue;
+        // With no rotation the padded primitive at the root is already
+        // the start orientation. A zero hit is a possible start contact;
+        // further bisection cannot improve a diagnostic zero-prefix hold.
+        // Preserve exhaustive/default behavior and all rotating cases.
+        if(options.stopAtStart&&motion.angle===0&&lo===0&&hit===0)
+            return unresolved(0,0,'tolerance');
         if(width<=tolerance)return unresolved(lo,hi,'tolerance');
         stack.push({lo:mid,hi},{lo,hi:mid});
     }

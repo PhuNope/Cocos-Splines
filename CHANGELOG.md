@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Optimize scheduler-only zero-prefix holds in mixed frozen/rigid queries; benchmark exhaustive baseline alongside fast path.
+
 - Add paired adaptive versus round-robin headless workload comparison, per-kind fairness/work metrics and CI profiling artifact.
 
 - Add opt-in age-prioritized adaptive frame query allocation with measured work caps, hard budget enforcement and per-owner telemetry.

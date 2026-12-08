@@ -930,6 +930,41 @@ try{
  }
  assert.equal(compare.delta.completed,compare.adaptive.completed-compare.roundRobin.completed);
  }
+
+ {
+ // Crowded start contacts: the scheduler can return a conservative
+ // zero-prefix hold with one work unit, rather than exhaust the budget
+ // on additional candidates. Direct/exhaustive behavior is unchanged.
+ const reg=new SplineProximityRegistry(),owner={},other={};
+ for(let i=0;i<64;i++)reg.set({i},p(0),.2);
+ const shape={kind:'sphere',center:p(0),radius:.2},piece={start:p(0),end:p(2),shape,padding:0},
+    motion={pivot:p(0),displacement:p(2),axis:p(0,1),angle:0};
+ const limits={maxDispatches:2,maxPairTests:1,maxRigidIntervals:1};
+ const requests=[{owner,kind:'frozen',pieces:[piece],safetyGap:0,modelAllowance:0},
+    {owner:other,kind:'rigid',shape,motion,safetyGap:0}];
+ const exhaustive=new SplineFrameQueryScheduler(reg,false).runFrame(requests,limits);
+ assert(exhaustive.results.every(r=>r.status==='budget'));
+ const fast=new SplineFrameQueryScheduler(reg).runFrame(requests,limits);
+ assert(fast.results.every(r=>r.status==='uncertain'));
+ assert.equal(fast.results[0].report.clearedPieces,0);
+ assert.equal(fast.results[0].report.pairTests,1);
+ assert.equal(fast.results[1].report.fraction,0);
+ assert.equal(fast.results[1].report.rigidShapeSweep.intervals,1);
+ assert.equal(fast.results[1].report.nearestWorldDistance,null);
+ assert.equal(fast.budget.dispatches,2);assert.equal(fast.budget.pairTests,1);assert.equal(fast.budget.rigidIntervals,1);
+ assert.equal(reg.limitFrozenFramePieces(owner,[piece],0,0,1).status,'budget');
+ assert.equal(reg.limitRigidPrimitive(other,shape,motion,0,{maxIntervals:1}).rigidShapeSweep.status,'budget');
+ // No shortcut on a rotating root envelope hit (orientation at midpoint
+ // may be different from start). A one-interval budget remains unresolved.
+ const turning=reg.limitRigidPrimitive(other,shape,{...motion,angle:.5},0,{maxIntervals:1,stopAtStart:true});
+ assert.equal(turning.rigidShapeSweep.status,'budget');
+ // Positive-fraction contacts still use the normal proof/candidate loop.
+ reg.clear();reg.set({},p(1),.2);
+ const partial=reg.limitRigidPrimitive(other,shape,motion,0,{maxIntervals:256,stopAtStart:true});
+ assert(partial.fraction>0&&partial.fraction<1);
+ assert.equal(partial.rigidShapeSweep.status,'uncertain');
+ }
+
  // Frozen midpoint frame chords: padding is authoritative even when
  // the uninflated primitive misses; only whole pieces may be cleared.
  const frozenRegistry=new SplineProximityRegistry(),frozenOwner={},frozenObstacle={};

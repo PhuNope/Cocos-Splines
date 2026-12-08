@@ -52,7 +52,8 @@ export class SplineFrameQueryScheduler{
     private order:object[]=[];
     private busy=false;
     private history=new Map<object,AdaptiveOwnerState>();
-    constructor(private readonly registry:SplineProximityRegistry){}
+    constructor(private readonly registry:SplineProximityRegistry,
+        private readonly stopAtStart=true){}
     /** Remove all retained owner identities between scenes. */
     public reset():void{
         if(this.busy)throw Error('Frame scheduler is busy.');
@@ -81,7 +82,7 @@ export class SplineFrameQueryScheduler{
             !Number.isInteger(initialRigid)||initialRigid<1||initialRigid>MAX_RIGID_QUERY_INTERVALS||
             !Number.isFinite(headroom)||headroom<1||headroom>4))
             throw Error('Invalid adaptive frame query policy.');
-        const budget=this.registry.createFrameQueryBudget(limits);
+        const budget=this.registry.createFrameQueryBudget(limits,{stopAtStart:this.stopAtStart});
         const ordered=this.order.filter(owner=>byOwner.has(owner)),retained=new Set(ordered);
         for(const owner of byOwner.keys())if(!retained.has(owner))ordered.push(owner);
         // The base round-robin ring rotates independently of adaptive

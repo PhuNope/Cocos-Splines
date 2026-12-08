@@ -52,6 +52,10 @@ function profileFrames(SplineProximityRegistry,SplineFrameQueryScheduler,options
   }
   const minFirst=Math.min(...first),maxFirst=Math.max(...first),minServed=Math.min(...served),maxServed=Math.max(...served);
   assert(maxFirst-minFirst<=1);
+  if(dense){
+   assert(statuses.uncertain>0,'Crowded start contacts must complete conservative holds.');
+   assert.equal(statuses.clear,0);
+  }
   if(!dense&&frames%n===0){
    assert(minServed>0);assert.equal(minServed,maxServed,'Complete round-robin cycles must distribute equal-cost service equally.');
    assert.equal(statuses.clear,frames*Math.min(n,limits.maxDispatches));
@@ -88,7 +92,7 @@ function comparePolicies(Registry,Scheduler,options={}){
  ];
  const result={};
  const measure=(spec,adaptive)=>{
-  const registry=new Registry(),scheduler=new Scheduler(registry),n=spec.owners;
+  const registry=new Registry(),scheduler=new Scheduler(registry,options.stopAtStart??true),n=spec.owners;
   const owners=Array.from({length:n},(_,i)=>({i}));
   const position=i=>p((i%16)*12,0,Math.floor(i/16)*12);
   const obstacleIds=owners.map(()=>Array.from({length:8},()=>({})));
@@ -168,7 +172,7 @@ function comparePolicies(Registry,Scheduler,options={}){
     maxConsecutiveDeferrals:adaptive.service.maxConsecutiveDeferrals-roundRobin.service.maxConsecutiveDeferrals,
     p95Ms:adaptive.latencyMs.p95-roundRobin.latencyMs.p95}};
  }
- return {adaptivePolicy:policy,scenarios:result};
+ return {adaptivePolicy:policy,stopAtStart:options.stopAtStart??true,scenarios:result};
 }
 
 module.exports={profileFrames,comparePolicies};
@@ -181,9 +185,10 @@ if(require.main===module){
   const {SplineFrameQueryScheduler}=require(path.join(tmp,'Core/SplineFrameQueryScheduler.js'));
   const scenarios=profileFrames(SplineProximityRegistry,SplineFrameQueryScheduler);
   const comparison=comparePolicies(SplineProximityRegistry,SplineFrameQueryScheduler);
-  const report={schema:'cocos-splines/frame-query-profile/v2',environment:'node-headless-not-native-cocos',
+  const exhaustiveComparison=comparePolicies(SplineProximityRegistry,SplineFrameQueryScheduler,{stopAtStart:false});
+  const report={schema:'cocos-splines/frame-query-profile/v3',environment:'node-headless-not-native-cocos',
    generatedAt:new Date().toISOString(),node:process.version,commit:process.env.GITHUB_SHA||process.env.BUILD_SHA||null,
-   notes:'Timing observational only. Deterministic work and fairness gates; partial cycles do not demonstrate complete service. No runtime clearance.',scenarios,comparison};
+   notes:'Timing observational only. Deterministic work and fairness gates; partial cycles do not demonstrate complete service. No runtime clearance.',scenarios,comparison,exhaustiveComparison};
   const output=path.join(root,'builds','frame-query-profile-v2.json');
   fs.mkdirSync(path.dirname(output),{recursive:true});fs.writeFileSync(output,JSON.stringify(report,null,2)+'\n');
   for(const [name,row] of Object.entries(scenarios))console.log('FRAME QUERY PROFILE',name,
@@ -193,6 +198,9 @@ if(require.main===module){
    'completed='+row.roundRobin.completed+'/'+row.adaptive.completed,
    'maxWait='+row.roundRobin.service.maxConsecutiveDeferrals+'/'+row.adaptive.service.maxConsecutiveDeferrals,
    'p95ms='+row.roundRobin.latencyMs.p95.toFixed(3)+'/'+row.adaptive.latencyMs.p95.toFixed(3));
+  for(const [name,row] of Object.entries(exhaustiveComparison.scenarios))console.log('FRAME POLICY EXHAUSTIVE',name,
+   'completed='+row.roundRobin.completed+'/'+row.adaptive.completed,
+   'maxWait='+row.roundRobin.service.maxConsecutiveDeferrals+'/'+row.adaptive.service.maxConsecutiveDeferrals);
   console.log('FRAME QUERY PROFILE PASS: '+output);
  }finally{fs.rmSync(tmp,{recursive:true,force:true});}
 }
