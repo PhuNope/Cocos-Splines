@@ -636,3 +636,24 @@ export function compilePrimitivePoseMotion(shape:ProximityPrimitive,source:Primi
     }
     return Object.freeze({model:'linear-pivot-shortest-arc',segments:Object.freeze(segments)});
 }
+
+/** Detached target-local rigid geometry for a frozen-frame compiler.
+ * Native shape validity/ownership must be established by the caller.
+ * Every nested value is owned and immutable; no live engine references. */
+export function snapshotTargetLocalPrimitive(shape:ProximityPrimitive,source:PrimitiveWorldPose):ProximityPrimitive{
+    const local=rebasePrimitivePose(shape,source,{position:{x:0,y:0,z:0},rotation:{x:0,y:0,z:0,w:1}});
+    if(local.kind==='sphere')Object.freeze(local.center);
+    else if(local.kind==='capsule'){
+        Object.freeze(local.capsule.a);Object.freeze(local.capsule.b);Object.freeze(local.capsule);
+    }else{
+        Object.freeze(local.box.center);Object.freeze(local.box.half);
+        local.box.axes.forEach(v=>Object.freeze(v));Object.freeze(local.box.axes);Object.freeze(local.box);
+    }
+    return Object.freeze(local);
+}
+/** Exact same-pose witness comparison. Deliberately rejects even tiny
+ * finite changes rather than using an unaccounted geometric tolerance.
+ * Signed zero denotes the same coordinate. */
+export function sameFrozenGeometryValues(a:readonly number[],b:readonly number[]):boolean{
+    return a.length===b.length&&a.every((v,i)=>finite(v)&&finite(b[i])&&v===b[i]);
+}

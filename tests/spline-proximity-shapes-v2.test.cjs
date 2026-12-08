@@ -5,7 +5,7 @@ const root=path.resolve(__dirname,'..'),out=fs.mkdtempSync(path.join(os.tmpdir()
 try{
  cp.execFileSync('tsc',['-p',path.join(root,'tsconfig.runtime.json'),
      '--noEmit','false','--outDir',out],{stdio:'pipe'});
- const {sweptSphereAabbEntry,aabbFromCenterHalfExtents,sweptSphereObbEntry,validProximityObb,sweptSphereCapsuleEntry,validProximityCapsule,sweepTranslatedPrimitive,sweepRigidPrimitive,compilePrimitivePoseMotion,rebasePrimitivePose}=
+ const {sweptSphereAabbEntry,aabbFromCenterHalfExtents,sweptSphereObbEntry,validProximityObb,sweptSphereCapsuleEntry,validProximityCapsule,sweepTranslatedPrimitive,sweepRigidPrimitive,compilePrimitivePoseMotion,rebasePrimitivePose,snapshotTargetLocalPrimitive,sameFrozenGeometryValues}=
      require(path.join(out,'Core/SplineProximityShapes.js'));
  const {SplineProximityRegistry}=require(path.join(out,'Core/SplineProximity.js'));
  const {boundCubicChordEnvelope,planPiecewiseChordEnvelope,planProgressChordEnvelope,boundCubicTangentEnvelope,boundCubicFixedUpEnvelope,planPiecewisePoseEnvelope,planProgressPoseEnvelope,compileFrozenFramePieces,inspectFixedUpWorldBasis,idealWorldUpAxes}=require(path.join(out,'Core/SplineCubicDeviation.js'));
@@ -791,7 +791,7 @@ try{
  // Native basis eligibility and ideal forward/reverse conventions.
  const nativeMatrix=[0,-1,0,1,0,0,0,0,1],basis=[p(0,1),p(-1),p(0,0,1)];
  const witness=inspectFixedUpWorldBasis(nativeMatrix,basis);
- assert.equal(witness.status,'eligible');assert.deepEqual(witness.localUp,p(1));
+ assert.equal(witness.status,'eligible');near(mag(sub(witness.localUp,p(1))),0);
  assert(Object.isFrozen(witness.localUp));
  assert.equal(inspectFixedUpWorldBasis(nativeMatrix,[p(1),p(0,1),p(0,0,1)]).status,'unsupported-transform');
  assert.equal(inspectFixedUpWorldBasis([2,0,0,0,1,0,0,0,1],[p(1),p(0,1),p(0,0,1)]).status,'unsupported-transform');
@@ -802,6 +802,22 @@ try{
  near(mag(sub(positive[1],negative[1])),0);
  near(mag(p(positive[0].x+negative[0].x,positive[0].y+negative[0].y,positive[0].z+negative[0].z)),0);
  near(mag(p(positive[2].x+negative[2].x,positive[2].y+negative[2].y,positive[2].z+negative[2].z)),0);
+ }
+
+ {
+ // Detached geometry is expressed relative to the pivot, not the
+ // world origin, and the snapshot cannot alias native shape vectors.
+ const q={x:0,y:0,z:Math.SQRT1_2,w:Math.SQRT1_2};
+ const worldBox={kind:'obb',box:{center:p(10,22,3),half:p(2,.1,.2),
+     axes:[p(0,1),p(-1),p(0,0,1)]}};
+ const local=snapshotTargetLocalPrimitive(worldBox,{position:p(10,20,3),rotation:q});
+ near(mag(sub(local.box.center,p(2))),0);
+ near(mag(sub(local.box.axes[0],p(1))),0);
+ assert(Object.isFrozen(local.box.axes[0]));assert(Object.isFrozen(local.box.half));
+ worldBox.box.half.x=9;assert.equal(local.box.half.x,2);
+ assert(sameFrozenGeometryValues([0,2],[-0,2]));
+ assert(!sameFrozenGeometryValues([0,2],[0,2+1e-12]));
+ assert(!sameFrozenGeometryValues([NaN],[NaN]));
  }
 
  // Exact moving sphere against double-sided WORLD triangles.

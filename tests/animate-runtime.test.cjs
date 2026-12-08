@@ -592,6 +592,31 @@ try {
        if(direction===-1)f.setCurrentSpline(road,progress,-1);
        return f;
     };
+    // Geometry witness uses fresh bounds and exact same-pose values.
+    // Stub alignment eligibility only (native quaternion math is not
+    // implemented by this mock); actual geometry adapter stays active.
+    {
+      const f=headFollower(0);f.enablePhysicalMotion=true;f.enableProximityAvoidance=true;
+      f.alignToSpline=true;f.proximityUseColliderBounds=true;f.proximityUseBoxObb=true;
+      const identity=(x=0)=>({m00:1,m01:0,m02:0,m04:0,m05:1,m06:0,m08:0,m09:0,m10:1,m12:x,m13:0,m14:0});
+      const saved=road.node.worldMatrix;road.node.worldMatrix=identity();
+      f.target.worldMatrix=identity();
+      const body=new BoxCollider();body.node=f.target;f.proximityCollider=body;
+      f.inspectFrozenFrameAlignment=()=>({status:'eligible',revision:'fixture'});
+      f.alignedWorldRotation=()=>new Quat();
+      const witness=f.captureFrozenFrameGeometry(0,.2,1);
+      assert.equal(witness.status,'eligible',witness.reason);
+      assert(Object.isFrozen(witness.localShape.box.half));
+      assert(f.isFrozenFrameGeometryCurrent(witness));
+      body.size.x=2;body.worldBounds.halfExtents.x=1;
+      assert(!f.isFrozenFrameGeometryCurrent(witness));
+      body.size.x=1;body.worldBounds.halfExtents.x=.5;
+      assert(f.isFrozenFrameGeometryCurrent(witness));
+      body.enabled=false;assert(!f.isFrozenFrameGeometryCurrent(witness));body.enabled=true;
+      f.target.worldPosition.x=.01;assert(!f.isFrozenFrameGeometryCurrent(witness));f.target.worldPosition.x=0;
+      road.node.worldMatrix.m12=.001;assert(!f.isFrozenFrameGeometryCurrent(witness));
+      road.node.worldMatrix=saved;f.onDisable();
+    }
     // Physical headway treats registered positions as stationary during
     // each proposal. Legacy brake range must not scale the analytic ramp.
     {

@@ -21,7 +21,7 @@ import {measuredPredictionAngularSpeed,measuredPredictionAngularVelocity,validPr
 import {colliderProximityRadius,colliderWorldObb,colliderWorldCapsule,uniformColliderParentMatrix,rigidBoxProximityRadius,rigidCapsuleProximityRadius,type ColliderWorldBounds} from '../Core/SplineColliderBounds';
 import {meshColliderWorldBvh} from '../Core/SplineMeshColliderAdapter';
 import type {ProximityTriangleMesh} from '../Core/SplineProximityMesh';
-import {aabbFromCenterHalfExtents,primitiveEnclosure,rebasePrimitivePose,compilePrimitivePoseMotion,type ProximityAabb,type ProximityObb,type ProximityCapsule,type ProximityPrimitive} from '../Core/SplineProximityShapes';
+import {aabbFromCenterHalfExtents,primitiveEnclosure,rebasePrimitivePose,compilePrimitivePoseMotion,snapshotTargetLocalPrimitive,sameFrozenGeometryValues,type ProximityAabb,type ProximityObb,type ProximityCapsule,type ProximityPrimitive} from '../Core/SplineProximityShapes';
 import { SplineModifiers } from './SplineModifiers';
 import {createModifierValues,type ModifierValues} from '../Core/SplineModifierMath';
 import {offsetFrameKey,buildSharedOffsetArc} from '../Core/SplineOffsetArcFrames';
@@ -2500,6 +2500,87 @@ export class SplineAnimate extends Component {
         return Object.freeze({status:'eligible' as const,model:'world-up-positive-z' as const,
             localUp:witness.localUp,segment:from.segment,fromU:from.u,toU:to.u,direction:dir,
             minUpCross:bound.minUpCross,maxAxisError,revision:spline.getRevision()});
+    }
+
+    /** Same-pose diagnostic witness for a proposed frozen-frame range.
+     * Uses fresh native bounds, not the registry's last publication.
+     * Only unit rigid Target/parent transforms are supported for this
+     * preview. Revalidate before using a plan; no clearance authority. */
+    public captureFrozenFrameGeometry(fromProgress:number,toProgress:number,dir:Direction=this._travelDirection){
+        const reject=(reason:string)=>Object.freeze({status:'unsupported' as const,reason});
+        try{
+            const alignment=this.inspectFrozenFrameAlignment(fromProgress,toProgress,dir);
+            if(alignment.status!=='eligible')return reject(alignment.reason);
+            const spline=this.source()!,target=this.target||this.node;
+            if(!this.enabled||!this.enablePhysicalMotion||!this.enableProximityAvoidance||
+                !this.proximityUseColliderBounds||this.proximityUseBoxObb===this.proximityUseCapsule||
+                target.isValid===false||target.activeInHierarchy===false)
+                return reject('geometry-settings');
+            const collider=this.proximityCollider||target.getComponent(Collider);
+            if(!collider||!collider.enabled||collider.isValid===false||
+                !collider.node||collider.node.activeInHierarchy===false||
+                (this.proximityUseBoxObb&&!(collider instanceof BoxCollider))||
+                (this.proximityUseCapsule&&!(collider instanceof CapsuleCollider)))
+                return reject('collider');
+            const chain=(node:Node):Node[]|null=>{
+                const nodes:Node[]=[];
+                let n:Node|null=node;
+                while(n){
+                    if(nodes.length>=32||nodes.includes(n)||n.isValid===false||n.activeInHierarchy===false)return null;
+                    nodes.push(n);n=n.parent;
+                }
+                return nodes;
+            };
+            const sourceChain=chain(spline.node),targetChain=chain(target),colliderChain=chain(collider.node);
+            if(!sourceChain||!targetChain||!colliderChain||sourceChain.includes(target)||
+                !colliderChain.includes(target))return reject('hierarchy');
+            const rigid=(n:Node)=>{
+                const m=n.worldMatrix,q=n.worldRotation;
+                return inspectFixedUpWorldBasis([m.m00,m.m04,m.m08,m.m01,m.m05,m.m09,m.m02,m.m06,m.m10],
+                    [new Vec3(1,0,0),new Vec3(0,1,0),new Vec3(0,0,1)].map(v=>Vec3.transformQuat(new Vec3(),v,q))).status==='eligible';
+            };
+            if(!rigid(target)||target.parent&&!rigid(target.parent))return reject('target-transform');
+            const bounds=this.proximityBounds(),shape=this.physicalPrimitive(bounds);
+            if(!bounds.valid||!shape)return reject('native-bounds');
+            const q=target.worldRotation,p=shape.anchor;
+            const expected=spline.evaluateWorldPosition(fromProgress);
+            if(Math.hypot(p.x-expected.x,p.y-expected.y,p.z-expected.z)>1e-5)
+                return reject('start-position');
+            const pose=this.normalizedMotionQuaternion(q),
+                expectedPose=this.normalizedMotionQuaternion(this.alignedWorldRotation(spline,fromProgress,0,dir));
+            if(!pose||!expectedPose||!this.sameRotationWitness(pose,expectedPose))
+                return reject('start-rotation');
+            const localShape=snapshotTargetLocalPrimitive(shape.primitive,{position:p,rotation:q});
+            const values:number[]=[fromProgress,toProgress,dir,this._travelDirection,
+                this.proximitySafetyGap,bounds.radius,...shape.witness,p.x,p.y,p.z,...pose];
+            // Include source and target transforms and the complete collider
+            // ancestry by identity. Same-pose comparison is intentionally
+            // exact: no tolerance is silently spent on changed geometry.
+            const nodes=[...sourceChain,...targetChain,...colliderChain];
+            for(const n of nodes){
+                const m=n.worldMatrix;
+                values.push(m.m00,m.m01,m.m02,m.m04,m.m05,m.m06,m.m08,m.m09,m.m10,m.m12,m.m13,m.m14);
+            }
+            const center=collider instanceof BoxCollider||collider instanceof CapsuleCollider?collider.center:null;
+            if(!center)return reject('collider');
+            values.push(center.x,center.y,center.z);
+            if(collider instanceof BoxCollider)values.push(collider.size.x,collider.size.y,collider.size.z);
+            else if(collider instanceof CapsuleCollider)values.push(collider.radius,collider.cylinderHeight,collider.direction);
+            if(!values.every(Number.isFinite))return reject('numeric-range');
+            return Object.freeze({status:'eligible' as const,alignment,localShape,
+                owner:this,spline,target,collider,fromProgress,toProgress,direction:dir,
+                nodes:Object.freeze(nodes),values:Object.freeze(values)});
+        }catch{return reject('geometry-unavailable');}
+    }
+    /** Re-capture the exact same pose/context; an old snapshot is not
+     * reusable after motion, callback edits, reparenting or source changes. */
+    public isFrozenFrameGeometryCurrent(witness:ReturnType<SplineAnimate['captureFrozenFrameGeometry']>):boolean{
+        if(!witness||witness.status!=='eligible'||witness.owner!==this)return false;
+        const next=this.captureFrozenFrameGeometry(witness.fromProgress,witness.toProgress,witness.direction);
+        return next.status==='eligible'&&next.spline===witness.spline&&next.target===witness.target&&
+            next.collider===witness.collider&&next.alignment.revision===witness.alignment.revision&&
+            next.nodes.length===witness.nodes.length&&next.nodes.every((n,i)=>n===witness.nodes[i])&&
+            sameFrozenGeometryValues(next.values,witness.values);
     }
     /** Shared orientation evaluator for pose sampling and final writes.
      * TargetLocal up remains dependent on the current Target rotation;

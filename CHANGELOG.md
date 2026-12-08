@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added immutable same-pose target-local collider and hierarchy/transform witness diagnostics; fixed signed-zero regression assertion. Runtime admission unchanged.
+
 - Added read-only restricted World Up alignment eligibility diagnostics; fixed compiler regression duplicate test declaration. Runtime safety policy unchanged.
 
 - Added restricted ideal fixed-up world-chord compiler from a rigid target-local primitive and proper world transform; cross-knot and unsupported transforms remain excluded, runtime unchanged.
