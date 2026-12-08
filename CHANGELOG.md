@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add isolated unsupported transform rejection fixtures and negative witness regression; repair readback test aliasing.
+
 - Add optional transformed hierarchy readback fixture and profile-bound offline matrix verification; fix signed-zero JSON roundtrip regression.
 
 - Independently reconstruct fixed straight and curved readback fixture ideal poses in offline review, with pinned LUT resolution and allowance replay against the reference.

@@ -608,6 +608,20 @@ try {
       assert.equal(witness.status,'eligible',witness.reason);
       assert(Object.isFrozen(witness.localShape.box.half));
       assert(f.isFrozenFrameGeometryCurrent(witness));
+      const originalTargetMatrix=f.target.worldMatrix;
+      for(const bad of [{...identity(),m00:2},{...identity(),m00:-1},
+          {...identity(),m04:.5},{...identity(),m00:2,m05:2,m10:2}]){
+        f.target.worldMatrix=bad;
+        assert.equal(f.captureFrozenFrameGeometry(0,.2,1).reason,'target-transform');
+        assert(!f.isFrozenFrameGeometryCurrent(witness));
+        assert.equal(f.inspectFrozenFrameAdmissionCandidate(0,.2,{tolerance:.05,modelAllowance:.001},1).status,'unavailable');
+      }
+      f.target.worldMatrix=originalTargetMatrix;
+      const originalParent=f.target.parent,parent=new Node('nonrigid-parent');
+      parent.worldMatrix={...identity(),m00:2};f.target.parent=parent;
+      assert.equal(f.captureFrozenFrameGeometry(0,.2,1).reason,'target-transform');
+      f.target.parent=originalParent;
+      assert(f.isFrozenFrameGeometryCurrent(witness));
       body.size.x=2;body.worldBounds.halfExtents.x=1;
       assert(!f.isFrozenFrameGeometryCurrent(witness));
       body.size.x=1;body.worldBounds.halfExtents.x=.5;

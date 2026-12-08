@@ -268,3 +268,5 @@ For an automatic isolated setup, add CocosSplinesNativeFrozenFrameFixture (Perfo
 To screen all 24 frozen-frame fixture combinations automatically in one Play session, use CocosSplinesNativeFrozenFrameMatrixRunner (Performance/NativeFrozenFrameMatrixRunner.ts) instead of a standalone fixture. This is not independent-session acceptance evidence.
 
 For actual sampled transform readback, attach CocosSplinesNativeFrozenFrameReadback to an empty scene. It creates and seeks only its own offset-collider fixture. See FROZEN_FRAME_ACCEPTANCE.md.
+
+For unsupported transform rejection checks, attach CocosSplinesNativeFrozenFrameRejection alone in an empty scene. It first verifies a rigid baseline, then mutates only owned nodes. See FROZEN_FRAME_ACCEPTANCE.md.

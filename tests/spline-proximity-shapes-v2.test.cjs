@@ -809,6 +809,12 @@ try{
  assert.equal(inspectFixedUpWorldBasis(nativeMatrix,[p(1),p(0,1),p(0,0,1)]).status,'unsupported-transform');
  assert.equal(inspectFixedUpWorldBasis([2,0,0,0,1,0,0,0,1],[p(1),p(0,1),p(0,0,1)]).status,'unsupported-transform');
  assert.equal(inspectFixedUpWorldBasis([-1,0,0,0,1,0,0,0,1],[p(-1),p(0,1),p(0,0,1)]).status,'unsupported-transform');
+ // Shear, uniform scale and degenerate transforms must not be
+ // mistaken for proper rigid transforms even with a unit quaternion.
+ for(const bad of [[1,.5,0,0,1,0,0,0,1],[2,0,0,0,2,0,0,0,2],
+     [0,0,0,0,1,0,0,0,1],[1,0,0,0,1,0,0,0,-1]]){
+  assert.equal(inspectFixedUpWorldBasis(bad,[p(1),p(0,1),p(0,0,1)]).status,'unsupported-transform');
+ }
  assert.equal(idealWorldUpAxes(p(0,1),1),null);
  assert.equal(idealWorldUpAxes(p(.01,1),1),null);
  const positive=idealWorldUpAxes(p(1,0,1),1),negative=idealWorldUpAxes(p(1,0,1),-1);

@@ -26,7 +26,7 @@ function fixture(id,repeat){
   const boundsHalf=capsule?[Math.abs(sin)*1.8+.2,.2,Math.abs(cos)*1.8+.2]:
    [Math.abs(cos)*.2+Math.abs(sin)*2,.2,Math.abs(sin)*.2+Math.abs(cos)*2];
   return {progress,frames:8,position:pos,quaternion:[0,Math.sin(yaw/2),0,Math.cos(yaw/2)],
-   idealPosition:pos,idealAxes:axes,observedAxes:axes,boundsCenter,boundsHalf,localShape:reference,
+   idealPosition:[...pos],idealAxes:axes.map(v=>[...v]),observedAxes:axes.map(v=>[...v]),boundsCenter,boundsHalf,localShape:structuredClone(reference),
    positionError:0,frameError:0,maxAxisError:0,pointErrorEstimate:0,geometryError:0,totalEstimate:0};
  });
  return {schema:'cocos-splines/frozen-frame-readback/v1',status:'captured',reason:'',buildSha:m.buildSha,
@@ -43,7 +43,8 @@ const first=fixture(CELLS[0],1);
 // JSON canonicalizes -0 to 0; compare to the serialized value, not the pre-JSON object.
 assert.deepEqual(parse('[CocosSplinesFrozenFrameReadback] '+JSON.stringify(first)),JSON.parse(JSON.stringify(first)));
 assert(inspect({...first,pivotRadius:1},m).issues.some(x=>x.includes('radius mismatch')));
-const changed=structuredClone(first);changed.rows[1].position[0]=.01;changed.rows[1].boundsCenter[0]+=.01;
+const changed=structuredClone(first);assert.notEqual(changed.rows[1].position,changed.rows[1].idealPosition);
+changed.rows[1].position[0]=.01;changed.rows[1].boundsCenter[0]+=.01;
 assert(inspect(changed,m).issues.some(x=>x.includes('exceeds allowance')));
 assert(inspect(changed,m).issues.some(x=>x.includes('Recomputed')));
 const badAxes=structuredClone(first);badAxes.rows[1].quaternion=[0,1,0,0];
@@ -78,7 +79,7 @@ function hierarchyFixture(id,repeat){
  for(const row of result.rows){
   const rotate=([x,y,z])=>[z,y,-x],pos=rotate(row.position).map((x,i)=>x+[4,2,-3][i]);
   const a=row.observedAxes.map(rotate),yaw=Math.atan2(a[2][0],a[2][2]);
-  row.position=pos;row.idealPosition=[...pos];row.idealAxes=a;row.observedAxes=a;
+  row.position=pos;row.idealPosition=[...pos];row.idealAxes=a.map(v=>[...v]);row.observedAxes=a.map(v=>[...v]);
   row.quaternion=[0,Math.sin(yaw/2),0,Math.cos(yaw/2)];
   const offset=(local)=>pos.map((x,j)=>x+a.reduce((sum,v,i)=>sum+v[j]*local[i],0));
   row.boundsCenter=offset([.4,.225,-.3]);
