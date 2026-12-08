@@ -231,6 +231,97 @@ function nestedSvgViewportMatrix(values){
         throw Error('Nested SVG viewport requires explicit width and height.');
     return multiplySvgMatrix([1,0,0,1,offset('x'),offset('y')],svgViewportMatrix(values));
 }
+// Restricted descriptive content. No DOM, namespace resolution outside
+// these exact declarations, URI dereference, or generic foreign XML.
+const META_NS=Object.freeze({rdf:'http://www.w3.org/1999/02/22-rdf-syntax-ns#',
+    dc:'http://purl.org/dc/elements/1.1/',cc:'http://creativecommons.org/ns#'});
+const META_ELEMENTS=new Set([
+    'rdf:RDF','rdf:Description','rdf:Bag','rdf:Seq','rdf:Alt','rdf:li',
+    'dc:title','dc:description','dc:creator','dc:contributor','dc:date','dc:format',
+    'dc:type','dc:identifier','dc:source','dc:language','dc:subject','dc:publisher',
+    'dc:relation','dc:coverage','dc:rights','cc:Work','cc:Agent','cc:License',
+    'cc:license','cc:attributionName','cc:attributionURL','cc:permits','cc:requires','cc:prohibits'
+]);
+function validateMetadataText(text){
+    if(text.includes(']]>'))throw Error('CDATA terminator in SVG metadata.');
+    // Recognize XML predefined and numeric references as inert text only.
+    // Never expand a custom entity, nor feed decoded content to geometry.
+    const ref=/&(?:amp|lt|gt|quot|apos|#([0-9]{1,7})|#x([0-9a-fA-F]{1,6}));/y;
+    for(let i=text.indexOf('&');i>=0;i=text.indexOf('&',ref.lastIndex)){
+        ref.lastIndex=i;const m=ref.exec(text);
+        if(!m)throw Error('Unsupported SVG metadata entity reference.');
+        if(m[1]!==undefined||m[2]!==undefined){
+            const n=m[1]!==undefined?Number(m[1]):parseInt(m[2],16);
+            if(!(n===9||n===10||n===13||n>=32&&n<=0xd7ff||n>=0xe000&&n<=0xfffd||n>=0x10000&&n<=0x10ffff))
+                throw Error('Invalid XML metadata character reference.');
+        }
+    }
+}
+function readSvgDescription(raw,start,parentDepth,rootNamespaces,ids,remaining){
+    const tag=/<(\/?)([A-Za-z_][\w:.-]*)((?:\s+[A-Za-z_][\w:.-]*\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>/y;
+    const attr=/\s+([A-Za-z_][\w:.-]*)\s*=\s*(?:"([^"<]*)"|'([^'<]*)')/gy;
+    const stack=[];let i=start,count=0,kind=null;
+    while(i<raw.length){
+        if(raw[i]!=='<'){
+            if(!stack.length)throw Error('Invalid SVG descriptive content.');
+            const next=raw.indexOf('<',i);
+            if(next<0)throw Error('Unclosed SVG descriptive content.');
+            validateMetadataText(raw.slice(i,next));i=next;continue;
+        }
+        if(raw.startsWith('<!--',i)){
+            const end=raw.indexOf('-->',i+4);
+            if(end<0)throw Error('Unterminated SVG XML comment.');
+            const body=raw.slice(i+4,end);
+            if(body.includes('--')||body.endsWith('-'))throw Error('Malformed SVG XML comment.');
+            i=end+3;continue;
+        }
+        tag.lastIndex=i;const m=tag.exec(raw);
+        if(!m)throw Error('Unsupported or malformed SVG descriptive markup.');
+        i=tag.lastIndex;
+        const [,closing,name,attributes,selfClosing]=m;
+        if(closing){
+            if(attributes||selfClosing||stack.pop()?.name!==name)throw Error('Mismatched SVG descriptive closing tag.');
+            if(!stack.length)return {end:i,count};
+            continue;
+        }
+        if(kind===null){
+            if(!['title','desc','metadata'].includes(name))throw Error('Invalid SVG descriptive root.');
+            kind=name;
+        }else if(kind!=='metadata'||!META_ELEMENTS.has(name))
+            throw Error('Unsupported nested SVG descriptive element: '+name);
+        if(parentDepth+stack.length>=16)throw Error('SVG group nesting exceeds 16 levels.');
+        if(++count>remaining)throw Error('SVG document exceeds 4096 elements.');
+        const ns=new Set(stack.at(-1)?.ns??rootNamespaces),values=new Map();
+        attr.lastIndex=0;let a;
+        while((a=attr.exec(attributes))){
+            const key=a[1],value=a[2]??a[3];
+            if(values.has(key))throw Error('Duplicate SVG metadata attribute '+key+'.');
+            validateMetadataText(value);values.set(key,value);
+            if(key.startsWith('xmlns:')){
+                const prefix=key.slice(6);
+                if(kind!=='metadata'||!Object.hasOwn(META_NS,prefix)||META_NS[prefix]!==value)
+                    throw Error('Unsupported SVG metadata namespace.');
+                ns.add(prefix);
+            }else if(!['id','xml:lang','xml:space'].includes(key)&&
+                !(kind==='metadata'&&['rdf:about','rdf:resource','rdf:datatype'].includes(key)))
+                throw Error('Unsupported SVG metadata attribute '+key+'.');
+        }
+        if(name.includes(':')&&!ns.has(name.split(':')[0]))throw Error('Undeclared SVG metadata namespace.');
+        for(const key of values.keys())if(key.startsWith('rdf:')&&!ns.has('rdf'))
+            throw Error('Undeclared SVG metadata attribute namespace.');
+        if(values.has('xml:space')&&!['default','preserve'].includes(values.get('xml:space')))
+            throw Error('Invalid SVG metadata xml:space.');
+        if(values.has('id')){
+            const id=values.get('id');
+            if(!LOCAL_ID.test(id)||ids.has(id))throw Error('Invalid or duplicate SVG id: '+id);
+            // Reserve the ID globally, but never allow it as a use target.
+            ids.set(id,{name:'descriptive',d:null});
+        }
+        if(!selfClosing)stack.push({name,ns});
+        else if(!stack.length)return {end:i,count};
+    }
+    throw Error('Unclosed SVG descriptive content.');
+}
 function extractSvgPathRecords(input,mapViewport=false){
     if(typeof mapViewport!=='boolean')throw Error('SVG viewport mapping must be Boolean.');
     if(typeof input!=='string'||!input.trim()||input.length>MAX_SOURCE)
@@ -253,7 +344,8 @@ function extractSvgPathRecords(input,mapViewport=false){
     const attr=/\s+([A-Za-z_][\w:.-]*)\s*=\s*(?:"([^"<>&]*)"|'([^'<>&]*)')/gy;
     const presentation=new Set(['id','fill','fill-rule','fill-opacity','stroke','stroke-width','stroke-linecap','stroke-linejoin','stroke-miterlimit','stroke-opacity','stroke-dasharray','stroke-dashoffset','opacity']);
     const rootAttrs=new Set(['xmlns','viewBox','width','height','version','preserveAspectRatio']);
-    const stack=[],paths=[],nodes=[],ids=new Map();let root=null,i=offset,rootSeen=false,rootClosed=false,xlink=false;
+    const stack=[],paths=[],nodes=[],ids=new Map(),metadataNamespaces=new Set();let root=null,i=offset,rootSeen=false,rootClosed=false,xlink=false,metadataCount=0;
+    const descriptive=/<(?:title|desc|metadata)(?=[\s/>])/y;
     while(i<raw.length){
         while(i<raw.length&&/\s/.test(raw[i]))i++;
         if(i===raw.length)break;
@@ -270,6 +362,12 @@ function extractSvgPathRecords(input,mapViewport=false){
         }
         if(raw.startsWith('<?',i)||raw.startsWith('<!',i))
             throw Error('Unsupported XML processing instruction, declaration or markup.');
+        descriptive.lastIndex=i;
+        if(descriptive.test(raw)){
+            if(!rootSeen||rootClosed||!stack.length)throw Error('SVG descriptive content must be inside the root.');
+            const info=readSvgDescription(raw,i,stack.length,metadataNamespaces,ids,MAX_XML_ELEMENTS-nodes.length-metadataCount);
+            metadataCount+=info.count;i=info.end;continue;
+        }
         tag.lastIndex=i;const match=tag.exec(raw);
         if(!match)throw Error('Unsupported or malformed SVG markup at offset '+i+'. Only svg, g, defs, symbol, use, path and basic geometry shapes are supported.');
         i=tag.lastIndex;
@@ -296,7 +394,7 @@ function extractSvgPathRecords(input,mapViewport=false){
         while((part=attr.exec(attributes))){
             const key=part[1],value=part[2]??part[3];
             if(values.has(key))throw Error('Duplicate SVG attribute '+key+'.');
-            if(!(presentation.has(key)||key==='transform'||(name==='svg'&&rootAttrs.has(key))||(nestedViewport&&(key==='x'||key==='y'))||(!nestedViewport&&name==='svg'&&key==='xmlns:xlink')||(name==='symbol'&&['viewBox','preserveAspectRatio'].includes(key))||(name==='use'&&['href','xlink:href','x','y','width','height'].includes(key))||(Object.hasOwn(SHAPE_ATTRS,name)&&SHAPE_ATTRS[name].includes(key)))||
+            if(!(presentation.has(key)||key==='transform'||(name==='svg'&&rootAttrs.has(key))||(nestedViewport&&(key==='x'||key==='y'))||(!nestedViewport&&name==='svg'&&(key==='xmlns:xlink'||key.startsWith('xmlns:')&&Object.hasOwn(META_NS,key.slice(6))))||(name==='symbol'&&['viewBox','preserveAspectRatio'].includes(key))||(name==='use'&&['href','xlink:href','x','y','width','height'].includes(key))||(Object.hasOwn(SHAPE_ATTRS,name)&&SHAPE_ATTRS[name].includes(key)))||
                 /url\s*\(/i.test(value))throw Error('Unsupported SVG attribute '+key+'; remove references/styles first.');
             values.set(key,value);
         }
@@ -304,6 +402,13 @@ function extractSvgPathRecords(input,mapViewport=false){
         if(values.has('xmlns:xlink')){
             if(values.get('xmlns:xlink')!=='http://www.w3.org/1999/xlink')throw Error('Invalid SVG xlink namespace.');
             xlink=true;
+        }
+        if(name==='svg'&&!nestedViewport)for(const prefix of Object.keys(META_NS)){
+            const key='xmlns:'+prefix;
+            if(values.has(key)){
+                if(values.get(key)!==META_NS[prefix])throw Error('Invalid SVG metadata namespace.');
+                metadataNamespaces.add(prefix);
+            }
         }
         const local=values.has('transform')?parseSvgTransform(values.get('transform')):IDENTITY;
         // SVG transform acts outside the viewport placement and mapping.
@@ -343,7 +448,7 @@ function extractSvgPathRecords(input,mapViewport=false){
             }
         }
         nodes.push(node);
-        if(nodes.length>MAX_XML_ELEMENTS)throw Error('SVG document exceeds 4096 elements.');
+        if(nodes.length+metadataCount>MAX_XML_ELEMENTS)throw Error('SVG document exceeds 4096 elements.');
         if(values.has('id')){
             const id=values.get('id');
             if(!LOCAL_ID.test(id)||ids.has(id))throw Error('Invalid or duplicate SVG id: '+id);

@@ -275,6 +275,43 @@ for(const attrs of ['viewBox="0 0 0 10"','viewBox="0 0 10 -1"','viewBox="0 0 10"
  assert.throws(()=>parseSvg('<svg '+attrs+'><line x2="1" y2="1"/></svg>',1,true),'Reject viewport '+attrs);
 assert.throws(()=>parseSvg(viewport,1,'true'),/Boolean/);
 
+ // Descriptive metadata is ignored, never expanded into geometry.
+ {
+ const plain='<svg><defs><path id="road" d="M 0 0 C 1 2 3 4 5 6"/></defs><use href="#road" x="4"/><line x2="2"/></svg>';
+ const decorated='<svg xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#"><title id="doc-title">Road &amp; path &#x1F680;</title><desc xml:lang="vi">Mô tả &lt;path&gt; <!-- ignored --></desc><metadata><rdf:RDF><cc:Work rdf:about=""><dc:format>image/svg+xml</dc:format><dc:title>Road</dc:title><dc:creator><cc:Agent><dc:title>Author</dc:title></cc:Agent></dc:creator><cc:license rdf:resource="https://creativecommons.org/licenses/by/4.0/"/></cc:Work></rdf:RDF></metadata><defs><path id="road" d="M 0 0 C 1 2 3 4 5 6"><title>Curve</title></path></defs><use href="#road" x="4"><desc>Instance</desc></use><line x2="2"/></svg>';
+ assert.deepEqual(parseSvgPaths(decorated),parseSvgPaths(plain));
+ const local='<svg><metadata xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:RDF><rdf:Description rdf:about=""><dc:subject xmlns:dc="http://purl.org/dc/elements/1.1/"><rdf:Bag><rdf:li>Road</rdf:li></rdf:Bag></dc:subject></rdf:Description></rdf:RDF></metadata><title/><desc>Plain text</desc><line x2="3"/></svg>';
+ assert.deepEqual(parseSvg(local),parseSvg('M 0 0 L 3 0'));
+ assert.deepEqual(parseSvg('<svg><metadata>inert &quot;metadata&quot;</metadata><line x2="3"/></svg>'),parseSvg('M 0 0 L 3 0'));
+ for(const bad of [
+  '<title>outside</title><svg><line x2="1"/></svg>',
+  '<svg><line x2="1"/></svg><desc>outside</desc>',
+  '<svg><metadata/><title>only metadata</title></svg>',
+  '<svg><title><line x2="1"/></title><line x2="2"/></svg>',
+  '<svg><metadata><path d="M 0 0 L 1 1"/></metadata><line x2="1"/></svg>',
+  '<svg><metadata><script>alert(1)</script></metadata><line x2="1"/></svg>',
+  '<svg><metadata><rdf:RDF/></metadata><line x2="1"/></svg>',
+  '<svg xmlns:rdf="https://wrong.invalid"><line x2="1"/></svg>',
+  '<svg><metadata xmlns:foo="https://example.invalid"><foo:bar/></metadata><line x2="1"/></svg>',
+  '<svg><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:creator xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"/><dc:title rdf:about=""/></metadata><line x2="1"/></svg>',
+  '<svg><title onclick="alert(1)">Text</title><line x2="1"/></svg>',
+  '<svg><title id="same">Title</title><line id="same" x2="1"/></svg>',
+  '<svg><line id="same" x2="1"/><desc id="same">Desc</desc></svg>',
+  '<svg><metadata id="m"/><use href="#m"/><line x2="1"/></svg>',
+  '<svg><title>&custom;</title><line x2="1"/></svg>',
+  '<svg><title>&#0;</title><line x2="1"/></svg>',
+  '<svg><title>&#xD800;</title><line x2="1"/></svg>',
+  '<svg><title>&#x110000;</title><line x2="1"/></svg>',
+  '<svg><metadata><![CDATA[foo]]></metadata><line x2="1"/></svg>',
+  '<svg><metadata><?xml-stylesheet href="x"?></metadata><line x2="1"/></svg>',
+  '<svg><desc>unclosed</title><line x2="1"/></svg>',
+  '<svg><desc><!--bad--comment--></desc><line x2="1"/></svg>',
+  '<svg>'+('<title/>').repeat(4096)+'<line x2="1"/></svg>',
+  '<svg>'+('<g>').repeat(15)+'<title/>'+('</g>').repeat(15)+'<line x2="1"/></svg>'
+ ])assert.throws(()=>parseSvgPaths(bad),bad.slice(0,90));
+ }
+
+
  // Symbol instances each own a viewport. The definition is never emitted
  // directly, and its definition-site ancestor transforms do not leak.
  {
@@ -589,11 +626,13 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
     assert(calls.slice(viewportCalls).some(x=>x[0]==='set-property'&&x[1].path==='position'&&x[1].dump.value.x===50&&x[1].dump.value.y===0));
     selection=['selected-spline'];
     const nestedSvgCalls=calls.length;
-    result=await methods.importSVGGroup('<svg><defs><symbol id="road" viewBox="0 0 10 5"><line x2="2" y2="1"/></symbol></defs><use href="#road" x="10" y="5" width="20" height="10"/><line x2="3"/></svg>',1,true);
+    result=await methods.importSVGGroup('<svg><title>Example &amp; Road</title><metadata>Design export</metadata><defs><symbol id="road" viewBox="0 0 10 5"><line x2="2" y2="1"/></symbol></defs><use href="#road" x="10" y="5" width="20" height="10"><desc>Instance</desc></use><line x2="3"/></svg>',1,true);
     assert(result.ok,result.error);assert.equal(result.paths,2);assert.equal(shots,viewportShots+2);
     assert(calls.slice(nestedSvgCalls).some(x=>x[0]==='set-property'&&x[1].path==='position'&&x[1].dump.value.x===10&&x[1].dump.value.y===-5));
     selection=['selected-spline'];
     const invalidNestedCount=created;
+    result=await methods.importSVGGroup('<svg><metadata><path d="M 0 0 L 1 1"/></metadata><line x2="1"/></svg>',1,true);
+    assert.equal(result.ok,false);assert.equal(created,invalidNestedCount);assert.equal(shots,viewportShots+2);
     result=await methods.importSVGGroup('<svg><symbol id="s" viewBox="0 0 10 10"><line x2="1"/></symbol><use href="#s" width="10"/></svg>',1,true);
     assert.equal(result.ok,false);assert.equal(created,invalidNestedCount);assert.equal(shots,viewportShots+2);
     result=await methods.importSVGGroup('<svg><use href="#missing"/><line x2="1"/></svg>',1,true);

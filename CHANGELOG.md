@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Accept bounded descriptive SVG title/desc and common RDF/DC/CC metadata without expanding metadata into geometry or fetching resources.
+
 - Import local SVG symbol instances with explicit independent viewport sizes, opt-in viewBox mapping and bounded nested references.
 
 - Expand local SVG defs/use instances with forward references, per-instance transforms and bounded cycle-safe geometry preflight.
