@@ -8,6 +8,7 @@ try{
  const {sweptSphereAabbEntry,aabbFromCenterHalfExtents,sweptSphereObbEntry,validProximityObb,sweptSphereCapsuleEntry,validProximityCapsule,sweepTranslatedPrimitive,sweepRigidPrimitive,compilePrimitivePoseMotion,rebasePrimitivePose,compilePositionThenRotation,snapshotTargetLocalPrimitive,sameFrozenGeometryValues,measureLocalPrimitiveDiscrepancy}=
      require(path.join(out,'Core/SplineProximityShapes.js'));
  const {SplineProximityRegistry}=require(path.join(out,'Core/SplineProximity.js'));
+ const {SplineFrameQueryScheduler}=require(path.join(out,'Core/SplineFrameQueryScheduler.js'));
  const {boundCubicChordEnvelope,planPiecewiseChordEnvelope,planProgressChordEnvelope,boundCubicTangentEnvelope,boundCubicFixedUpEnvelope,planPiecewisePoseEnvelope,planProgressPoseEnvelope,compileFrozenFramePieces,compileCrossKnotFrozenFramePieces,compileAdaptiveKnotFrozenFramePieces,compileClosedLoopFrozenFramePieces,compileAdaptiveClosedLoopFrozenFramePieces,analyzeClosedLoopSeamContinuity,analyzeKnotFrameContinuity,analyzeCrossKnotFrameContinuity,inspectFixedUpWorldBasis,idealWorldUpAxes,sampleIdealFrozenFrame,measureFrozenFrameSampleError}=require(path.join(out,'Core/SplineCubicDeviation.js'));
  const {bezier,segment,buildArcLUT,parameterAtDistance,bezierTangent,norm,cross,sub,mag,mul}=require(path.join(out,'Core/SplineMath.js'));
  const {buildProximityTriangleMesh,sweptSphereTriangleEntry,sweptSphereMeshEntry}=
@@ -810,6 +811,56 @@ try{
  assert.equal(reentrant.snapshot().denied,1);assert.equal(reentrant.snapshot().dispatches,1);
  assert.equal(reentrant.snapshot().rigidIntervals,0);
  assert.throws(()=>reg.createFrameQueryBudget({maxDispatches:-1,maxPairTests:0,maxRigidIntervals:0}),/budget/);
+ }
+
+
+ {
+ // Round-robin opportunity, independent of input ordering and budget
+ // exhaustion. Use real registry queries, not mocked query costs.
+ const reg=new SplineProximityRegistry(),scheduler=new SplineFrameQueryScheduler(reg);
+ const owners=Array.from({length:4},()=>({})),piece={start:p(0),end:p(2),
+    shape:{kind:'sphere',center:p(0),radius:.2},padding:0};
+ const requests=owners.map(owner=>({owner,kind:'frozen',pieces:[piece],safetyGap:0,modelAllowance:0}));
+ const limits={maxDispatches:1,maxPairTests:8,maxRigidIntervals:8};
+ for(let i=0;i<8;i++){
+    const frame=scheduler.runFrame(i%2?[...requests].reverse():requests,limits);
+    assert.equal(frame.results[0].owner,owners[i%4]);
+    assert.equal(frame.results[0].status,'clear');
+    assert(frame.results.slice(1).every(x=>x.status==='budget'));
+    assert.equal(frame.budget.dispatches,1);assert(frame.budget.closed);
+    assert(frame.stable);assert.equal(frame.nativeCertified,false);
+    assert.equal(frame.runtimeAuthority,'orbit-sphere');assert(Object.isFrozen(frame.results));
+ }
+ const newcomer={owner:{},kind:'rigid',shape:piece.shape,
+    motion:{pivot:p(0),displacement:p(2),axis:p(0,1),angle:0},safetyGap:0};
+ const churn=scheduler.runFrame([newcomer,requests[2],requests[1]],limits);
+ assert.equal(churn.results[0].owner,owners[1]);
+ assert.equal(churn.results[1].owner,owners[2]);assert.equal(churn.results[2].owner,newcomer.owner);
+ assert.equal(scheduler.runFrame([newcomer,requests[1],requests[2]],limits).results[0].owner,owners[2]);
+ const rigidFirst=scheduler.runFrame([requests[2],newcomer,requests[1]],limits);
+ assert.equal(rigidFirst.results[0].owner,newcomer.owner);assert.equal(rigidFirst.results[0].status,'clear');
+ assert.throws(()=>scheduler.runFrame([requests[0],requests[0]],limits),/duplicate/);
+ scheduler.reset();
+ const malformed={...requests[0],pieces:[{...piece,padding:NaN}]};
+ const failed=scheduler.runFrame([malformed,requests[1]],limits);
+ assert.equal(failed.results[0].status,'failed');assert.equal(failed.results[0].report,null);
+ assert.equal(failed.results[1].status,'budget');assert.equal(failed.budget.failed,1);
+ // A publication in a profiling callback invalidates earlier and
+ // current diagnostics, even though the numerical query was clear.
+ scheduler.reset();let calls=0;
+ reg.startProfiling(()=>{
+    if(++calls===2){
+        assert.throws(()=>scheduler.runFrame(requests,limits),/busy/);
+        reg.set({},p(100),.2);
+    }
+    return calls;
+ });
+ const stale=scheduler.runFrame(requests.slice(0,2),{...limits,maxDispatches:2});
+ reg.stopProfiling();
+ assert(!stale.stable);assert(stale.results.every(x=>x.status==='stale'));
+ assert(stale.results.every(x=>x.report.status==='clear'));
+ scheduler.runFrame([],limits);
+ assert.equal(scheduler.runFrame([requests[3],requests[0]],limits).results[0].owner,owners[3]);
  }
 
  // Frozen midpoint frame chords: padding is authoritative even when

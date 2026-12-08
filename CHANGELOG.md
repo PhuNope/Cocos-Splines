@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add opt-in round-robin frame query scheduler for fresh frozen/rigid requests with shared budgets and stale publication detection.
+
 - Add opt-in shared frame query budget scope for indexed dispatches, frozen pair tests and rigid intervals, with fail-closed exhaustion and conservative reservation accounting.
 
 - Add experimental adaptive closed-loop seam and seam continuity API using shared stationary bridge selection; preserve full-orbit fallback and runtime behavior.
