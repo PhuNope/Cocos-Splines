@@ -103,7 +103,7 @@ function comparePolicies(Registry,Scheduler,options={}){
   const work={dispatches:0,pairTests:0,rigidIntervals:0},peak={...work};
   const caps={dispatches:spec.limits.maxDispatches,pairTests:spec.limits.maxPairTests,rigidIntervals:spec.limits.maxRigidIntervals};
   const wasted={pairTests:0,rigidIntervals:0},times=[];
-  let peakWait=0,firstMaxAge=0;
+  let peakWait=0,firstMaxAge=0,packingSkipped=0;
   for(let frame=0;frame<spec.frames;frame++){
    const requests=[],contact=new Set();
    for(const owner of owners){
@@ -133,6 +133,7 @@ function comparePolicies(Registry,Scheduler,options={}){
    times.push(performance.now()-start);
    assert(r.stable&&r.budget.closed&&!r.nativeCertified&&r.runtimeAuthority==='orbit-sphere');
    assert.equal(r.policy,adaptive?'adaptive':'round-robin');
+   packingSkipped+=r.packingSkipped;
    assert.equal(r.results.length,n);assert.equal(new Set(r.results.map(x=>x.owner)).size,n);
    assert.equal(registry.getTelemetry().queries-before,r.budget.dispatches);
    const first=state[r.results[0].owner.i];first.first++;firstMaxAge=Math.max(firstMaxAge,first.wait);
@@ -159,7 +160,7 @@ function comparePolicies(Registry,Scheduler,options={}){
    completionRate:sum/(n*spec.frames),deferralRate:counts.budget/(n*spec.frames),
    service:{min:Math.min(...served),max:Math.max(...served),neverServed:served.filter(x=>x===0).length,
     maxConsecutiveDeferrals:peakWait,jain:squares?sum*sum/(n*squares):null,firstMaxAge},
-   totalWork:work,peakWork:peak,wastedOnBudget:wasted,
+   totalWork:work,peakWork:peak,wastedOnBudget:wasted,packingSkipped,
    utilization:Object.fromEntries(Object.keys(work).map(k=>[k,caps[k]?work[k]/(caps[k]*spec.frames):null])),
    latencyMs:{p50:pct(.5),p95:pct(.95),p99:pct(.99),max:sorted.at(-1)}};
   scheduler.reset();registry.clear();return report;
@@ -188,9 +189,11 @@ if(require.main===module){
   const exhaustiveComparison=comparePolicies(SplineProximityRegistry,SplineFrameQueryScheduler,{stopAtStart:false});
   const hysteresisComparison=comparePolicies(SplineProximityRegistry,SplineFrameQueryScheduler,
    {adaptivePolicy:{costLearning:'hysteresis',shrinkAfter:3}});
-  const report={schema:'cocos-splines/frame-query-profile/v4',environment:'node-headless-not-native-cocos',
+  const packingComparison=comparePolicies(SplineProximityRegistry,SplineFrameQueryScheduler,
+   {adaptivePolicy:{costLearning:'hysteresis',shrinkAfter:3,workPacking:true,protectAfter:8}});
+  const report={schema:'cocos-splines/frame-query-profile/v5',environment:'node-headless-not-native-cocos',
    generatedAt:new Date().toISOString(),node:process.version,commit:process.env.GITHUB_SHA||process.env.BUILD_SHA||null,
-   notes:'Timing observational only. Deterministic work and fairness gates; partial cycles do not demonstrate complete service. No runtime clearance.',scenarios,comparison,exhaustiveComparison,hysteresisComparison};
+   notes:'Timing observational only. Deterministic work and fairness gates; partial cycles do not demonstrate complete service. No runtime clearance.',scenarios,comparison,exhaustiveComparison,hysteresisComparison,packingComparison};
   const output=path.join(root,'builds','frame-query-profile-v2.json');
   fs.mkdirSync(path.dirname(output),{recursive:true});fs.writeFileSync(output,JSON.stringify(report,null,2)+'\n');
   for(const [name,row] of Object.entries(scenarios))console.log('FRAME QUERY PROFILE',name,
@@ -207,6 +210,10 @@ if(require.main===module){
    'completed='+row.roundRobin.completed+'/'+row.adaptive.completed,
    'maxWait='+row.roundRobin.service.maxConsecutiveDeferrals+'/'+row.adaptive.service.maxConsecutiveDeferrals,
    'p95ms='+row.roundRobin.latencyMs.p95.toFixed(3)+'/'+row.adaptive.latencyMs.p95.toFixed(3));
+  for(const [name,row] of Object.entries(packingComparison.scenarios))console.log('FRAME POLICY PACKING',name,
+   'completed='+row.roundRobin.completed+'/'+row.adaptive.completed,
+   'maxWait='+row.roundRobin.service.maxConsecutiveDeferrals+'/'+row.adaptive.service.maxConsecutiveDeferrals,
+   'skipped='+row.adaptive.packingSkipped,'p95ms='+row.adaptive.latencyMs.p95.toFixed(3));
   console.log('FRAME QUERY PROFILE PASS: '+output);
  }finally{fs.rmSync(tmp,{recursive:true,force:true});}
 }

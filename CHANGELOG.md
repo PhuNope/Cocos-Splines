@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add optional budget-aware tail packing with per-family and aged-owner protection, explicit zero-clearance deferrals and profiling.
+
 - Add optional hysteretic adaptive query cost learning and paired profiling for changing workloads.
 
 - Optimize scheduler-only zero-prefix holds in mixed frozen/rigid queries; benchmark exhaustive baseline alongside fast path.

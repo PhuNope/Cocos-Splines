@@ -20,6 +20,9 @@ export interface AdaptiveFrameQueryOptions{
     /** Preserve a learned high-water cap through transient cheap queries. */
     readonly costLearning?:'immediate'|'hysteresis';
     readonly shrinkAfter?:number;
+    /** Skip predicted non-fitting tail work; protected owners still attempt. */
+    readonly workPacking?:boolean;
+    readonly protectAfter?:number;
 }
 export interface ScheduledQueryAllocation{
     readonly deferredFrames:number;
@@ -29,6 +32,8 @@ export interface ScheduledQueryAllocation{
     readonly learning?:'immediate'|'hysteresis';
     readonly frameClipped?:boolean;
     readonly lowCostStreak?:number;
+    readonly estimatedWork?:number|null;
+    readonly packingSkipped?:boolean;
 }
 interface AdaptiveOwnerState{
     kind:FrameQueryRequest['kind'];
@@ -36,6 +41,7 @@ interface AdaptiveOwnerState{
     nextCap:number;
     lowCostStreak:number;
     learning:'immediate'|'hysteresis';
+    lastCompletedWork:number|null;
 }
 export interface ScheduledQueryResult{
     readonly owner:object;
@@ -53,6 +59,7 @@ export interface ScheduledFrameResult{
     readonly revisionAfter:number;
     readonly stable:boolean;
     readonly policy:'round-robin'|'adaptive';
+    readonly packingSkipped:number;
     readonly nativeCertified:false;
     readonly runtimeAuthority:'orbit-sphere';
 }
@@ -85,13 +92,15 @@ export class SplineFrameQueryScheduler{
         }
         const initialPair=adaptive?.initialPairTests??16,initialRigid=adaptive?.initialRigidIntervals??16,
             headroom=adaptive?.headroom??1.5,learning=adaptive?.costLearning??'immediate',
-            shrinkAfter=adaptive?.shrinkAfter??3;
+            shrinkAfter=adaptive?.shrinkAfter??3,packing=adaptive?.workPacking??false,
+            protectAfter=adaptive?.protectAfter??8;
         if(adaptive!==undefined&&(!adaptive||typeof adaptive!=='object'||
             !Number.isInteger(initialPair)||initialPair<1||initialPair>MAX_PRIMITIVE_PAIR_TESTS||
             !Number.isInteger(initialRigid)||initialRigid<1||initialRigid>MAX_RIGID_QUERY_INTERVALS||
             !Number.isFinite(headroom)||headroom<1||headroom>4||
             (learning!=='immediate'&&learning!=='hysteresis')||
-            !Number.isInteger(shrinkAfter)||shrinkAfter<2||shrinkAfter>32))
+            !Number.isInteger(shrinkAfter)||shrinkAfter<2||shrinkAfter>32||typeof packing!=='boolean'||
+            !Number.isInteger(protectAfter)||protectAfter<1||protectAfter>1000000))
             throw Error('Invalid adaptive frame query policy.');
         const budget=this.registry.createFrameQueryBudget(limits,{stopAtStart:this.stopAtStart});
         const ordered=this.order.filter(owner=>byOwner.has(owner)),retained=new Set(ordered);
@@ -102,11 +111,12 @@ export class SplineFrameQueryScheduler{
         if(adaptive)for(const owner of ordered){
             const kind=byOwner.get(owner)!.kind,prior=this.history.get(owner);
             states.set(owner,prior?.kind===kind&&prior.learning===learning?{...prior}:{kind,deferredFrames:0,
-                nextCap:kind==='frozen'?initialPair:initialRigid,lowCostStreak:0,learning});
+                nextCap:kind==='frozen'?initialPair:initialRigid,lowCostStreak:0,learning,lastCompletedWork:null});
         }
         const scheduled=adaptive?[...ordered].sort((a,b)=>
             states.get(b)!.deferredFrames-states.get(a)!.deferredFrames):ordered;
-        const allocations=new Map<object,{requested:number;effective:number;used:number;frameClipped:boolean;cap:number}>();
+        const allocations=new Map<object,{requested:number;effective:number;used:number;frameClipped:boolean;cap:number;estimate:number|null;skipped:boolean}>();
+        const attemptedKinds=new Set<FrameQueryRequest['kind']>();let packingSkipped=0;
         const revisionBefore=this.registry.staticRevision,results:ScheduledQueryResult[]=[];
         this.busy=true;
         try{
@@ -123,6 +133,28 @@ export class SplineFrameQueryScheduler{
                     const available=state?budget.snapshot():null;
                     const effective=available?Math.min(cap,request.kind==='frozen'?available.remainingPairTests:
                         available.remainingRigidIntervals):cap;
+                    const estimate=state?.lastCompletedWork??null;
+                    // A previous completion is only a prediction of the
+                    // current cost, not a geometric proof or lower bound.
+                    // Do not skip cold owners, own-cap learning attempts,
+                    // the first dispatch per family, or sufficiently aged
+                    // owners. Only defer when a positive tail remains.
+                    const skip=packing&&state&&available&&attemptedKinds.has(request.kind)&&
+                        state.deferredFrames<protectAfter&&estimate!==null&&estimate<=cap&&
+                        effective>0&&estimate>effective&&available.remainingDispatches>0&&
+                        (request.kind==='rigid'||Array.isArray(request.pieces)&&request.pieces.length>0&&
+                            request.pieces.length<=available.remainingDispatches);
+                    if(skip){
+                        if(request.kind==='frozen')report=Object.freeze({status:'budget',clearedPieces:0,
+                            pairTests:0,fallbackTests:0,possibleObstacle:null});
+                        else report=Object.freeze({fraction:0,limited:true,stopped:true,obstacle:null,
+                            nearestWorldDistance:null,rigidShapeSweep:Object.freeze({status:'budget' as const,
+                                intervals:0,pairTests:0,fallbackIntervals:0,fallbackCandidates:0})});
+                        allocations.set(owner,{requested,effective:0,used:0,frameClipped:true,cap,estimate,skipped:true});
+                        packingSkipped++;
+                        results.push(Object.freeze({owner,kind:request.kind,status:'budget',report,reason:'packing-tail'}));
+                        continue;
+                    }
                     let used=0;
                     if(request.kind==='frozen'){
                         const r=budget.limitFrozenFramePieces(owner,request.pieces,request.safetyGap,
@@ -134,7 +166,8 @@ export class SplineFrameQueryScheduler{
                         if(!r.rigidShapeSweep)throw Error('Missing rigid work report.');
                         report=r;status=r.rigidShapeSweep.status;used=r.rigidShapeSweep.intervals;
                     }
-                    if(state)allocations.set(owner,{requested,effective,used,frameClipped:effective<cap,cap});
+                    if(available&&budget.snapshot().dispatches>available.dispatches)attemptedKinds.add(request.kind);
+                    if(state)allocations.set(owner,{requested,effective,used,frameClipped:effective<cap,cap,estimate,skipped:false});
                     results.push(Object.freeze({owner,kind:request.kind,status,report,reason:''}));
                 }catch(e){
                     results.push(Object.freeze({owner,kind:request.kind,status:'failed',report:null,
@@ -166,6 +199,7 @@ export class SplineFrameQueryScheduler{
                 }else if(r.status==='clear'||r.status==='uncertain'){
                     state.deferredFrames=0;
                     if(a){
+                        state.lastCompletedWork=a.used;
                         const target=Math.min(hard,Math.max(learning==='hysteresis'?floor:1,Math.ceil(a.used*headroom)));
                         if(learning==='immediate'||target>=state.nextCap){
                             state.nextCap=target;state.lowCostStreak=0;
@@ -185,11 +219,12 @@ export class SplineFrameQueryScheduler{
                 // Stale reports preserve old state; they are not service.
                 return Object.freeze({...r,allocation:Object.freeze({deferredFrames:age,
                     requestedWorkCap:a?.requested??0,effectiveWorkCap:a?.effective??0,nextWorkCap:state.nextCap,
-                    learning,frameClipped:a?.frameClipped??false,lowCostStreak:state.lowCostStreak})});
+                    learning,frameClipped:a?.frameClipped??false,lowCostStreak:state.lowCostStreak,
+                    estimatedWork:a?.estimate??null,packingSkipped:a?.skipped??false})});
             }):validated;
             this.history=states;
             return Object.freeze({results:Object.freeze(final),budget:budget.close(),revisionBefore,revisionAfter,
-                stable,policy:adaptive?'adaptive':'round-robin',nativeCertified:false,runtimeAuthority:'orbit-sphere'});
+                stable,policy:adaptive?'adaptive':'round-robin',packingSkipped,nativeCertified:false,runtimeAuthority:'orbit-sphere'});
         }finally{budget.close();this.busy=false;}
     }
 }

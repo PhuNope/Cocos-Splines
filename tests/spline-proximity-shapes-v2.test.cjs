@@ -952,6 +952,50 @@ try{
  assert.throws(()=>scheduler.runFrame([request],limits,{...policy,shrinkAfter:1}),/policy/);
  }
 
+
+ {
+ // Packing defers a previously expensive request when only a tail
+ // remains, then serves a cheap request and an independent rigid one.
+ const reg=new SplineProximityRegistry(),scheduler=new SplineFrameQueryScheduler(reg);
+ const owners=[{},{},{},{}];
+ const frozen=(owner,x)=>{const start=p(x),end=p(x+2),shape={kind:'sphere',center:start,radius:.2};
+    return {owner,kind:'frozen',pieces:[{start,end,shape,padding:0}],safetyGap:0,modelAllowance:0};};
+ const rigid={owner:owners[0],kind:'rigid',shape:{kind:'sphere',center:p(90),radius:.2},
+    motion:{pivot:p(90),displacement:p(2),axis:p(0,1),angle:0},safetyGap:0};
+ const cheap1=frozen(owners[1],0),expensive=frozen(owners[2],30),cheap2=frozen(owners[3],60);
+ reg.set({},p(1,.5),.2);reg.set({},p(30.5,.5),.2);reg.set({},p(31.5,.5),.2);reg.set({},p(61,.5),.2);
+ const requests=[rigid,cheap1,expensive,cheap2];
+ const policy={initialPairTests:8,initialRigidIntervals:8,workPacking:true,protectAfter:2};
+ const limits={maxDispatches:4,maxPairTests:8,maxRigidIntervals:8};
+ const warm=scheduler.runFrame(requests,limits,policy);
+ assert(warm.results.every(r=>r.status==='clear'));assert.equal(warm.packingSkipped,0);
+ assert.equal(warm.budget.pairTests,8);
+ const constrained={...limits,maxPairTests:4},before=reg.getTelemetry().queries;
+ const packed=scheduler.runFrame(requests,constrained,policy);
+ assert.equal(packed.packingSkipped,1);assert.equal(packed.results[0].owner,cheap1.owner);
+ const skipped=packed.results.find(r=>r.owner===expensive.owner);
+ assert.equal(skipped.status,'budget');assert.equal(skipped.reason,'packing-tail');
+ assert.equal(skipped.report.clearedPieces,0);assert.equal(skipped.report.pairTests,0);
+ assert.equal(skipped.allocation.estimatedWork,4);assert.equal(skipped.allocation.effectiveWorkCap,0);
+ assert.equal(skipped.allocation.nextWorkCap,6);assert(skipped.allocation.packingSkipped);
+ assert.equal(packed.results.find(r=>r.owner===cheap2.owner).status,'clear');
+ assert.equal(packed.results.find(r=>r.owner===rigid.owner).status,'clear');
+ assert.equal(packed.budget.pairTests,4);assert.equal(packed.budget.dispatches,3);
+ assert.equal(reg.getTelemetry().queries-before,3);
+ // A deferred owner is first next frame and protected from packing.
+ const next=scheduler.runFrame(requests,constrained,policy);
+ assert.equal(next.results[0].owner,expensive.owner);assert.equal(next.results[0].status,'clear');
+ assert.equal(next.results[0].allocation.deferredFrames,1);
+ // Default/disabled policy still attempts clipped work.
+ const baseline=new SplineFrameQueryScheduler(reg);
+ baseline.runFrame(requests,limits,{...policy,workPacking:false});
+ const old=baseline.runFrame(requests,constrained,{...policy,workPacking:false});
+ assert.equal(old.packingSkipped,0);
+ assert.equal(old.results.find(r=>r.owner===expensive.owner).report.pairTests,2);
+ assert.equal(old.results.find(r=>r.owner===cheap2.owner).status,'budget');
+ assert.throws(()=>scheduler.runFrame(requests,limits,{...policy,protectAfter:0}),/policy/);
+ }
+
  {
  const {profileFrames,comparePolicies}=require('../scripts/profile-frame-query.cjs');
  const stress=profileFrames(SplineProximityRegistry,SplineFrameQueryScheduler,{quick:true});
