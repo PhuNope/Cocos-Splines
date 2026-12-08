@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add mixed-query population stress profiling and deterministic scheduler fairness/work gates; restore missing scheduler TypeScript metadata.
+
 - Add opt-in round-robin frame query scheduler for fresh frozen/rigid requests with shared budgets and stale publication detection.
 
 - Add opt-in shared frame query budget scope for indexed dispatches, frozen pair tests and rigid intervals, with fail-closed exhaustion and conservative reservation accounting.

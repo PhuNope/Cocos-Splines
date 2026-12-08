@@ -863,6 +863,14 @@ try{
  assert.equal(scheduler.runFrame([requests[3],requests[0]],limits).results[0].owner,owners[3]);
  }
 
+ {
+ const {profileFrames}=require('../scripts/profile-frame-query.cjs');
+ const stress=profileFrames(SplineProximityRegistry,SplineFrameQueryScheduler,{quick:true});
+ const row=stress.sparse_64_full_cycle;
+ assert.equal(row.statuses.clear,512);assert.equal(row.statuses.budget,3584);
+ assert.equal(row.service.min,8);assert.equal(row.service.max,8);
+ assert.equal(row.firstOpportunity.min,1);assert.equal(row.firstOpportunity.max,1);
+ }
  // Frozen midpoint frame chords: padding is authoritative even when
  // the uninflated primitive misses; only whole pieces may be cleared.
  const frozenRegistry=new SplineProximityRegistry(),frozenOwner={},frozenObstacle={};

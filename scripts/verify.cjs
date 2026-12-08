@@ -100,6 +100,7 @@ checkRel('assets/splines/Core/SplinePopulationStaging.ts.meta');
 checkRel('assets/splines/Core/SplineMeshColliderAdapter.ts');
 checkRel('assets/splines/Core/SplineProximityMesh.ts');
 checkRel('assets/splines/Core/SplineFrameQueryScheduler.ts');
+checkRel('scripts/profile-frame-query.cjs');
 checkRel('assets/splines/Components/SplineNoise.ts');
 assert.deepEqual(pkg.contributions.messages['create-noise-layers']?.methods,['createNoiseLayers']);
 assert(pkg.contributions.menu.some(m=>m.message==='create-noise-layers'));
