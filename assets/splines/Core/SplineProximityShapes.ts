@@ -668,3 +668,29 @@ export function compilePositionThenRotation(shape:ProximityPrimitive,source:Prim
         {...source,fraction:0},{position:destination.position,rotation:source.rotation,fraction:.5},
         {...destination,fraction:1}],maxAngularStep);
 }
+
+/** Same-kind local geometry discrepancy at two sampled poses. Pair the
+ * same normalized box coordinates or capsule axis/sphere coordinates.
+ * This numerical estimate is not an outward-rounded native error bound. */
+export function measureLocalPrimitiveDiscrepancy(reference:ProximityPrimitive,observed:ProximityPrimitive):number|null{
+    primitiveEnclosure(reference);primitiveEnclosure(observed);
+    const dist=(a:ProximityVec3,b:ProximityVec3)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
+    if(reference.kind==='sphere'&&observed.kind==='sphere')
+        return dist(reference.center,observed.center)+Math.abs(reference.radius-observed.radius);
+    if(reference.kind==='capsule'&&observed.kind==='capsule'){
+        const a=reference.capsule,b=observed.capsule;
+        return Math.min(Math.max(dist(a.a,b.a),dist(a.b,b.b)),Math.max(dist(a.a,b.b),dist(a.b,b.a)))+
+            Math.abs(a.radius-b.radius);
+    }
+    if(reference.kind==='obb'&&observed.kind==='obb'){
+        const a=reference.box,b=observed.box,keys=['x','y','z'] as const;
+        return dist(a.center,b.center)+keys.reduce((sum,k,i)=>{
+            const u=a.axes[i],w=b.axes[i];
+            const x={x:u.x*a.half[k],y:u.y*a.half[k],z:u.z*a.half[k]};
+            const y={x:w.x*b.half[k],y:w.y*b.half[k],z:w.z*b.half[k]};
+            // Axis sign does not change a symmetric box.
+            return sum+Math.min(dist(x,y),dist(x,{x:-y.x,y:-y.y,z:-y.z}));
+        },0);
+    }
+    return null;
+}

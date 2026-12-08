@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added isolated native transform readback QA fixture and sampled local primitive discrepancy estimates; no runtime admission change.
+
 - Collect native sampled error evidence in Frozen Frame Probe v2 and matrix reviews; replay allowance and sample arithmetic, keep legacy reports incomplete. No runtime admission change.
 
 - Added bounded sampled native evaluator/ideal-frame discrepancy diagnostics and actual start-pose readback; no continuous error certificate or runtime clearance relaxation.

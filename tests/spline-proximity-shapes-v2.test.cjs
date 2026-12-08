@@ -5,7 +5,7 @@ const root=path.resolve(__dirname,'..'),out=fs.mkdtempSync(path.join(os.tmpdir()
 try{
  cp.execFileSync('tsc',['-p',path.join(root,'tsconfig.runtime.json'),
      '--noEmit','false','--outDir',out],{stdio:'pipe'});
- const {sweptSphereAabbEntry,aabbFromCenterHalfExtents,sweptSphereObbEntry,validProximityObb,sweptSphereCapsuleEntry,validProximityCapsule,sweepTranslatedPrimitive,sweepRigidPrimitive,compilePrimitivePoseMotion,rebasePrimitivePose,compilePositionThenRotation,snapshotTargetLocalPrimitive,sameFrozenGeometryValues}=
+ const {sweptSphereAabbEntry,aabbFromCenterHalfExtents,sweptSphereObbEntry,validProximityObb,sweptSphereCapsuleEntry,validProximityCapsule,sweepTranslatedPrimitive,sweepRigidPrimitive,compilePrimitivePoseMotion,rebasePrimitivePose,compilePositionThenRotation,snapshotTargetLocalPrimitive,sameFrozenGeometryValues,measureLocalPrimitiveDiscrepancy}=
      require(path.join(out,'Core/SplineProximityShapes.js'));
  const {SplineProximityRegistry}=require(path.join(out,'Core/SplineProximity.js'));
  const {boundCubicChordEnvelope,planPiecewiseChordEnvelope,planProgressChordEnvelope,boundCubicTangentEnvelope,boundCubicFixedUpEnvelope,planPiecewisePoseEnvelope,planProgressPoseEnvelope,compileFrozenFramePieces,inspectFixedUpWorldBasis,idealWorldUpAxes,sampleIdealFrozenFrame,measureFrozenFrameSampleError}=require(path.join(out,'Core/SplineCubicDeviation.js'));
@@ -874,6 +874,15 @@ try{
  near(mag(sub(ideal.axes[1],reverse.axes[1])),0);
  near(mag(p(ideal.axes[2].x+reverse.axes[2].x,ideal.axes[2].y+reverse.axes[2].y,ideal.axes[2].z+reverse.axes[2].z)),0);
  assert.equal(sampleIdealFrozenFrame(poseLut,.2,[2,0,0,0,1,0,0,0,1],p(0),planarUp,1),null);
+ }
+ {
+ const ref={kind:'obb',box:{center:p(0),half:p(2,.5,.25),axes:[p(1),p(0,1),p(0,0,1)]}};
+ const flipped={kind:'obb',box:{...ref.box,axes:[p(-1),p(0,-1),p(0,0,1)]}};
+ near(measureLocalPrimitiveDiscrepancy(ref,flipped),0);
+ near(measureLocalPrimitiveDiscrepancy(ref,{kind:'obb',box:{...ref.box,center:p(.02),half:p(2,.6,.25)}}),.12);
+ const cap={kind:'capsule',capsule:{a:p(-2),b:p(2),radius:.2}};
+ near(measureLocalPrimitiveDiscrepancy(cap,{kind:'capsule',capsule:{a:p(2),b:p(-2),radius:.3}}),.1);
+ assert.equal(measureLocalPrimitiveDiscrepancy(ref,cap),null);
  }
  // Exact moving sphere against double-sided WORLD triangles.
  const tri=[p(4,-2,-2),p(4,2,-2),p(4,0,2)];
