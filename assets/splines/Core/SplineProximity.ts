@@ -444,6 +444,11 @@ function planRigidPrimitiveProximity(query:RigidPrimitiveQuery,
 }
 export class SplineProximityRegistry {
     private readonly occupants=new Map<object,ProximityOccupant>();
+    /** Explicit caller-owned frame scope. All participants must share
+     * the same session; ordinary registry calls are not charged. */
+    public createFrameQueryBudget(limits:FrameQueryBudgetLimits):SplineFrameQueryBudget{
+        return new SplineFrameQueryBudget(this,limits);
+    }
     private _staticRevision=0;
     /** O(1) publication witness for synchronous static queries. Every
      * successful geometry publication invalidates it, even a no-op set.
@@ -937,4 +942,104 @@ export class SplineProximityRegistry {
         this._profileSession?.reset();
     }
 }
+/** Counts indexed dispatches, translated primitive pair tests and
+ * rigid subdivision intervals separately. A dispatch may still have
+ * variable broadphase/index cost. Not a wall-clock or total CPU bound. */
+export interface FrameQueryBudgetLimits{
+    readonly maxDispatches:number;
+    readonly maxPairTests:number;
+    readonly maxRigidIntervals:number;
+}
+export interface FrameQueryBudgetSnapshot{
+    readonly closed:boolean;
+    readonly busy:boolean;
+    readonly dispatches:number;
+    readonly pairTests:number;
+    readonly rigidIntervals:number;
+    readonly remainingDispatches:number;
+    readonly remainingPairTests:number;
+    readonly remainingRigidIntervals:number;
+    readonly denied:number;
+    readonly failed:number;
+}
+export interface FrameRigidQueryOptions{
+    readonly maxIntervals?:number;
+    readonly fractionTolerance?:number;
+}
+/** Synchronous opt-in frame-scoped budget. No timers, implicit reset or
+ * global mutation. A scheduler owns a single instance per frame and
+ * passes it to all participating followers. Reservations are charged
+ * before dispatch; unused work is refunded only after a valid report.
+ * Exceptions retain the reservation. Reentry cannot overspend it. */
+export class SplineFrameQueryBudget{
+    private readonly caps:Readonly<FrameQueryBudgetLimits>;
+    private dispatches=0;
+    private pairTests=0;
+    private rigidIntervals=0;
+    private denied=0;
+    private failed=0;
+    private closed=false;
+    private busy=false;
+    constructor(private readonly registry:SplineProximityRegistry,limits:FrameQueryBudgetLimits){
+        if(!registry||!limits||![limits.maxDispatches,limits.maxPairTests,limits.maxRigidIntervals]
+            .every(v=>Number.isInteger(v)&&v>=0&&v<=1000000))
+            throw Error('Invalid shared frame query budget.');
+        this.caps=Object.freeze({...limits});
+    }
+    public snapshot():FrameQueryBudgetSnapshot{
+        return Object.freeze({closed:this.closed,busy:this.busy,dispatches:this.dispatches,
+            pairTests:this.pairTests,rigidIntervals:this.rigidIntervals,
+            remainingDispatches:this.caps.maxDispatches-this.dispatches,
+            remainingPairTests:this.caps.maxPairTests-this.pairTests,
+            remainingRigidIntervals:this.caps.maxRigidIntervals-this.rigidIntervals,
+            denied:this.denied,failed:this.failed});
+    }
+    /** Idempotent; closed sessions never reopen. */
+    public close():FrameQueryBudgetSnapshot{this.closed=true;return this.snapshot();}
+    public limitFrozenFramePieces(owner:object,pieces:readonly FrozenFrameSweepPiece[],
+        safetyGap:number,modelAllowance:number,maxPairTests=MAX_PRIMITIVE_PAIR_TESTS):FrozenFrameSweepReport{
+        if(!ownValid(owner)||!Array.isArray(pieces)||pieces.length<1||
+            pieces.length>MAX_FROZEN_FRAME_PIECES||!Number.isInteger(maxPairTests)||maxPairTests<0||
+            maxPairTests>MAX_PRIMITIVE_PAIR_TESTS||!finite(safetyGap)||safetyGap<0||
+            !finite(modelAllowance)||modelAllowance<0)throw Error('Invalid shared frozen-frame query.');
+        const count=pieces.length,cap=Math.min(maxPairTests,this.caps.maxPairTests-this.pairTests);
+        if(this.closed||this.busy||count>this.caps.maxDispatches-this.dispatches||cap===0){
+            this.denied++;
+            return Object.freeze({status:'budget',clearedPieces:0,pairTests:0,fallbackTests:0,possibleObstacle:null});
+        }
+        this.busy=true;this.dispatches+=count;this.pairTests+=cap;
+        try{
+            const r=this.registry.limitFrozenFramePieces(owner,pieces,safetyGap,modelAllowance,cap);
+            const used=r.status==='clear'?count:r.clearedPieces+1;
+            if(!Number.isInteger(r.pairTests)||r.pairTests<0||r.pairTests>cap||
+                !Number.isInteger(used)||used<1||used>count)
+                throw Error('Invalid shared frozen-frame work report.');
+            this.dispatches-=count-used;this.pairTests-=cap-r.pairTests;
+            return r;
+        }catch(e){this.failed++;throw e;}finally{this.busy=false;}
+    }
+    public limitRigidPrimitive(owner:object,shape:ProximityPrimitive,motion:PrimitiveRigidMotion,
+        safetyGap:number,options:FrameRigidQueryOptions={}):ProximityPlan{
+        const requested=options.maxIntervals??MAX_RIGID_QUERY_INTERVALS;
+        if(!ownValid(owner)||!Number.isInteger(requested)||requested<0||requested>MAX_RIGID_QUERY_INTERVALS||
+            !finite(safetyGap)||safetyGap<0)throw Error('Invalid shared rigid query.');
+        const cap=Math.min(requested,this.caps.maxRigidIntervals-this.rigidIntervals);
+        if(this.closed||this.busy||this.dispatches>=this.caps.maxDispatches||cap===0){
+            this.denied++;
+            return Object.freeze({fraction:0,limited:true,stopped:true,obstacle:null,nearestWorldDistance:null,
+                rigidShapeSweep:Object.freeze({status:'budget' as const,intervals:0,pairTests:0,
+                    fallbackIntervals:0,fallbackCandidates:0})});
+        }
+        this.busy=true;this.dispatches++;this.rigidIntervals+=cap;
+        try{
+            const r=this.registry.limitRigidPrimitive(owner,shape,motion,safetyGap,{...options,maxIntervals:cap});
+            const work=r.rigidShapeSweep;
+            if(!work||!Number.isInteger(work.intervals)||work.intervals<0||work.intervals>cap)
+                throw Error('Invalid shared rigid work report.');
+            this.rigidIntervals-=cap-work.intervals;
+            return r;
+        }catch(e){this.failed++;throw e;}finally{this.busy=false;}
+    }
+}
+
 export const splineProximityRegistry=new SplineProximityRegistry();

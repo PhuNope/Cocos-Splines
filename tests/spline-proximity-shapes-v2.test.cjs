@@ -752,6 +752,66 @@ try{
  const removed=revisionRegistry.staticRevision;
  revisionRegistry.clear();assert.notEqual(revisionRegistry.staticRevision,removed);
  }
+
+ {
+ // Explicit frame budget shared across owners and query families.
+ const reg=new SplineProximityRegistry(),one={},two={},obstacle={};
+ const piece={start:p(0),end:p(2),shape:{kind:'sphere',center:p(0),radius:.2},padding:0};
+ const shape=piece.shape,motion={pivot:p(0),displacement:p(2),axis:p(0,1),angle:0};
+ const limits={maxDispatches:3,maxPairTests:2,maxRigidIntervals:8};
+ const frame=reg.createFrameQueryBudget(limits);
+ limits.maxPairTests=99; // detached configuration
+ reg.set(obstacle,p(1,.5),.2);
+ const before=reg.getTelemetry().queries;
+ const first=frame.limitFrozenFramePieces(one,[piece],0,0);
+ assert.equal(first.status,'clear');assert.equal(first.pairTests,2);
+ assert.equal(frame.snapshot().pairTests,2);
+ assert.equal(frame.snapshot().remainingPairTests,0);
+ const blocked=frame.limitFrozenFramePieces(two,[piece],0,0);
+ assert.equal(blocked.status,'budget');assert.equal(blocked.clearedPieces,0);
+ assert.equal(reg.getTelemetry().queries,before+1);
+ const rigid=frame.limitRigidPrimitive(two,shape,motion,0);
+ assert(rigid.rigidShapeSweep);assert(frame.snapshot().rigidIntervals<=8);
+ assert.equal(frame.snapshot().dispatches,2);
+ const snap=frame.close();assert(snap.closed);assert(Object.isFrozen(snap));
+ assert.equal(frame.limitRigidPrimitive(one,shape,motion,0).fraction,0);
+ assert.equal(frame.limitFrozenFramePieces(one,[piece],0,0).status,'budget');
+ assert.equal(frame.snapshot().denied,3);
+ assert.equal(reg.getTelemetry().queries,before+2);
+ const next=reg.createFrameQueryBudget({maxDispatches:1,maxPairTests:10,maxRigidIntervals:10});
+ assert.equal(next.limitFrozenFramePieces(one,[piece],0,0).status,'clear');
+ assert.equal(next.limitRigidPrimitive(two,shape,motion,0).rigidShapeSweep.status,'budget');
+ assert.equal(next.snapshot().dispatches,1);
+ // Reserve whole dispatch count; no partial admission if it cannot fit.
+ const small=reg.createFrameQueryBudget({maxDispatches:1,maxPairTests:10,maxRigidIntervals:10});
+ assert.equal(small.limitFrozenFramePieces(one,[piece,{...piece,start:p(2),end:p(4),shape:{...shape,center:p(2)}}],0,0).status,'budget');
+ assert.equal(small.snapshot().dispatches,0);
+ // Empty registry still charges dispatch, but refunds unused narrowphase.
+ const empty=new SplineProximityRegistry(),refund=empty.createFrameQueryBudget({maxDispatches:2,maxPairTests:1,maxRigidIntervals:1});
+ assert.equal(refund.limitFrozenFramePieces(one,[piece],0,0).status,'clear');
+ assert.equal(refund.snapshot().pairTests,0);
+ assert.equal(refund.limitRigidPrimitive(two,shape,motion,0).rigidShapeSweep.status,'clear');
+ assert.equal(refund.snapshot().rigidIntervals,0);assert.equal(refund.snapshot().dispatches,2);
+ // Exceptions retain conservative reservations, even before dispatch.
+ const failed=empty.createFrameQueryBudget({maxDispatches:2,maxPairTests:5,maxRigidIntervals:4});
+ assert.throws(()=>failed.limitFrozenFramePieces(one,[{...piece,padding:NaN}],0,0),/piece/);
+ assert.equal(failed.snapshot().pairTests,5);assert.equal(failed.snapshot().dispatches,1);
+ assert.equal(failed.snapshot().failed,1);assert.equal(failed.snapshot().busy,false);
+ assert.equal(failed.limitFrozenFramePieces(two,[piece],0,0).status,'budget');
+ // A profiling callback may reenter. The reservation remains active.
+ const reentrant=empty.createFrameQueryBudget({maxDispatches:2,maxPairTests:5,maxRigidIntervals:4});
+ let called=0;
+ empty.startProfiling(()=>{
+    if(called++===0)assert.equal(reentrant.limitRigidPrimitive(two,shape,motion,0).rigidShapeSweep.status,'budget');
+    return called;
+ });
+ assert.equal(reentrant.limitFrozenFramePieces(one,[piece],0,0).status,'clear');
+ empty.stopProfiling();
+ assert.equal(reentrant.snapshot().denied,1);assert.equal(reentrant.snapshot().dispatches,1);
+ assert.equal(reentrant.snapshot().rigidIntervals,0);
+ assert.throws(()=>reg.createFrameQueryBudget({maxDispatches:-1,maxPairTests:0,maxRigidIntervals:0}),/budget/);
+ }
+
  // Frozen midpoint frame chords: padding is authoritative even when
  // the uninflated primitive misses; only whole pieces may be cleared.
  const frozenRegistry=new SplineProximityRegistry(),frozenOwner={},frozenObstacle={};
