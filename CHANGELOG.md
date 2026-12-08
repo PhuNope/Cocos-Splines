@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add explicit shortest fixed-pivot adaptive knot bridge model with full-orbit fallback; repair parallel-up corner fixture regression.
+
 - Add outward-interval endpoint knot frame continuity analysis and bounded traversal diagnostics; preserve full orbit guards.
 
 - Add experimental open cross-knot frozen-frame model with stationary full-orbit guards, shared budgets and unchanged runtime eligibility.

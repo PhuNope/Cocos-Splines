@@ -1147,6 +1147,8 @@ export interface FrozenFrameCompileResult{
     readonly visited:number;
     /** Stationary full-orbit guards at traversed internal knots. */
     readonly knotBridges:number;
+    readonly adaptiveBridges:number;
+    readonly bridgeModel:'full-orbit'|'shortest-fixed-pivot-orbit-fallback';
 }
 /** Generate the envelope and reconstruct its frozen shape together from
  * the same LUT, avoiding detached/stale externally supplied plan data.
@@ -1166,8 +1168,19 @@ export function compileCrossKnotFrozenFramePieces(lut:ArcLUT,fromT:number,toT:nu
     localShape:ProximityPrimitive,options:FrozenFrameCompileOptions):FrozenFrameCompileResult{
     return compileFrozenFrameModel(lut,fromT,toT,localShape,options,true);
 }
+/** Explicit shortest-rotation model, not an engine interpolation claim.
+ * For a proper shortest SO(3) geodesic, every intermediate point moves
+ * from its incoming orientation by at most the endpoint operator-norm
+ * displacement. Use a translated incoming frozen chord primitive plus
+ * its endpoint padding and that bounded rotation displacement.
+ * If the endpoint bound cannot fit tolerance, keep the full orbit. */
+export function compileAdaptiveKnotFrozenFramePieces(lut:ArcLUT,fromT:number,toT:number,
+    localShape:ProximityPrimitive,options:FrozenFrameCompileOptions):FrozenFrameCompileResult{
+    return compileFrozenFrameModel(lut,fromT,toT,localShape,options,true,true);
+}
 function compileFrozenFrameModel(lut:ArcLUT,fromT:number,toT:number,
-    localShape:ProximityPrimitive,options:FrozenFrameCompileOptions,allowKnots:boolean):FrozenFrameCompileResult{
+    localShape:ProximityPrimitive,options:FrozenFrameCompileOptions,allowKnots:boolean,
+    adaptive=false):FrozenFrameCompileResult{
     if(!lut||!Array.isArray(lut.knots)||!Number.isInteger(lut.segments)||lut.segments<1||
         lut.segments!==M.segmentCount(lut.knots,lut.closed)||
         !Number.isFinite(fromT)||fromT<0||fromT>1||!Number.isFinite(toT)||toT<0||toT>1||
@@ -1178,10 +1191,11 @@ function compileFrozenFrameModel(lut:ArcLUT,fromT:number,toT:number,
     const locate=(t:number)=>{const scaled=t*lut.segments,segment=Math.min(lut.segments-1,Math.floor(scaled));
         return Object.freeze({segment,u:scaled-segment});};
     const from=locate(fromT),to=locate(toT),pieces:FrozenFrameSweepPiece[]=[];
-    let covered=from,visited=0,knotBridges=0;
+    let covered=from,visited=0,knotBridges=0,adaptiveBridges=0;
     const finish=(reason:FrozenFrameCompileResult['reason']):FrozenFrameCompileResult=>
         Object.freeze({model:'ideal-fixed-up-world-chords',status:reason==='proved'?'bounded':'unresolved',
-            reason,pieces:Object.freeze(pieces),from,to,covered,visited,knotBridges});
+            reason,pieces:Object.freeze(pieces),from,to,covered,visited,knotBridges,adaptiveBridges,
+            bridgeModel:adaptive?'shortest-fixed-pivot-orbit-fallback':'full-orbit'});
     const columns=[{x:m[0],y:m[3],z:m[6]},{x:m[1],y:m[4],z:m[7]},{x:m[2],y:m[5],z:m[8]}];
     const dot=(a:V3,b:V3)=>a.x*b.x+a.y*b.y+a.z*b.z;
     // Proper rigid transform only; reflection, scale and shear are not
@@ -1240,8 +1254,35 @@ function compileFrozenFrameModel(lut:ArcLUT,fromT:number,toT:number,
             if(!allowKnots||Math.abs(previousSegment-piece.segment)!==1||
                 !axes.every(k=>previous[k]===start[k]))return finish('knot-transition');
             const center=Object.freeze({...start});
-            const bridge:ProximityPrimitive=Object.freeze({kind:'sphere',center,radius});
-            pieces.push(Object.freeze({start:center,end:center,shape:bridge,padding:0}));
+            let bridge:ProximityPrimitive=Object.freeze({kind:'sphere',center,radius}),padding=0;
+            if(adaptive){
+                const knot=Math.max(previousSegment,piece.segment);
+                const bound=analyzeKnotFrameContinuity(M.segment(lut.knots,knot-1,false),
+                    M.segment(lut.knots,knot,false),{upHint:plan.upHint,direction:plan.direction,
+                        minUpCross:options.minUpCross});
+                const incoming=pieces[pieces.length-1];
+                // Incoming endpoint lies within its frozen chord padding.
+                // Triangle inequality + monotone displacement along a
+                // shortest fixed-axis rotation. No arbitrary spin allowed.
+                if(bound.status==='bounded'&&bound.classification!=='reversal'&&bound.frameUpper<2){
+                    const candidate=up(incoming.padding+up(radius*bound.frameUpper));
+                    if(Number.isFinite(candidate)&&candidate<=options.tolerance&&candidate<=100){
+                        const delta=M.sub(center,incoming.start),shift=(p:V3)=>Object.freeze(M.add(p,delta));
+                        const a=incoming.shape;
+                        let translated:ProximityPrimitive;
+                        if(a.kind==='sphere')translated={kind:'sphere',center:shift(a.center),radius:a.radius};
+                        else if(a.kind==='capsule')translated={kind:'capsule',capsule:Object.freeze({
+                            a:shift(a.capsule.a),b:shift(a.capsule.b),radius:a.capsule.radius})};
+                        else translated={kind:'obb',box:Object.freeze({...a.box,center:shift(a.box.center)})};
+                        // Same binary64 world-shape reconstruction model
+                        // as ordinary chord pieces; native error allowance
+                        // is still the consumer's responsibility.
+                        try{primitiveEnclosure(translated);bridge=Object.freeze(translated);padding=candidate;adaptiveBridges++;}
+                        catch{/* retain orbit fallback */}
+                    }
+                }
+            }
+            pieces.push(Object.freeze({start:center,end:center,shape:bridge,padding}));
             knotBridges++;
         }
         pieces.push(Object.freeze({start:Object.freeze(start),end:Object.freeze(end),

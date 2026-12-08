@@ -8,7 +8,7 @@ try{
  const {sweptSphereAabbEntry,aabbFromCenterHalfExtents,sweptSphereObbEntry,validProximityObb,sweptSphereCapsuleEntry,validProximityCapsule,sweepTranslatedPrimitive,sweepRigidPrimitive,compilePrimitivePoseMotion,rebasePrimitivePose,compilePositionThenRotation,snapshotTargetLocalPrimitive,sameFrozenGeometryValues,measureLocalPrimitiveDiscrepancy}=
      require(path.join(out,'Core/SplineProximityShapes.js'));
  const {SplineProximityRegistry}=require(path.join(out,'Core/SplineProximity.js'));
- const {boundCubicChordEnvelope,planPiecewiseChordEnvelope,planProgressChordEnvelope,boundCubicTangentEnvelope,boundCubicFixedUpEnvelope,planPiecewisePoseEnvelope,planProgressPoseEnvelope,compileFrozenFramePieces,compileCrossKnotFrozenFramePieces,analyzeKnotFrameContinuity,analyzeCrossKnotFrameContinuity,inspectFixedUpWorldBasis,idealWorldUpAxes,sampleIdealFrozenFrame,measureFrozenFrameSampleError}=require(path.join(out,'Core/SplineCubicDeviation.js'));
+ const {boundCubicChordEnvelope,planPiecewiseChordEnvelope,planProgressChordEnvelope,boundCubicTangentEnvelope,boundCubicFixedUpEnvelope,planPiecewisePoseEnvelope,planProgressPoseEnvelope,compileFrozenFramePieces,compileCrossKnotFrozenFramePieces,compileAdaptiveKnotFrozenFramePieces,analyzeKnotFrameContinuity,analyzeCrossKnotFrameContinuity,inspectFixedUpWorldBasis,idealWorldUpAxes,sampleIdealFrozenFrame,measureFrozenFrameSampleError}=require(path.join(out,'Core/SplineCubicDeviation.js'));
  const {bezier,segment,buildArcLUT,parameterAtDistance,bezierTangent,norm,cross,sub,mag,mul}=require(path.join(out,'Core/SplineMath.js'));
  const {buildProximityTriangleMesh,sweptSphereTriangleEntry,sweptSphereMeshEntry}=
      require(path.join(out,'Core/SplineProximityMesh.js'));
@@ -852,8 +852,11 @@ try{
     {position:p(0),tangentIn:p(0),tangentOut:p(1),mode:4},
     {position:p(3),tangentIn:p(-1),tangentOut:p(0,0,1),mode:4},
     {position:p(3,0,3),tangentIn:p(0,0,-1),tangentOut:p(0),mode:4}],false,32);
- const corner=compileCrossKnotFrozenFramePieces(cornerLut,.1,.9,localCapsule,
-    {...crossOpts,worldLinear:[1,0,0,0,1,0,0,0,1],worldOrigin:p(0)});
+ const cornerOpts={...crossOpts,upHint:p(0,1,0),worldLinear:[1,0,0,0,1,0,0,0,1],worldOrigin:p(0)};
+ // Z-up is parallel to the second segment; this must remain rejected.
+ assert.equal(compileCrossKnotFrozenFramePieces(cornerLut,.1,.9,localCapsule,
+    {...cornerOpts,upHint:planarUp}).reason,'parallel-up');
+ const corner=compileCrossKnotFrozenFramePieces(cornerLut,.1,.9,localCapsule,cornerOpts);
  assert.equal(corner.status,'bounded',corner.reason);assert.equal(corner.knotBridges,1);
  const cornerRegistry=new SplineProximityRegistry(),obstacle={};
  assert.equal(cornerRegistry.limitFrozenFramePieces({},corner.pieces,0,.001).status,'clear');
@@ -861,6 +864,39 @@ try{
  const hit=cornerRegistry.limitFrozenFramePieces({},corner.pieces,0,.001);
  assert.equal(hit.status,'uncertain');assert.equal(hit.possibleObstacle,obstacle);
  assert.equal(hit.clearedPieces,corner.pieces.findIndex(piece=>piece.shape.kind==='sphere'));
+ const adaptiveCorner=compileAdaptiveKnotFrozenFramePieces(cornerLut,.1,.9,localCapsule,cornerOpts);
+ assert.equal(adaptiveCorner.status,'bounded',adaptiveCorner.reason);
+ assert.equal(adaptiveCorner.adaptiveBridges,0);assert.equal(adaptiveCorner.knotBridges,1);
+ assert.deepEqual(adaptiveCorner.pieces,corner.pieces);
+ const straightLut=buildArcLUT([
+    {position:p(0),tangentIn:p(0),tangentOut:p(1),mode:4},
+    {position:p(3),tangentIn:p(-1),tangentOut:p(1),mode:4},
+    {position:p(6),tangentIn:p(-1),tangentOut:p(0),mode:4}],false,32);
+ const straightOrbit=compileCrossKnotFrozenFramePieces(straightLut,.1,.9,localCapsule,cornerOpts);
+ const adaptive=compileAdaptiveKnotFrozenFramePieces(straightLut,.1,.9,localCapsule,cornerOpts);
+ assert.equal(adaptive.status,'bounded',adaptive.reason);assert.equal(adaptive.adaptiveBridges,1);
+ assert.equal(adaptive.bridgeModel,'shortest-fixed-pivot-orbit-fallback');
+ assert.equal(adaptive.pieces.length,straightOrbit.pieces.length);
+ const at=straightOrbit.pieces.findIndex(x=>x.shape.kind==='sphere');
+ assert.equal(adaptive.pieces[at].shape.kind,'capsule');assert(adaptive.pieces[at].padding<=cornerOpts.tolerance);
+ assert.deepEqual(adaptive.pieces[at].start,adaptive.pieces[at].end);
+ const adaptiveRegistry=new SplineProximityRegistry(),lateral={};
+ adaptiveRegistry.set(lateral,p(3,.8),.1);
+ assert.equal(adaptiveRegistry.limitFrozenFramePieces({},straightOrbit.pieces,0,.001).status,'uncertain');
+ assert.equal(adaptiveRegistry.limitFrozenFramePieces({},adaptive.pieces,0,.001).status,'clear');
+ adaptiveRegistry.set(lateral,p(3,.05),.1);
+ assert.equal(adaptiveRegistry.limitFrozenFramePieces({},adaptive.pieces,0,.001).status,'uncertain');
+ const reverseAdaptive=compileAdaptiveKnotFrozenFramePieces(straightLut,.9,.1,localCapsule,{...cornerOpts,direction:-1});
+ assert.equal(reverseAdaptive.status,'bounded',reverseAdaptive.reason);assert.equal(reverseAdaptive.adaptiveBridges,1);
+ assert.equal(compileAdaptiveKnotFrozenFramePieces(straightLut,.1,.9,localCapsule,{...cornerOpts,maxPieces:2}).reason,'budget');
+ // Offset sphere: bridge retains the incoming reference offset, rather
+ // than replacing it with a sphere centered at the pivot.
+ const offsetSphere={kind:'sphere',center:p(0,0,.5),radius:.1};
+ const offsetPlan=compileAdaptiveKnotFrozenFramePieces(straightLut,.25,.5,offsetSphere,cornerOpts);
+ assert.equal(offsetPlan.status,'bounded',offsetPlan.reason);assert.equal(offsetPlan.adaptiveBridges,1);
+ const offsetBridge=offsetPlan.pieces.find(x=>x.start.x===x.end.x&&x.start.y===x.end.y&&x.start.z===x.end.z);
+ near(mag(sub(offsetBridge.shape.center,offsetBridge.start)),.5);
+ assert(offsetBridge.padding<=cornerOpts.tolerance);
  for(const bad of [[2,0,0,0,1,0,0,0,1],[-1,0,0,0,1,0,0,0,1],[1,.1,0,0,1,0,0,0,1]]){
      const rejected=compileFrozenFramePieces(poseLut,.1,.4,localCapsule,{...compileOpts,worldLinear:bad});
      assert.equal(rejected.reason,'unsupported-transform');assert.equal(rejected.pieces.length,0);
