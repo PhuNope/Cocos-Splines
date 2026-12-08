@@ -29,6 +29,9 @@ export interface AdaptiveFrameQueryOptions{
     readonly broadphaseRetryFrames?:number;
     /** Opt-in exponential cooldown ceiling (base..32). Omit for fixed retry. */
     readonly broadphaseRetryMaxFrames?:number;
+    /** Opt-in one due-cohort probe every N mixed frames (2..32).
+     * Zero preserves existing age priority. All-retry frames may probe once. */
+    readonly broadphaseRetryProbePeriod?:number;
     readonly protectAfter?:number;
 }
 export interface ScheduledQueryAllocation{
@@ -49,6 +52,9 @@ export interface ScheduledQueryAllocation{
     readonly broadphaseRetryRemaining?:number;
     readonly broadphaseRetryStreak?:number;
     readonly broadphaseRetryPending?:boolean;
+    readonly broadphaseRetryProbeSelected?:boolean;
+    readonly broadphaseRetryCohortDeferred?:boolean;
+    readonly broadphaseRetryProbeWait?:number;
 }
 interface BroadphaseCost{cells:number;candidates:number}
 interface AdaptiveOwnerState{
@@ -63,6 +69,7 @@ interface AdaptiveOwnerState{
     retryRemaining:number;
     retryPending:boolean;
     retryStreak:number;
+    retryProbeWait:number;
 }
 export interface ScheduledQueryResult{
     readonly owner:object;
@@ -84,19 +91,23 @@ export interface ScheduledFrameResult{
     readonly broadphasePackingSkipped:number;
     readonly broadphaseRetrySkipped:number;
     readonly fullBroadphaseBudgetExhaustions:number;
+    readonly broadphaseRetryCohortDeferred:number;
+    readonly broadphaseRetryProbeSelected:number;
     readonly nativeCertified:false;
     readonly runtimeAuthority:'orbit-sphere';
 }
 export class SplineFrameQueryScheduler{
     private order:object[]=[];
     private busy=false;
+    private retryCohortKey:string|null=null;
+    private retryCohortTick=0;
     private history=new Map<object,AdaptiveOwnerState>();
     constructor(private readonly registry:SplineProximityRegistry,
         private readonly stopAtStart=true){}
     /** Remove all retained owner identities between scenes. */
     public reset():void{
         if(this.busy)throw Error('Frame scheduler is busy.');
-        this.order=[];this.history.clear();
+        this.order=[];this.history.clear();this.retryCohortKey=null;this.retryCohortTick=0;
     }
     /** With stable membership, each owner is first once per N frames.
      * Preserve relative order despite input reordering; append new owners
@@ -119,7 +130,8 @@ export class SplineFrameQueryScheduler{
             shrinkAfter=adaptive?.shrinkAfter??3,packing=adaptive?.workPacking??false,
             protectAfter=adaptive?.protectAfter??8,broadphasePacking=adaptive?.broadphasePacking??false,
             retryFrames=adaptive?.broadphaseRetryFrames??0,
-            retryMax=adaptive?.broadphaseRetryMaxFrames??retryFrames;
+            retryMax=adaptive?.broadphaseRetryMaxFrames??retryFrames,
+            probePeriod=adaptive?.broadphaseRetryProbePeriod??0;
         if(adaptive!==undefined&&(!adaptive||typeof adaptive!=='object'||
             !Number.isInteger(initialPair)||initialPair<1||initialPair>MAX_PRIMITIVE_PAIR_TESTS||
             !Number.isInteger(initialRigid)||initialRigid<1||initialRigid>MAX_RIGID_QUERY_INTERVALS||
@@ -128,12 +140,13 @@ export class SplineFrameQueryScheduler{
             !Number.isInteger(shrinkAfter)||shrinkAfter<2||shrinkAfter>32||typeof packing!=='boolean'||typeof broadphasePacking!=='boolean'||
             !Number.isInteger(retryFrames)||retryFrames<0||retryFrames>32||
             !Number.isInteger(retryMax)||retryMax<retryFrames||retryMax>32||(retryFrames===0&&retryMax!==0)||
+            !Number.isInteger(probePeriod)||(probePeriod!==0&&(probePeriod<2||probePeriod>32||retryFrames===0))||
             !Number.isInteger(protectAfter)||protectAfter<1||protectAfter>1000000))
             throw Error('Invalid adaptive frame query policy.');
         const budget=this.registry.createFrameQueryBudget(limits,{stopAtStart:this.stopAtStart});
         const metered=budget.snapshot().broadphase!==undefined;
         const learnBroadphase=broadphasePacking&&metered;
-        const retryKey=retryFrames>0&&metered?JSON.stringify([retryFrames,retryMax,limits.maxBroadphaseCells??null,
+        const retryKey=retryFrames>0&&metered?JSON.stringify([retryFrames,retryMax,probePeriod,limits.maxBroadphaseCells??null,
             limits.maxBroadphaseCandidates??null]):null;
         const ordered=this.order.filter(owner=>byOwner.has(owner)),retained=new Set(ordered);
         for(const owner of byOwner.keys())if(!retained.has(owner))ordered.push(owner);
@@ -146,16 +159,38 @@ export class SplineFrameQueryScheduler{
                 lastBroadphase:learnBroadphase?prior.lastBroadphase:null,retryKey,
                 retryRemaining:retryKey!==null&&prior.retryKey===retryKey?prior.retryRemaining:0,
                 retryPending:retryKey!==null&&prior.retryKey===retryKey?prior.retryPending:false,
-                retryStreak:retryKey!==null&&prior.retryKey===retryKey?prior.retryStreak:0}:{kind,deferredFrames:0,
+                retryStreak:retryKey!==null&&prior.retryKey===retryKey?prior.retryStreak:0,
+                retryProbeWait:retryKey!==null&&prior.retryKey===retryKey?prior.retryProbeWait:0}:{kind,deferredFrames:0,
                 nextCap:kind==='frozen'?initialPair:initialRigid,lowCostStreak:0,learning,lastCompletedWork:null,lastBroadphase:null,
-                retryKey,retryRemaining:0,retryPending:false,retryStreak:0});
+                retryKey,retryRemaining:0,retryPending:false,retryStreak:0,retryProbeWait:0});
         }
-        const scheduled=adaptive?[...ordered].sort((a,b)=>
+        let scheduled=adaptive?[...ordered].sort((a,b)=>
             states.get(b)!.deferredFrames-states.get(a)!.deferredFrames):ordered;
+        // Isolate known full-budget failures from normal service. Never
+        // classify a cold owner or a merely clipped owner as a retry cohort.
+        // Select by time since last selected probe, then the rotating ring,
+        // not age since last completion (an impossible owner never completes).
+        const cohortKey=retryKey!==null&&probePeriod>0?retryKey:null;
+        const cohortEnabled=cohortKey!==null;
+        const due=cohortEnabled?ordered.filter(o=>states.get(o)!.retryPending&&states.get(o)!.retryRemaining===0):[];
+        const ordinary=cohortEnabled?scheduled.filter(o=>!states.get(o)!.retryPending):[];
+        const dueSet=new Set(due);
+        let tick=cohortKey===this.retryCohortKey?this.retryCohortTick:0;
+        let probe:object|null=null;
+        if(cohortEnabled&&due.length){
+            const allowed=ordinary.length===0||tick===0;
+            if(ordinary.length>0)tick=(tick+1)%probePeriod;
+            if(allowed){
+                due.sort((a,b)=>states.get(b)!.retryProbeWait-states.get(a)!.retryProbeWait);
+                probe=due[0];
+            }
+        }
+        if(cohortEnabled)scheduled=[...(probe?[probe]:[]),...ordinary,
+            ...scheduled.filter(o=>states.get(o)!.retryPending&&o!==probe)];
         const allocations=new Map<object,{requested:number;effective:number;used:number;frameClipped:boolean;cap:number;estimate:number|null;skipped:boolean}>();
         const attemptedKinds=new Set<FrameQueryRequest['kind']>();let packingSkipped=0,broadphasePackingSkipped=0;
         const broadphaseWork=new Map<object,Readonly<BroadphaseCost>>(),broadphaseSkips=new Set<object>();
-        const retrySkips=new Set<object>(),fullExhaustions=new Set<object>();
+        const retrySkips=new Set<object>(),fullExhaustions=new Set<object>(),cohortDeferrals=new Set<object>();
         const revisionBefore=this.registry.staticRevision,results:ScheduledQueryResult[]=[];
         this.busy=true;
         try{
@@ -199,20 +234,22 @@ export class SplineFrameQueryScheduler{
                          (remaining.remainingCandidates!==null&&remaining.remainingCandidates>0&&estimateBroadphase.candidates>remaining.remainingCandidates));
                     const retrySkip=retryKey!==null&&!!state&&state.retryRemaining>0;
                     const retryDue=retryKey!==null&&!!state&&state.retryPending&&!retrySkip;
-                    if(retrySkip||(!retryDue&&(skip||broadphaseSkip))){
+                    const cohortDeferred=cohortEnabled&&dueSet.has(owner)&&owner!==probe;
+                    if(retrySkip||cohortDeferred||(!retryDue&&(skip||broadphaseSkip))){
                         if(request.kind==='frozen')report=Object.freeze({status:'budget',clearedPieces:0,
                             pairTests:0,fallbackTests:0,possibleObstacle:null});
                         else report=Object.freeze({fraction:0,limited:true,stopped:true,obstacle:null,
                             nearestWorldDistance:null,rigidShapeSweep:Object.freeze({status:'budget' as const,
                                 intervals:0,pairTests:0,fallbackIntervals:0,fallbackCandidates:0})});
-                        allocations.set(owner,{requested,effective:0,used:0,frameClipped:!retrySkip,cap,estimate,skipped:!retrySkip});
+                        allocations.set(owner,{requested,effective:0,used:0,frameClipped:!retrySkip&&!cohortDeferred,cap,estimate,skipped:!retrySkip&&!cohortDeferred});
                         if(retrySkip)retrySkips.add(owner);
+                        else if(cohortDeferred)cohortDeferrals.add(owner);
                         else{
                             packingSkipped++;
                             if(broadphaseSkip){broadphasePackingSkipped++;broadphaseSkips.add(owner);}
                         }
                         results.push(Object.freeze({owner,kind:request.kind,status:'budget',report,
-                            reason:retrySkip?'broadphase-retry-cooldown':broadphaseSkip?'broadphase-packing-tail':'packing-tail'}));
+                            reason:retrySkip?'broadphase-retry-cooldown':cohortDeferred?'broadphase-retry-cohort':broadphaseSkip?'broadphase-packing-tail':'packing-tail'}));
                         continue;
                     }
                     let used=0;
@@ -265,6 +302,7 @@ export class SplineFrameQueryScheduler{
                 const fullExhaustion=stable&&fullExhaustions.has(r.owner),retrySkipped=retrySkips.has(r.owner);
                 if(retryKey!==null){
                     if(retrySkipped)state.retryRemaining=Math.max(0,state.retryRemaining-1);
+                    else if(cohortDeferrals.has(r.owner)){/* keep due, without learning */}
                     else if(fullExhaustion){
                         state.retryStreak=Math.min(32,state.retryStreak+1);
                         state.retryRemaining=Math.min(retryMax,retryFrames*2**Math.min(5,state.retryStreak-1));
@@ -273,10 +311,14 @@ export class SplineFrameQueryScheduler{
                         // A clipped or denied retry is not a fresh full-cap
                         // observation. Adaptive backoff keeps it eligible for
                         // retry, without increasing the streak or cooldown.
-                        if(retryMax===retryFrames||r.status!=='budget'||!state.retryPending){
+                        if((!cohortEnabled&&retryMax===retryFrames)||r.status!=='budget'||!state.retryPending){
                             state.retryRemaining=0;state.retryPending=false;state.retryStreak=0;
                         }
                     }
+                }
+                if(cohortEnabled){
+                    if(!state.retryPending||r.owner===probe)state.retryProbeWait=0;
+                    else if(cohortDeferrals.has(r.owner))state.retryProbeWait=Math.min(1000000,state.retryProbeWait+1);
                 }
                 if(r.status==='budget'){
                     state.deferredFrames=Math.min(1000000,age+1);
@@ -319,12 +361,15 @@ export class SplineFrameQueryScheduler{
                     ...(learnBroadphase?{estimatedBroadphase,usedBroadphase,broadphasePackingSkipped:broadphaseSkips.has(r.owner)}:{}),
                     ...(retryKey!==null?{fullBroadphaseBudgetExhausted:fullExhaustion,broadphaseRetrySkipped:retrySkipped,
                         broadphaseRetryRemaining:state.retryRemaining,broadphaseRetryStreak:state.retryStreak,
-                        broadphaseRetryPending:state.retryPending}:{})})});
+                        broadphaseRetryPending:state.retryPending}:{ }),
+                    ...(cohortEnabled?{broadphaseRetryProbeSelected:r.owner===probe,
+                        broadphaseRetryCohortDeferred:cohortDeferrals.has(r.owner),broadphaseRetryProbeWait:state.retryProbeWait}:{})})});
             }):validated;
-            this.history=states;
+            this.history=states;this.retryCohortKey=cohortKey;this.retryCohortTick=cohortEnabled?tick:0;
             return Object.freeze({results:Object.freeze(final),budget:budget.close(),revisionBefore,revisionAfter,
                 stable,policy:adaptive?'adaptive':'round-robin',packingSkipped,broadphasePackingSkipped,
-                broadphaseRetrySkipped:retrySkips.size,fullBroadphaseBudgetExhaustions:stable?fullExhaustions.size:0,nativeCertified:false,runtimeAuthority:'orbit-sphere'});
+                broadphaseRetrySkipped:retrySkips.size,fullBroadphaseBudgetExhaustions:stable?fullExhaustions.size:0,
+                broadphaseRetryCohortDeferred:cohortDeferrals.size,broadphaseRetryProbeSelected:probe?1:0,nativeCertified:false,runtimeAuthority:'orbit-sphere'});
         }finally{budget.close();this.busy=false;}
     }
 }

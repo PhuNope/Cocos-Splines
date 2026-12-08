@@ -195,7 +195,7 @@ if(require.main===module){
   const broadphaseCollection=require('./profile-broadphase-collection.cjs').profileBroadphaseCollection(SplineSpatialHash3D);
   const cappedBroadphase=require('./profile-capped-broadphase.cjs').profileCappedBroadphase(SplineProximityRegistry,SplineFrameQueryScheduler);
   const broadphaseStress=require('./profile-broadphase-stress.cjs').profileBroadphaseStress(SplineProximityRegistry,SplineFrameQueryScheduler);
-  const report={schema:'cocos-splines/frame-query-profile/v11',environment:'node-headless-not-native-cocos',
+  const report={schema:'cocos-splines/frame-query-profile/v12',environment:'node-headless-not-native-cocos',
    generatedAt:new Date().toISOString(),node:process.version,commit:process.env.GITHUB_SHA||process.env.BUILD_SHA||null,
    notes:'Timing observational only. Deterministic work and fairness gates; partial cycles do not demonstrate complete service. No runtime clearance.',scenarios,comparison,exhaustiveComparison,hysteresisComparison,packingComparison,broadphaseCollection,cappedBroadphase,broadphaseStress};
   const output=path.join(root,'builds','frame-query-profile-v2.json');
@@ -247,6 +247,10 @@ if(require.main===module){
    'noFeasibleServiceFrames='+row.retry.framesWithoutFeasibleService+'/'+row.backoff.framesWithoutFeasibleService,
    'fullExhaustions='+row.retry.fullExhaustions+'/'+row.backoff.fullExhaustions,
    'retrySkipped='+row.retry.retrySkipped+'/'+row.backoff.retrySkipped);
+  for(const [name,row] of Object.entries(broadphaseStress.scenarios))console.log('BROADPHASE COHORT',name,
+   'feasibleCompleted='+row.backoff.feasible.completed+'/'+row.cohort.feasible.completed,
+   'noFeasibleServiceFrames='+row.backoff.framesWithoutFeasibleService+'/'+row.cohort.framesWithoutFeasibleService,
+   'cohortProbes='+row.cohort.cohortProbes,'cohortDeferred='+row.cohort.cohortDeferred);
   console.log('FRAME QUERY PROFILE PASS: '+output);
  }finally{fs.rmSync(tmp,{recursive:true,force:true});}
 }

@@ -1215,6 +1215,54 @@ try{
  }
 
  {
+ // Cohort probes isolate known full-cap failures and rotate due owners.
+ const reg=new SplineProximityRegistry(),scheduler=new SplineFrameQueryScheduler(reg);
+ const make=(x,length)=>({owner:{},kind:'frozen',pieces:[{start:p(x),end:p(x+length),
+    shape:{kind:'sphere',center:p(x),radius:.2},padding:0}],safetyGap:0,modelAllowance:0});
+ const a=make(0,80),b=make(120,80),cheap=make(240,2);
+ const limits={maxDispatches:4,maxPairTests:64,maxRigidIntervals:64,maxBroadphaseCells:32,maxBroadphaseCandidates:64};
+ const policy={broadphaseRetryFrames:1,broadphaseRetryMaxFrames:1,broadphaseRetryProbePeriod:3};
+ // First two frames establish separate full-cap failures: a is cooling
+ // when b gets its first full budget. Cheap stays ordinary.
+ const f1=scheduler.runFrame([a,b,cheap],limits,policy);
+ assert.equal(f1.fullBroadphaseBudgetExhaustions,1);
+ const f2=scheduler.runFrame([a,b,cheap],limits,policy);
+ assert.equal(f2.fullBroadphaseBudgetExhaustions,1);
+ assert.equal(f2.results.find(r=>r.owner===b.owner).allocation.fullBroadphaseBudgetExhausted,true);
+ const seen=new Set();let ordinaryFrames=0,probes=0;
+ for(let i=0;i<24;i++){
+   const f=scheduler.runFrame(i%2?[cheap,b,a]:[a,b,cheap],limits,policy);
+   assert(f.broadphaseRetryProbeSelected<=1);
+   const selected=f.results.filter(r=>r.allocation.broadphaseRetryProbeSelected);
+   assert.equal(selected.length,f.broadphaseRetryProbeSelected);
+   if(selected.length){seen.add(selected[0].owner);probes++;assert.equal(f.results[0],selected[0]);}
+   else{
+     ordinaryFrames++;assert.equal(f.results[0].owner,cheap.owner);
+     assert.equal(f.results[0].status,'clear');
+   }
+   for(const row of f.results.filter(r=>r.allocation.broadphaseRetryCohortDeferred)){
+     assert.equal(row.reason,'broadphase-retry-cohort');assert.equal(row.report.clearedPieces,0);
+     assert(row.allocation.broadphaseRetryPending);
+   }
+   assert(f.budget.broadphase.cells<=32);
+ }
+ assert.equal(seen.size,2);assert(probes<=8);assert(ordinaryFrames>=16);
+ // All-retry frames still select a due probe; changed caps erase cohort.
+ const recovery=scheduler.runFrame([a,b],{...limits,maxBroadphaseCells:128},policy);
+ assert(recovery.results.every(r=>r.status==='clear'));
+ assert.equal(recovery.broadphaseRetryProbeSelected,0);
+ // A cohort member that becomes cheaper recovers on a later fresh probe.
+ scheduler.reset();scheduler.runFrame([a],limits,policy);
+ const fresh={...make(0,2),owner:a.owner};
+ assert.equal(scheduler.runFrame([fresh],limits,policy).results[0].reason,'broadphase-retry-cooldown');
+ const retry=scheduler.runFrame([fresh],limits,policy);
+ assert.equal(retry.broadphaseRetryProbeSelected,1);assert.equal(retry.results[0].status,'clear');
+ assert.equal(retry.results[0].allocation.broadphaseRetryPending,false);
+ assert.throws(()=>scheduler.runFrame([],limits,{...policy,broadphaseRetryProbePeriod:1}),/policy/);
+ assert.throws(()=>scheduler.runFrame([],limits,{broadphaseRetryProbePeriod:3}),/policy/);
+ }
+
+ {
  const {profileFrames,comparePolicies}=require('../scripts/profile-frame-query.cjs');
  const stress=profileFrames(SplineProximityRegistry,SplineFrameQueryScheduler,{quick:true});
  const row=stress.sparse_64_full_cycle;
@@ -1237,12 +1285,12 @@ try{
  assert(capped.scenarios.changing_density.agePriority.broadphaseExhaustions>0);
  const broadphaseStress=require('../scripts/profile-broadphase-stress.cjs').profileBroadphaseStress(
     SplineProximityRegistry,SplineFrameQueryScheduler,{quick:true});
- assert.equal(broadphaseStress.schema,'cocos-splines/broadphase-stress/v3');
+ assert.equal(broadphaseStress.schema,'cocos-splines/broadphase-stress/v4');
  assert.equal(broadphaseStress.scenarios.sparse_max_owners.packing.feasible.completed,256);
  assert.equal(broadphaseStress.scenarios.dense_large_bucket.roundRobin.feasible.completed,32);
  for(const name of ['mixed_impossible_cells','mixed_impossible_candidates']){
    const row=broadphaseStress.scenarios[name];
-   for(const policy of [row.roundRobin,row.agePriority,row.packing,row.retry,row.backoff]){
+   for(const policy of [row.roundRobin,row.agePriority,row.packing,row.retry,row.backoff,row.cohort]){
      assert.equal(policy.impossible.completed,0);
      assert.equal(policy.impossible.neverServed,2);
      assert(policy.recovery);

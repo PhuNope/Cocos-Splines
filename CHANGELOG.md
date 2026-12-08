@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add opt-in retry cohort probe priority with isolated ordinary service frames, rotating due-owner selection and explicit zero-work deferral telemetry.
+
 - Add optional bounded exponential broadphase retry backoff with stable full-cap evidence, due-retry preservation and paired stress profiling.
 
 - Add opt-in bounded broadphase retry cooldown after stable full-budget exhaustion, with explicit holds, cap-change recovery and paired stress profiling.
