@@ -8,7 +8,7 @@ try{
  const {sweptSphereAabbEntry,aabbFromCenterHalfExtents,sweptSphereObbEntry,validProximityObb,sweptSphereCapsuleEntry,validProximityCapsule,sweepTranslatedPrimitive,sweepRigidPrimitive,compilePrimitivePoseMotion,rebasePrimitivePose,compilePositionThenRotation,snapshotTargetLocalPrimitive,sameFrozenGeometryValues,measureLocalPrimitiveDiscrepancy}=
      require(path.join(out,'Core/SplineProximityShapes.js'));
  const {SplineProximityRegistry}=require(path.join(out,'Core/SplineProximity.js'));
- const {boundCubicChordEnvelope,planPiecewiseChordEnvelope,planProgressChordEnvelope,boundCubicTangentEnvelope,boundCubicFixedUpEnvelope,planPiecewisePoseEnvelope,planProgressPoseEnvelope,compileFrozenFramePieces,inspectFixedUpWorldBasis,idealWorldUpAxes,sampleIdealFrozenFrame,measureFrozenFrameSampleError}=require(path.join(out,'Core/SplineCubicDeviation.js'));
+ const {boundCubicChordEnvelope,planPiecewiseChordEnvelope,planProgressChordEnvelope,boundCubicTangentEnvelope,boundCubicFixedUpEnvelope,planPiecewisePoseEnvelope,planProgressPoseEnvelope,compileFrozenFramePieces,compileCrossKnotFrozenFramePieces,inspectFixedUpWorldBasis,idealWorldUpAxes,sampleIdealFrozenFrame,measureFrozenFrameSampleError}=require(path.join(out,'Core/SplineCubicDeviation.js'));
  const {bezier,segment,buildArcLUT,parameterAtDistance,bezierTangent,norm,cross,sub,mag,mul}=require(path.join(out,'Core/SplineMath.js'));
  const {buildProximityTriangleMesh,sweptSphereTriangleEntry,sweptSphereMeshEntry}=
      require(path.join(out,'Core/SplineProximityMesh.js'));
@@ -786,6 +786,42 @@ try{
  assert.equal(budgetCompiled.reason,'budget');assert.equal(budgetCompiled.pieces.length,1);
  assert.notDeepEqual(budgetCompiled.covered,budgetCompiled.to);
  assert.equal(compileFrozenFramePieces(poseLut,.1,.9,localCapsule,compileOpts).reason,'knot-transition');
+ const crossOpts={...compileOpts,tolerance:.05,maxPieces:256,maxNodes:2048};
+ const across=compileCrossKnotFrozenFramePieces(poseLut,.1,.9,localCapsule,crossOpts);
+ assert.equal(across.status,'bounded',across.reason);assert.equal(across.knotBridges,1);
+ assert(across.pieces.length<=256);assert(across.visited<=2048);
+ const bridgeIndex=across.pieces.findIndex(piece=>piece.shape.kind==='sphere');
+ assert(bridgeIndex>0&&bridgeIndex<across.pieces.length-1);
+ const bridge=across.pieces[bridgeIndex],knot=mapRigid(poseKnots[1].position);
+ assert.deepEqual(bridge.start,p(knot.x+rigidOrigin.x,knot.y+rigidOrigin.y,knot.z+rigidOrigin.z));
+ assert.deepEqual(bridge.start,bridge.end);assert(bridge.shape.radius>=1.1);
+ assert(Object.isFrozen(bridge.shape.center));
+ for(let i=1;i<across.pieces.length;i++)assert.deepEqual(across.pieces[i-1].end,across.pieces[i].start);
+ const reverseAcross=compileCrossKnotFrozenFramePieces(poseLut,.9,.1,localCapsule,{...crossOpts,direction:-1});
+ assert.equal(reverseAcross.status,'bounded',reverseAcross.reason);assert.equal(reverseAcross.knotBridges,1);
+ assert.deepEqual(reverseAcross.pieces[0].start,across.pieces.at(-1).end);
+ const exactEnd=compileCrossKnotFrozenFramePieces(poseLut,.25,.5,localCapsule,crossOpts);
+ assert.equal(exactEnd.status,'bounded',exactEnd.reason);assert.equal(exactEnd.knotBridges,1);
+ const exactStart=compileCrossKnotFrozenFramePieces(poseLut,.5,.25,localCapsule,{...crossOpts,direction:-1});
+ assert.equal(exactStart.status,'bounded',exactStart.reason);assert.equal(exactStart.knotBridges,1);
+ const noRoom=compileCrossKnotFrozenFramePieces(poseLut,.1,.9,localCapsule,{...crossOpts,maxPieces:2});
+ assert.equal(noRoom.reason,'budget');assert.equal(noRoom.pieces.length,0);
+ const shortBudget=compileCrossKnotFrozenFramePieces(poseLut,.1,.9,localCapsule,{...crossOpts,maxPieces:3});
+ assert.equal(shortBudget.status,'unresolved');assert(shortBudget.pieces.length<=3);
+ assert.equal(compileCrossKnotFrozenFramePieces(poseLut,.9,.1,localCapsule,crossOpts).reason,'knot-transition');
+ const cornerLut=buildArcLUT([
+    {position:p(0),tangentIn:p(0),tangentOut:p(1),mode:4},
+    {position:p(3),tangentIn:p(-1),tangentOut:p(0,0,1),mode:4},
+    {position:p(3,0,3),tangentIn:p(0,0,-1),tangentOut:p(0),mode:4}],false,32);
+ const corner=compileCrossKnotFrozenFramePieces(cornerLut,.1,.9,localCapsule,
+    {...crossOpts,worldLinear:[1,0,0,0,1,0,0,0,1],worldOrigin:p(0)});
+ assert.equal(corner.status,'bounded',corner.reason);assert.equal(corner.knotBridges,1);
+ const cornerRegistry=new SplineProximityRegistry(),obstacle={};
+ assert.equal(cornerRegistry.limitFrozenFramePieces({},corner.pieces,0,.001).status,'clear');
+ cornerRegistry.set(obstacle,p(3,.8,0),.1);
+ const hit=cornerRegistry.limitFrozenFramePieces({},corner.pieces,0,.001);
+ assert.equal(hit.status,'uncertain');assert.equal(hit.possibleObstacle,obstacle);
+ assert.equal(hit.clearedPieces,corner.pieces.findIndex(piece=>piece.shape.kind==='sphere'));
  for(const bad of [[2,0,0,0,1,0,0,0,1],[-1,0,0,0,1,0,0,0,1],[1,.1,0,0,1,0,0,0,1]]){
      const rejected=compileFrozenFramePieces(poseLut,.1,.4,localCapsule,{...compileOpts,worldLinear:bad});
      assert.equal(rejected.reason,'unsupported-transform');assert.equal(rejected.pieces.length,0);

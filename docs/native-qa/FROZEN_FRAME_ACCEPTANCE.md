@@ -140,3 +140,7 @@ node docs/native-qa/review-frozen-frame-unified.cjs review native-evidence.json 
 ```
 
 Keep config, manifest and captures under the same directory. The collector writes only the manifest to stdout, reports received/missing/next and review issues to stderr; exit 2 denotes incomplete or inconsistent evidence, 1 malformed input. It does not execute Creator, create or modify logs or grant clearance. Native NOT RUN.
+
+## Experimental cross-knot model (offline only)
+
+`compileCrossKnotFrozenFramePieces` accepts an open, monotone range with matching direction. Each segment uses the existing ideal frozen-frame chord proof; a zero-length sphere at the shared pivot covers the entire primitive orbit during any fixed-pivot orientation change. The sphere is intentionally conservative and counts against the same piece budget. Both one-sided cubic frames must be supported; zero derivative or near-parallel up may still block the plan. The existing `compileFrozenFramePieces` and `SplineAnimate` remain single-cubic restricted. No timing/interpolation, moving-pivot rotation, closed wrap or native certificate is implied.

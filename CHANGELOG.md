@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add experimental open cross-knot frozen-frame model with stationary full-orbit guards, shared budgets and unchanged runtime eligibility.
+
 - Add deterministic operator capture plan and original-log intake for unified native frozen-frame QA, including missing/next coverage and strict run identity checks.
 
 - Add unified raw native evidence gate across 68 positive, readback and rejection cells; fixed configuration, shared build/environment and cross-group duplicate rejection. No runtime admission change.

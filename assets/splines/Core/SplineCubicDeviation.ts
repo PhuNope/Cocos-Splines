@@ -1047,6 +1047,8 @@ export interface FrozenFrameCompileResult{
     readonly to:Readonly<CubicPathLocation>;
     readonly covered:Readonly<CubicPathLocation>;
     readonly visited:number;
+    /** Stationary full-orbit guards at traversed internal knots. */
+    readonly knotBridges:number;
 }
 /** Generate the envelope and reconstruct its frozen shape together from
  * the same LUT, avoiding detached/stale externally supplied plan data.
@@ -1055,7 +1057,21 @@ export interface FrozenFrameCompileResult{
  * An unresolved result is never authority for the requested suffix. */
 export function compileFrozenFramePieces(lut:ArcLUT,fromT:number,toT:number,
     localShape:ProximityPrimitive,options:FrozenFrameCompileOptions):FrozenFrameCompileResult{
-    if(!lut||!Number.isInteger(lut.segments)||lut.segments<1||
+    return compileFrozenFrameModel(lut,fromT,toT,localShape,options,false);
+}
+/** Experimental offline model for an OPEN spline range. Cover both
+ * one-sided fixed-up frames and every orientation at the shared knot
+ * pivot with a stationary orbit sphere. Does not describe a time law,
+ * moving-pivot rotation, native interpolation or actual pose writes.
+ * Existing single-cubic compiler and runtime eligibility remain intact. */
+export function compileCrossKnotFrozenFramePieces(lut:ArcLUT,fromT:number,toT:number,
+    localShape:ProximityPrimitive,options:FrozenFrameCompileOptions):FrozenFrameCompileResult{
+    return compileFrozenFrameModel(lut,fromT,toT,localShape,options,true);
+}
+function compileFrozenFrameModel(lut:ArcLUT,fromT:number,toT:number,
+    localShape:ProximityPrimitive,options:FrozenFrameCompileOptions,allowKnots:boolean):FrozenFrameCompileResult{
+    if(!lut||!Array.isArray(lut.knots)||!Number.isInteger(lut.segments)||lut.segments<1||
+        lut.segments!==M.segmentCount(lut.knots,lut.closed)||
         !Number.isFinite(fromT)||fromT<0||fromT>1||!Number.isFinite(toT)||toT<0||toT>1||
         !options||!options.worldOrigin||!axes.every(k=>Number.isFinite(options.worldOrigin[k]))||
         options.maxPieces!==undefined&&(!Number.isInteger(options.maxPieces)||options.maxPieces<1||options.maxPieces>256))
@@ -1064,10 +1080,10 @@ export function compileFrozenFramePieces(lut:ArcLUT,fromT:number,toT:number,
     const locate=(t:number)=>{const scaled=t*lut.segments,segment=Math.min(lut.segments-1,Math.floor(scaled));
         return Object.freeze({segment,u:scaled-segment});};
     const from=locate(fromT),to=locate(toT),pieces:FrozenFrameSweepPiece[]=[];
-    let covered=from,visited=0;
+    let covered=from,visited=0,knotBridges=0;
     const finish=(reason:FrozenFrameCompileResult['reason']):FrozenFrameCompileResult=>
         Object.freeze({model:'ideal-fixed-up-world-chords',status:reason==='proved'?'bounded':'unresolved',
-            reason,pieces:Object.freeze(pieces),from,to,covered,visited});
+            reason,pieces:Object.freeze(pieces),from,to,covered,visited,knotBridges});
     const columns=[{x:m[0],y:m[3],z:m[6]},{x:m[1],y:m[4],z:m[7]},{x:m[2],y:m[5],z:m[8]}];
     const dot=(a:V3,b:V3)=>a.x*b.x+a.y*b.y+a.z*b.z;
     // Proper rigid transform only; reflection, scale and shear are not
@@ -1077,7 +1093,14 @@ export function compileFrozenFramePieces(lut:ArcLUT,fromT:number,toT:number,
         columns.some((w,j)=>i!==j&&Math.abs(dot(v,w))>1e-8))||
         Math.abs(dot(M.cross(columns[0],columns[1]),columns[2])-1)>1e-8)
         return finish('unsupported-transform');
-    if(from.segment!==to.segment)return finish('knot-transition');
+    if(!allowKnots&&from.segment!==to.segment)return finish('knot-transition');
+    if(allowKnots&&(lut.closed||
+        (fromT!==toT&&(options.direction??1)!==(toT>fromT?1:-1))))
+        return finish('knot-transition');
+    // Reserve every bridge up front. At least one cubic piece per
+    // visited segment is required, even for exact-knot endpoints.
+    const transitions=Math.abs(to.segment-from.segment),maxPieces=options.maxPieces??256;
+    if(allowKnots&&2*transitions+1>maxPieces)return finish('budget');
     const right=M.norm(columns[0]),forward=M.norm(M.cross(right,columns[1])),
         correctedUp=M.cross(forward,right);
     const rotate=(p:V3)=>M.add(M.add(M.mul(right,p.x),M.mul(correctedUp,p.y)),M.mul(forward,p.z));
@@ -1086,10 +1109,11 @@ export function compileFrozenFramePieces(lut:ArcLUT,fromT:number,toT:number,
     // Derive pivot radius from actual geometry, never a caller estimate.
     const radius=up((enclosure.radius+M.mag(enclosure.center))*(1+1e-7));
     if(!Number.isFinite(radius)||radius<=0||radius>100)return finish('sweep-domain');
-    const plan=planPiecewisePoseEnvelope(lut,fromT,toT,{...options,maxPieces:options.maxPieces??256,
+    const plan=planPiecewisePoseEnvelope(lut,fromT,toT,{...options,maxPieces:maxPieces-(allowKnots?transitions:0),
         worldLinear:m,pivotRadius:radius});
     visited=plan.visited;
     const bounded=(p:V3)=>axes.every(k=>Number.isFinite(p[k])&&Math.abs(p[k])<=1e5);
+    let previousSegment:number|null=null;
     for(const piece of plan.pieces){
         const e=piece.envelope,start=world(e.start),end=world(e.end);
         if(!bounded(start)||!bounded(end)||piece.totalPadding>100)return finish('sweep-domain');
@@ -1111,10 +1135,23 @@ export function compileFrozenFramePieces(lut:ArcLUT,fromT:number,toT:number,
             shape={kind:'obb',box:Object.freeze({center:point(b.center),half:Object.freeze({...b.half}),axes:worldAxes})};
         }
         try{primitiveEnclosure(shape);}catch{return finish('sweep-domain');}
+        if(previousSegment!==null&&previousSegment!==piece.segment){
+            // The knot must be the identical pivot of both pieces.
+            // Never silently bridge a positional gap or invent motion.
+            const previous=pieces[pieces.length-1].end;
+            if(!allowKnots||Math.abs(previousSegment-piece.segment)!==1||
+                !axes.every(k=>previous[k]===start[k]))return finish('knot-transition');
+            const center=Object.freeze({...start});
+            const bridge:ProximityPrimitive=Object.freeze({kind:'sphere',center,radius});
+            pieces.push(Object.freeze({start:center,end:center,shape:bridge,padding:0}));
+            knotBridges++;
+        }
         pieces.push(Object.freeze({start:Object.freeze(start),end:Object.freeze(end),
             shape:Object.freeze(shape),padding:piece.totalPadding}));
+        previousSegment=piece.segment;
         covered=Object.freeze({segment:piece.segment,u:e.to});
     }
+    if(plan.status==='bounded'&&allowKnots&&knotBridges!==transitions)return finish('knot-transition');
     return finish(plan.reason);
 }
 
