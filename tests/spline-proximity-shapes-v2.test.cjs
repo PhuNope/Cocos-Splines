@@ -700,6 +700,19 @@ try{
  assert.throws(()=>planPiecewisePoseEnvelope(poseLut,0,1,{...poseOpts,pivotRadius:101}),/settings/);
  assert.throws(()=>planProgressPoseEnvelope(poseLut,-.1,1,poseOpts),/progress/);
 
+ {
+ const revisionRegistry=new SplineProximityRegistry(),o={};
+ const initial=revisionRegistry.staticRevision;
+ revisionRegistry.set(o,p(2),.2);
+ const published=revisionRegistry.staticRevision;assert.notEqual(published,initial);
+ revisionRegistry.limit({},()=>p(0),.1,0,2);
+ assert.equal(revisionRegistry.staticRevision,published);
+ revisionRegistry.set(o,p(2),.2);assert.notEqual(revisionRegistry.staticRevision,published);
+ const republished=revisionRegistry.staticRevision;
+ revisionRegistry.remove(o);assert.notEqual(revisionRegistry.staticRevision,republished);
+ const removed=revisionRegistry.staticRevision;
+ revisionRegistry.clear();assert.notEqual(revisionRegistry.staticRevision,removed);
+ }
  // Frozen midpoint frame chords: padding is authoritative even when
  // the uninflated primitive misses; only whole pieces may be cleared.
  const frozenRegistry=new SplineProximityRegistry(),frozenOwner={},frozenObstacle={};

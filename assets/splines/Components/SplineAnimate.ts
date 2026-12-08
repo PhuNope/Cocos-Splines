@@ -2704,6 +2704,52 @@ export class SplineAnimate extends Component {
                     (writeStatus==='clear'?'both-clear':'write-uncertain-only')});
         }catch{return unavailable('pose-write-unavailable');}
     }
+    /** Synchronous, static-only preparation for a potential admission
+     * policy. Deliberately no authority to move, no runtime update hook,
+     * no native certification. Both independent geometric paths must
+     * clear against the same observed registry publication revision.
+     * Existing orbit guard remains authoritative even on disagreement. */
+    public inspectFrozenFrameAdmissionCandidate(fromProgress:number,toProgress:number,
+        options:Parameters<SplineAnimate['compareFrozenFrameLookahead']>[2]&{maxIntervals?:number},
+        dir:Direction=this._travelDirection){
+        const unavailable=(reason:string)=>Object.freeze({status:'unavailable' as const,reason,
+            runtimeAuthority:'orbit-sphere' as const,nativeCertified:false as const});
+        try{
+            if(!options||!Number.isFinite(options.modelAllowance)||options.modelAllowance<=0||
+                options.modelAllowance>100||!Number.isFinite(options.tolerance)||options.tolerance<=0||
+                options.maxIntervals!==undefined&&(!Number.isInteger(options.maxIntervals)||
+                    options.maxIntervals<0||options.maxIntervals>256)||
+                !Number.isFinite(fromProgress)||!Number.isFinite(toProgress)||
+                fromProgress<0||fromProgress>1||toProgress<0||toProgress>1||
+                (dir!==1&&dir!==-1)||dir*(toProgress-fromProgress)<0)
+                return unavailable('settings');
+            if(this.proximityPredictAgents||this.proximityPredictAcceleration||this.proximityPredictRotationEnvelope)
+                return unavailable('prediction-not-supported');
+            if(dir!==this._travelDirection||Math.abs(this.currentProgress-fromProgress)>1e-8)
+                return unavailable('current-pose-required');
+            const revision=splineProximityRegistry.staticRevision;
+            const witness=this.captureFrozenFrameGeometry(fromProgress,toProgress,dir);
+            if(witness.status!=='eligible')return unavailable(witness.reason);
+            const current=()=>this.isFrozenFrameGeometryCurrent(witness)&&
+                splineProximityRegistry.staticRevision===revision&&
+                !this.proximityPredictAgents&&!this.proximityPredictAcceleration&&!this.proximityPredictRotationEnvelope&&
+                this._travelDirection===dir&&Math.abs(this.currentProgress-fromProgress)<=1e-8;
+            if(!current())return unavailable('stale-context');
+            const shadow=this.compareFrozenFrameLookahead(fromProgress,toProgress,options,dir);
+            if(!current())return unavailable('stale-context');
+            if(shadow.status!=='compared')return unavailable(shadow.reason);
+            const write=this.inspectFrozenFramePoseWrite(fromProgress,toProgress,options.modelAllowance,
+                options.maxIntervals??256,dir);
+            if(!current())return unavailable('stale-context');
+            if(write.status!=='compared')return unavailable(write.reason);
+            const status=shadow.frozen.status==='budget'||write.writeStatus==='budget'||shadow.baseline.reason==='budget'?
+                'inconclusive':shadow.frozen.status==='clear'&&write.writeStatus==='clear'?
+                'candidate-clear':'candidate-limited';
+            return Object.freeze({status,shadow,write,staticRevision:revision,
+                runtimeAuthority:'orbit-sphere' as const,nativeCertified:false as const,
+                orbitLimited:shadow.baseline.reason!=='clear'||write.guardLimited});
+        }catch{return unavailable('candidate-unavailable');}
+    }
     /** Shared orientation evaluator for pose sampling and final writes.
      * TargetLocal up remains dependent on the current Target rotation;
      * callers must not treat arbitrary samples as a certified rigid path. */

@@ -444,6 +444,14 @@ function planRigidPrimitiveProximity(query:RigidPrimitiveQuery,
 }
 export class SplineProximityRegistry {
     private readonly occupants=new Map<object,ProximityOccupant>();
+    private _staticRevision=0;
+    /** O(1) publication witness for synchronous static queries. Every
+     * successful geometry publication invalidates it, even a no-op set.
+     * Not a native physics-world revision or prediction witness. */
+    public get staticRevision():number{return this._staticRevision;}
+    private touchStaticRevision():void{
+        this._staticRevision=(this._staticRevision+1)%Number.MAX_SAFE_INTEGER;
+    }
     private readonly index=new SplineSpatialHash3D();
     private readonly radii=new SplineOwnerMaximum();
     private readonly speeds=new SplineOwnerMaximum();
@@ -524,6 +532,7 @@ export class SplineProximityRegistry {
             Math.max(Math.abs(bounds.min.z-position.z),Math.abs(bounds.max.z-position.z)))):radius;
         if(!finite(indexedRadius))throw Error('Invalid proximity indexed bounds.');
         const previous=this.occupants.get(owner);
+        this.touchStaticRevision();
         this.occupants.set(owner,{position:{x:position.x,y:position.y,z:position.z},radius,
             ...(bounds?{bounds:{min:{...bounds.min},max:{...bounds.max}}}:{}),
             ...(previous?.velocity?{velocity:{...previous.velocity}}:{}),
@@ -701,6 +710,7 @@ export class SplineProximityRegistry {
     public remove(owner:object):void{
         const previous=this.occupants.get(owner);
         if(!previous)return;
+        this.touchStaticRevision();
         this.occupants.delete(owner);
         this.index.remove(owner);
         this.radii.remove(owner);this.speeds.remove(owner);this.accelerations.remove(owner);this.pivotOffsets.remove(owner);
@@ -913,6 +923,7 @@ export class SplineProximityRegistry {
         return report;
     }
     public clear():void{
+        this.touchStaticRevision();
         this.occupants.clear();this.index.clear();
         this.radii.clear();this.speeds.clear();this.accelerations.clear();this.pivotOffsets.clear();
         this._lastPredictedCandidates=0;this._lastPredictionSeconds=0;

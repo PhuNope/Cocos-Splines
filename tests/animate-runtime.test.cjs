@@ -631,6 +631,14 @@ try {
       assert.equal(shadow.comparison,'both-clear');assert.equal(shadow.pieceCount,1);
       assert.equal(f.currentProgress,0);assert.equal(f.target.worldPosition.x,0);
       assert.equal(splineProximityRegistry.size,registryBefore);
+      const candidate=f.inspectFrozenFrameAdmissionCandidate(0,.2,opts,1);
+      assert.equal(candidate.status,'candidate-clear',candidate.reason);
+      assert.equal(candidate.runtimeAuthority,'orbit-sphere');assert.equal(candidate.nativeCertified,false);
+      assert.equal(candidate.orbitLimited,false);
+      f.proximityPredictAgents=true;
+      assert.equal(f.inspectFrozenFrameAdmissionCandidate(0,.2,opts,1).reason,'prediction-not-supported');
+      f.proximityPredictAgents=false;
+      assert.equal(f.inspectFrozenFrameAdmissionCandidate(.1,.2,opts,1).reason,'current-pose-required');
       const shadowObstacle={};
       splineProximityRegistry.set(shadowObstacle,new Vec3(1,.8,0),.05);
       const narrow=f.compareFrozenFrameLookahead(0,.2,opts,1);
@@ -643,6 +651,21 @@ try {
       assert.equal(write.comparison,'orbit-limited-only');
       assert.equal(write.legs.length,2);
       assert(write.legs.every(l=>l.status==='clear'));
+      const candidateNarrow=f.inspectFrozenFrameAdmissionCandidate(0,.2,opts,1);
+      assert.equal(candidateNarrow.status,'candidate-clear',candidateNarrow.reason);
+      assert.equal(candidateNarrow.orbitLimited,true);
+      assert.equal(candidateNarrow.runtimeAuthority,'orbit-sphere');
+      assert.equal(f.inspectFrozenFrameAdmissionCandidate(0,.2,{...opts,maxPairTests:0},1).status,'inconclusive');
+      const originalShadow=f.compareFrozenFrameLookahead;
+      f.compareFrozenFrameLookahead=function(...args){
+        const result=originalShadow.apply(this,args);
+        // Republish even identical obstacle geometry: the two queries
+        // must never be combined across a registry publication.
+        splineProximityRegistry.set(shadowObstacle,new Vec3(1,.8,0),.05);
+        return result;
+      };
+      assert.equal(f.inspectFrozenFrameAdmissionCandidate(0,.2,opts,1).reason,'stale-context');
+      f.compareFrozenFrameLookahead=originalShadow;
       const writeBudget=f.inspectFrozenFramePoseWrite(0,.2,.001,0,1);
       assert.equal(writeBudget.writeStatus,'budget');assert.equal(writeBudget.legs.length,1);
       assert.equal(writeBudget.intervals,0);

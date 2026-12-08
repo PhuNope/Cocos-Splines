@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Added restricted static frozen-frame admission candidate preflight with registry publication revision and dual-model diagnostics. Existing runtime orbit guard remains authoritative.
+
 - Added automatic same-session frozen-frame matrix screening runner with deferred fixture cleanup gate and distinct offline session review; independent native acceptance still required.
 
 - Added multi-run frozen-frame fixture evidence binding and 24-cell offline matrix review with repeat floors and cleanup/work validation; no runtime admission change.
