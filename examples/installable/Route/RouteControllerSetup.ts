@@ -5,6 +5,16 @@ const {ccclass,property}=_decorator;
 export class CocosSplinesRouteControllerExampleV2 extends Component{
     @property({type:SplineRouteController}) route:SplineRouteController|null=null;
     public previewOptimizedItinerary(){return this.route?.previewOptimizedItinerary()??null;}
+    // Explicit runtime preparation and application are separate calls.
+    private recommendation:ReturnType<SplineRouteController['prepareOptimizedWaypointOrder']>|null=null;
+    public prepareWaypointOrder(){
+        this.recommendation=null;
+        return this.recommendation=this.route?.prepareOptimizedWaypointOrder()??null;
+    }
+    public applyWaypointOrder(){
+        const recommendation=this.recommendation;this.recommendation=null;
+        return recommendation&&this.route?this.route.applyOptimizedWaypointOrder(recommendation):null;
+    }
     public startItinerary():boolean{return this.route?.startRoute()??false;}
     public pauseItinerary():boolean{return this.route?.pauseRoute()??false;}
     public resumeItinerary():boolean{return this.route?.resumeRoute()??false;}

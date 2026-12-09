@@ -166,6 +166,53 @@ try{
    assert.equal(recommendation.status,'reachable');assert.deepEqual(recommendation.order,[1,0]);
    assert.deepEqual(c.waypoints.map(x=>x.spline),[first,second]);assert.equal(f.commands.length,0);assert.equal(c.state,'idle');
   }
+
+  // Runtime recommendation is one-use, controller-local and revalidated.
+  {
+   const f=new SplineAnimate(),r=new SplineRouteController(),first=new SplineContainer(),second=new SplineContainer();
+   first.requiredDirection=-1;second.arrivalDirection=-1;r.follower=f;
+   const rowA=w(first,.4,2),rowB=w(second,.7,3),original=[rowA,rowB];r.waypoints=original;
+   const readonly=r.previewOptimizedItinerary();
+   assert.deepEqual(readonly.order,[1,0]);assert.equal(r.applyOptimizedWaypointOrder(readonly).status,'rejected');
+   const p=r.prepareOptimizedWaypointOrder();
+   assert.equal(p.status,'reachable');assert.equal(r.waypoints,original);
+   const foreign=new SplineRouteController();foreign.follower=f;foreign.waypoints=original;
+   assert.equal(foreign.applyOptimizedWaypointOrder(p).status,'rejected');
+   p.order.reverse();assert.equal(r.applyOptimizedWaypointOrder(p).status,'rejected');assert.equal(r.waypoints,original);
+   const stale=r.prepareOptimizedWaypointOrder();rowA.dwellSeconds=4;
+   assert.equal(r.applyOptimizedWaypointOrder(stale).status,'rejected');rowA.dwellSeconds=2;
+   const moved=r.prepareOptimizedWaypointOrder();f.currentProgress=.1;
+   assert.equal(r.applyOptimizedWaypointOrder(moved).status,'rejected');f.currentProgress=0;
+   const topology=r.prepareOptimizedWaypointOrder();second.unreachable=true;
+   assert.equal(r.applyOptimizedWaypointOrder(topology).status,'rejected');second.unreachable=false;
+   const policy=r.prepareOptimizedWaypointOrder();f.routeCostSpace=1;
+   assert.equal(r.applyOptimizedWaypointOrder(policy).status,'rejected');f.routeCostSpace=0;
+   const playing=r.prepareOptimizedWaypointOrder();f.play();
+   assert.equal(r.applyOptimizedWaypointOrder(playing).status,'rejected');f.pause();
+   const waiting=r.prepareOptimizedWaypointOrder();f.isWaitingForTraffic=true;
+   assert.equal(r.applyOptimizedWaypointOrder(waiting).status,'rejected');f.isWaitingForTraffic=false;
+   const older=r.prepareOptimizedWaypointOrder(),latest=r.prepareOptimizedWaypointOrder();
+   assert.equal(r.applyOptimizedWaypointOrder(older).status,'rejected');
+   const applied=r.applyOptimizedWaypointOrder(latest);assert.equal(applied.status,'applied');
+   assert.deepEqual(applied.order,[1,0]);assert.deepEqual(r.waypoints,[rowB,rowA]);
+   assert.equal(r.waypoints[0],rowB);assert.equal(r.waypoints[1],rowA);assert.deepEqual(original,[rowA,rowB]);
+   assert.equal(f.commands.length,0);assert.equal(f.cancels,0);assert.equal(r.state,'idle');
+   assert.equal(r.applyOptimizedWaypointOrder(latest).status,'rejected');
+   const unchanged=r.prepareOptimizedWaypointOrder(),same=r.waypoints;
+   assert.equal(r.applyOptimizedWaypointOrder(unchanged).status,'unchanged');assert.equal(r.waypoints,same);
+   const directional=r.previewOptimizedItinerary(0,true);
+   assert.equal(r.applyOptimizedWaypointOrder(directional).status,'rejected');
+   const pending=r.prepareOptimizedWaypointOrder();r.onEnable();
+   assert.equal(r.applyOptimizedWaypointOrder(pending).status,'rejected');
+   assert.throws(()=>r.prepareOptimizedWaypointOrder(),/idle runtime/);r.stopRoute();
+   const start=r.prepareOptimizedWaypointOrder();assert(r.startRoute());
+   assert.equal(r.applyOptimizedWaypointOrder(start).status,'rejected');
+   assert.throws(()=>r.prepareOptimizedWaypointOrder(),/idle runtime/);r.stopRoute();
+   editor=true;assert.throws(()=>r.prepareOptimizedWaypointOrder(),/idle runtime/);editor=false;
+   const prefix=w(new SplineContainer(),.2,1);r.waypoints=[prefix,rowA,rowB];
+   const suffix=r.prepareOptimizedWaypointOrder(1);assert.deepEqual(suffix.order,[2,1]);
+   assert.equal(r.applyOptimizedWaypointOrder(suffix).status,'applied');assert.deepEqual(r.waypoints,[prefix,rowB,rowA]);
+  }
   // Group shares the same ownership lease, and does not mutate route settings.
   const {SplineGroupController}=require(dir+'/Components/SplineGroupController.js');
   const {followerControllerRate,followerControllerOwner}=require(dir+'/Core/SplineFollowerControlRegistry.js');

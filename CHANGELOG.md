@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add explicit guarded runtime preparation/application of unconstrained optimized waypoint order without starting or modifying active routes.
+
 - Add opt-in first-arrival direction constraints for optimized itinerary previews and retain ES2020 compatibility.
 
 - Add bounded direction-aware optimized waypoint-order preview to SplineRouteController, without changing authored or live routes.

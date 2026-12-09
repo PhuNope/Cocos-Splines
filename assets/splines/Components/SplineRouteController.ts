@@ -18,6 +18,30 @@ export class SplineRouteWaypoint {
 }
 export type RouteControllerState='idle'|'traveling'|'dwelling'|'retrying'|'paused'|'completed'|'failed';
 interface Waypoint {spline:SplineContainer;progress:number;dwellSeconds:number}
+type OrderPreview=OptimizedItineraryPreview<SplineContainer>;
+export type WaypointOrderApplyResult={status:'applied'|'unchanged'|'rejected';message:string;order:number[]};
+interface OrderSnapshot{
+    follower:SplineAnimate;source:SplineContainer;progress:number;direction:1|-1;
+    repeat:boolean;policy:readonly unknown[];rows:readonly (readonly unknown[])[];
+}
+interface OrderRecommendation{
+    report:OrderPreview;signature:string;snapshot:OrderSnapshot;startIndex:number;order:number[];
+}
+/** Only plain route data participates in the comparison; never stringify
+ * Component/Node graphs or maps attached by the runtime route adapter. */
+function orderSignature(report:OrderPreview):string{
+    const p=report.preview;
+    return JSON.stringify([report.status,report.alternativeArrivalDirections,report.fixedFirst,report.order,
+        p&&[p.status,p.costSpace,p.cost,p.distance,p.switchCount,p.dwellSeconds,p.legs.map(l=>[
+            l.waypointIndex,l.repeatReturn,l.startDirection,l.arrivalDirection,l.status,
+            l.from?.progress,l.to.progress,l.route&&[l.route.cost,l.route.distance,l.route.switchCount,l.route.steps]
+        ])]]);
+}
+function equalOrderSnapshot(a:OrderSnapshot,b:OrderSnapshot):boolean{
+    const same=(x:readonly unknown[],y:readonly unknown[])=>x.length===y.length&&x.every((v,i)=>Object.is(v,y[i]));
+    return a.follower===b.follower&&a.source===b.source&&a.progress===b.progress&&a.direction===b.direction&&
+        a.repeat===b.repeat&&same(a.policy,b.policy)&&a.rows.length===b.rows.length&&a.rows.every((r,i)=>same(r,b.rows[i]));
+}
 import {followerControllerOwner,claimFollowerController,releaseFollowerController} from '../Core/SplineFollowerControlRegistry';
 const active=(s:SplineContainer|null|undefined):s is SplineContainer=>!!s&&s.enabled!==false&&s.node?.isValid!==false&&s.node?.activeInHierarchy!==false&&s.count>=2&&Number.isFinite(s.length)&&s.length>1e-8;
 /** Itinerary orchestration only: SplineAnimate owns movement, junction
@@ -39,6 +63,7 @@ export class SplineRouteController extends Component {
     private retryInterval=1;
     private retryRemaining=0;
     private pendingStart=false;
+    private orderRecommendation:OrderRecommendation|null=null;
     private driven:SplineAnimate|null=null;
     private itinerary:Waypoint[]=[];
     private index=-1;
@@ -92,6 +117,62 @@ export class SplineRouteController extends Component {
             (from,dir,to)=>f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress),
             considerArrivalDirections?(from,dir,to,arrival)=>f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress,arrival):undefined);
     }
+    private orderSnapshot():OrderSnapshot{
+        const f=this.follower;
+        if(EDITOR_NOT_IN_PREVIEW||this.pendingStart||this.driven||this.stateValue!=='idle'||
+           this.node?.isValid===false||this.node?.activeInHierarchy===false||this.enabled===false||
+           !this.live(f)||!active(f.currentSpline)||f.isPlaying||f.isWaitingForTraffic||
+           followerControllerOwner(f)!==undefined||(f.junctionMode===JunctionMode.ShortestRoute&&f.routeDestination!==null))
+            throw Error('Waypoint order requires an idle runtime controller and a stopped, unowned follower without a route command.');
+        if(!Array.isArray(this.waypoints)||this.waypoints.length<1||this.waypoints.length>128)
+            throw Error('Invalid waypoint order configuration.');
+        return {follower:f,source:f.currentSpline,progress:f.currentProgress,direction:f.travelDirection,repeat:this.repeat,
+            policy:[f.routeCostSpace,f.routeTransferPenalty,f.routeMaxWorldGap],
+            rows:Array.from(this.waypoints,w=>{
+                const normalized=this.readWaypoint(w);
+                return [w,w.spline,w.positionMode,w.progress,w.distance,w.dwellSeconds,normalized.progress];
+            })};
+    }
+    /** Prepare a one-use recommendation for unconstrained runtime routing.
+     * Only the latest successful preparation is retained. No editor writes. */
+    public prepareOptimizedWaypointOrder(startIndex=0):OrderPreview{
+        this.orderRecommendation=null;
+        const before=this.orderSnapshot();
+        const report=this.previewOptimizedItinerary(startIndex,false);
+        const after=this.orderSnapshot();
+        if(!equalOrderSnapshot(before,after))throw Error('Waypoint configuration changed during recommendation.');
+        if(report.status==='reachable'&&report.preview)
+            this.orderRecommendation={report,signature:orderSignature(report),snapshot:before,startIndex,order:[...report.order]};
+        return report;
+    }
+    /** Apply only this controller's latest, unmodified recommendation.
+     * Recompute the plan before changing the array. Existing row objects,
+     * authored coordinates and dwell settings are preserved. No start/seek,
+     * traffic lease, Scene IPC, Prefab edit or native Undo transaction. */
+    public applyOptimizedWaypointOrder(report:OrderPreview):WaypointOrderApplyResult{
+        const saved=this.orderRecommendation;
+        const rejected=(message:string):WaypointOrderApplyResult=>({status:'rejected',message,order:[]});
+        if(!saved||saved.report!==report)return rejected('Unknown, stale or foreign waypoint recommendation.');
+        this.orderRecommendation=null; // one attempt, including rejected attempts
+        try{
+            if(orderSignature(report)!==saved.signature)return rejected('Waypoint recommendation was modified.');
+            const before=this.orderSnapshot();
+            if(!equalOrderSnapshot(saved.snapshot,before))return rejected('Waypoint or follower configuration changed.');
+            const fresh=this.previewOptimizedItinerary(saved.startIndex,false);
+            if(fresh.status!=='reachable'||orderSignature(fresh)!==saved.signature)
+                return rejected('Route topology or recommendation changed; prepare again.');
+            if(!equalOrderSnapshot(before,this.orderSnapshot()))
+                return rejected('Waypoint configuration changed during validation.');
+            const rows=this.waypoints,order=saved.order,start=saved.startIndex;
+            if(order.length!==rows.length-start||new Set(order).size!==order.length||
+               order.some(i=>!Number.isInteger(i)||i<start||i>=rows.length))
+                return rejected('Invalid waypoint permutation.');
+            if(order.every((i,j)=>i===start+j))
+                return {status:'unchanged',message:'Waypoint order is already optimal.',order:[...order]};
+            this.waypoints=[...rows.slice(0,start),...order.map(i=>rows[i])];
+            return {status:'applied',message:'Runtime waypoint order updated; route not started.',order:[...order]};
+        }catch(error){return rejected(String(error));}
+    }
     private preview(f:SplineAnimate,itinerary:Waypoint[],index:number,repeat:boolean):ItineraryPreview<SplineContainer>{
         return previewSplineItinerary({spline:f.currentSpline!,progress:f.currentProgress},f.travelDirection,itinerary,index,repeat,
             f.routeCostSpace===RouteCostSpace.World?'world':'local',
@@ -136,6 +217,7 @@ export class SplineRouteController extends Component {
     }
     public startRoute(startIndex=0):boolean{
         if(EDITOR_NOT_IN_PREVIEW)return false;
+        this.orderRecommendation=null;
         this.pendingStart=false;
         if(this.driven)return false; // use stopRoute first; no implicit takeover
         try{
@@ -176,9 +258,10 @@ export class SplineRouteController extends Component {
         catch(error){return this.fail(error);}
     }
     public stopRoute():void{
+        this.orderRecommendation=null;
         this.pendingStart=false;this.release(!EDITOR_NOT_IN_PREVIEW);this.stateValue='idle';this.index=-1;this.remaining=0;this.error='';this.itinerary=[];this.visited=0;this.retryCount=0;this.retryRemaining=0;
     }
-    onEnable():void{if(!EDITOR_NOT_IN_PREVIEW)this.pendingStart=this.playOnStart;}
+    onEnable():void{this.orderRecommendation=null;if(!EDITOR_NOT_IN_PREVIEW)this.pendingStart=this.playOnStart;}
     onDisable():void{this.stopRoute();}
     onDestroy():void{this.stopRoute();}
     lateUpdate(dt:number):void{
