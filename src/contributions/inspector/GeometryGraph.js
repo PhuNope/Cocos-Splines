@@ -693,7 +693,22 @@ function refreshBranchControls(panel,valid){
     prior.text!==panel.$?.vgBranchText?.value||prior.mapping!==panel.$?.vgBranchMap?.value||!valid||!branchPasteAllowed(panel)))
     clearBranchPreview(panel,'Graph or clipboard changed. Preview again.');
 }
+function cancelRollDrag(panel){
+  const drag=panel._vgRollDrag;
+  if(!drag)return;
+  panel._vgRollDrag=null;
+  try{panel.$?.vgProperties?.releasePointerCapture?.(drag.pointerId);}catch(_){}
+}
+function rollEditAllowed(panel){
+  return !!panel._vgSelected&&!panel._vgTextureMulti&&!panel._vgSharedBusy&&
+    (!panel._vgShared||!!panel._vgSharedDraft);
+}
+function rollDragCurrent(panel,drag){
+  return rollEditAllowed(panel)&&drag.id===panel._vgSelected&&drag.base===panel._vgGraphJson&&
+    drag.dump===panel._splineDump&&drag.draft===panel._vgSharedDraft;
+}
 function render(panel){
+  cancelRollDrag(panel);
   invalidatePbrHistory(panel);
   renderAuthoredProfile(panel);
   const draft=panel._vgSharedDraft;
@@ -990,6 +1005,7 @@ function closest(target,selector){
 const inspector={
   template,style,$,
   update(dump){
+    if(this._vgRollDrag){cancelRollDrag(this);this._vgRendered=false;}
     invalidatePbrHistory(this);invalidatePbrValidation(this);
     base.update.call(this,dump);
     this._vgTextureMulti=[dump?.values,dump?.value?.graphJson?.values].some(v=>Array.isArray(v)&&v.length>1);
@@ -1957,6 +1973,14 @@ const inspector={
       if(card){this._vgPending=null;toggleGraphSelection(this,card.dataset.node,!!(event.ctrlKey||event.metaKey||event.shiftKey));render(this);}
     });
     this.$.vgProperties.addEventListener('click',event=>{
+      const rollButton=closest(event.target,'[data-roll-action]');
+      if(rollButton){
+        if(!rollEditAllowed(this)||rollButton.disabled||this._vgRollDrag)return;
+        const action=rollButton.dataset.rollAction;
+        if(action==='enable')editGraph(this,'roll-keys-enable',{id:this._vgSelected});
+        else if(action==='add'||action==='remove')editGraph(this,'roll-key-'+action,{id:this._vgSelected,index:Number(rollButton.dataset.rollIndex)});
+        return;
+      }
       const profileButton=closest(event.target,'[data-profile-action]');
       if(profileButton){
         if((this._vgShared&&!this._vgSharedDraft)||this._vgSharedBusy||!this._vgSelected||profileButton.disabled)return;
@@ -1976,6 +2000,19 @@ const inspector={
     });
     this.$.vgProperties.addEventListener('change',event=>{
       if((this._vgShared&&!this._vgSharedDraft)||this._vgSharedBusy||!this._vgSelected)return;
+      const rollInput=closest(event.target,'[data-roll-field]');
+      if(rollInput){
+        if(!rollEditAllowed(this)||this._vgRollDrag||rollInput.disabled)return;
+        try{
+          const keys=graph.parseGraph(this._vgGraphJson).map.get(this._vgSelected)?.frameRollKeys;
+          const index=Number(rollInput.dataset.rollIndex),field=rollInput.dataset.rollField;
+          if(!keys||!Number.isInteger(index)||!keys[index]||!['progress','degrees'].includes(field)||
+             String(rollInput.value).trim()===''||!Number.isFinite(Number(rollInput.value)))
+            throw Error('Invalid Roll key input.');
+          editGraph(this,'roll-key-set',{id:this._vgSelected,index,...keys[index],[field]:Number(rollInput.value)});
+        }catch(error){status(this,String(error?.message||error),true);}
+        return;
+      }
       const materialInput=closest(event.target,'[data-profile-materials]');
       if(materialInput){
         try{const value=materialInput.value.trim();
@@ -2023,6 +2060,22 @@ const inspector={
     this.$.vgProperties.addEventListener('pointerdown',event=>{
       if(this._vgSharedBusy||this._vgShared&&!this._vgSharedDraft||
          event.button!==0||!this._vgSelected)return;
+      const rollHandle=closest(event.target,'[data-roll-key]');
+      if(rollHandle){
+        if(!rollEditAllowed(this)||this._vgRollDrag||this._vgWidthDrag)return;
+        try{
+          const node=graph.parseGraph(this._vgGraphJson).map.get(this._vgSelected);
+          const keys=node?.frameRollKeys,index=Number(rollHandle.dataset.rollKey);
+          if(!keys||!Number.isInteger(index)||!keys[index])return;
+          const mode=node.frameRollMode,limit=graph.rollCurvePlot(keys,mode).limit;
+          this._vgRollDrag={id:this._vgSelected,index,keys,mode,limit,base:this._vgGraphJson,
+            dump:this._splineDump,draft:this._vgSharedDraft,pointerId:event.pointerId,preview:null};
+          this.$.vgProperties.setPointerCapture?.(event.pointerId);
+          event.preventDefault?.();
+        }catch(error){cancelRollDrag(this);status(this,String(error?.message||error),true);}
+        return;
+      }
+      if(this._vgRollDrag)return;
       const handle=closest(event.target,'[data-width-key]');
       if(!handle)return;
       const keys=graph.parseGraph(this._vgGraphJson).map.get(this._vgSelected)?.widthKeys;
@@ -2034,6 +2087,27 @@ const inspector={
       event.preventDefault?.();
     });
     this.$.vgProperties.addEventListener('pointermove',event=>{
+      const roll=this._vgRollDrag;
+      if(roll){
+        if(roll.pointerId!==event.pointerId)return;
+        if(!rollDragCurrent(this,roll)){cancelRollDrag(this);render(this);return;}
+        const svg=this.$.vgProperties.querySelector?.('.spl-vg-roll-svg');
+        const rect=svg?.getBoundingClientRect?.();
+        if(!rect||rect.width<=0||rect.height<=0)return;
+        const x=(event.clientX-rect.left)/rect.width*320,y=(event.clientY-rect.top)/rect.height*140;
+        if(!Number.isFinite(x)||!Number.isFinite(y))return;
+        const i=roll.index,keys=roll.keys;
+        const progress=i===0?0:i===keys.length-1?1:Math.max(keys[i-1].progress+.001,
+          Math.min(keys[i+1].progress-.001,Math.round((x-20)/280*1000)/1000));
+        const degrees=Math.max(-roll.limit,Math.min(roll.limit,Math.round((70-y)/54*roll.limit*10)/10));
+        roll.preview={progress,degrees};
+        const positions=keys.map((k,j)=>j===i?roll.preview:k);
+        const plot=graph.rollCurvePlot(positions,roll.mode,roll.limit);
+        const circle=svg.querySelector?.('[data-roll-key="'+i+'"]');
+        circle?.setAttribute?.('cx',plot.points[i].x);circle?.setAttribute?.('cy',plot.points[i].y);
+        svg.querySelector?.('[data-roll-line]')?.setAttribute?.('d',plot.path);
+        return;
+      }
       const drag=this._vgWidthDrag;
       if(!drag||drag.pointerId!==event.pointerId)return;
       const svg=this.$.vgProperties.querySelector?.('.spl-vg-width-svg');
@@ -2060,6 +2134,18 @@ const inspector={
         positions.map(k=>px(k)+','+py(k)).join(' '));
     });
     const finishWidthDrag=event=>{
+      const roll=this._vgRollDrag;
+      if(roll){
+        if(roll.pointerId!==event.pointerId)return;
+        const valid=rollDragCurrent(this,roll),value=roll.preview,old=roll.keys[roll.index];
+        cancelRollDrag(this);
+        if(event.type==='pointerup'&&valid&&value&&(value.progress!==old.progress||value.degrees!==old.degrees)){
+          // Restore the committed chart first; failed validation cannot leave a phantom preview.
+          render(this);
+          editGraph(this,'roll-key-set',{id:roll.id,index:roll.index,...value});
+        }else render(this);
+        return;
+      }
       const drag=this._vgWidthDrag;
       if(!drag||drag.pointerId!==event.pointerId)return;
       this._vgWidthDrag=null;
@@ -2073,6 +2159,7 @@ const inspector={
     };
     this.$.vgProperties.addEventListener('pointerup',finishWidthDrag);
     this.$.vgProperties.addEventListener('pointercancel',finishWidthDrag);
+    this.$.vgProperties.addEventListener('lostpointercapture',event=>{if(this._vgRollDrag)finishWidthDrag(event);});
     this.$.vgStage.addEventListener('pointerdown',event=>{
       const handle=closest(event.target,'[data-drag]');
       if(this._vgShared||this._vgSharedBusy||this._vgTextureMulti||this._vgDrag||!handle||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey)return;
@@ -2138,6 +2225,7 @@ const inspector={
     if(this.$?.vgLayoutDiagnostics)this.$.vgLayoutDiagnostics.textContent='';
     this._vgGraphJson=null;this._vgLayoutJson=null;
     this._vgPreviewLayout=null;setGraphSelection(this,null);renderGroupControls(this,null);
+    cancelRollDrag(this);
     this._vgPending=null;this._vgDrag=null;this._vgWidthDrag=null;this._vgRendered=false;
     this._vgShared=false;this._vgAssetIdentity=null;
     this._vgSharedDraft=null;this._vgSharedReview=null;this._vgSharedBusy=false;

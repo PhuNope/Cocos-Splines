@@ -678,6 +678,28 @@ function applyGraphEdit(json,action,details={}) {
       throw Error('Enable multi-key Roll first.');
     validateRollKeys(details.keys);
     target.frameRollKeys=clone(details.keys);
+  }else if(['roll-key-add','roll-key-remove','roll-key-set'].includes(action)){
+    const target=find(details.id);
+    if(!target||target.type!=='transform'||!target.frameRollKeys)
+      throw Error('Enable multi-key Roll first.');
+    const keys=target.frameRollKeys;
+    if(action==='roll-key-add'){
+      if(keys.length>=16)throw Error('Roll curve maximum is 16 keys.');
+      let index=1;
+      for(let i=2;i<keys.length;i++)if(keys[i].progress-keys[i-1].progress>keys[index].progress-keys[index-1].progress)index=i;
+      const a=keys[index-1],b=keys[index];
+      keys.splice(index,0,{progress:(a.progress+b.progress)/2,degrees:(a.degrees+b.degrees)/2});
+    }else{
+      const index=details.index;
+      if(!Number.isInteger(index)||index<0||index>=keys.length)throw Error('Invalid Roll key index.');
+      if(action==='roll-key-remove'){
+        if(index===0||index===keys.length-1)throw Error('Roll endpoint keys cannot be removed.');
+        keys.splice(index,1);
+      }else{
+        keys[index]={progress:details.progress,degrees:details.degrees};
+      }
+    }
+    validateRollKeys(keys);
   }else if(action==='width-keys-enable'){
     const target=find(details.id);
     if(!target||target.type!=='width')throw Error('Select a Width node.');
@@ -1141,6 +1163,39 @@ function renderGraphCanvas(graphJson,layoutJson,selectedId,pendingSource,focusMo
   return '<svg class="spl-vg-wires" width="'+size.width+'" height="'+size.height+
     '" viewBox="0 0 '+size.width+' '+size.height+'" aria-hidden="true">'+links+'</svg>'+nodes;
 }
+/** Pure plot geometry. Smoothstep is exactly a cubic with horizontal
+ * endpoint tangents; the drag range stays frozen until commit/cancel. */
+function rollCurvePlot(keys,mode,range){
+  validateRollKeys(keys);
+  const extent=Math.max(...keys.map(k=>Math.abs(k.degrees)));
+  const limit=range??Math.min(3960,Math.max(90,Math.ceil(extent*1.15/90)*90));
+  if(!finite(limit)||limit<=0||limit>3960)throw Error('Invalid Roll chart range.');
+  const xy=k=>({x:20+280*k.progress,y:70-54*k.degrees/limit});
+  const points=keys.map(xy);
+  let path='M'+points[0].x+' '+points[0].y;
+  for(let i=1;i<points.length;i++){
+    const a=points[i-1],b=points[i],dx=(b.x-a.x)/3;
+    path+=mode===1?' C'+(a.x+dx)+' '+a.y+' '+(b.x-dx)+' '+b.y+' '+b.x+' '+b.y:' L'+b.x+' '+b.y;
+  }
+  return {limit,points,path};
+}
+function renderRollKeyControls(n){
+  if(!n.frameRollKeys)return '<button type="button" data-roll-action="enable">Enable Multi-key Roll Curve (2–16 keys)</button>';
+  const keys=n.frameRollKeys,plot=rollCurvePlot(keys,n.frameRollMode);
+  return '<div class="spl-vg-width-keys"><strong>Roll keys ('+keys.length+')</strong>'+
+    '<div class="spl-vg-note">Closed: endpoint angles differ by whole turns. Angles are unwrapped.</div>'+
+    '<svg class="spl-vg-width-svg spl-vg-roll-svg" viewBox="0 0 320 140" width="320" height="140" role="img" aria-label="Roll curve key editor">'+
+    '<path d="M20 16V124H300 M20 70H300" fill="none" stroke="#647c8b"/>'+
+    '<text x="23" y="12" font-size="10" fill="#b0c4d0">+'+plot.limit+'°</text>'+
+    '<text x="23" y="137" font-size="10" fill="#b0c4d0">−'+plot.limit+'°</text>'+
+    '<path data-roll-line="1" d="'+plot.path+'" fill="none" stroke="#72c8e9" stroke-width="2"/>'+
+    plot.points.map((p,i)=>'<circle data-roll-key="'+i+'" cx="'+p.x+'" cy="'+p.y+'" r="6" fill="#e7bf7f" stroke="#233640" stroke-width="2"><title>'+keys[i].degrees+'° at '+keys[i].progress+'</title></circle>').join('')+
+    '</svg>'+keys.map((k,i)=>'<div class="spl-vg-width-row"><span>Key '+(i+1)+'</span>'+
+      '<label>Progress <input type="number" data-roll-field="progress" data-roll-index="'+i+'" min="0" max="1" step=".001" value="'+k.progress+'"'+(i===0||i===keys.length-1?' disabled':'')+'></label>'+
+      '<label>Degrees <input type="number" data-roll-field="degrees" data-roll-index="'+i+'" min="-3960" max="3960" step="any" value="'+k.degrees+'"></label>'+
+      '<button type="button" data-roll-action="remove" data-roll-index="'+i+'"'+(i===0||i===keys.length-1?' disabled':'')+'>×</button></div>').join('')+
+    '<button type="button" data-roll-action="add"'+(keys.length>=16?' disabled':'')+'>＋ Insert key</button></div>';
+}
 function renderWidthKeyControls(n){
   if(!n.widthKeys)return '<button type="button" data-width-action="enable">'+
     'Enable Multi-key Width Curve (2–16 keys)</button>';
@@ -1257,7 +1312,7 @@ function renderNodeParameters(graphJson,id){
     (n.meshInput?'<div class="spl-vg-source">Imported mesh: '+escapeHtml(n.meshInput)+'</div>':'')+
     (n.type==='mergeMesh'?'<div class="spl-vg-note">One output material; positions, normals and UVs preserved. No vertex welding.</div>':'')+
     (rows?'<div class="spl-vg-params">'+rows+'</div>':'')+
-    (n.type==='transform'&&n.frameRollKeys?'<div class="spl-vg-note">Roll keys ('+n.frameRollKeys.length+'): edit frameRollKeys in Graph JSON. Closed path endpoints must differ by whole turns.</div>':'')+
+    (n.type==='transform'?renderRollKeyControls(n):'')+
     (n.type==='width'?renderWidthKeyControls(n):n.type==='extrude'?renderProfileKeyControls(n)+renderProfileMaterialControls(n):'');
 }
 module.exports={TYPES,LIMITS,STAGE,inputPorts,inputLinks,parseGraph,validateGraph,applyGraphEdit,
@@ -1266,4 +1321,4 @@ module.exports={TYPES,LIMITS,STAGE,inputPorts,inputLinks,parseGraph,validateGrap
   GRAPH_ZOOM,clampGraphZoom,graphCameraViewport,graphCameraScroll,fitGraphCamera,graphDragDelta,
   BRANCH_CLIPBOARD_SCHEMA,exportGraphBranch,parseGraphBranch,parseBranchSlotMapping,planPasteGraphBranch,
   supportsGraphParameter,batchGraphParameterKeys,planBatchGraphParameter,REMOVABLE_GRAPH_TYPES,planBatchGraphRemoval,
-  GROUP_ARRANGEMENTS,arrangeGraphNodes,parseLayout,moveGraphNode,moveGraphNodes,cleanGraphLayout,renderGraphCanvas,renderNodeParameters};
+  GROUP_ARRANGEMENTS,arrangeGraphNodes,parseLayout,moveGraphNode,moveGraphNodes,cleanGraphLayout,renderGraphCanvas,renderNodeParameters,rollCurvePlot};

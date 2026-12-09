@@ -138,6 +138,50 @@ try{
  assert.equal(keys.length,3);
  assert(commits.slice(keyCommitStart).every(c=>c.key==='graphJson'));
  assert.equal(dump.value.graphLayoutJson.value,'{}');
+ // Roll visual integration: conversion, numeric edits, one-commit drag and stale cancellation.
+ const rollFixture=JSON.stringify({version:1,output:'output',nodes:[
+  {id:'source',type:'spline'},{id:'transform',type:'transform',input:'source',frameRoll:20,frameTwist:40,frameRollMode:1},
+  {id:'ribbon',type:'ribbon',input:'transform'},{id:'output',type:'output',input:'ribbon'}]});
+ dump.value.graphJson.value=rollFixture;panel.update.call(ui,dump);
+ ui.$.vgStage.events.click({target:card('transform')});
+ assert.match(ui.$.vgProperties.innerHTML,/data-roll-action="enable"/);
+ const clickRoll=(action,index)=>ui.$.vgProperties.events.click({target:{disabled:false,
+  dataset:{rollAction:action,rollIndex:String(index??0)},closest(sel){return sel==='[data-roll-action]'?this:null;}}});
+ const changeRoll=(field,index,value)=>ui.$.vgProperties.events.change({target:{value,
+  dataset:{rollField:field,rollIndex:String(index)},closest(sel){return sel==='[data-roll-field]'?this:null;}}});
+ const rollKeys=()=>model.parseGraph(dump.value.graphJson.value).map.get('transform').frameRollKeys;
+ const rollStart=commits.length;
+ clickRoll('enable');assert.deepEqual(rollKeys(),[{progress:0,degrees:20},{progress:1,degrees:60}]);
+ clickRoll('add');assert.deepEqual(rollKeys()[1],{progress:.5,degrees:40});
+ changeRoll('degrees',1,'-35');assert.equal(rollKeys()[1].degrees,-35);
+ changeRoll('progress',1,'0.3');assert.equal(rollKeys()[1].progress,.3);
+ assert.equal(commits.length,rollStart+4);
+ const rollSnapshot=dump.value.graphJson.value,rollCount=commits.length;
+ changeRoll('progress',0,'.1');changeRoll('degrees',1,'');changeRoll('degrees',1,'3961');clickRoll('remove',0);
+ assert.equal(commits.length,rollCount);assert.equal(dump.value.graphJson.value,rollSnapshot);
+ assert.match(ui.$.vgProperties.innerHTML,/data-roll-key="1"/);
+ const rollAttrs={};
+ const rollSvg={getBoundingClientRect(){return {left:0,top:0,width:320,height:140};},
+  querySelector(){return {setAttribute(k,v){rollAttrs[k]=v;}};}};
+ ui.$.vgProperties.querySelector=sel=>sel==='.spl-vg-roll-svg'?rollSvg:null;
+ const rollDown=id=>ui.$.vgProperties.events.pointerdown({target:{dataset:{rollKey:'1'},
+  closest(sel){return sel==='[data-roll-key]'?this:null;}},button:0,pointerId:id,preventDefault(){}});
+ const rollMove=id=>ui.$.vgProperties.events.pointermove({pointerId:id,clientX:160,clientY:43});
+ rollDown(7);rollMove(7);assert(rollAttrs.d);assert.equal(commits.length,rollCount);
+ ui.$.vgProperties.events.pointercancel({pointerId:7,type:'pointercancel'});
+ assert.equal(dump.value.graphJson.value,rollSnapshot);assert.equal(commits.length,rollCount);
+ rollDown(8);rollMove(8);ui.$.vgProperties.events.pointerup({pointerId:8,type:'pointerup'});
+ assert.equal(commits.length,rollCount+1);assert.deepEqual(rollKeys()[1],{progress:.5,degrees:45});
+ const afterRoll=dump.value.graphJson.value;
+ rollDown(9);rollMove(9);dump.value.graphJson.value=rollSnapshot;panel.update.call(ui,dump);
+ ui.$.vgProperties.events.pointerup({pointerId:9,type:'pointerup'});
+ assert.equal(commits.length,rollCount+1);assert.equal(dump.value.graphJson.value,rollSnapshot);
+ dump.value.graphJson.value=afterRoll;panel.update.call(ui,dump);
+ rollDown(10);rollMove(10);ui.$.vgProperties.events.lostpointercapture({pointerId:10,type:'lostpointercapture'});
+ assert.equal(commits.length,rollCount+1);
+ clickRoll('remove',1);assert.equal(rollKeys().length,2);
+ assert(commits.slice(rollStart).every(c=>c.key==='graphJson'));
+ assert.equal(dump.value.graphLayoutJson.value,'{}');
  panel.close.call(ui);
  assert(require(root+'/package.json').scripts.test.includes(
   'geometry-graph-width-taper-inspector-v2.test.cjs'));
@@ -185,4 +229,13 @@ try{
   const mixed=JSON.parse(edited);mixed.nodes[1].frameTwist=0;
   assert.throws(()=>model.parseGraph(JSON.stringify(mixed)),/cannot mix/);
   assert.throws(()=>model.applyGraphEdit(enabled,'roll-keys-set',{id:'transform',keys:[keys[0],{progress:1,degrees:3961}]}));
+ }
+ // Chart plot matches the interpolation contract and stays bounded.
+ {
+  const keys=[{progress:0,degrees:0},{progress:.5,degrees:90},{progress:1,degrees:-90}];
+  const linear=model.rollCurvePlot(keys,0),smooth=model.rollCurvePlot(keys,1);
+  assert.equal(linear.limit,180);assert.deepEqual(linear.points,smooth.points);
+  assert.match(linear.path,/ L/);assert.match(smooth.path,/ C/);
+  assert.equal(model.rollCurvePlot(keys,1,360).limit,360);
+  assert.throws(()=>model.rollCurvePlot(keys,0,0));
  }
