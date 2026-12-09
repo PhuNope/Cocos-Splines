@@ -459,6 +459,57 @@ try {
       }
       const tick=dt=>{f.update(dt);controller.lateUpdate(dt);};
       try{
+
+        // Selected editor guide is authored, read-only and bounded, even
+        // when the actual follower is stopped at a different progress.
+        const {buildItineraryGuide}=require(path.join(out,'Editor','SplineRouteControllerGizmos.js'));
+        controller.gizmoPreviewProgress=.3;
+        const guideReport=controller.previewAuthoredItineraryGuide();
+        assert.equal(guideReport.status,'reachable');
+        const guide=buildItineraryGuide(guideReport,12,.18);
+        assert.deepEqual(guide.markers.map(m=>m.ordinal),[0,1,2,1]);
+        assert(guide.lines.some(l=>l.kind==='forward'&&l.to.x>l.from.x));
+        assert(guide.lines.some(l=>l.kind==='backward'&&l.to.x<l.from.x));
+        assert(guide.lines.some(l=>l.kind==='transfer'));
+        assert(guide.lines.some(l=>l.kind==='return'&&l.to.x>l.from.x));
+        assert.throws(()=>buildItineraryGuide(guideReport,33,.18),/settings/);
+        const closedRoad={...forward,closed:true};
+        const seam={...guideReport,legs:[{...guideReport.legs[0],from:{spline:closedRoad,progress:.9},
+          to:{spline:closedRoad,progress:.1},route:{steps:[
+            {kind:'travel',splineId:closedRoad.node.uuid,fromProgress:.9,toProgress:1,direction:1,distance:1},
+            {kind:'travel',splineId:closedRoad.node.uuid,fromProgress:1,toProgress:0,direction:1,distance:0},
+            {kind:'travel',splineId:closedRoad.node.uuid,fromProgress:0,toProgress:.1,direction:1,distance:1}
+          ],splines:new Map([[closedRoad.node.uuid,closedRoad]])}}]};
+        const seamGuide=buildItineraryGuide(seam,12,.18);
+        assert(seamGuide.lines.every(l=>Math.abs(l.to.x-l.from.x)<2),'Do not connect the closed seam as a travel chord');
+        const priorGizmo=globalThis.Gizmos3D,priorEditor=env.EDITOR_NOT_IN_PREVIEW,draws=[];
+        try{
+          globalThis.Gizmos3D={beginColor:(owner,color)=>assert.equal(owner,controller.node),
+            drawLine:(owner,a,b)=>draws.push([a,b]),drawSphere:(owner,p)=>draws.push([p])};
+          controller.showGizmos=true;controller.onDrawGizmosSelected();assert.equal(draws.length,0);
+          env.EDITOR_NOT_IN_PREVIEW=true;controller.showGizmos=false;controller.onDrawGizmosSelected();assert.equal(draws.length,0);
+          controller.showGizmos=true;controller.onDrawGizmosSelected();assert(draws.length>0);
+          const count=draws.length;assert.equal(controller.state,'idle');assert.equal(lease.followerControllerOwner(f),undefined);
+          near(f.currentProgress,.3);assert.equal(controller.waypoints,rows);assert.equal(cycleGate.count(high,1),0);
+          controller.waypoints=Array(9).fill(rows[0]);controller.onDrawGizmosSelected();assert.equal(draws.length,count);
+          controller.waypoints=rows;controller.gizmoPreviewProgress=NaN;controller.onDrawGizmosSelected();assert.equal(draws.length,count);
+          controller.gizmoPreviewProgress=.3;
+          const originalPosition=backward.evaluateWorldPosition;
+          backward.evaluateWorldPosition=p=>p===.5?new Vec3(NaN,0,0):originalPosition(p);
+          controller.onDrawGizmosSelected();assert.equal(draws.length,count);
+          backward.evaluateWorldPosition=originalPosition;
+          // Unreachable and unchecked legs have markers but no invented path.
+          high.connections[1].exitDirection=1;
+          const blocked=buildItineraryGuide(controller.previewAuthoredItineraryGuide(),12,.18);
+          // Planner may select a forward arrival; a disabled source link
+          // at both junctions removes every path to the second waypoint.
+          high.enabled=false;low.enabled=false;
+          const unreachable=buildItineraryGuide(controller.previewAuthoredItineraryGuide(),12,.18);
+          assert(unreachable.markers.some(m=>m.kind==='unreachable'));
+          assert(unreachable.markers.some(m=>m.kind==='unchecked'));
+          high.enabled=true;low.enabled=true;high.connections[1].exitDirection=2;
+          globalThis.Gizmos3D=undefined;assert.doesNotThrow(()=>controller.onDrawGizmosSelected());
+        }finally{globalThis.Gizmos3D=priorGizmo;env.EDITOR_NOT_IN_PREVIEW=priorEditor;controller.waypoints=rows;}
         const plan=controller.prepareDirectionalItinerary();assert.equal(plan.status,'reachable',plan.message);
         assert(plan.requiresCycleClosure);assert.deepEqual(plan.order,[0,1]);
         assert.deepEqual(plan.preview.legs.map(l=>l.arrivalDirection),[1,-1,1]);

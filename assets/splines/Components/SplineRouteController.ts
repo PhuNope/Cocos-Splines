@@ -1,5 +1,7 @@
 import {_decorator,Component,Enum} from 'cc';
 import {EDITOR_NOT_IN_PREVIEW} from 'cc/env';
+import {registerGizmos} from 'db://cocos-gizmos/RegisterGizmos';
+import {SplineRouteControllerGizmos} from '../Editor/SplineRouteControllerGizmos';
 import {SplineContainer} from '../Core/SplineContainer';
 import {SplinePositionMode,toNormalizedDistance} from '../Core/SplinePosition';
 import {SplineAnimate,JunctionMode,RouteCostSpace} from './SplineAnimate';
@@ -51,6 +53,7 @@ const active=(s:SplineContainer|null|undefined):s is SplineContainer=>!!s&&s.ena
  */
 @ccclass('Splines.SplineRouteController')
 @menu('Splines/Spline Route Controller')
+@registerGizmos(SplineRouteControllerGizmos)
 export class SplineRouteController extends Component {
     @property({type:SplineAnimate,tooltip:'Existing follower. Disable its Play On Start when the itinerary owns startup.'}) follower:SplineAnimate|null=null;
     @property({type:[SplineRouteWaypoint]}) waypoints:SplineRouteWaypoint[]=[];
@@ -59,6 +62,11 @@ export class SplineRouteController extends Component {
     @property({tooltip:'Validate the complete greedy itinerary before starting (including repeat return).'} ) requireReachableItinerary=false;
     @property({min:0,max:32,step:1,tooltip:'Automatic retries per waypoint after unreachable route or owned follower stop; 0 disables.'}) maxRouteRetries=0;
     @property({min:.05,max:60,tooltip:'Seconds between retry attempts.'}) retryDelay=1;
+    @property({tooltip:'Selected-only authored itinerary guide in Edit Mode. Does not start the follower.'}) showGizmos=false;
+    @property({range:[0,1,.001],slide:true,tooltip:'Hypothetical normalized centerline distance on the follower authored source.'}) gizmoPreviewProgress=0;
+    @property({tooltip:'Hypothetical backward travel in Edit Mode.'}) gizmoReverse=false;
+    @property({min:4,max:32,step:1,tooltip:'Maximum line subdivisions per route travel step.'}) gizmoSamples=12;
+    @property({min:.02,max:2,tooltip:'Waypoint and direction marker size in world units.'}) gizmoMarkerSize=.18;
     private retryCount=0;
     private retryBudget=0;
     private retryInterval=1;
@@ -112,6 +120,17 @@ export class SplineRouteController extends Component {
     public previewItinerary(startIndex=0):ItineraryPreview<SplineContainer>{
         const f=this.follower;if(!this.live(f)||!active(f.currentSpline))throw Error('Route preview requires an active follower source.');
         return this.preview(f,Array.from(this.waypoints,w=>this.readWaypoint(w)),startIndex,this.repeat);
+    }
+    /** Bounded authoring-only guide; never depends on the live follower pose
+     * or an active command. Optimized recommendations use the explicit API. */
+    public previewAuthoredItineraryGuide():ItineraryPreview<SplineContainer>{
+        const f=this.follower;
+        if(!this.live(f)||!active(f.spline)||!Array.isArray(this.waypoints)||this.waypoints.length<1||this.waypoints.length>8)
+            throw Error('Itinerary guide requires a valid authored source and 1–8 waypoints.');
+        return previewSplineItinerary({spline:f.spline,progress:this.gizmoPreviewProgress},this.gizmoReverse?-1:1,
+            Array.from(this.waypoints,w=>this.readWaypoint(w)),0,this.repeat,
+            f.routeCostSpace===RouteCostSpace.World?'world':'local',
+            (from,dir,to)=>f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress));
     }
     /** Read-only order recommendation for at most eight remaining waypoints.
      * Does not reorder serialized rows, acquire a lease or start movement.

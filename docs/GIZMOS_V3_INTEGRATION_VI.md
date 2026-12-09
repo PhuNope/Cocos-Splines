@@ -25,3 +25,7 @@ Mock TypeScript compile và test có hỗ trợ import chính thức bằng load
 Smoke test: bật cả hai extension → chọn Container (curve) → chọn Knot (2 tangent handles, rotation gizmos) → kéo mỗi bên, đổi mode từ AutoSmooth, Escape, Undo/Redo, save/reopen scene, thử XY2D và XZ2D/3D, thử parent non-uniform scale và build game.
 
 Phase 1.3 đã chuyển Road/Extrude/MeshDeform/JunctionMesh/ObjectBender sang Editor/SplineMeshDrawers.ts và Modifiers sang Editor/SplineModifierGizmos.ts. Core/SplineMeshGizmos.ts chỉ còn hàm buildMeshGizmoLines (pure data).
+
+## Route itinerary guide (5.2b5)
+
+Chọn SplineRouteController trong Scene (Edit Mode), bật Show Gizmos. Gizmo Preview Progress là normalized centerline distance trên spline đã khai báo của follower, Gizmo Reverse là hướng giả định. Guide đọc thứ tự waypoint đã khai báo (1–8), xanh lá forward, tím backward, vàng Junction transfer, xanh dương return, cyan waypoint, đỏ unreachable, xám unchecked, trắng start. Số vạch trên marker là thứ tự ghé (return đánh dấu 1); dùng Gizmo Marker Size và Gizmo Samples để điều chỉnh. Đây là đường centerline chẩn đoán theo greedy planner, không phải trajectory/traffic forecast hoặc directional cycle proof. Không chạy DP mỗi redraw, không thay đổi pose, route, queue hay Scene. Guide builder có thể nhận optimized report đã tính sẵn cho workflow tiếp theo. Giới hạn 256 steps, 2048 geometry evaluations, 4096 lines; invalid/over-budget không vẽ. Native 2D/3D visibility NOT RUN.
