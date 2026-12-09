@@ -111,6 +111,38 @@ try{
    speedup:ratio(stats(samples.reference).medianMs,stats(samples.shared).medianMs)};
   console.log('RESTRICTION PROFILE '+name+' '+JSON.stringify(restriction[name]));
  }
+ // Same-run isolated arc construction profile, without proof timing.
+ const {loadArcSessionPair}=require(path.join(root,'tests/fixtures/arc-session-reference.cjs'));
+ const arcPair=loadArcSessionPair(path.join(tmp,'SplineCubicDeviation.js'));
+ const M=require(path.join(tmp,'SplineMath.js'));
+ const correspondence={};
+ for(const n of [128,512]){
+  const lut=M.buildArcLUT(straight(n),false,32);
+  const d=lut.total,cuts=[0,d*.2134567,d*.6123456,d],shifted=[0,d*.1,...cuts.slice(1)];
+  for(const [mode,capacity,sequence] of [
+   ['missNoStore',1,[cuts,cuts]],['admitThenHit',32768,[cuts,cuts]],
+   ['mixed',32768,[cuts,shifted,cuts]]]){
+   const samples={reference:[],packed:[]},methods={reference:arcPair.reference,packed:arcPair.optimized};
+   const run=name=>{
+    const session=methods[name](lut,capacity);
+    return {results:sequence.map(x=>session.build(x)),stats:session.stats()};
+   };
+   const expected=run('reference');assert.deepEqual(run('packed'),expected);
+   for(let round=-1;round<5;round++){
+    for(const name of round%2===0?['reference','packed']:['packed','reference']){
+     const start=performance.now(),last=run(name),elapsed=performance.now()-start;
+     assert.deepEqual(last,expected);if(round>=0)samples[name].push(elapsed);
+    }
+   }
+   const name=n+'_'+mode,statsRef=expected.stats;
+   correspondence[name]={sourceKnots:n,capacity,builds:sequence.length,cache:statsRef,
+    packedNumericPayloadBytes:statsRef.storedPieces*5*8,
+    missPieceObjects:{reference:statsRef.builtPieces*6,packed:statsRef.builtPieces*3},
+    latency:{reference:stats(samples.reference),packed:stats(samples.packed)},
+    speedup:ratio(stats(samples.reference).medianMs,stats(samples.packed).medianMs)};
+   console.log('CORRESPONDENCE PROFILE '+name+' '+JSON.stringify(correspondence[name]));
+  }
+ }
  const report={};
  for(const s of scenarios){
   const original=JSON.stringify(s.source),options={tolerance:s.tolerance,samplesPerCurve:steps,
@@ -219,7 +251,7 @@ try{
   environment:'node-headless-not-native-cocos',node:process.version,platform:process.platform,
   arch:process.arch,commit:process.env.GITHUB_SHA||process.env.BUILD_SHA||null,
   notes:'Wall-clock timings are observational. Seed and complete are independent runs; their difference is not an isolated pruning timing. Work counts gate CI.',
-  subdivision,restriction,scenarios:report},null,2)+'\n');
+  subdivision,restriction,correspondence,scenarios:report},null,2)+'\n');
  const fmt=n=>n===null?'n/a':n.toFixed(3);
  const md=['# Adaptive performance comparison','',
   'Node headless only; timing is observational, not a native Creator SLA.',
@@ -238,7 +270,9 @@ try{
   fmt(row.latency.workspace.medianMs),fmt(row.speedup)].join(' | ')+' |');
  md.push('','## Cubic restriction microprofile','','| Case | Reference ms | Shared ms | Speedup | Point lerps (reference → shared) |','|---|---:|---:|---:|---:|');
  for(const [name,row] of Object.entries(restriction))md.push('| '+[name,fmt(row.latency.reference.medianMs),fmt(row.latency.shared.medianMs),fmt(row.speedup),row.pointLerps.reference+' → '+row.pointLerps.shared].join(' | ')+' |');
- md.push('','Every cache variant and subdivision reference must produce identical proof results. Cache entry counts are not measured heap bytes.',
+ md.push('','## Arc correspondence allocation microprofile','','| Case | Object-cache ms | Packed-cache ms | Speedup | Miss piece/range objects (reference → packed) | Packed numeric payload bytes |','|---|---:|---:|---:|---:|---:|');
+ for(const [name,row] of Object.entries(correspondence))md.push('| '+[name,fmt(row.latency.reference.medianMs),fmt(row.latency.packed.medianMs),fmt(row.speedup),row.missPieceObjects.reference+' → '+row.missPieceObjects.packed,row.packedNumericPayloadBytes].join(' | ')+' |');
+ md.push('','Object counts are structural counts on cache misses only. Numeric payload excludes typed array, Map and engine overhead; not a heap measurement.','Every cache variant and subdivision reference must produce identical proof results. Cache entry counts are not measured heap bytes.',
   'Default adaptive admission skips storing first-candidate results; eager variants preserve the previous policy for comparison. Workload-aware default caps use source cell count and logical work budget; deferred fixed isolates capacity effects.','');
  const summary=md.join('\n');
  fs.writeFileSync(path.join(root,'builds','adaptive-profile-v2.md'),summary);

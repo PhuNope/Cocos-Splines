@@ -488,7 +488,9 @@ export function createArcCorrespondenceSession(lut:ArcLUT,capacity=32768,deferFi
     const grid:ArcLUT={...lut,ts:lut.ts.slice(),lengths:lut.lengths.slice()};
     const lengths=grid.lengths,steps=grid.steps;
     const hasStationary=lengths.some((d,i)=>i>0&&d===lengths[i-1]);
-    const blocks=new Map<string,CubicCorrespondencePiece[]>();
+    // Packed private numeric snapshots, five binary64 values per piece.
+    // No mutable returned range aliases cache storage.
+    const stride=5,blocks=new Map<string,Float64Array>();
     let calls=0,spanHits=0,spanMisses=0,builtPieces=0,reusedPieces=0,fallbackCalls=0,storedPieces=0;
     // Upper bound chooses the NEXT source cell at an exact grid boundary.
     function cellIndex(d:number):number {
@@ -496,8 +498,8 @@ export function createArcCorrespondenceSession(lut:ArcLUT,capacity=32768,deferFi
         while(lo<hi){const mid=(lo+hi+1)>>>1;if(lengths[mid]<=d)lo=mid;else hi=mid-1;}
         return Math.min(n-1,lo);
     }
-    function buildSpan(start:number,end:number):CubicCorrespondencePiece[]{
-        const block:CubicCorrespondencePiece[]=[];
+    function appendSpan(start:number,end:number,targetIndex:number,pieces:CubicCorrespondencePiece[]):number{
+        const offset=pieces.length;
         let i=cellIndex(start),d=start,tu=0;
         const at=(from:number,to:number,a:number,b:number,value:number,previous:number)=>
             value===b?to:Math.max(previous,Math.min(to,from+(to-from)*((value-a)/(b-a))));
@@ -508,12 +510,21 @@ export function createArcCorrespondenceSession(lut:ArcLUT,capacity=32768,deferFi
             if(!(next>d))throw Error('Arc correspondence distance did not advance.');
             const sTo=at(from,to,lengths[i],lengths[i+1],next,su),tTo=at(0,1,start,end,next,tu);
             if(su===sTo&&tu===tTo)throw Error('Arc correspondence lost parameter progress.');
-            if(block.length>=maxCorrespondencePieces)throw Error('Arc correspondence exceeds piece budget.');
-            block.push({source:{segment:Math.floor(i/steps),from:su,to:sTo},target:{segment:0,from:tu,to:tTo}});
+            if(pieces.length>=maxCorrespondencePieces)throw Error('Arc correspondence exceeds piece budget.');
+            pieces.push({source:{segment:Math.floor(i/steps),from:su,to:sTo},target:{segment:targetIndex,from:tu,to:tTo}});
             d=next;su=sTo;tu=tTo;
             if(d===lengths[i+1]&&d<end){i++;from=(i%steps)/steps;to=(i%steps+1)/steps;su=from;}
         }
-        return block;
+        return pieces.length-offset;
+    }
+    function packSpan(pieces:CubicCorrespondencePiece[],offset:number,count:number):Float64Array{
+        const data=new Float64Array(count*stride);
+        for(let i=0;i<count;i++){
+            const p=pieces[offset+i],j=i*stride;
+            data[j]=p.source.segment;data[j+1]=p.source.from;data[j+2]=p.source.to;
+            data[j+3]=p.target.from;data[j+4]=p.target.to;
+        }
+        return data;
     }
     return {
         build(targetDistances:readonly number[]):ArcCorrespondence {
@@ -526,14 +537,22 @@ export function createArcCorrespondenceSession(lut:ArcLUT,capacity=32768,deferFi
             const pieces:CubicCorrespondencePiece[]=[],targetCount=targetDistances.length-1;
             for(let i=0;i<targetCount;i++){
                 const lo=targetDistances[i],hi=targetDistances[i+1],key=numberKey(lo)+':'+numberKey(hi);
-                let block=blocks.get(key);
-                if(block){spanHits++;reusedPieces+=block.length;}
-                else{
-                    spanMisses++;block=buildSpan(lo,hi);builtPieces+=block.length;
-                    if(storedPieces+block.length<=capacity){blocks.set(key,block);storedPieces+=block.length;}
+                const block=blocks.get(key);
+                if(block){
+                    const count=block.length/stride;
+                    spanHits++;reusedPieces+=count;
+                    if(pieces.length+count>maxCorrespondencePieces)throw Error('Arc correspondence exceeds piece budget.');
+                    for(let j=0;j<block.length;j+=stride)
+                        pieces.push({source:{segment:block[j],from:block[j+1],to:block[j+2]},
+                            target:{segment:i,from:block[j+3],to:block[j+4]}});
+                }else{
+                    spanMisses++;
+                    const offset=pieces.length,count=appendSpan(lo,hi,i,pieces);
+                    builtPieces+=count;
+                    if(storedPieces+count<=capacity){
+                        blocks.set(key,packSpan(pieces,offset,count));storedPieces+=count;
+                    }
                 }
-                if(pieces.length+block.length>maxCorrespondencePieces)throw Error('Arc correspondence exceeds piece budget.');
-                for(const p of block)pieces.push({source:{...p.source},target:{...p.target,segment:i}});
             }
             validateCoverage(pieces,'source',grid.segments);
             validateCoverage(pieces,'target',targetCount);

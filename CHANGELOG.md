@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Reduce Arc Correspondence cache-miss piece allocations and retain packed numeric span snapshots; add exact reference comparisons and microprofile.
+
 - Share outward-rounded cubic blossom restriction intermediates without changing certified results; add frozen-reference parity and microprofile.
 
 - Repair Roll QA Gallery typecheck and add bounded native Roll evidence review CLI and tests.

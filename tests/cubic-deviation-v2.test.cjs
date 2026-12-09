@@ -239,6 +239,32 @@ try{
  const offArc=createArcCorrespondenceSession(uniformLut,0);
  assert.deepEqual(offArc.build([0,6]),arcPairs(uniformLut,[0,6]));
  assert.equal(offArc.stats().fallbackCalls,1);
+ // Packed cache parity with the former object cache, including mutable
+ // output isolation, stationary fallback and exact successful-call counters.
+ const {loadArcSessionPair}=require('./fixtures/arc-session-reference.cjs');
+ const arcPair=loadArcSessionPair(path.join(tmp,'Core/SplineCubicDeviation.js'));
+ for(const grid of [uniformLut,nonDyadic,loopLut,flatLut]){
+  for(const capacity of [0,1,8,128,65536])for(const deferred of [false,true]){
+   const a=arcPair.optimized(grid,capacity,deferred),b=arcPair.reference(grid,capacity,deferred);
+   const total=grid.total,cuts=[0,total*.123456789,total*.731234567,total];
+   const sequence=[[0,total],cuts,cuts,[0,total*.05,...cuts.slice(1)],cuts,[0,0,total,total]];
+   for(let i=0;i<12;i++)sequence.push([0,...Array.from({length:1+i%7},()=>((rand()+2)/4)*total),total].sort((x,y)=>x-y));
+   for(const distances of sequence){
+    const actual=a.build(distances),expected=b.build(distances);
+    assert.deepEqual(actual,expected);assert.deepEqual(a.stats(),b.stats());
+    assert.deepEqual(actual,arcPairs(grid,distances));
+    actual.pieces[0].source.segment=999;actual.pieces[0].source.from=-1;
+    actual.pieces[0].target.segment=999;actual.pieces[0].target.to=-1;
+    actual.pieces.pop();
+    assert.deepEqual(a.build(distances),b.build(distances));assert.deepEqual(a.stats(),b.stats());
+   }
+  }
+ }
+ const maxN=65536,capGrid={...uniformLut,segments:256,steps:256,total:maxN,
+  ts:Array.from({length:maxN+1},(_,i)=>i/maxN),lengths:Array.from({length:maxN+1},(_,i)=>i)};
+ const capArc=arcPair.optimized(capGrid,65536);
+ assert.throws(()=>capArc.build([0,.5,maxN]),/piece budget/);
+ assert.deepEqual(capArc.build([0,maxN]),arcPairs(capGrid,[0,maxN]));
  // Explicit affine linear metric is applied to the interval difference.
  const matrix=[0,-3,0,2,0,0,0,0,.5];
  const offset=[v(1),v(1),v(1),v(1)];
