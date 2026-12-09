@@ -167,3 +167,15 @@ for(const field of ['follower','waypoints','repeat','maxRouteRetries','gizmoPrev
 assert(routeInspector.template.includes('Optimize &amp; Preview'));
 assert.match(routeInspector.formatPlan({status:'reachable',message:'OK',token:1,order:[1,0],cost:4,distance:3,switchCount:1,dwellSeconds:2,costSpace:'local',repeat:false}),/2 → 1/);
 assert.throws(()=>routeInspector.formatPlan({status:'reachable',message:'OK',token:1,order:[0,0]}),/Invalid/);
+
+assert(routeInspector.template.includes('Compare Directions'));
+const comparisonBase={status:'reachable',message:'OK',token:2,order:[0,1],cost:6,distance:5,switchCount:1,dwellSeconds:2,costSpace:'local',repeat:true,directional:false,requiresCycleClosure:false};
+const comparison={...comparisonBase,directional:true,requiresCycleClosure:true,cost:7,arrivals:[1,-1,1],ordinary:comparisonBase};
+const comparisonText=routeInspector.formatComparison(comparison);
+assert.match(comparisonText,/Backward \(-1\)/);
+assert.match(comparisonText,/Return direction matches first arrival/);
+assert.match(comparisonText,/Preview only/);
+assert.match(comparisonText,/1\.000/);
+assert.throws(()=>routeInspector.formatComparison({...comparison,arrivals:[1,-1,-1]}),/arrival sequence/);
+assert.throws(()=>routeInspector.formatComparison({...comparison,requiresCycleClosure:false}),/comparison/);
+assert.match(routeInspector.formatComparison({...comparison,status:'unreachable',message:'No closed cycle',order:[]}),/No closed cycle/);

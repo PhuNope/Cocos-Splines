@@ -147,25 +147,30 @@ export class SplineRouteController extends Component {
             policy:[f.routeCostSpace,f.routeTransferPenalty,f.routeMaxWorldGap],
             rows:this.waypoints.map(w=>[w,w.spline,w.positionMode,w.progress,w.distance,w.dwellSeconds,this.readWaypoint(w).progress])};
     }
-    private optimizeAuthored(before:OrderSnapshot):OrderPreview{
+    private optimizeAuthored(before:OrderSnapshot,directional=false):OrderPreview{
         const f=before.follower;
         return previewOptimizedSplineItinerary({spline:before.source,progress:before.progress},before.direction,
             this.waypoints.map(w=>this.readWaypoint(w)),0,before.repeat,
             f.routeCostSpace===RouteCostSpace.World?'world':'local',
-            (from,dir,to)=>f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress));
+            (from,dir,to)=>f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress),
+            directional?(from,dir,to,arrival)=>f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress,arrival):undefined,
+            directional&&before.repeat);
     }
     /** Only an explicit Inspector action runs subset optimization. The
      * result is retained in memory, never serialized or used to move a follower. */
-    public prepareAuthoredWaypointOrder():{token:number;report:OrderPreview}{
+    public prepareAuthoredWaypointOrder(directional=false):{token:number;report:OrderPreview;ordinary:OrderPreview|null}{
         this.authoredOrder=null;
-        const before=this.authoredOrderSnapshot(),report=this.optimizeAuthored(before);
+        if(typeof directional!=='boolean')throw Error('Invalid authored optimization mode.');
+        const before=this.authoredOrderSnapshot(),ordinary=directional?this.optimizeAuthored(before):null,
+            report=this.optimizeAuthored(before,directional);
         if(!equalOrderSnapshot(before,this.authoredOrderSnapshot()))throw Error('Authored configuration changed during optimization.');
         const token=++authoredOrderSerial;
         if(report.status==='reachable'&&report.preview)this.authoredOrder={token,report,snapshot:before,signature:orderSignature(report)};
-        return {token,report};
+        return {token,report,ordinary};
     }
     public clearAuthoredWaypointOrder():void{this.authoredOrder=null;}
-    /** Revalidate the selected order using at most nine greedy leg queries.
+    /** Revalidate the selected order using at most nine leg queries with
+     * the originally selected directions, when present.
      * No subset DP on redraw. Invalid/stale optimization emits no guide. */
     public previewSelectedItineraryGuide():ItineraryPreview<SplineContainer>{
         const saved=this.authoredOrder;
@@ -173,11 +178,18 @@ export class SplineRouteController extends Component {
         const before=this.authoredOrderSnapshot();
         if(!equalOrderSnapshot(saved.snapshot,before)||orderSignature(saved.report)!==saved.signature)
             throw Error('Optimized itinerary is stale. Optimize or clear preview.');
-        const f=before.follower,order=saved.report.order;
+        const f=before.follower,order=saved.report.order,expected=saved.report.preview!.legs;
+        let legIndex=0;
         const preview=previewSplineItinerary({spline:before.source,progress:before.progress},before.direction,
             order.map(i=>this.readWaypoint(this.waypoints[i])),0,before.repeat,
             f.routeCostSpace===RouteCostSpace.World?'world':'local',
-            (from,dir,to)=>f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress));
+            (from,dir,to)=>{
+                const arrival=expected[legIndex++]?.arrivalDirection;
+                if(saved.report.alternativeArrivalDirections&&(arrival!==1&&arrival!==-1))
+                    throw Error('Missing optimized arrival direction.');
+                return f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress,
+                    saved.report.alternativeArrivalDirections?arrival!:undefined);
+            });
         for(const leg of preview.legs)leg.waypointIndex=order[leg.waypointIndex];
         if(orderSignature({...saved.report,preview})!==saved.signature)
             throw Error('Optimized itinerary geometry is stale. Optimize or clear preview.');
@@ -190,6 +202,7 @@ export class SplineRouteController extends Component {
         const rejected=(message:string):WaypointOrderApplyResult=>({status:'rejected',message,order:[]});
         if(!saved||saved.token!==token)return rejected('Unknown or stale authored recommendation.');
         this.authoredOrder=null;
+        if(saved.report.alternativeArrivalDirections)return rejected('Directional preview cannot be applied to authored waypoint rows.');
         try{
             const before=this.authoredOrderSnapshot();
             if(!equalOrderSnapshot(saved.snapshot,before)||orderSignature(saved.report)!==saved.signature)

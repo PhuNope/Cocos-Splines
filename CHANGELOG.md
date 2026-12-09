@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Compare ordinary and directional optimized itineraries in the Inspector, including repeat closure and read-only constrained route gizmos.
+
 - Add explicit Route Controller Inspector optimization, selected preview and confirmed authored waypoint-order application.
 
 - Draw bounded selected-only authored route itinerary guides using Cocos-Gizmos v3, with direction arrows, transfer/return and reachability markers.

@@ -2944,9 +2944,10 @@ const methods={
                     dispatched?'Batch outcome unknown. Inspect the Scene before retrying: ':'')+String(error?.message||error)};
         }finally{populationBatchEditBusy=false;}
     },
-    async queryAuthoredItineraryOrder(uuid){
+    async queryAuthoredItineraryOrder(uuid,directional=false){
         try{if(selected().length!==1||selected()[0]!==uuid)throw Error('Select one Route Controller.');
-            const r=await invokeScene('queryAuthoredItineraryOrder',uuid);
+            if(typeof directional!=='boolean')throw Error('Invalid itinerary optimization mode.');
+            const r=await invokeScene('queryAuthoredItineraryOrder',uuid,directional);
             if(selected().length!==1||selected()[0]!==uuid)throw Error('Selection changed; optimize again.');
             return r;
         }catch(e){return {ok:false,error:String(e?.message||e)};}

@@ -1468,12 +1468,18 @@ function authoredItineraryController(uuid){
     if(matches.length!==1||matches[0].enabled===false||matches[0].isValid===false)throw Error('Expected exactly one active Route Controller.');
     return matches[0];
 }
-function queryAuthoredItineraryOrder(uuid){
+function queryAuthoredItineraryOrder(uuid,directional=false){
     try{
-        const {token,report}=authoredItineraryController(uuid).prepareAuthoredWaypointOrder();
-        const p=report.preview;
-        return {ok:true,token,status:report.status,message:report.message,order:[...report.order],repeat:report.fixedFirst,
-            ...(p?{cost:p.cost,distance:p.distance,switchCount:p.switchCount,dwellSeconds:p.dwellSeconds,costSpace:p.costSpace}:{})};
+        if(typeof directional!=='boolean')throw Error('Invalid itinerary optimization mode.');
+        const {token,report,ordinary}=authoredItineraryController(uuid).prepareAuthoredWaypointOrder(directional);
+        const summarize=r=>{
+            const p=r.preview;
+            return {token,status:r.status,message:r.message,order:[...r.order],repeat:r.fixedFirst,
+                directional:r.alternativeArrivalDirections,requiresCycleClosure:r.requiresCycleClosure,
+                ...(p?{cost:p.cost,distance:p.distance,switchCount:p.switchCount,dwellSeconds:p.dwellSeconds,costSpace:p.costSpace,
+                    arrivals:p.legs.map(l=>l.arrivalDirection)}:{})};
+        };
+        return {ok:true,...summarize(report),...(ordinary?{ordinary:summarize(ordinary)}:{})};
     }catch(e){return {ok:false,error:String(e?.message||e)};}
 }
 function clearAuthoredItineraryOrder(uuid){

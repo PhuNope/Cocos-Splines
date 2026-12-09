@@ -529,6 +529,26 @@ try {
           assert.equal(controller.applyAuthoredWaypointOrder(unchanged.token).status,'unchanged');assert.equal(controller.waypoints,sameRows);
           controller.clearAuthoredWaypointOrder();controller.repeat=true;controller.waypoints=rows;
           assert.equal(lease.followerControllerOwner(f),undefined);assert(!f.isPlaying);near(f.currentProgress,.3);
+
+          // Directional preview uses the same authored anchor as the
+          // order-only baseline; repeat requires matching first/return.
+          const directional=controller.prepareAuthoredWaypointOrder(true);
+          assert.equal(directional.report.status,'reachable');
+          assert.equal(directional.ordinary.status,'reachable');
+          assert(directional.report.requiresCycleClosure);
+          assert.deepEqual(directional.report.preview.legs.map(l=>l.arrivalDirection),[1,-1,1]);
+          const selectedGuide=controller.previewSelectedItineraryGuide();
+          assert.deepEqual(selectedGuide.legs.map(l=>l.arrivalDirection),[1,-1,1]);
+          assert(buildItineraryGuide(selectedGuide,12,.18).lines.some(l=>l.kind==='backward'));
+          assert.equal(controller.applyAuthoredWaypointOrder(directional.token).status,'rejected');
+          assert.equal(controller.waypoints,rows);assert.equal(lease.followerControllerOwner(f),undefined);
+          const staleDirectional=controller.prepareAuthoredWaypointOrder(true);
+          high.connections[1].exitDirection=1;
+          assert.throws(()=>controller.previewSelectedItineraryGuide(),/stale/);
+          high.connections[1].exitDirection=2;
+          controller.clearAuthoredWaypointOrder();
+          assert.throws(()=>controller.prepareAuthoredWaypointOrder('true'),/mode/);
+          assert.equal(controller.waypoints,rows);assert(!f.isPlaying);near(f.currentProgress,.3);
           globalThis.Gizmos3D=undefined;assert.doesNotThrow(()=>controller.onDrawGizmosSelected());
         }finally{globalThis.Gizmos3D=priorGizmo;env.EDITOR_NOT_IN_PREVIEW=priorEditor;controller.waypoints=rows;}
         const plan=controller.prepareDirectionalItinerary();assert.equal(plan.status,'reachable',plan.message);
