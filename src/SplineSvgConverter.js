@@ -95,7 +95,18 @@ const SHAPE_ATTRS=Object.freeze({
     circle:['cx','cy','r'],ellipse:['cx','cy','rx','ry'],
     line:['x1','y1','x2','y2'],polyline:['points'],polygon:['points']
 });
-const SHAPE_NUMBER=/^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/;
+// Absolute CSS lengths use 96 px per inch. Convert to a numeric length
+// in the current SVG user space before applying affine/viewBox mapping.
+// No CSS layout, font metrics, percentages, or units in path-number lists.
+const SVG_LENGTH_FACTORS=Object.freeze({px:1,mm:96/25.4,cm:96/2.54,in:96,pt:96/72,pc:16,q:96/101.6});
+function parseSvgLength(text,label='SVG length'){
+    const match=typeof text==='string'&&/^([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)(px|mm|cm|in|pt|pc|q)?$/i.exec(text.trim());
+    if(!match)throw Error(label+' requires a finite absolute length (user units, px, mm, cm, in, pt, pc, Q).');
+    const n=Number(match[1]),result=n*(match[2]?SVG_LENGTH_FACTORS[match[2].toLowerCase()]:1);
+    if(!finite(n)||!finite(result)||n!==0&&result===0)
+        throw Error(label+' exceeds finite SVG coordinate limits.');
+    return result;
+}
 function parseShapePoints(text){
     if(typeof text!=='string'||!text.trim())throw Error('SVG points must be nonempty.');
     const values=[],re=/[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/y;
@@ -120,7 +131,7 @@ function parseShapePoints(text){
     return points;
 }
 /** Canonical path data, using the same bounded cubic pipeline as authored d.
- * Geometry lengths are explicit SVG user units, not percentages or CSS units.
+ * Geometry lengths accept explicit absolute CSS units, not relative layout units.
  */
 function svgShapeToPath(name,values){
     if(name==='path'){
@@ -133,10 +144,7 @@ function svgShapeToPath(name,values){
             if(fallback!==undefined)return fallback;
             throw Error('SVG '+name+' requires '+key+'.');
         }
-        const text=values.get(key).trim();
-        if(!SHAPE_NUMBER.test(text)||!finite(Number(text)))
-            throw Error('SVG '+name+'.'+key+' requires a finite user-unit number.');
-        return Number(text);
+        return parseSvgLength(values.get(key),'SVG '+name+'.'+key);
     };
     const xy=(x,y)=>{const p=point(x,y);return p.x+' '+p.y;};
     if(name==='line'){
@@ -189,10 +197,9 @@ function svgShapeToPath(name,values){
 function svgViewportMatrix(values){
     const length=(key,fallback)=>{
         if(!values.has(key))return fallback;
-        const raw=values.get(key).trim().replace(/px$/,'');
-        if(!SHAPE_NUMBER.test(raw)||!finite(Number(raw))||Number(raw)<=0)
-            throw Error('SVG viewport '+key+' requires positive user units or px.');
-        return Number(raw);
+        const n=parseSvgLength(values.get(key),'SVG viewport '+key);
+        if(n<=0)throw Error('SVG viewport '+key+' requires positive length.');
+        return n;
     };
     const aspect=(values.get('preserveAspectRatio')??'xMidYMid meet').trim().split(/\s+/);
     if(aspect.length>2||!(/^(?:none|x(?:Min|Mid|Max)Y(?:Min|Mid|Max))$/.test(aspect[0]))||
@@ -222,10 +229,7 @@ function svgViewportMatrix(values){
 function nestedSvgViewportMatrix(values){
     const offset=key=>{
         if(!values.has(key))return 0;
-        const raw=values.get(key).trim().replace(/px$/,'');
-        if(!SHAPE_NUMBER.test(raw)||!finite(Number(raw)))
-            throw Error('Nested SVG viewport '+key+' requires finite user units or px.');
-        return Number(raw);
+        return parseSvgLength(values.get(key),'Nested SVG viewport '+key);
     };
     if(!values.has('width')||!values.has('height'))
         throw Error('Nested SVG viewport requires explicit width and height.');
@@ -422,11 +426,7 @@ function extractSvgPathRecords(input,mapViewport=false){
             if(!href.startsWith('#')||!LOCAL_ID.test(href.slice(1)))
                 throw Error('SVG use requires a local fragment reference.');
             reference=href.slice(1);
-            const position=key=>{
-                const v=(values.get(key)??'0').trim().replace(/px$/,'');
-                if(!SHAPE_NUMBER.test(v)||!finite(Number(v)))throw Error('SVG use '+key+' requires finite user units or px.');
-                return Number(v);
-            };
+            const position=key=>parseSvgLength(values.get(key)??'0','SVG use '+key);
             own=multiplySvgMatrix(local,[1,0,0,1,position('x'),position('y')]);
         }
         const node={name,own,reference,children:[],d:Object.hasOwn(SHAPE_ATTRS,name)?svgShapeToPath(name,values):null};
@@ -441,10 +441,9 @@ function extractSvgPathRecords(input,mapViewport=false){
         if(name==='use'){
             node.size=new Map();
             for(const key of ['width','height'])if(values.has(key)){
-                const v=values.get(key).trim().replace(/px$/,'');
-                if(!SHAPE_NUMBER.test(v)||!finite(Number(v))||Number(v)<=0)
-                    throw Error('SVG use '+key+' requires positive user units or px.');
-                node.size.set(key,values.get(key));
+                const v=parseSvgLength(values.get(key),'SVG use '+key);
+                if(v<=0)throw Error('SVG use '+key+' requires positive length.');
+                node.size.set(key,String(v));
             }
         }
         nodes.push(node);

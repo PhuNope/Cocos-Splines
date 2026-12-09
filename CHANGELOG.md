@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Normalize absolute SVG geometry and viewport length attributes at 96 CSS px/in without introducing relative CSS layout.
+
 - Accept bounded descriptive SVG title/desc and common RDF/DC/CC metadata without expanding metadata into geometry or fetching resources.
 
 - Import local SVG symbol instances with explicit independent viewport sizes, opt-in viewBox mapping and bounded nested references.

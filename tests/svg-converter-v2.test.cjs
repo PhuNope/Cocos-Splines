@@ -230,7 +230,7 @@ assert.equal(shapeGroup.splines[2].knots[1].position.x,2.5);
 assert.throws(()=>parseSvg(mixedShapes),/exactly one/);
 for(const bad of [
  '<rect width="0" height="10"/>','<rect width="10" height="-1"/>','<rect width="10"/>',
- '<rect width="10" height="10" rx="-1"/>','<rect width="10px" height="10"/>',
+ '<rect width="10" height="10" rx="-1"/>','<rect width="10em" height="10"/>',
  '<circle r="0"/>','<circle r="-1"/>','<circle r="10%"/>','<ellipse rx="3"/>',
  '<ellipse rx="3" ry="0"/>','<line/>','<polygon points="0,0 1,1"/>',
  '<polyline points="0,0 1"/>','<polyline points="0,0 1,1,"/>',
@@ -270,10 +270,58 @@ assert.deepEqual(parseSvg('M 0 0 L 3 4',1,true),parseSvg('M 0 0 L 3 4'));
 assert.deepEqual(parseSvg('<svg width="200" height="100"><line x2="3" y2="4"/></svg>',1,true),parseSvg('M 0 0 L 3 4'));
 for(const attrs of ['viewBox="0 0 0 10"','viewBox="0 0 10 -1"','viewBox="0 0 10"','viewBox="0 0 10 10 20 20"',
  'viewBox="0 0 10 10,"','viewBox="0 0 10 10" width="100%"','viewBox="0 0 10 10" height="0"',
- 'viewBox="0 0 10 10" width="2cm"','preserveAspectRatio="xMidYMid invalid"','preserveAspectRatio="defer xMidYMid"',
+ 'viewBox="0 0 10 10" width="2em"','preserveAspectRatio="xMidYMid invalid"','preserveAspectRatio="defer xMidYMid"',
  'viewBox="0 0 .000000001 1" width="10000000" preserveAspectRatio="none"'])
  assert.throws(()=>parseSvg('<svg '+attrs+'><line x2="1" y2="1"/></svg>',1,true),'Reject viewport '+attrs);
 assert.throws(()=>parseSvg(viewport,1,'true'),/Boolean/);
+
+ // Absolute length attributes are normalized before SVG transform/viewBox
+ // and the final user-selected units-per-pixel scaling. Path d, points,
+ // viewBox and transform argument grammars remain unitless.
+ {
+ const approxLength=(actual,expected)=>approx(actual,expected,1e-6);
+ const lengths=['96px','25.4mm','2.54cm','1in','72pt','6pc','101.6Q','9.6e1PX','96'];
+ for(const value of lengths){
+  const data=parseSvg('<svg><line x1="-1in" y1="-.5in" x2="'+value+'" y2="12pt"/></svg>');
+  approxLength(data.knots[0].position.x,-96);approxLength(data.knots[0].position.y,48);
+  approxLength(data.knots[1].position.x,96);approxLength(data.knots[1].position.y,-16);
+  approxLength(data.knots[0].tangentOut.x,64);
+ }
+ const shape=parseSvg('<svg><rect x="1pc" y="-12pt" width="1in" height="25.4mm"/></svg>',.01);
+ assert(shape.closed);assert.equal(shape.knots.length,4);
+ approxLength(shape.knots[0].position.x,.16);approxLength(shape.knots[0].position.y,.16);
+ approxLength(shape.knots[2].position.x,1.12);approxLength(shape.knots[2].position.y,-.8);
+ const ellipse=parseSvg('<svg><ellipse cx="1in" cy="12pt" rx="2pc" ry="6pt"/></svg>');
+ approxLength(ellipse.knots[0].position.x,128);approxLength(ellipse.knots[0].position.y,-16);
+ const round=parseSvg('<svg><rect width="1in" height="1in" rx="1pc"/></svg>');
+ const numeric=parseSvg('<svg><rect width="96" height="96" rx="16"/></svg>');
+ assert.deepEqual(round,numeric);
+ const view='<svg width="2in" height="72pt" viewBox="0 0 100 50"><line x2="25.4mm" y2="16px"/></svg>';
+ const mapped=parseSvg(view,.5,true),unmapped=parseSvg(view,.5,false);
+ approxLength(mapped.knots[1].position.x,92.16);approxLength(mapped.knots[1].position.y,-15.36);
+ approxLength(unmapped.knots[1].position.x,48);approxLength(unmapped.knots[1].position.y,-8);
+ const nested=parseSvg('<svg><svg x="-1pc" y="12pt" width="1in" height="72pt" viewBox="0 0 24 24"><line x2="24" y2="24"/></svg></svg>',1,true);
+ approxLength(nested.knots[0].position.x,-16);approxLength(nested.knots[0].position.y,-16);
+ approxLength(nested.knots[1].position.x,80);approxLength(nested.knots[1].position.y,-112);
+ const instance=parseSvgPaths('<svg><defs><symbol id="s" viewBox="0 0 12 12"><line x2="12" y2="12"/></symbol><line id="p" x2="1in"/></defs><use href="#s" width="1in" height="6pc" x="1pc" y="12pt"/><use href="#p" x="-25.4mm" transform="scale(2)"/></svg>',1,true);
+ approxLength(instance.splines[0].knots[0].position.x,16);approxLength(instance.splines[0].knots[1].position.x,112);
+ approxLength(instance.splines[0].knots[1].position.y,-112);approxLength(instance.splines[1].knots[0].position.x,-192);
+ approxLength(instance.splines[1].knots[1].position.x,0);
+ for(const v of ['10%','1em','1rem','1vw','1vh','auto','calc(1px)','1 cm','1pxpx','1e999px','1000000in','NaN','Infinity','1furlong'])
+  assert.throws(()=>parseSvg('<svg><line x2="'+v+'"/></svg>'),v);
+ for(const bad of [
+  '<svg><rect width="-1mm" height="1in"/></svg>',
+  '<svg><circle r="0pt"/></svg>',
+  '<svg><path d="M 0 0 L 1in 2"/></svg>',
+  '<svg><polyline points="0,0 1cm,2"/></svg>',
+  '<svg viewBox="0 0 1cm 10"><line x2="1"/></svg>',
+  '<svg><line x2="1" transform="translate(1cm)"/></svg>',
+  '<svg><svg width="1em" height="1in"><line x2="1"/></svg></svg>',
+  '<svg><symbol id="s" viewBox="0 0 1 1"><line x2="1"/></symbol><use href="#s" width="1in" height="0pt"/></svg>',
+  '<svg><line id="p" x2="1"/><use href="#p" width="1in" height="1in"/></svg>'
+ ])assert.throws(()=>parseSvgPaths(bad,1,true),bad.slice(0,100));
+ }
+
 
  // Descriptive metadata is ignored, never expanded into geometry.
  {
@@ -472,7 +520,7 @@ assert.throws(()=>parseSvg(viewport,1,'true'),/Boolean/);
  const empty=parseSvg('<svg><svg width="5" height="5"/><line x2="3"/></svg>',1,true);
  approx(empty.knots[1].position.x,3);
  for(const attrs of ['width="10"','height="10"','width="100%" height="10"','width="0" height="10"',
-  'width="10" height="-1"','width="10" height="10" x="5%"','width="10" height="10" y="2cm"',
+  'width="10" height="-1"','width="10" height="10" x="5%"','width="10" height="10" y="2em"',
   'width="10" height="10" viewBox="0 0 0 1"','width="10" height="10" transform="scale(0)"'])
    assert.throws(()=>parseSvg('<svg><svg '+attrs+'><line x2="1"/></svg></svg>',1,true),attrs);
  for(const bad of ['<svg><svg width="10" height="10"><line x2="1"/></svg>',
@@ -626,11 +674,13 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
     assert(calls.slice(viewportCalls).some(x=>x[0]==='set-property'&&x[1].path==='position'&&x[1].dump.value.x===50&&x[1].dump.value.y===0));
     selection=['selected-spline'];
     const nestedSvgCalls=calls.length;
-    result=await methods.importSVGGroup('<svg><title>Example &amp; Road</title><metadata>Design export</metadata><defs><symbol id="road" viewBox="0 0 10 5"><line x2="2" y2="1"/></symbol></defs><use href="#road" x="10" y="5" width="20" height="10"><desc>Instance</desc></use><line x2="3"/></svg>',1,true);
+    result=await methods.importSVGGroup('<svg><title>Example &amp; Road</title><metadata>Design export</metadata><defs><symbol id="road" viewBox="0 0 10 5"><line x2="2" y2="1"/></symbol></defs><use href="#road" x="7.5pt" y="3.75pt" width="15pt" height="7.5pt"><desc>Instance</desc></use><line x2="3"/></svg>',1,true);
     assert(result.ok,result.error);assert.equal(result.paths,2);assert.equal(shots,viewportShots+2);
     assert(calls.slice(nestedSvgCalls).some(x=>x[0]==='set-property'&&x[1].path==='position'&&x[1].dump.value.x===10&&x[1].dump.value.y===-5));
     selection=['selected-spline'];
     const invalidNestedCount=created;
+    result=await methods.importSVGGroup('<svg><line x2="1in"/><line x2="1em"/></svg>',1,true);
+    assert.equal(result.ok,false);assert.equal(created,invalidNestedCount);assert.equal(shots,viewportShots+2);
     result=await methods.importSVGGroup('<svg><metadata><path d="M 0 0 L 1 1"/></metadata><line x2="1"/></svg>',1,true);
     assert.equal(result.ok,false);assert.equal(created,invalidNestedCount);assert.equal(shots,viewportShots+2);
     result=await methods.importSVGGroup('<svg><symbol id="s" viewBox="0 0 10 10"><line x2="1"/></symbol><use href="#s" width="10"/></svg>',1,true);
