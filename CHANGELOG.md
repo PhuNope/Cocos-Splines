@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add opt-in sampled Reduce Roll Rings mode with authored key/travel and sampled world position/basis/width guards.
+
 - Track unwrapped authored Roll angle/travel and key provenance through protected path operations; expose detached Core snapshots for future ring reduction.
 
 - Add opt-in Preserve Rings Resample mode for protected adaptive Roll paths, preserving original frames and distance/UV coordinates.

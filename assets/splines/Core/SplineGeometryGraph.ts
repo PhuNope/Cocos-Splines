@@ -63,7 +63,7 @@ export interface GeometryGraphNode {
     clipStart?:number;clipEnd?:number;
     /** Number of equal-input-arc intervals (output has count+1 frames). */
     resampleSegments?:number;
-    /** 0 uniform replacement (default), 1 retain every input ring and add grid samples. */
+    /** 0 uniform replacement, 1 retain rings + grid, 2 reduce protected Roll rings. */
     resampleMode?:number;
     conformRayHeight?:number;conformRayDepth?:number;conformOffset?:number;
     conformMinNormalY?:number;conformMissing?:number;conformAlign?:number;
@@ -320,7 +320,7 @@ function assertRollDownstreamSafe(node:GeometryGraphNode,source?:GraphValue,seco
     const a=source?.kind==='path'?source.varyingRoll:undefined;
     const b=secondary?.kind==='path'?secondary.varyingRoll:undefined;
     const protectedInput=a==='adaptive'||b==='adaptive';
-    if(protectedInput&&((node.type==='resample'&&node.resampleMode!==1)||
+    if(protectedInput&&((node.type==='resample'&&node.resampleMode!==1&&node.resampleMode!==2)||
        ['noise','conform','mergePath','meshDeform'].includes(node.type)))
         throw Error('Geometry Graph adaptive Roll: '+node.type+' cannot preserve protected samples; move the operation before the adaptive Transform or disable Adaptive.');
     if(node.type==='transform'&&hasVaryingRoll(node)&&
@@ -680,7 +680,7 @@ function sampledPathMetric(linear?:ReadonlyArray<number>){
         return f;
     };
     const chord=(a:FrameVec3,b:FrameVec3)=>length({x:b.x-a.x,y:b.y-a.y,z:b.z-a.z});
-    return {sample,chord};
+    return {sample,chord,world};
 }
 function clipPath(source:GraphPath,node:GeometryGraphNode,linear?:ReadonlyArray<number>):GraphPath{
     const start=node.clipStart??0,end=node.clipEnd??1;
@@ -734,7 +734,77 @@ function preserveResampleRings(source:GraphPath,count:number,linear?:ReadonlyArr
     }
     return {kind:'path',closed:source.closed,frames:output};
 }
+/** Conservative sampled-ring reduction. Retained frames are verbatim;
+ * error tests are at discarded source samples, not a continuous surface
+ * certificate. No accumulation guarantee for chained reduction nodes.
+ * Maximum source size is 1025; each candidate extends at most ceil(n/count)
+ * edges, and every failed extension terminates the current greedy span. */
+function reduceRollRings(source:GraphPath,count:number,linear?:ReadonlyArray<number>):GraphPath{
+    if(source.varyingRoll!=='adaptive')
+        throw Error('Geometry Graph Reduce Roll Rings requires a varying Adaptive Roll upstream.');
+    const frames=source.frames,last=frames.length-1;
+    if(last<=count)return source;
+    const {sample,chord,world}=sampledPathMetric(linear);
+    const curve=frames[0].rollProvenance?.curve;
+    if(!curve||frames.some(f=>f.rollProvenance?.curve!==curve))
+        throw Error('Geometry Graph Reduce Roll Rings requires complete authored Roll provenance.');
+    if(source.closed&&chord(frames[0].position,frames[last].position)>1e-4)
+        throw Error('Geometry Graph Reduce Roll Rings requires coincident closed-loop endpoints.');
+    const maxGap=Math.ceil(last/count);
+    const mandatory=frames.map((f,i)=>i===0||i===last||f.rollProvenance!.keyIndex>=0);
+    for(let i=1;i<=last;i++){
+        const a=frames[i-1],b=frames[i];
+        if(b.distance<=a.distance||chord(a.position,b.position)<=1e-9){
+            mandatory[i-1]=true;mandatory[i]=true;
+        }
+    }
+    // A direction and physical magnitude test for all three basis axes.
+    // atan2(cross,dot) is stable at zero and handles reflected bases.
+    const axisWithin=(a:FrameVec3,b:FrameVec3):boolean=>{
+        const x=world(a),y=world(b),u=Math.hypot(x.x,x.y,x.z),v=Math.hypot(y.x,y.y,y.z);
+        if(!finite(u)||!finite(v)||u<=1e-9||v<=1e-9||Math.abs(u-v)>u*.01)return false;
+        const p={x:x.x/u,y:x.y/u,z:x.z/u},q={x:y.x/v,y:y.y/v,z:y.z/v};
+        const cross=Math.hypot(p.y*q.z-p.z*q.y,p.z*q.x-p.x*q.z,p.x*q.y-p.y*q.x);
+        const dot=p.x*q.x+p.y*q.y+p.z*q.z;
+        return Math.atan2(cross,dot)<=2*Math.PI/180;
+    };
+    function canSkip(lo:number,hi:number):boolean{
+        const a=frames[lo],b=frames[hi],x=a.rollProvenance!,y=b.rollProvenance!;
+        if(b.distance<=a.distance||chord(a.position,b.position)<=1e-9||
+           Math.abs(y.travelDegrees-x.travelDegrees)>45+1e-8)return false;
+        const pair=[a,b];
+        try{
+            // Reject a degenerate candidate interpolation even if the only
+            // discarded ring happens not to lie at its midpoint.
+            sample(pair,a.distance+(b.distance-a.distance)*.5);
+            for(let k=lo+1;k<hi;k++){
+                if(mandatory[k])return false;
+                const f=frames[k],g=sample(pair,f.distance);
+                if(chord(f.position,g.position)>.01||
+                   Math.abs(f.widthFactor-g.widthFactor)>.005||
+                   !axisWithin(f.forward,g.forward)||!axisWithin(f.right,g.right)||!axisWithin(f.up,g.up))return false;
+            }
+        }catch{
+            // Candidate interpolation can be singular. Keep source rings;
+            // do not relax tolerance or replace the last good mesh.
+            return false;
+        }
+        return true;
+    }
+    const kept:GraphFrame[]=[frames[0]];
+    for(let lo=0;lo<last;){
+        let hi=lo+1;
+        while(hi<last&&hi-lo<maxGap&&!mandatory[hi]&&
+            kept.length+last-hi>=count+1&&canSkip(lo,hi+1))hi++;
+        kept.push(frames[hi]);lo=hi;
+    }
+    // Minimum target enforced while extending, not by unverified
+    // post-hoc splits. It can be exceeded by protected rings and errors.
+    if(kept.length<count+1)throw Error('Geometry Graph Reduce Roll Rings target invariant failed.');
+    return kept.length===frames.length?source:{kind:'path',closed:source.closed,frames:kept};
+}
 function resamplePath(source:GraphPath,node:GeometryGraphNode,linear?:ReadonlyArray<number>):GraphPath{
+    if(node.resampleMode===2)return reduceRollRings(source,node.resampleSegments??32,linear);
     if(node.resampleMode===1)return preserveResampleRings(source,node.resampleSegments??32,linear);
     const frames=source.frames,count=node.resampleSegments??32;
     const first=frames[0].distance,last=frames[frames.length-1],span=last.distance-first;
@@ -1009,8 +1079,8 @@ export function compileGeometryGraph(graph:GeometryGraph):GeometryGraphPlan{
         if(node.type==='resample'){
             const count=bound(node.resampleSegments===undefined?32:node.resampleSegments,3,1024,'Resample segments');
             if(!Number.isInteger(count))throw Error('Geometry Graph Resample segments must be an integer.');
-            if(node.resampleMode!==undefined&&node.resampleMode!==0&&node.resampleMode!==1)
-                throw Error('Geometry Graph Resample mode must be integer 0 or 1.');
+            if(node.resampleMode!==undefined&&node.resampleMode!==0&&node.resampleMode!==1&&node.resampleMode!==2)
+                throw Error('Geometry Graph Resample mode must be integer 0, 1 or 2.');
         }
         if(node.type==='conform'){
             const h=bound(node.conformRayHeight===undefined?10:node.conformRayHeight,0,10000,'Conform ray height');

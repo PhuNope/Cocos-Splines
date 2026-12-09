@@ -49,7 +49,7 @@ const LIMITS=Object.freeze({
   noiseMode:[0,1,0],noiseRight:[-1000,1000,0],noiseUp:[-1000,1000,0],noiseForward:[-1000,1000,0],
   noiseFrequency:[1,64,4],noiseOctaves:[1,6,2],noisePersistence:[0,1,.5],noisePhase:[-1000,1000,0],
   noiseSeed:[-2147483647,2147483647,12345],noiseFadeEnds:[0,.5,.1],
-  clipStart:[0,1,0],clipEnd:[0,1,1],resampleSegments:[3,1024,32],resampleMode:[0,1,0],
+  clipStart:[0,1,0],clipEnd:[0,1,1],resampleSegments:[3,1024,32],resampleMode:[0,2,0],
   conformRayHeight:[0,10000,10],conformRayDepth:[0,10000,50],conformOffset:[-1000,1000,0],
   conformMinNormalY:[0,1,.3],conformMissing:[0,1,0],conformAlign:[0,1,1],
   mergeDirection:[0,2,0],mergeMaxGap:[0,10000,.05],mergeMaxAngle:[0,179,120],
@@ -1266,8 +1266,8 @@ function renderNodeParameters(graphJson,id){
           '<option value="'+i+'"'+(value===i?' selected':'')+'>'+name+'</option>').join('')+
         '</select></label>';
     if(key==='resampleMode')return '<label>Resample Mode <select data-graph-param="resampleMode">'+
-      ['Uniform replacement (default)','Preserve Rings (add only)'].map((name,i)=>'<option value="'+i+'"'+(value===i?' selected':'')+'>'+name+'</option>').join('')+'</select></label>'+
-      (value===1?'<div class="spl-vg-note">Retains all input rings and distance/UV coordinates. Segments sets an added uniform grid, not an exact final count. Maximum 1025 frames.</div>':'');
+      ['Uniform replacement (default)','Preserve Rings (add only)','Reduce Roll Rings (sampled)'].map((name,i)=>'<option value="'+i+'"'+(value===i?' selected':'')+'>'+name+'</option>').join('')+'</select></label>'+
+      (value===1?'<div class="spl-vg-note">Retains all input rings and distance/UV coordinates. Segments sets an added uniform grid, not an exact final count. Maximum 1025 frames.</div>':value===2?'<div class="spl-vg-note">Requires Adaptive varying Roll upstream. Segments is a minimum target; keys, 45° authored travel and sampled position/basis/width error guards can retain more rings. No continuous surface error certificate.</div>':'');
     if(key==='frameRollSampling')return '<label>Roll Sampling <select data-graph-param="frameRollSampling">'+
       ['Preserve input (default)','Adaptive (45° per interval)'].map((name,i)=>'<option value="'+i+'"'+(value===i?' selected':'')+'>'+name+'</option>').join('')+'</select></label>';
     if(key==='frameRollMode')return '<label>Roll Interpolation <select data-graph-param="frameRollMode">'+
@@ -1322,7 +1322,7 @@ function renderNodeParameters(graphJson,id){
     (n.type==='mergeMesh'?'<div class="spl-vg-note">One output material; positions, normals and UVs preserved. No vertex welding.</div>':'')+
     (rows?'<div class="spl-vg-params">'+rows+'</div>':'')+
     (n.type==='transform'?renderRollKeyControls(n)+(n.frameRollSampling===1?
-      '<div class="spl-vg-note">Adaptive varying roll protects downstream rings. Use Resample in Preserve Rings mode, or place uniform Resample, Noise, Conform and Merge Path before this Transform. Use Ribbon, Tube or Extrude; combine varying roll curves in one Transform. LOD stays at full resolution.</div>':''):'')+
+      '<div class="spl-vg-note">Adaptive varying roll protects downstream rings. Use Resample in Preserve Rings or Reduce Roll Rings mode, or place uniform Resample, Noise, Conform and Merge Path before this Transform. Use Ribbon, Tube or Extrude; combine varying roll curves in one Transform. LOD stays at full resolution.</div>':''):'')+
     (n.type==='width'?renderWidthKeyControls(n):n.type==='extrude'?renderProfileKeyControls(n)+renderProfileMaterialControls(n):'');
 }
 module.exports={TYPES,LIMITS,STAGE,inputPorts,inputLinks,parseGraph,validateGraph,applyGraphEdit,

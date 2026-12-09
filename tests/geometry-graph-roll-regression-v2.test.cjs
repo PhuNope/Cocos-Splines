@@ -199,7 +199,7 @@ try{
    const json=editor.applyGraphEdit(JSON.stringify(raw),'param',{id:'geometry',key:'surfaceNormalMode',value:1});
    assert.equal(editor.parseGraph(json).map.get('geometry').surfaceNormalMode,1);
    assert.match(editor.renderNodeParameters(json,'geometry'),/Differential/);
-   for(const bad of [null,true,'1',.5,2]){
+   for(const bad of [null,true,'1',.5,3]){
     const invalid=graph({...generator,surfaceNormalMode:bad},twist);
     assert.throws(()=>compileGeometryGraph(invalid));assert.throws(()=>editor.parseGraph(JSON.stringify(invalid)));
    }
@@ -548,6 +548,86 @@ try{
   // Legacy sampled varying roll carries no certified provenance.
   const legacy=raw();legacy.nodes[1].frameRollSampling=0;
   r.evaluate(compileGeometryGraph(legacy),ctx);assert.equal(r.getRollPathProvenance('transform'),null);
+ }
+ // Reduction is a subset of protected source rings, with exact
+ // distance and key anchors. Independent sampled deviation audit.
+ {
+  const g={...generators[0],thickness:0,capEnds:false};
+  const raw=(k,mode=2,count=8,extras=[],smooth=0,generator=g)=>{
+   const data=graph(generator,k,smooth);data.nodes[1].frameRollSampling=1;
+   let input='transform';
+   for(const e of extras){data.nodes.splice(data.nodes.length-2,0,{...e,input});input=e.id;}
+   if(mode!==null){data.nodes.splice(data.nodes.length-2,0,{id:'reduce',type:'resample',resampleMode:mode,resampleSegments:count,input});input='reduce';}
+   data.nodes.find(n=>n.id==='geometry').input=input;return data;
+  };
+  const key=[{progress:0,degrees:0},{progress:.3,degrees:360},{progress:1,degrees:720}];
+  const r=new GeometryGraphRunner(),ctx=context(line(257),false,'reduce');
+  const base=r.evaluate(compileGeometryGraph(raw(key,null)),ctx),original=r.getRollPathProvenance('transform');
+  const plan=compileGeometryGraph(raw(key));
+  const reduced=r.evaluate(plan,ctx),p=r.getRollPathProvenance('reduce');
+  assert(reduced.ringCount<base.ringCount&&reduced.ringCount>=9);
+  assert.deepEqual(p.frames.filter(f=>f.keyIndex>=0),original.frames.filter(f=>f.keyIndex>=0));
+  assert.equal(p.frames.at(-1).travelDegrees,720);
+  assert(p.frames.every((f,i)=>!i||Math.abs(f.travelDegrees-p.frames[i-1].travelDegrees)<=45+1e-8));
+  // Independent mesh-ring oracle: source positions and UVs of retained
+  // rings are exact. Centerline and right-axis errors at omitted samples
+  // agree with the published sampled thresholds, without calling Core
+  // interpolation. Flat ribbon has two vertices per ring.
+  const index=p.frames.map(f=>original.frames.findIndex(x=>x.distance===f.distance));
+  const center=(mesh,i)=>xyz(mesh.positions,i*2).map((x,j)=>(x+xyz(mesh.positions,i*2+1)[j])*.5);
+  const right=(mesh,i)=>sub(xyz(mesh.positions,i*2+1),xyz(mesh.positions,i*2));
+  const normalize=a=>a.map(x=>x/Math.hypot(...a));
+  for(let j=0;j<index.length;j++){
+   const i=index[j];assert(i>=0);
+   closeArray(reduced.positions.slice(j*6,j*6+6),base.positions.slice(i*6,i*6+6),0);
+   closeArray(reduced.uvs.slice(j*4,j*4+4),base.uvs.slice(i*4,i*4+4),0);
+   if(!j)continue;
+   const lo=index[j-1],hi=i;
+   for(let k=lo+1;k<hi;k++){
+    const t=(original.frames[k].distance-original.frames[lo].distance)/(original.frames[hi].distance-original.frames[lo].distance);
+    const lerp=(a,b)=>a.map((x,l)=>x+(b[l]-x)*t);
+    assert(Math.hypot(...sub(center(base,k),lerp(center(base,lo),center(base,hi))))<=.01+1e-8);
+    const a=normalize(right(base,k)),b=normalize(lerp(right(base,lo),right(base,hi)));
+    assert(Math.atan2(Math.hypot(...cross(a,b)),dot(a,b))<=2*Math.PI/180+1e-8);
+   }
+  }
+  assert.deepEqual(r.evaluate(plan,ctx),reduced);assert.equal(r.metrics.reused,5);
+  assert.deepEqual(r.getRollPathProvenance('reduce'),p);
+  const plain=raw(key);plain.nodes[1].frameRollSampling=0;
+  assert.throws(()=>r.evaluate(compileGeometryGraph(plain),ctx),/requires a varying Adaptive Roll/);
+  assert.deepEqual(r.getRollPathProvenance('reduce'),p);
+  // Nonuniform source, negative turns and reversals. Key anchors survive
+  // even when the net signed angle hides a large cumulative travel.
+  const spike=[{progress:0,degrees:0},{progress:.01,degrees:360},{progress:.55,degrees:-360},{progress:1,degrees:0}];
+  for(const mirror of [false,true])for(const generator of generators){
+   const frames=loop(257).map(f=>mirror?reflectFrame(f):f);
+   const c=context(frames,true,'reduce-loop-'+mirror);
+   const data=raw(spike,2,12,[{id:'reverse',type:'reverse'}],1,generator);
+   const m=r.evaluate(compileGeometryGraph(data),c);
+   seamAudit(m,generator.type);
+   const before=r.getRollPathProvenance('reverse'),after=r.getRollPathProvenance('reduce');
+   assert(after.frames.length<=before.frames.length);
+   assert.deepEqual(after.frames.filter(f=>f.keyIndex>=0),before.frames.filter(f=>f.keyIndex>=0));
+   assert(after.frames.every((f,i)=>!i||Math.abs(f.travelDegrees-after.frames[i-1].travelDegrees)<=45+1e-8));
+   assert(m.positions.every(Number.isFinite)&&m.normals.every(Number.isFinite));
+  }
+  // A high-frequency displacement cannot be removed just because the
+  // authored roll varies slowly. Tight position threshold retains rings.
+  const zig=line(65).map((f,i)=>({...f,position:{...f.position,x:i%2?.2:0}}));
+  const slow=[{progress:0,degrees:0},{progress:1,degrees:10}];
+  const zigCtx=context(zig,false,'reduce-zig');
+  assert.equal(run(raw(slow,2,3),zigCtx).ringCount,65);
+  const width=[{id:'width',type:'width',widthKeys:[{progress:0,multiplier:1},{progress:.5,multiplier:3},{progress:1,multiplier:1}]}];
+  const withWidth=run(raw(slow,2,8,width,1),ctx);
+  assert(withWidth.ringCount>=9&&withWidth.ringCount<=257);
+  // More requested segments than source is an exact no-op; no insertion.
+  assert.deepEqual(run(raw(key,2,1024),ctx),base);
+  const chain=raw(key);chain.nodes.splice(3,0,{id:'second',type:'resample',resampleMode:2,resampleSegments:3,input:'reduce'});
+  chain.nodes[4].input='second';assert(run(chain,ctx).ringCount<=reduced.ringCount);
+  chain.nodes[3].resampleMode=0;assert.throws(()=>run(chain,ctx),/adaptive Roll/);
+  const editor=require(root+'/dist/SplineGeometryGraphVisualModel.js');
+  assert.match(editor.renderNodeParameters(JSON.stringify(raw(key)),'reduce'),/Reduce Roll Rings/);
+  assert.equal(editor.parseGraph(JSON.stringify(raw(key))).map.get('reduce').resampleMode,2);
  }
  // Native QA presets: real Core stream checks on straight and closed
  // synthetic frames; the Gallery test separately covers scene wiring.
