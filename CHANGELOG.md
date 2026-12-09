@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add independent roll mesh regression, preset evaluation, branch-cache rollback and bounded 2/16-key headless profiling.
+
 - Add three runnable Roll Curve Gallery comparisons and installable graph presets; repair stale-selection setup in the Inspector regression.
 
 - Add Visual Graph multi-key roll editor with numeric and drag controls, signed curve plot, bounded edits and guarded single-commit gestures.

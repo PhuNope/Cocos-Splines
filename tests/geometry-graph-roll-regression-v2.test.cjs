@@ -1,0 +1,186 @@
+'use strict';
+// Bounded headless acceptance. Timing is observational, not a CI speed gate.
+const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),
+ path=require('node:path'),cp=require('node:child_process'),{performance}=require('node:perf_hooks');
+const root=path.resolve(__dirname,'..'),tmp=fs.mkdtempSync(path.join(os.tmpdir(),'splines-roll-regression-'));
+const v=(x=0,y=0,z=0)=>({x,y,z});
+const xyz=(a,i)=>a.slice(i*3,i*3+3);
+const sub=(a,b)=>a.map((x,i)=>x-b[i]);
+const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+const dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0);
+function closeArray(a,b,tol=1e-7){
+ assert.equal(a.length,b.length);
+ for(let i=0;i<a.length;i++)assert(Math.abs(a[i]-b[i])<=tol,'stream mismatch at '+i+': '+a[i]+' != '+b[i]);
+}
+const line=(count,right=v(1),up=v(0,1))=>Array.from({length:count},(_,i)=>{
+ const t=i/(count-1),z=40*t*t;
+ return {position:v(0,0,z),forward:v(0,0,1),right:{...right},up:{...up},distance:z};
+});
+const loop=count=>Array.from({length:count},(_,i)=>{
+ const a=i===count-1?0:2*Math.PI*i/(count-1);
+ return {position:v(10*Math.cos(a),0,10*Math.sin(a)),right:v(Math.cos(a),0,Math.sin(a)),
+  up:v(0,1),forward:v(-Math.sin(a),0,Math.cos(a)),distance:20*Math.PI*i/(count-1)};
+});
+const context=(frames,closed=false,revision='roll')=>({frames,closed,revision});
+const keys=[{progress:0,degrees:15},{progress:.21,degrees:95},{progress:.63,degrees:-45},{progress:1,degrees:375}];
+// Independent segment lookup and Rodrigues-equivalent 2D coordinate mapping.
+// Do not call the Transform implementation to generate the reference frames.
+function oracle(frames,keys,mode,closed){
+ const first=frames[0].distance,span=frames[frames.length-1].distance-first;
+ return frames.map((f,i)=>{
+  const t=(f.distance-first)/span;
+  const j=keys.findIndex((k,j)=>j>0&&k.progress>=t);
+  assert(j>=1);
+  const a=keys[j-1],b=keys[j],u=(t-a.progress)/(b.progress-a.progress);
+  const w=mode===1?3*u*u-2*u*u*u:u;
+  const angle=(closed&&i===frames.length-1?keys[0].degrees:a.degrees*(1-w)+b.degrees*w)*Math.PI/180;
+  const c=Math.cos(angle),s=Math.sin(angle);
+  const mix=(x,y)=>v(...['x','y','z'].map(k=>x*f.right[k]+y*f.up[k]));
+  return {...f,right:mix(c,s),up:mix(-s,c)};
+ });
+}
+const generators=[
+ {id:'geometry',type:'ribbon',width:2,thickness:.12,capEnds:true,uvMetersPerRepeat:2},
+ {id:'geometry',type:'tube',radius:.6,radialSegments:12,capEnds:true,uvMetersPerRepeat:2},
+ {id:'geometry',type:'extrude',width:1.8,height:.75,profileShape:0,capEnds:true,uvMetersPerRepeat:2},
+];
+const graph=(generator,rollKeys,mode=0)=>({version:1,output:'output',nodes:[
+ {id:'source',type:'spline'},
+ {id:'transform',type:'transform',input:'source',frameRollMode:mode,...(rollKeys?{frameRollKeys:rollKeys}:{})},
+ {...generator,input:'transform'},{id:'output',type:'output',input:generator.id}
+]});
+function meshAudit(m){
+ const count=m.positions.length/3;
+ assert(Number.isInteger(count)&&count>0&&count<=65536);
+ assert.equal(m.normals.length,m.positions.length);assert.equal(m.uvs.length,count*2);
+ assert(m.indices.length>0&&m.indices.length<=393216&&m.indices.length%3===0);
+ for(const stream of [m.positions,m.normals,m.uvs])assert(stream.every(Number.isFinite));
+ for(let i=0;i<count;i++)assert(Math.abs(Math.hypot(...xyz(m.normals,i))-1)<1e-6,'non-unit normal');
+ for(const i of m.indices)assert(Number.isInteger(i)&&i>=0&&i<count);
+ // Positive dot is orientation consistency, not a claim that the
+ // frame-derived shading normal is the exact differential surface normal.
+ for(let i=0;i<m.indices.length;i+=3){
+  const [a,b,c]=m.indices.slice(i,i+3);
+  const normal=cross(sub(xyz(m.positions,b),xyz(m.positions,a)),sub(xyz(m.positions,c),xyz(m.positions,a)));
+  assert(Math.hypot(...normal)>1e-10,'degenerate triangle at '+i/3);
+  const avg=xyz(m.normals,a).map((x,k)=>x+xyz(m.normals,b)[k]+xyz(m.normals,c)[k]);
+  assert(dot(normal,avg)>0,'winding disagrees with normals at '+i/3);
+ }
+}
+function seamAudit(m,type){
+ const n=m.ringCount;
+ if(type==='tube'){
+  const stride=m.bands+1;
+  for(let j=0;j<stride;j++){
+   closeArray(xyz(m.positions,j),xyz(m.positions,(n-1)*stride+j),1e-10);
+   closeArray(xyz(m.normals,j),xyz(m.normals,(n-1)*stride+j),1e-10);
+  }
+  assert.equal(m.positions.length/3,n*stride);
+ }else{
+  for(let band=0;band<m.bands;band++){
+   const base=band*n*2;
+   for(let j=0;j<2;j++){
+    closeArray(xyz(m.positions,base+j),xyz(m.positions,base+(n-1)*2+j),1e-10);
+    closeArray(xyz(m.normals,base+j),xyz(m.normals,base+(n-1)*2+j),1e-10);
+   }
+  }
+  assert.equal(m.positions.length/3,n*m.bands*2);
+ }
+}
+try{
+ cp.execFileSync('tsc',['-p',root+'/tsconfig.runtime.json','--noEmit','false','--outDir',tmp],{stdio:'pipe'});
+ const {compileGeometryGraph,parseGeometryGraph,GeometryGraphRunner}=require(tmp+'/Core/SplineGeometryGraph.js');
+ const run=(raw,ctx)=>new GeometryGraphRunner().evaluate(compileGeometryGraph(raw),ctx);
+ const cases=[
+  {name:'open',frames:line(257),closed:false},
+  {name:'affine',frames:line(257,v(1.8),v(.2,.7)),closed:false},
+  {name:'mirrored',frames:line(257,v(-1.8),v(.2,.7)),closed:false},
+  {name:'closed',frames:loop(257),closed:true}
+ ];
+ let comparisons=0;
+ for(const c of cases)for(const generator of generators){
+  // Road's legacy winding is not mirror-compensated; do not certify it.
+  if(c.name==='mirrored'&&generator.type==='ribbon')continue;
+  for(const mode of [0,1]){
+   const ctx=context(c.frames,c.closed,c.name),snapshot=JSON.stringify(c.frames);
+   const actual=run(graph(generator,keys,mode),ctx);
+   const expected=run(graph(generator,null),context(oracle(c.frames,keys,mode,c.closed),c.closed,'oracle'));
+   const baseline=run(graph(generator,null),ctx);
+   closeArray(actual.positions,expected.positions);closeArray(actual.normals,expected.normals);
+   closeArray(actual.uvs,expected.uvs);
+   assert.deepEqual(actual.indices,expected.indices);
+   assert.deepEqual(actual.uvs,baseline.uvs,'default UVs are unchanged by roll');
+   assert.deepEqual(actual.indices,baseline.indices);
+   assert.equal(JSON.stringify(c.frames),snapshot);
+   meshAudit(actual);
+   if(c.closed)seamAudit(actual,generator.type);
+   comparisons++;
+  }
+ }
+ // Run actual installed presets through Core, not just the Visual parser.
+ for(const [file,closed] of [['BankingRoadGraph.json',false],['TwistedExtrudeGraph.json',false],['ClosedLoopTwistGraph.json',true]]){
+  const plan=parseGeometryGraph(fs.readFileSync(path.join(root,'examples/installable/GeometryGraph',file),'utf8'));
+  const m=new GeometryGraphRunner().evaluate(plan,context(closed?loop(257):line(257),closed,file));
+  meshAudit(m);
+  if(closed)seamAudit(m,'extrude');
+ }
+ // Branch-local invalidation and atomic rejection after a successful closed build.
+ const branch=(rollKeys)=>({version:2,output:'rolled',nodes:[
+  {id:'source',type:'spline'},
+  {id:'transform',type:'transform',input:'source',frameRollKeys:rollKeys},
+  {id:'road',type:'ribbon',input:'transform',width:2},
+  {id:'pipe',type:'tube',input:'source',radius:.5,radialSegments:8},
+  {id:'rolled',type:'output',input:'road'},{id:'plain',type:'output',input:'pipe'}
+ ]});
+ const runner=new GeometryGraphRunner(),ctx=context(loop(129),true,'branch');
+ runner.setProfilingEnabled(true);
+ const initial=runner.evaluateOutputs(compileGeometryGraph(branch(keys)),ctx);
+ assert.deepEqual(runner.metrics,{computed:6,reused:0,nodes:6});
+ const edited=keys.map((k,i)=>i===1?{...k,degrees:k.degrees+15}:k);
+ const plan=compileGeometryGraph(branch(edited));
+ const next=runner.evaluateOutputs(plan,ctx);
+ assert.deepEqual(runner.metrics,{computed:3,reused:3,nodes:6});
+ assert.deepEqual(runner.profile.nodes.filter(n=>!n.cached).map(n=>n.id),['transform','road','rolled']);
+ assert.deepEqual(initial.plain,next.plain);assert.notDeepEqual(initial.rolled.positions,next.rolled.positions);
+ const last=runner.profile,metrics=runner.metrics;
+ const bad=edited.map((k,i)=>i===edited.length-1?{...k,degrees:k.degrees+1}:k);
+ assert.throws(()=>runner.evaluateOutputs(compileGeometryGraph(branch(bad)),ctx),/whole number of turns/);
+ assert.deepEqual(runner.profile,last);assert.deepEqual(runner.metrics,metrics);
+ const stable=runner.evaluateOutputs(plan,ctx);assert.deepEqual(stable,next);
+ assert.deepEqual(runner.metrics,{computed:0,reused:6,nodes:6});
+ stable.rolled.positions[0]=12345;
+ assert.deepEqual(runner.evaluateOutputs(plan,ctx),next);
+ // Equal-distance frames with varying roll must fail, even when endpoints match.
+ const zero=context([{...line(2)[0]},{...line(2)[0]}],false,'zero');
+ assert.throws(()=>run(graph(generators[0],[{progress:0,degrees:0},{progress:.5,degrees:90},{progress:1,degrees:0}]),zero),/nonzero sampled path distance/);
+ // At maximum frame count, compare two vs sixteen keys describing exactly
+ // the same linear unwrapped 720-degree function. The vertex streams and
+ // cache counts are deterministic; wall-clock timings are not.
+ const maxCtx=context(line(1025),false,'maximum');
+ const denseKeys=Array.from({length:16},(_,i)=>({progress:i/15,degrees:720*i/15}));
+ const two=[denseKeys[0],denseKeys[15]];
+ const twoPlan=compileGeometryGraph(graph(generators[2],two));
+ const densePlan=compileGeometryGraph(graph(generators[2],denseKeys));
+ const benchmark=new GeometryGraphRunner();
+ const reference=benchmark.evaluate(twoPlan,maxCtx);
+ const dense=benchmark.evaluate(densePlan,maxCtx);
+ closeArray(dense.positions,reference.positions);closeArray(dense.normals,reference.normals);
+ assert.deepEqual(dense.uvs,reference.uvs);assert.deepEqual(dense.indices,reference.indices);
+ const timings={twoKeyCold:[],sixteenKeyCold:[],sixteenKeyDirty:[],sixteenKeyWarm:[]};
+ const alternate=compileGeometryGraph(graph(generators[2],denseKeys.map((k,i)=>i===7?{...k,degrees:k.degrees+1}:k)));
+ const timed=(name,r,p,expected)=>{
+  const t=performance.now();r.evaluate(p,maxCtx);timings[name].push(performance.now()-t);
+  assert.deepEqual(r.metrics,expected);
+ };
+ const cold={computed:4,reused:0,nodes:4},dirty={computed:3,reused:1,nodes:4},warm={computed:0,reused:4,nodes:4};
+ for(let i=0;i<9;i++){
+  const a=new GeometryGraphRunner(),b=new GeometryGraphRunner();
+  if(i%2===0){timed('twoKeyCold',a,twoPlan,cold);timed('sixteenKeyCold',b,densePlan,cold);}
+  else{timed('sixteenKeyCold',b,densePlan,cold);timed('twoKeyCold',a,twoPlan,cold);}
+  b.evaluate(alternate,maxCtx);timed('sixteenKeyDirty',b,densePlan,dirty);timed('sixteenKeyWarm',b,densePlan,warm);
+ }
+ const median=xs=>Number(xs.slice().sort((a,b)=>a-b)[Math.floor(xs.length/2)].toFixed(3));
+ console.log('ROLL CURVE HEADLESS PROFILE '+JSON.stringify({frames:1025,keys:[2,16],samplesPerCase:9,
+  vertices:dense.positions.length/3,indices:dense.indices.length,medianMs:Object.fromEntries(Object.entries(timings).map(([k,v])=>[k,median(v)])),native:false}));
+ console.log('ROLL CURVE REGRESSION V2 PASS: '+comparisons+' generator/frame/mode comparisons, 3 presets, normals/winding/seam/UV, branch-local cache and atomic rollback.');
+}finally{fs.rmSync(tmp,{recursive:true,force:true});}
