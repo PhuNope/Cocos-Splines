@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Fix adaptive policy benchmark classification of source-only interval reuse; report stable proof/span work savings separately.
+
 - Extend Adaptive Resample policy benchmark with stable-span reuse workloads and paired observations; retain existing cache default.
 
 - Add opt-in overlap-gated Adaptive Resample cache policy and benchmark comparison without changing defaults or proof budgets.

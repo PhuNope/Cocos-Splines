@@ -21,18 +21,37 @@ function comparePaired(baseline,candidate,margin=.05){
   observation:faster===ratios.length?'CONSISTENTLY_FASTER':slower===ratios.length?'CONSISTENTLY_SLOWER':
    faster===0&&slower===0?'WITHIN_MARGIN':'MIXED'};
 }
+// Classify stable candidate reuse separately from source-restriction reuse.
+ // Source interval hits can occur even when every target span changed.
+function classifyReuse(adaptive,overlap){
+ const samples=[adaptive,overlap];
+ for(const s of samples){
+  if(!s||!Number.isSafeInteger(s.calls)||s.calls<1||
+     !['sourceHits','proofHits','spanHits'].every(k=>Number.isSafeInteger(s[k])&&s[k]>=0))
+   throw Error('Invalid cache reuse counters.');
+  if(s.calls===1&&(s.sourceHits||s.proofHits||s.spanHits))
+   throw Error('Deferred single-candidate policy cannot have cache hits.');
+ }
+ if(adaptive.calls!==overlap.calls)throw Error('Policy candidate counts differ.');
+ const stable=samples.some(s=>s.proofHits>0||s.spanHits>0);
+ const interval=samples.some(s=>s.sourceHits>0);
+ return {workloadClass:adaptive.calls===1?'single':stable?'positiveReuse':'noStableReuse',
+  reuseKind:stable?'proofOrSpan':interval?'sourceOnly':'none'};
+}
 function reviewPolicy(scenarios){
  const entries=Object.entries(scenarios);
  if(!entries.length)throw Error('No measured workloads.');
- const groups={single:0,zeroReuse:0,positiveReuse:0},observations={CONSISTENTLY_FASTER:0,CONSISTENTLY_SLOWER:0,WITHIN_MARGIN:0,MIXED:0};
+ const groups={single:0,noStableReuse:0,positiveReuse:0},reuseKinds={none:0,sourceOnly:0,proofOrSpan:0},observations={CONSISTENTLY_FASTER:0,CONSISTENTLY_SLOWER:0,WITHIN_MARGIN:0,MIXED:0};
  for(const [name,row] of entries){
   const group=row.workloadClass,observation=row.overlapComparison?.observation;
-  if(!Object.hasOwn(groups,group)||!Object.hasOwn(observations,observation))
+  const kind=row.reuseKind;
+  if(!Object.hasOwn(groups,group)||!Object.hasOwn(observations,observation)||!Object.hasOwn(reuseKinds,kind)||
+     (group==='single'&&kind!=='none')||(group==='positiveReuse')!==(kind==='proofOrSpan'))
    throw Error('Invalid workload classification: '+name);
-  groups[group]++;observations[observation]++;
+  groups[group]++;reuseKinds[kind]++;observations[observation]++;
  }
- return {groups,observations,coverageComplete:Object.values(groups).every(x=>x>0),
+ return {groups,reuseKinds,observations,coverageComplete:Object.values(groups).every(x=>x>0),
   recommendation:'KEEP_ADAPTIVE_DEFAULT',
   reason:'Observational same-run evidence only; review independent runs, high-reuse workloads and native behavior before changing the default.'};
 }
-module.exports={comparePaired,reviewPolicy};
+module.exports={comparePaired,classifyReuse,reviewPolicy};

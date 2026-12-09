@@ -5,7 +5,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),
  cp=require('node:child_process'),{performance}=require('node:perf_hooks');
 const root=path.resolve(__dirname,'..'),core=path.join(root,'assets/splines/Core');
-const {comparePaired,reviewPolicy}=require('./adaptive-policy-review.cjs');
+const {comparePaired,classifyReuse,reviewPolicy}=require('./adaptive-policy-review.cjs');
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'spline-adaptive-profile-'));
 const v=(x=0,y=0,z=0)=>({x,y,z});
 const linear=(position)=>({position,tangentIn:v(),tangentOut:v(),mode:1});
@@ -240,6 +240,8 @@ try{
     assert(result.adaptiveWork.attempts>1,s.name+' multiple candidate coverage');
     assert(values.overlap.correspondenceCache.spanHits>0,s.name+' overlap must reuse stable spans');
     assert(values.overlap.correspondenceCache.reusedPieces>0);
+    assert(values.overlap.adaptiveCache.proofHits>0,s.name+' complete proof reuse');
+    assert(values.overlap.adaptiveCache.computedNodes<uncached.adaptiveCache.computedNodes);
     assert(values.overlap.correspondenceCache.builtPieces<uncached.correspondenceCache.builtPieces);
    }
    if(s.linearGate){
@@ -270,23 +272,26 @@ try{
    seedWork:seedReference.adaptiveWork,completeWork:reference.adaptiveWork,cache:reference.adaptiveCache,correspondenceCache:reference.correspondenceCache,uncachedCorrespondencePieces:reference.correspondenceCache.builtPieces+reference.correspondenceCache.reusedPieces,uncachedComputedNodes:reference.adaptiveWork.proofNodes,
    proofPieces:reference.continuousBound.pieces,upperSquared:reference.continuousBound.upperSquared,
    readbackNodes:readbackReference.visited,latency:Object.fromEntries(Object.entries(timings).map(([name,values])=>[name,stats(values)])),
-   workloadClass:reference.correspondenceCache.calls===1?'single':
-    [variantReference.complete,variantReference.overlap].some(v=>v.adaptiveCache.proofHits>0||v.adaptiveCache.sourceHits>0||v.correspondenceCache.spanHits>0)?'positiveReuse':'zeroReuse',
+   ...classifyReuse(...[variantReference.complete,variantReference.overlap].map(v=>({
+    calls:v.correspondenceCache.calls,sourceHits:v.adaptiveCache.sourceHits,
+    proofHits:v.adaptiveCache.proofHits,spanHits:v.correspondenceCache.spanHits}))),
    overlapComparison:comparePaired(timings.complete,timings.overlap),
    pairedTimingsMs:{adaptive:timings.complete.slice(),overlap:timings.overlap.slice()},
    comparison:Object.fromEntries(Object.keys(variants).map(name=>{
     const value=variantReference[name],median=stats(timings[name]).medianMs;
     return [name,{medianMs:median,speedup:ratio(stats(timings.uncached).medianMs,median),
       computedNodes:value.adaptiveCache.computedNodes,builtPieces:value.correspondenceCache.builtPieces,
-      proofHits:value.adaptiveCache.proofHits,spanHits:value.correspondenceCache.spanHits,
+      sourceHits:value.adaptiveCache.sourceHits,proofHits:value.adaptiveCache.proofHits,spanHits:value.correspondenceCache.spanHits,
       sourceEntries:value.adaptiveCache.sourceEntries,proofEntries:value.adaptiveCache.proofEntries,
       storedPieces:value.correspondenceCache.storedPieces,proofCapacity:value.adaptiveCache.capacity,arcCapacity:value.correspondenceCache.capacity}];
    }))};
+  if(s.reuseGate)assert.equal(row.workloadClass,'positiveReuse');
+  if(s.multiGate)assert.equal(row.workloadClass,'noStableReuse');
   report[s.name]=row;
   console.log('ADAPTIVE PROFILE '+s.name+' '+JSON.stringify(row));
  }
  const policyReview=reviewPolicy(report);
- assert(policyReview.coverageComplete,'Policy profile must cover single, zero-reuse and positive-reuse candidates.');
+ assert(policyReview.coverageComplete,'Policy profile must cover single, no-stable-reuse and positive-reuse candidates.');
  const output=path.join(root,'builds','adaptive-profile-v2.json');
  fs.mkdirSync(path.dirname(output),{recursive:true});
  fs.writeFileSync(output,JSON.stringify({schema:'cocos-splines/adaptive-profile/v4',
@@ -308,11 +313,18 @@ try{
    fmt(c.eagerBoth.medianMs),fmt(c.deferredFixed.medianMs),fmt(b.medianMs),fmt(c.overlap.medianMs),fmt(b.speedup),u.computedNodes-b.computedNodes,u.builtPieces-b.builtPieces].join(' | ')+' |');
  }
  md.push('','## Overlap policy — paired rounds','','Candidate/default ratio below 1 is faster. Five percent descriptive margin; no timing threshold gates CI.','',
-  '| Workload | Class | Median ratio | Range | Faster / neutral / slower | Observation |','|---|---|---:|---:|---:|---|');
+  'Stable reuse means a complete proof hit or an arc span hit; source-only interval hits are reported separately.','',
+  '| Workload | Class | Reuse kind | Median ratio | Range | Faster / neutral / slower | Observation |','|---|---|---|---:|---:|---:|---|');
  for(const [name,row] of Object.entries(report)){
   const p=row.overlapComparison;
-  md.push('| '+[name,row.workloadClass,fmt(p.medianRatio),fmt(p.minRatio)+'–'+fmt(p.maxRatio),
+  md.push('| '+[name,row.workloadClass,row.reuseKind,fmt(p.medianRatio),fmt(p.minRatio)+'–'+fmt(p.maxRatio),
    p.faster+' / '+p.neutral+' / '+p.slower,p.observation].join(' | ')+' |');
+ }
+ md.push('','### Stable-span reuse work savings (overlap policy)','','| Workload | Proof nodes uncached → overlap | Correspondence pieces uncached → overlap | Source / proof / span hits |','|---|---:|---:|---:|');
+ for(const [name,row] of Object.entries(report).filter(([,r])=>r.workloadClass==='positiveReuse')){
+  const u=row.comparison.uncached,o=row.comparison.overlap;
+  md.push('| '+[name,u.computedNodes+' → '+o.computedNodes,u.builtPieces+' → '+o.builtPieces,
+   o.sourceHits+' / '+o.proofHits+' / '+o.spanHits].join(' | ')+' |');
  }
  md.push('',policyReview.recommendation+': '+policyReview.reason,'');
  md.push('','## Subdivision microprofile','',
