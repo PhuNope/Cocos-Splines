@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Share outward-rounded cubic blossom restriction intermediates without changing certified results; add frozen-reference parity and microprofile.
+
 - Repair Roll QA Gallery typecheck and add bounded native Roll evidence review CLI and tests.
 
 - Add six-case native Roll QA Gallery and installable presets with CPU evidence and manual acceptance checklist.

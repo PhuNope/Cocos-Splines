@@ -86,6 +86,31 @@ try{
    speedup:ratio(stats(latency.nestedReference).medianMs,stats(latency.workspace).medianMs)};
   console.log('SUBDIVISION PROFILE '+c.name+' '+JSON.stringify(subdivision[c.name]));
  }
+ // Same-run restriction microprofile, including a collapsed interval.
+ const {loadRestrictionPair}=require(path.join(root,'tests/fixtures/cubic-restriction-reference.cjs'));
+ const restrictionPair=loadRestrictionPair(path.join(tmp,'SplineCubicDeviation.js'));
+ const restriction={};
+ const cubic=[v(0,0),v(1,3),v(4,3),v(5,0)];
+ for(const [name,from,to,oldLerps,newLerps] of [
+  ['nonDyadic',.123456789,.731234567,24,16],['stationary',.3333333333333333,.3333333333333333,24,6]]){
+  const methods={reference:()=>restrictionPair.reference.testRestrict(cubic,from,to),
+   shared:()=>restrictionPair.optimized.testRestrict(cubic,from,to)};
+  const expected=methods.reference();assert.deepEqual(methods.shared(),expected);
+  const samples={reference:[],shared:[]};
+  for(let round=-1;round<5;round++){
+   for(const mode of round%2===0?['reference','shared']:['shared','reference']){
+    const start=performance.now();let last;
+    for(let i=0;i<2048;i++)last=methods[mode]();
+    const elapsed=(performance.now()-start)/2048;
+    assert.deepEqual(last,expected);
+    if(round>=0)samples[mode].push(elapsed);
+   }
+  }
+  restriction[name]={pointLerps:{reference:oldLerps,shared:newLerps},
+   latency:{reference:stats(samples.reference),shared:stats(samples.shared)},
+   speedup:ratio(stats(samples.reference).medianMs,stats(samples.shared).medianMs)};
+  console.log('RESTRICTION PROFILE '+name+' '+JSON.stringify(restriction[name]));
+ }
  const report={};
  for(const s of scenarios){
   const original=JSON.stringify(s.source),options={tolerance:s.tolerance,samplesPerCurve:steps,
@@ -194,7 +219,7 @@ try{
   environment:'node-headless-not-native-cocos',node:process.version,platform:process.platform,
   arch:process.arch,commit:process.env.GITHUB_SHA||process.env.BUILD_SHA||null,
   notes:'Wall-clock timings are observational. Seed and complete are independent runs; their difference is not an isolated pruning timing. Work counts gate CI.',
-  subdivision,scenarios:report},null,2)+'\n');
+  subdivision,restriction,scenarios:report},null,2)+'\n');
  const fmt=n=>n===null?'n/a':n.toFixed(3);
  const md=['# Adaptive performance comparison','',
   'Node headless only; timing is observational, not a native Creator SLA.',
@@ -211,6 +236,8 @@ try{
   '| Case | Nested reference ms | Workspace ms | Speedup |','|---|---:|---:|---:|');
  for(const [name,row] of Object.entries(subdivision))md.push('| '+[name,fmt(row.latency.nestedReference.medianMs),
   fmt(row.latency.workspace.medianMs),fmt(row.speedup)].join(' | ')+' |');
+ md.push('','## Cubic restriction microprofile','','| Case | Reference ms | Shared ms | Speedup | Point lerps (reference → shared) |','|---|---:|---:|---:|---:|');
+ for(const [name,row] of Object.entries(restriction))md.push('| '+[name,fmt(row.latency.reference.medianMs),fmt(row.latency.shared.medianMs),fmt(row.speedup),row.pointLerps.reference+' → '+row.pointLerps.shared].join(' | ')+' |');
  md.push('','Every cache variant and subdivision reference must produce identical proof results. Cache entry counts are not measured heap bytes.',
   'Default adaptive admission skips storing first-candidate results; eager variants preserve the previous policy for comparison. Workload-aware default caps use source cell count and logical work budget; deferred fixed isolates capacity effects.','');
  const summary=md.join('\n');

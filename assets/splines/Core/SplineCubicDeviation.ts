@@ -234,15 +234,21 @@ const lerpPoint=(a:IPoint,b:IPoint,t:number):IPoint=>[
     intervalLerp(a[0],b[0],t),intervalLerp(a[1],b[1],t),intervalLerp(a[2],b[2],t)];
 // Cubic blossom gives restricted Bezier controls without dividing by
 // (1-from), including zero-length ranges and endpoints near 1.
-function blossom(c:ICubic,a:number,b:number,d:number):IPoint {
-    const p=lerpPoint(c[0],c[1],a),q=lerpPoint(c[1],c[2],a),r=lerpPoint(c[2],c[3],a);
-    return lerpPoint(lerpPoint(p,q,b),lerpPoint(q,r,b),d);
-}
 function restrict(c:CubicControls,from:number,to:number):ICubic {
     const x=exactCubic(c);
     if(from===0&&to===1)return x;
-    return [blossom(x,from,from,from),blossom(x,from,from,to),
-        blossom(x,from,to,to),blossom(x,to,to,to)];
+    // Share the exact same ordered blossom intermediates; never commute
+    // parameters or reassociate interval operations (outward rounding).
+    // IPoint/Interval are readonly and all consumers only read them.
+    const p=lerpPoint(x[0],x[1],from),q=lerpPoint(x[1],x[2],from),r=lerpPoint(x[2],x[3],from);
+    const a=lerpPoint(p,q,from),b=lerpPoint(q,r,from);
+    const first=lerpPoint(a,b,from);
+    if(from===to)return [first,first,first,first];
+    const second=lerpPoint(a,b,to);
+    const third=lerpPoint(lerpPoint(p,q,to),lerpPoint(q,r,to),to);
+    const u=lerpPoint(x[0],x[1],to),v=lerpPoint(x[1],x[2],to),w=lerpPoint(x[2],x[3],to);
+    const last=lerpPoint(lerpPoint(u,v,to),lerpPoint(v,w,to),to);
+    return [first,second,third,last];
 }
 function intervalDifference(a:Interval,b:Interval):Interval {
     if(a[0]===a[1]&&b[0]===b[1])return difference(a[0],b[0]);

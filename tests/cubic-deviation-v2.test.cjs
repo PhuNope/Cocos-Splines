@@ -60,6 +60,39 @@ try{
  assert.throws(()=>bound(zero,c,0),/Invalid/);
  assert.throws(()=>bound(zero,c,1,{maxNodes:0}),/Invalid/);
  assert.throws(()=>bound(zero,[v(),v(NaN),v(),v()],1),/Invalid/);
+ // Shared blossom restriction must reproduce the original outward interval
+ // endpoints exactly, including stationary ranges and extreme finite input.
+ const {loadRestrictionPair}=require('./fixtures/cubic-restriction-reference.cjs');
+ const restriction=loadRestrictionPair(path.join(tmp,'Core/SplineCubicDeviation.js'));
+ const compareRestriction=(controls,from,to)=>{
+  assert.deepEqual(restriction.optimized.testRestrict(controls,from,to),
+   restriction.reference.testRestrict(controls,from,to));
+ };
+ for(let i=0;i<240;i++){
+  const scale=[1,1e-150,1e150,1e308][i%4];
+  const a=Array.from({length:4},()=>v(rand()*.25*scale,rand()*.25*scale,rand()*.25*scale));
+  const bounds=[0,Number.MIN_VALUE,.1,.3333333333333333,.5,1-Number.EPSILON,1].sort((a,b)=>a-b);
+  for(let j=0;j<bounds.length;j++){
+   compareRestriction(a,bounds[j],bounds[j]);
+   if(j+1<bounds.length)compareRestriction(a,bounds[j],bounds[j+1]);
+  }
+  const x=(rand()+2)/4,y=(rand()+2)/4;
+  compareRestriction(a,Math.min(x,y),Math.max(x,y));
+ }
+ // Compare complete piecewise proof, including budget and witness fields,
+ // through the same public validation path with the frozen restriction.
+ for(let i=0;i<120;i++){
+  const a=[Array.from({length:4},()=>v(rand(),rand(),rand()))];
+  const b=[Array.from({length:4},()=>v(rand(),rand(),rand()))];
+  const x=.1+(i%7)*.11,y=.2+(i%5)*.13;
+  const pieces=[
+   {source:{segment:0,from:0,to:x},target:{segment:0,from:0,to:y}},
+   {source:{segment:0,from:x,to:x},target:{segment:0,from:y,to:(1+y)/2}},
+   {source:{segment:0,from:x,to:1},target:{segment:0,from:(1+y)/2,to:1}}];
+  const opts={maxDepth:i%9,maxNodes:[1,2,7,63,8191][i%5],worldLinear:matrices[i%4]};
+  assert.deepEqual(restriction.optimized.boundPiecewiseCubicDeviation(a,b,pieces,.1+i%11*.3,opts),
+   restriction.reference.boundPiecewiseCubicDeviation(a,b,pieces,.1+i%11*.3,opts));
+ }
  // Exact linear parameter correspondence between one and two cubics.
  const line=(a,b)=>[v(a),v((2*a+b)/3),v((a+2*b)/3),v(b)];
  const range=(segment,from,to)=>({segment,from,to});
