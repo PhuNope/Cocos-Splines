@@ -28,6 +28,12 @@ for(const change of [{id:'road'},{maxTravelDegrees:NaN},{sampledSegments:1025},{
  assert.throws(()=>formatGeometryGraphProfile({...roll,rollSampling:[{...roll.rollSampling[0],...change}]}),/Invalid/);
 }
 assert.throws(()=>formatGeometryGraphProfile({...roll,rollSampling:[...roll.rollSampling,...roll.rollSampling]}),/Invalid/);
+const adaptive={...roll,rollSampling:[{...roll.rollSampling[0],originalSampledSegments:1,
+ sampledSegments:32,maxTravelDegrees:45,overBudgetSegments:0,recommendedUniformSegments:16000,exceedsFrameBudget:true}]};
+assert.match(formatGeometryGraphProfile(adaptive),/Adaptive: 1 → 32 intervals/);
+assert.match(formatGeometryGraphProfile(adaptive),/adaptive fits/);
+for(const originalSampledSegments of [0,33,null,1.5])
+ assert.throws(()=>formatGeometryGraphProfile({...adaptive,rollSampling:[{...adaptive.rollSampling[0],originalSampledSegments}]}),/Invalid/);
 const original=JSON.stringify(success);
 formatGeometryGraphProfile(success);
 assert.equal(JSON.stringify(success),original,'Formatting does not modify supplied data');

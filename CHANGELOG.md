@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add opt-in bounded adaptive Roll Sampling, preserving original samples and reporting refined interval counts.
+
 - Add unwrapped roll sampling diagnostics and conservative resolution advice to Geometry Graph CPU profiles.
 
 - Add opt-in differential side normals for Geometry Graph Ribbon and Extrude, preserving topology and hard profile bands.

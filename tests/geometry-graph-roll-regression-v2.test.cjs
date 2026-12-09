@@ -286,6 +286,68 @@ try{
   r.evaluate(compileGeometryGraph(graph(g,null)),coarse);assert.deepEqual(r.rollSamplingDiagnostics,[]);
   evalKeys(spike);r.clear();assert.deepEqual(r.rollSamplingDiagnostics,[]);
  }
+ // Adaptive refinement: preserve source rings, split hidden reversals,
+ // apply the angular budget before evaluating the actual roll.
+ {
+  const editor=require(root+'/dist/SplineGeometryGraphVisualModel.js');
+  const g={...generators[0],thickness:0,capEnds:false};
+  const raw=(keys,mode=0,sampling=1)=>{
+   const data=graph(g,keys,mode);data.nodes[1].frameRollSampling=sampling;return data;
+  };
+  const r=new GeometryGraphRunner(),coarse=context(line(2),false,'adaptive-coarse');
+  const spike=[{progress:0,degrees:0},{progress:.5,degrees:720},{progress:1,degrees:0}];
+  const p=compileGeometryGraph(raw(spike));
+  const m=r.evaluate(p,coarse);
+  assert.equal(m.ringCount,33);
+  assert.equal(r.rollSamplingDiagnostics[0].originalSampledSegments,1);
+  assert.equal(r.rollSamplingDiagnostics[0].sampledSegments,32);
+  assert.equal(r.rollSamplingDiagnostics[0].overBudgetSegments,0);
+  assert.equal(r.rollSamplingDiagnostics[0].maxTravelDegrees,45);
+  const old=run(raw(spike,0,0),coarse);
+  assert.deepEqual(m.positions.slice(0,6),old.positions.slice(0,6));
+  assert.deepEqual(m.positions.slice(-6),old.positions.slice(-6));
+  assert.deepEqual(m.uvs.slice(0,4),old.uvs.slice(0,4));
+  assert.deepEqual(m.uvs.slice(-4),old.uvs.slice(-4));
+  assert.deepEqual(r.evaluate(p,coarse),m);assert.equal(r.metrics.reused,4);
+  const smooth=r.evaluate(compileGeometryGraph(raw(spike,1)),coarse);
+  assert.equal(smooth.ringCount,49);assert.equal(r.rollSamplingDiagnostics[0].overBudgetSegments,0);
+  const sharp=[{progress:0,degrees:0},{progress:.001,degrees:720},{progress:1,degrees:0}];
+  const narrow=r.evaluate(compileGeometryGraph(raw(sharp)),coarse);
+  assert.equal(narrow.ringCount,33);assert.equal(r.rollSamplingDiagnostics[0].exceedsFrameBudget,true);
+  assert.equal(r.rollSamplingDiagnostics[0].overBudgetSegments,0);
+  assert(narrow.positions.some((x,i)=>i%3===2&&Math.abs(x-.04)<1e-9),'exact key ring');
+  const source=line(11),snapshot=JSON.stringify(source);
+  const denseCtx=context(source,false,'adaptive-uneven');
+  const varying=[{progress:0,degrees:0},{progress:1,degrees:990}];
+  const refined=r.evaluate(compileGeometryGraph(raw(varying)),denseCtx);
+  const original=run(raw(varying,0,0),denseCtx);
+  assert(refined.ringCount>source.length);assert.equal(r.rollSamplingDiagnostics[0].overBudgetSegments,0);
+  for(let i=0;i<source.length;i++){
+   const z=source[i].position.z;
+   const j=Array.from({length:refined.ringCount},(_,j)=>j).find(j=>refined.positions[j*6+2]===z);
+   assert(j!==undefined);assert.deepEqual(refined.positions.slice(j*6,j*6+6),original.positions.slice(i*6,i*6+6));
+  }
+  assert.equal(JSON.stringify(source),snapshot);
+  const closedCtx=context(loop(17),true,'adaptive-closed');
+  const closed=r.evaluate(compileGeometryGraph(raw(keys,1)),closedCtx);
+  seamAudit(closed,'ribbon');assert.equal(r.rollSamplingDiagnostics[0].overBudgetSegments,0);
+  const constant=[{progress:0,degrees:30},{progress:1,degrees:30}];
+  assert.deepEqual(run(raw(constant),denseCtx),run(raw(constant,0,0),denseCtx));
+  const good=r.evaluate(p,coarse),saved=r.rollSamplingDiagnostics;
+  const extreme=Array.from({length:16},(_,i)=>({progress:i/15,degrees:i%2?3960:-3960}));
+  assert.throws(()=>r.evaluate(compileGeometryGraph(raw(extreme)),coarse),/exceeds 1025 frames/);
+  assert.deepEqual(r.rollSamplingDiagnostics,saved);assert.deepEqual(r.evaluate(p,coarse),good);assert.equal(r.metrics.reused,4);
+  const saturated=context(line(1025),false,'adaptive-saturated');
+  assert.throws(()=>r.evaluate(compileGeometryGraph(raw(sharp)),saturated),/exceeds 1025 frames/);
+  assert.throws(()=>run(raw([{progress:0,degrees:0},{progress:1,degrees:1}]),closedCtx),/whole number of turns/);
+  const json=editor.applyGraphEdit(JSON.stringify(raw(spike,0,0)),'param',{id:'transform',key:'frameRollSampling',value:1});
+  assert.equal(editor.parseGraph(json).map.get('transform').frameRollSampling,1);
+  assert.match(editor.renderNodeParameters(json,'transform'),/Adaptive \(45° per interval\)/);
+  for(const bad of [null,true,'1',.5,2]){
+   assert.throws(()=>compileGeometryGraph(raw(spike,0,bad)));
+   assert.throws(()=>editor.parseGraph(JSON.stringify(raw(spike,0,bad))));
+  }
+ }
  // At maximum frame count, compare two vs sixteen keys describing exactly
  // the same linear unwrapped 720-degree function. The vertex streams and
  // cache counts are deterministic; wall-clock timings are not.

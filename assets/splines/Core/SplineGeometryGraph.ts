@@ -51,6 +51,8 @@ export interface GeometryGraphNode {
     frameRollMode?:number;
     /** Absolute unwrapped cross-section roll angles at normalized arc distance. */
     frameRollKeys?:GeometryRollKey[];
+    /** 0 preserve input samples (default), 1 refine before evaluating roll. */
+    frameRollSampling?:number;
     /** Noise amplitudes are offsets along the upstream right/up/forward basis. */
     /** 0: inline single layer (legacy). 1: explicit host noise field. */
     noiseMode?:number;
@@ -238,6 +240,8 @@ export interface GeometryRollSamplingDiagnostic {
     id:string;sampledSegments:number;thresholdDegrees:number;maxTravelDegrees:number;
     totalTravelDegrees:number;overBudgetSegments:number;worstSegment:number;
     recommendedUniformSegments:number;exceedsFrameBudget:boolean;
+    /** Present only for adaptive mode; sampledSegments is the refined count. */
+    originalSampledSegments?:number;
 }
 function diagnoseRollSampling(source:GraphPath,node:GeometryGraphNode):GeometryRollSamplingDiagnostic|undefined{
     if(node.frameRollKeys===undefined&&node.frameRoll===undefined&&node.frameTwist===undefined)return undefined;
@@ -278,6 +282,63 @@ function diagnoseRollSampling(source:GraphPath,node:GeometryGraphNode):GeometryR
     return {id:node.id,sampledSegments,thresholdDegrees,maxTravelDegrees,totalTravelDegrees,
         overBudgetSegments,worstSegment,recommendedUniformSegments,
         exceedsFrameBudget:recommendedUniformSegments>1024};
+}
+/** Refine the already sampled path, never the authored spline. Split at
+ * roll keys then bound the local angular slope of each monotone piece.
+ * Existing frames and their arc distances are retained verbatim. */
+function refineRollSampling(source:GraphPath,node:GeometryGraphNode,linear?:ReadonlyArray<number>):GraphPath{
+    if(node.frameRollSampling!==1)return source;
+    const start=node.frameRoll??0;
+    const keys=node.frameRollKeys??[{progress:0,degrees:start},{progress:1,degrees:start+(node.frameTwist??0)}];
+    if(!keys.some(k=>k.degrees!==keys[0].degrees))return source;
+    const frames=source.frames,first=frames[0].distance,total=frames[frames.length-1].distance-first;
+    if(!finite(total)||total<=1e-10)throw Error('Geometry Graph adaptive Roll requires a nonzero sampled path distance.');
+    const smooth=node.frameRollMode===1;
+    const output:GraphFrame[]=[frames[0]];
+    // Preflight only the requested subdivisions, never allocate a huge array.
+    const inserts:Array<{after:number;distance:number}>=[];
+    const keyDistances=keys.map(k=>first+total*k.progress);
+    for(let i=1;i<keyDistances.length;i++)
+        if(keyDistances[i]<=keyDistances[i-1])
+            throw Error('Geometry Graph adaptive Roll key distance precision is insufficient.');
+    for(let i=0;i<frames.length-1;i++){
+        const from=frames[i].distance,to=frames[i+1].distance;
+        if(to<=from)continue;
+        let previous=from;
+        for(let j=1;j<keys.length;j++){
+            if(keyDistances[j]<=from)continue;
+            if(keyDistances[j-1]>=to)break;
+            const a=keys[j-1],b=keys[j],lo=Math.max(from,keyDistances[j-1]),hi=Math.min(to,keyDistances[j]);
+            if(hi<=lo)continue;
+            const span=keyDistances[j]-keyDistances[j-1];
+            const u0=(lo-keyDistances[j-1])/span,u1=(hi-keyDistances[j-1])/span;
+            const peak=Math.min(u1,Math.max(u0,.5));
+            const slope=smooth?6*peak*(1-peak):1;
+            const boundTravel=Math.abs(b.degrees-a.degrees)*slope*(u1-u0);
+            const parts=Math.max(1,Math.ceil(boundTravel/45-1e-12));
+            const added=parts-1+(hi<to?1:0);
+            if(frames.length+inserts.length+added>1025)
+                throw Error('Geometry Graph adaptive Roll exceeds 1025 frames; soften Roll or reduce input samples.');
+            for(let k=1;k<=parts;k++){
+                const distance=k===parts?hi:lo+(hi-lo)*k/parts;
+                if(distance>=to){
+                    if(k!==parts||hi!==to)throw Error('Geometry Graph adaptive Roll sample precision is insufficient.');
+                    continue;
+                }
+                if(distance<=previous)throw Error('Geometry Graph adaptive Roll sample precision is insufficient.');
+                inserts.push({after:i,distance});previous=distance;
+            }
+        }
+    }
+    if(!inserts.length)return source;
+    const {sample}=sampledPathMetric(linear);
+    let cursor=0;
+    for(let i=0;i<frames.length-1;i++){
+        while(cursor<inserts.length&&inserts[cursor].after===i)
+            output.push(sample(frames,inserts[cursor++].distance));
+        output.push(frames[i+1]);
+    }
+    return {kind:'path',closed:source.closed,frames:output};
 }
 function rollPath(source:GraphPath,node:GeometryGraphNode):GraphPath{
     const keys=node.frameRollKeys;
@@ -749,7 +810,7 @@ export function compileGeometryGraph(graph:GeometryGraph):GeometryGraphPlan{
         const keys=['id','type',...geometryInputPorts(node.type).map(p=>p.key),...(node.type==='spline'?['slot']:
             node.type==='meshAsset'?['slot']:
             node.type==='offset'?['right','up']:
-            node.type==='transform'?['translateX','translateY','translateZ','rotateX','rotateY','rotateZ','pathScale','frameRoll','frameTwist','frameRollMode','frameRollKeys']:
+            node.type==='transform'?['translateX','translateY','translateZ','rotateX','rotateY','rotateZ','pathScale','frameRoll','frameTwist','frameRollMode','frameRollKeys','frameRollSampling']:
             node.type==='noise'?['noiseMode','noiseRight','noiseUp','noiseForward','noiseFrequency','noiseOctaves','noisePersistence','noisePhase','noiseSeed','noiseFadeEnds']:
             node.type==='clip'?['clipStart','clipEnd']:
             node.type==='resample'?['resampleSegments']:
@@ -794,6 +855,8 @@ export function compileGeometryGraph(graph:GeometryGraph):GeometryGraphPlan{
                     throw Error('Geometry Graph Roll keys cannot mix with frameRoll or frameTwist.');
                 validateRollKeys(node.frameRollKeys);
             }
+            if(node.frameRollSampling!==undefined&&node.frameRollSampling!==0&&node.frameRollSampling!==1)
+                throw Error('Geometry Graph frameRollSampling must be integer 0 or 1.');
             if(node.frameRollMode!==undefined){
                 const mode=bound(node.frameRollMode,0,1,'Transform frame roll mode');
                 if(!Number.isInteger(mode))throw Error('Geometry Graph frameRollMode must be integer 0 or 1.');
@@ -1165,8 +1228,14 @@ export class GeometryGraphRunner {
                 }else if(node.type==='transform'){
                     if(source?.kind!=='path')throw Error('Geometry Graph Transform input is not a path.');
                     const transformed=transformPath(source,node,context.worldUvLinear);
-                    value=rollPath(transformed,node);
-                    rollSampling=diagnoseRollSampling(transformed,node);
+                    const refined=refineRollSampling(transformed,node,context.worldUvLinear);
+                    value=rollPath(refined,node);
+                    rollSampling=diagnoseRollSampling(refined,node);
+                    if(rollSampling&&node.frameRollSampling===1){
+                        if(rollSampling.overBudgetSegments>0)
+                            throw Error('Geometry Graph adaptive Roll cannot meet angular budget at sampled distance precision.');
+                        rollSampling.originalSampledSegments=transformed.frames.length-1;
+                    }
                 }else if(node.type==='noise'){
                     if(source?.kind!=='path')throw Error('Geometry Graph Noise input is not a path.');
                     value=noisePath(source,node,context.worldUvLinear,node.noiseMode===1?noiseField:undefined);

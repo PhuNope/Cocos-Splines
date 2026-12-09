@@ -66,18 +66,21 @@ function formatGeometryGraphProfile(input){
           (r.maxTravelDegrees===0)===(r.worstSegment===-1)&&
           (r.maxTravelDegrees>45+1e-8)===(r.overBudgetSegments>0)&&
           Number.isInteger(r.recommendedUniformSegments)&&r.recommendedUniformSegments>=1&&r.recommendedUniformSegments<=1000000&&
-          r.exceedsFrameBudget===(r.recommendedUniformSegments>1024)))
+          r.exceedsFrameBudget===(r.recommendedUniformSegments>1024)&&
+          (r.originalSampledSegments===undefined||(Number.isInteger(r.originalSampledSegments)&&
+           r.originalSampledSegments>=1&&r.originalSampledSegments<=r.sampledSegments&&r.overBudgetSegments===0))))
       throw Error('Invalid Geometry Graph roll sampling report.');
     if(reports.length){
       lines.push('Roll sampling · advisory (45° travel per interval)');
       for(const r of reports){
         lines.push(r.id+' | '+r.sampledSegments+' intervals | max '+r.maxTravelDegrees.toFixed(2)+'° | '+
           r.overBudgetSegments+' over budget'+(r.worstSegment>=0?' | worst interval #'+(r.worstSegment+1):''));
+        if(r.originalSampledSegments!==undefined)lines.push('  Adaptive: '+r.originalSampledSegments+' → '+r.sampledSegments+' intervals (budget met).');
         lines.push('  Conservative uniform arc target: '+r.recommendedUniformSegments+' segments'+
-          (r.exceedsFrameBudget?' (exceeds 1024-segment graph limit; soften the roll curve)':
+          (r.exceedsFrameBudget?(r.originalSampledSegments!==undefined?' (uniform target exceeds 1024; adaptive fits)':' (uniform target exceeds 1024; use adaptive or soften the roll curve)'):
            r.overBudgetSegments?' (increase Samples Per Curve or resample before Transform)':'')+'.');
       }
-      lines.push('Advisory only: uses authored unwrapped angle travel at each Transform input; downstream sampling, curvature and surface quality are not certified.');
+      lines.push('Advisory only: uses authored unwrapped angle travel at each Transform before roll (after optional refinement); downstream sampling, curvature and surface quality are not certified.');
     }
   }
   lines.push('CPU node evaluation only; excludes frame sampling, JSON validation, Mesh upload and gizmos. Timings are diagnostic, not frame-rate benchmarks.');
