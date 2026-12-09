@@ -24,6 +24,7 @@ export const DEFAULT_GEOMETRY_GRAPH=JSON.stringify({
 },null,2);
 export type GeometryNodeType='spline'|'meshAsset'|'offset'|'transform'|'noise'|'reverse'|'clip'|'resample'|'conform'|'mergePath'|'width'|'ribbon'|'tube'|'extrude'|'meshDeform'|'mergeMesh'|'output';
 export type GeometryPortType='path'|'mesh'|'meshSource';
+export interface GeometryRollKey {progress:number;degrees:number}
 export interface GeometryWidthKey {progress:number;multiplier:number}
 export interface GeometryProfileKey {progress:number;slot:number}
 export interface GeometryGraphNode {
@@ -48,6 +49,8 @@ export interface GeometryGraphNode {
     frameRoll?:number;frameTwist?:number;
     /** 0: linear (default), 1: smoothstep over normalized sampled distance. */
     frameRollMode?:number;
+    /** Absolute unwrapped cross-section roll angles at normalized arc distance. */
+    frameRollKeys?:GeometryRollKey[];
     /** Noise amplitudes are offsets along the upstream right/up/forward basis. */
     /** 0: inline single layer (legacy). 1: explicit host noise field. */
     noiseMode?:number;
@@ -148,6 +151,23 @@ const bound=(x:unknown,min:number,max:number,name:string):number=>{
     if(!finite(x)||x<min||x>max)throw Error('Geometry Graph '+name+' must be between '+min+' and '+max+'.');
     return x;
 };
+function validateRollKeys(value:unknown):void{
+    if(!Array.isArray(value)||value.length<2||value.length>16)
+        throw Error('Geometry Graph Roll curve requires 2–16 ordered keys.');
+    let previous=-1;
+    for(let i=0;i<value.length;i++){
+        const key=value[i];
+        if(!key||typeof key!=='object'||Array.isArray(key)||
+           Object.keys(key).length!==2||Object.keys(key).some(k=>k!=='progress'&&k!=='degrees'))
+            throw Error('Geometry Graph Roll key requires progress and degrees.');
+        bound(key.progress,0,1,'Roll key progress');
+        bound(key.degrees,-3960,3960,'Roll key degrees');
+        if((i===0&&key.progress!==0)||(i===value.length-1&&key.progress!==1)||
+           (i>0&&key.progress-previous<.001-1e-9))
+            throw Error('Geometry Graph Roll keys require endpoints 0/1 and gaps >= 0.001.');
+        previous=key.progress;
+    }
+}
 function validateWidthKeys(value:unknown):GeometryWidthKey[]{
     if(!Array.isArray(value)||value.length<2||value.length>16)
         throw Error('Geometry Graph Width curve requires 2–16 ordered keys.');
@@ -212,20 +232,33 @@ const deepCopyFrames=(frames:ReadonlyArray<RoadFrame>):GraphFrame[]=>frames.map(
  * Positive angles move right toward up. Distance is the transformed path
  * metric, not the frame index. */
 function rollPath(source:GraphPath,node:GeometryGraphNode):GraphPath{
-    const start=node.frameRoll??0,twist=node.frameTwist??0;
-    if(start%360===0&&twist===0)return source;
-    if(source.closed&&twist%360!==0)
-        throw Error('Geometry Graph closed Transform frameTwist must be a whole number of turns (360 degrees).');
+    const keys=node.frameRollKeys;
+    const start=keys?keys[0].degrees:node.frameRoll??0;
+    const twist=keys?keys[keys.length-1].degrees-start:node.frameTwist??0;
+    const varying=keys?keys.some(key=>key.degrees!==start):twist!==0;
+    if(start%360===0&&!varying)return source;
+    if(source.closed&&(keys?Math.abs(twist-360*Math.round(twist/360))>1e-8:twist%360!==0))
+        throw Error('Geometry Graph closed Transform frameTwist or Roll keys must end a whole number of turns (360 degrees) from the start.');
     const frames=source.frames,first=frames[0].distance,total=frames[frames.length-1].distance-first;
-    if(twist!==0&&(!Number.isFinite(total)||total<=1e-10))
-        throw Error('Geometry Graph frameTwist requires a nonzero sampled path distance.');
+    if(varying&&(!Number.isFinite(total)||total<=1e-10))
+        throw Error('Geometry Graph frameTwist or Roll keys require a nonzero sampled path distance.');
+    const ease=(t:number)=>node.frameRollMode===1?t*t*(3-2*t):t;
+    const angleAt=(t:number)=>{
+        if(!keys)return start+twist*ease(t);
+        if(t===0||!varying)return start;
+        if(t===1)return keys[keys.length-1].degrees;
+        let i=1;
+        while(i<keys.length-1&&t>keys[i].progress)i++;
+        const a=keys[i-1],b=keys[i];
+        if(t===b.progress)return b.degrees;
+        return a.degrees+(b.degrees-a.degrees)*ease((t-a.progress)/(b.progress-a.progress));
+    };
     const result=frames.map((f,i)=>{
-        const t=twist===0?0:(f.distance-first)/total;
+        const t=varying?(f.distance-first)/total:0;
         if(!Number.isFinite(t)||t<0||t>1)throw Error('Invalid Geometry Graph frame roll distance.');
         // Whole-turn closed seams share exactly the same trigonometric
         // coefficients; no rounding discontinuity at the final ring.
-        const progress=node.frameRollMode===1?t*t*(3-2*t):t;
-        const degrees=source.closed&&i===frames.length-1?start:start+twist*progress;
+        const degrees=source.closed&&i===frames.length-1?start:angleAt(t);
         const angle=(degrees%360)*Math.PI/180,c=Math.cos(angle),s=Math.sin(angle);
         const r=f.right,u=f.up;
         const right={x:c*r.x+s*u.x,y:c*r.y+s*u.y,z:c*r.z+s*u.z};
@@ -668,7 +701,7 @@ export function compileGeometryGraph(graph:GeometryGraph):GeometryGraphPlan{
         const keys=['id','type',...geometryInputPorts(node.type).map(p=>p.key),...(node.type==='spline'?['slot']:
             node.type==='meshAsset'?['slot']:
             node.type==='offset'?['right','up']:
-            node.type==='transform'?['translateX','translateY','translateZ','rotateX','rotateY','rotateZ','pathScale','frameRoll','frameTwist','frameRollMode']:
+            node.type==='transform'?['translateX','translateY','translateZ','rotateX','rotateY','rotateZ','pathScale','frameRoll','frameTwist','frameRollMode','frameRollKeys']:
             node.type==='noise'?['noiseMode','noiseRight','noiseUp','noiseForward','noiseFrequency','noiseOctaves','noisePersistence','noisePhase','noiseSeed','noiseFadeEnds']:
             node.type==='clip'?['clipStart','clipEnd']:
             node.type==='resample'?['resampleSegments']:
@@ -708,6 +741,11 @@ export function compileGeometryGraph(graph:GeometryGraph):GeometryGraphPlan{
             bound(node.pathScale??1,.01,100,'Transform pathScale');
             bound(node.frameRoll===undefined?0:node.frameRoll,-360,360,'Transform frameRoll');
             bound(node.frameTwist===undefined?0:node.frameTwist,-3600,3600,'Transform frameTwist');
+            if(node.frameRollKeys!==undefined){
+                if(node.frameRoll!==undefined||node.frameTwist!==undefined)
+                    throw Error('Geometry Graph Roll keys cannot mix with frameRoll or frameTwist.');
+                validateRollKeys(node.frameRollKeys);
+            }
             if(node.frameRollMode!==undefined){
                 const mode=bound(node.frameRollMode,0,1,'Transform frame roll mode');
                 if(!Number.isInteger(mode))throw Error('Geometry Graph frameRollMode must be integer 0 or 1.');

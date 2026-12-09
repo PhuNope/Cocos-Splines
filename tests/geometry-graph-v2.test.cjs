@@ -116,6 +116,40 @@ try{
  assert.throws(()=>evaluateTransform({frameTwist:90,frameRollMode:1},rollLoopContext),/whole number of turns/);
  for(const params of [{frameRollMode:2},{frameRollMode:.5},{frameRollMode:'1'},{frameRollMode:null},{frameRoll:null},{frameTwist:null}])
   assert.throws(()=>evaluateTransform(params,uneven));
+ // Multi-key roll: absolute unwrapped angles; equal endpoints do not imply no-op.
+ {
+  const keys=[{progress:0,degrees:0},{progress:.5,degrees:180},{progress:1,degrees:0}];
+  const expected=(p,mode)=>{const t=p<=.5?p*2:(1-p)*2;return Math.PI*(mode?t*t*(3-2*t):t);};
+  for(const mode of [0,1]){
+   const keyed=evaluateTransform({frameRollKeys:keys,frameRollMode:mode},uneven);
+   for(let i=0;i<uneven.frames.length;i++){
+    const angle=expected(uneven.frames[i].distance/2,mode);
+    near(keyed.positions[i*6],-2*Math.cos(angle));
+    near(keyed.positions[i*6+1],-2*Math.sin(angle));
+   }
+   assert.deepEqual(keyed.uvs,unrolled.uvs);assert.deepEqual(keyed.indices,unrolled.indices);
+   assert.deepEqual(evaluateTransform({frameRollKeys:keys,frameRollMode:mode},uneven),keyed);
+   assert.equal(tr.metrics.reused,4);
+  }
+  const migrated=[{progress:0,degrees:0},{progress:1,degrees:180}];
+  assert.deepEqual(evaluateTransform({frameRollKeys:migrated},uneven),twist);
+  assert.deepEqual(evaluateTransform({frameRollKeys:migrated,frameRollMode:1},uneven),smooth);
+  const turns=[{progress:0,degrees:30},{progress:.5,degrees:-330},{progress:1,degrees:390}];
+  const keyedLoop=evaluateTransform({frameRollKeys:turns},rollLoopContext);
+  assert.deepEqual(keyedLoop.positions.slice(0,6),keyedLoop.positions.slice(-6));
+  assert.throws(()=>evaluateTransform({frameRollKeys:[...turns.slice(0,2),{progress:1,degrees:391}]},rollLoopContext),/whole number of turns/);
+  assert.deepEqual(evaluateTransform({frameRollKeys:[{progress:0,degrees:360},{progress:1,degrees:360}]},uneven),unrolled);
+  const badKeys=[null,[],[keys[0]],Array(17).fill(keys[0]),[keys[0],,keys[2]],
+   [{progress:.1,degrees:0},keys[2]],[keys[0],{progress:.9,degrees:0}],
+   [keys[0],{progress:.0001,degrees:90},keys[2]],
+   [keys[0],{progress:.5,degrees:3961},keys[2]],
+   [keys[0],{progress:.5,degrees:'90'},keys[2]],
+   [keys[0],{progress:.5,degrees:90,extra:1},keys[2]]];
+  for(const bad of badKeys)assert.throws(()=>evaluateTransform({frameRollKeys:bad},uneven));
+  for(const legacy of [{frameRoll:0},{frameTwist:0}])
+   assert.throws(()=>evaluateTransform({frameRollKeys:keys,...legacy},uneven),/cannot mix/);
+  assert.deepEqual(keys,[{progress:0,degrees:0},{progress:.5,degrees:180},{progress:1,degrees:0}]);
+ }
  // Noise Path: deterministic displacement, metric, seam, nonuniform world frame, cache.
  const noiseGraph={version:1,output:'output',nodes:[
   {id:'source',type:'spline'},{id:'noise',type:'noise',input:'source'},

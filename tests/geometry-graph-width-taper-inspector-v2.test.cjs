@@ -163,3 +163,26 @@ try{
  const rollNode=JSON.parse(rollGraph);rollNode.nodes[1].frameRoll=90;rollNode.nodes[1].frameTwist=-720;
  assert.equal(model.parseGraph(JSON.stringify(rollNode)).map.get('transform').frameTwist,-720);
  rollNode.nodes[1].frameTwist=3601;assert.throws(()=>model.parseGraph(JSON.stringify(rollNode)));
+ // Keyed roll pure Editor model: exact two-key conversion, no mixed modes,
+ // and immutable validated replacement. UI gesture integration is separate.
+ {
+  const source=JSON.parse(rollGraph);
+  source.nodes[1].frameRoll=90;source.nodes[1].frameTwist=-720;source.nodes[1].frameRollMode=1;
+  const json=JSON.stringify(source);
+  const enabled=model.applyGraphEdit(json,'roll-keys-enable',{id:'transform'});
+  const node=model.parseGraph(enabled).map.get('transform');
+  assert.deepEqual(node.frameRollKeys,[{progress:0,degrees:90},{progress:1,degrees:-630}]);
+  assert.equal(node.frameRollMode,1);
+  assert.equal(node.frameRoll,undefined);assert.equal(node.frameTwist,undefined);
+  assert(!model.supportsGraphParameter(node,'frameRoll'));assert(model.supportsGraphParameter(node,'frameRollMode'));
+  const html=model.renderNodeParameters(enabled,'transform');
+  assert.match(html,/Roll keys \(2\)/);assert(!html.includes('data-graph-param="frameRoll"'));
+  const keys=[{progress:0,degrees:90},{progress:.5,degrees:0},{progress:1,degrees:-630}];
+  const edited=model.applyGraphEdit(enabled,'roll-keys-set',{id:'transform',keys});
+  assert.deepEqual(model.parseGraph(edited).map.get('transform').frameRollKeys,keys);
+  assert.throws(()=>model.applyGraphEdit(edited,'param',{id:'transform',key:'frameRoll',value:0}));
+  assert.throws(()=>model.applyGraphEdit(edited,'roll-keys-set',{id:'transform',keys:[keys[0],,keys[2]]}));
+  const mixed=JSON.parse(edited);mixed.nodes[1].frameTwist=0;
+  assert.throws(()=>model.parseGraph(JSON.stringify(mixed)),/cannot mix/);
+  assert.throws(()=>model.applyGraphEdit(enabled,'roll-keys-set',{id:'transform',keys:[keys[0],{progress:1,degrees:3961}]}));
+ }

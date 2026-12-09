@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add bounded multi-key Geometry Graph Transform roll curves with absolute unwrapped angles, per-interval easing and closed seam validation.
+
 - Add opt-in smoothstep frame roll interpolation and fix a duplicate test fixture declaration that blocked the Geometry Graph regression.
 
 - Add distance-based cross-section frame roll and twist to Geometry Graph Transform, with whole-turn closed seam validation.

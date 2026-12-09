@@ -62,13 +62,27 @@ const LIMITS=Object.freeze({
   deformShape:[0,1,0],axis:[0,2,2],slot:[0,2,0],segments:[2,64,12],repeats:[1,16,1],
   repeatLayout:[0,1,0],tileLength:[0,10000,0],uvMode:[0,2,2],
 });
-const NODE_KEYS=new Set(['id','type','input','meshInput','meshInputB','pathInputB','mergeDirection','mergeMaxGap','mergeMaxAngle','right','up','translateX','translateY','translateZ','rotateX','rotateY','rotateZ','pathScale','frameRoll','frameTwist','frameRollMode','noiseMode','noiseRight','noiseUp','noiseForward','noiseFrequency','noiseOctaves','noisePersistence','noisePhase','noiseSeed','noiseFadeEnds','clipStart','clipEnd','resampleSegments','conformRayHeight','conformRayDepth','conformOffset','conformMinNormalY','conformMissing','conformAlign','multiplier','midMultiplier','endMultiplier','taperMode','width','widthKeys',
+const NODE_KEYS=new Set(['id','type','input','meshInput','meshInputB','pathInputB','mergeDirection','mergeMaxGap','mergeMaxAngle','right','up','translateX','translateY','translateZ','rotateX','rotateY','rotateZ','pathScale','frameRoll','frameTwist','frameRollMode','frameRollKeys','noiseMode','noiseRight','noiseUp','noiseForward','noiseFrequency','noiseOctaves','noisePersistence','noisePhase','noiseSeed','noiseFadeEnds','clipStart','clipEnd','resampleSegments','conformRayHeight','conformRayDepth','conformOffset','conformMinNormalY','conformMissing','conformAlign','multiplier','midMultiplier','endMultiplier','taperMode','width','widthKeys',
   'endWidth','uvMetersPerRepeat','thickness','capEnds','cornerMode','radius','radialSegments',
   'height','profileShape','profileSlot','profileKeys','profileInterpolation','profileMaterials','deformShape','axis','slot','segments','repeats','repeatLayout','tileLength','uvMode']);
 const finite=n=>typeof n==='number'&&Number.isFinite(n);
 const object=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 const safeId=s=>typeof s==='string'&&/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(s);
 const clone=v=>JSON.parse(JSON.stringify(v));
+function validateRollKeys(keys){
+  if(!Array.isArray(keys)||keys.length<2||keys.length>16)
+    throw Error('Roll curve requires 2–16 ordered keys.');
+  let previous=-1;
+  for(let i=0;i<keys.length;i++){
+    const k=keys[i];
+    if(!object(k)||Object.keys(k).length!==2||Object.keys(k).some(p=>p!=='progress'&&p!=='degrees')||
+       !finite(k.progress)||k.progress<0||k.progress>1||!finite(k.degrees)||Math.abs(k.degrees)>3960||
+       (i===0&&k.progress!==0)||(i===keys.length-1&&k.progress!==1)||
+       (i>0&&k.progress-previous<.001-1e-9))
+      throw Error('Roll keys require endpoints 0/1, gaps >= 0.001 and degrees -3960–3960.');
+    previous=k.progress;
+  }
+}
 function validateWidthKeys(keys){
   if(!Array.isArray(keys)||keys.length<2||keys.length>16)
     throw Error('Width curve requires 2–16 ordered keys.');
@@ -121,7 +135,7 @@ function validateGraph(graph) {
       map.has(node.id))throw Error('Unknown, duplicate or invalid Graph node.');
     const info=TYPES[node.type];
     const allowed=new Set(['id','type',...inputPorts(node.type).map(p=>p.key),
-      ...(node.type==='width'?['widthKeys']:node.type==='extrude'?['profileKeys','profileMaterials']:[]),...info.params]);
+      ...(node.type==='transform'?['frameRollKeys']:node.type==='width'?['widthKeys']:node.type==='extrude'?['profileKeys','profileMaterials']:[]),...info.params]);
     if(Object.keys(node).some(k=>!allowed.has(k)||!NODE_KEYS.has(k)))
       throw Error('Unsupported Graph node parameter.');
     if(node.type==='spline'){
@@ -165,6 +179,10 @@ function validateGraph(graph) {
     if(node.type==='extrude'&&node.profileKeys!==undefined){
       if(node.profileSlot!==undefined)throw Error('Profile keys cannot mix with profileSlot.');
       validateProfileKeys(node.profileKeys);
+    }
+    if(node.type==='transform'&&node.frameRollKeys!==undefined){
+      if(node.frameRoll!==undefined||node.frameTwist!==undefined)throw Error('Roll keys cannot mix with frameRoll or frameTwist.');
+      validateRollKeys(node.frameRollKeys);
     }
     if(node.type==='width'&&node.widthKeys!==undefined){
       if(['multiplier','midMultiplier','endMultiplier'].some(k=>node[k]!==undefined))
@@ -321,6 +339,7 @@ function supportsGraphParameter(node,key){
     !(node.type==='extrude'&&node.profileKeys&&['profileSlot','profileShape'].includes(key))&&
     !(key==='profileInterpolation'&&!node.profileKeys)&&
     !(node.type==='noise'&&node.noiseMode===1&&key!=='noiseMode')&&
+    !(node.type==='transform'&&node.frameRollKeys&&['frameRoll','frameTwist'].includes(key))&&
     !(node.type==='width'&&node.widthKeys&&['multiplier','midMultiplier','endMultiplier'].includes(key));
 }
 function batchGraphParameterKeys(view,ids){
@@ -645,6 +664,20 @@ function applyGraphEdit(json,action,details={}) {
         }else keys[index]={progress:details.progress,slot:details.slot};
       }
     }
+  }else if(action==='roll-keys-enable'){
+    const target=find(details.id);
+    if(!target||target.type!=='transform')throw Error('Select a Transform node.');
+    if(!target.frameRollKeys){
+      const start=target.frameRoll??0,end=start+(target.frameTwist??0);
+      target.frameRollKeys=[{progress:0,degrees:start},{progress:1,degrees:end}];
+      delete target.frameRoll;delete target.frameTwist;
+    }
+  }else if(action==='roll-keys-set'){
+    const target=find(details.id);
+    if(!target||target.type!=='transform'||!target.frameRollKeys)
+      throw Error('Enable multi-key Roll first.');
+    validateRollKeys(details.keys);
+    target.frameRollKeys=clone(details.keys);
   }else if(action==='width-keys-enable'){
     const target=find(details.id);
     if(!target||target.type!=='width')throw Error('Select a Width node.');
@@ -1224,6 +1257,7 @@ function renderNodeParameters(graphJson,id){
     (n.meshInput?'<div class="spl-vg-source">Imported mesh: '+escapeHtml(n.meshInput)+'</div>':'')+
     (n.type==='mergeMesh'?'<div class="spl-vg-note">One output material; positions, normals and UVs preserved. No vertex welding.</div>':'')+
     (rows?'<div class="spl-vg-params">'+rows+'</div>':'')+
+    (n.type==='transform'&&n.frameRollKeys?'<div class="spl-vg-note">Roll keys ('+n.frameRollKeys.length+'): edit frameRollKeys in Graph JSON. Closed path endpoints must differ by whole turns.</div>':'')+
     (n.type==='width'?renderWidthKeyControls(n):n.type==='extrude'?renderProfileKeyControls(n)+renderProfileMaterialControls(n):'');
 }
 module.exports={TYPES,LIMITS,STAGE,inputPorts,inputLinks,parseGraph,validateGraph,applyGraphEdit,
