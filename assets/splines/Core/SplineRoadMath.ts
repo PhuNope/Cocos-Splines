@@ -30,6 +30,8 @@ export interface RoadSettings {
     cornerMode?:RoadCornerMode;
     /** Fraction of local bend radius left clear of the trimmed inside edge. */
     cornerTrimSafety?:number;
+    /** Graph Ribbon uses a handedness-aware winding contract. Standalone Road defaults to legacy. */
+    correctReflectedBasis?:boolean;
 }
 export interface RoadGeometry {positions:number[];normals:number[];uvs:number[];indices:number[];bands:number;ringCount:number;triangleMaterialSlots?:number[];
     /** Optional authored sampling UVs before triangle rebasing/atlas packing.
@@ -198,6 +200,24 @@ export function buildRoadGeometry(frames:RoadFrame[],settings:RoadSettings,close
         Math.max(.01,finite(settings.widthAt?.(i,frames.length)??1,1))));
     const sections=widths.map(w=>crossSection(w,settings));
     const corners=buildRoadCornerFrames(frames,settings,closed);
+    // A reflected basis reverses the local profile winding, not the authored
+    // profile or its UV order. Keep one consistent orientation for the mesh.
+    let reflected=false;
+    if(settings.correctReflectedBasis){
+        let sign=0;
+        for(const frame of frames){
+            const orientation=dot(cross(frame.right,frame.up),frame.forward);
+            const scale=len(frame.right)*len(frame.up)*len(frame.forward);
+            if(!Number.isFinite(orientation)||!Number.isFinite(scale)||scale<=0||
+               Math.abs(orientation)<=1e-10*scale)
+                throw Error('Geometry Graph Ribbon frame basis is degenerate.');
+            const next=orientation<0?-1:1;
+            if(sign!==0&&sign!==next)
+                throw Error('Geometry Graph Ribbon frame handedness changed.');
+            sign=next;
+        }
+        reflected=sign<0;
+    }
     const bands=sections[0].length-(settings.thickness>0?0:1);
     out.bands=bands;
     const push=(p:V3,n:V3,u:number,v:number):void=>{positions.push(p.x,p.y,p.z);normals.push(n.x,n.y,n.z);uvs.push(u,v);};
@@ -209,7 +229,7 @@ export function buildRoadGeometry(frames:RoadFrame[],settings:RoadSettings,close
             const pa=at(frame,a,corners[i]),pb=at(frame,b,corners[i]);
             const across=sub(pb,pa);
             // For local +Z travel, forward x across (+X) is +Y (top-facing).
-            const n=norm(cross(frame.forward,across));
+            const n=norm(mul(cross(frame.forward,across),reflected?-1:1));
             const overallHalf=widths[i]/2+positive(settings.shoulderWidth,0)+positive(settings.curbWidth,0);
             const ua=(a.x+overallHalf)/(2*overallHalf),ub=(b.x+overallHalf)/(2*overallHalf);
             const v=frame.distance/length;
@@ -218,7 +238,8 @@ export function buildRoadGeometry(frames:RoadFrame[],settings:RoadSettings,close
         }
         for(let i=0;i<frames.length-1;i++){
             const a=first+i*2,b=a+2;
-            indices.push(a,b,a+1,a+1,b,b+1);
+            if(reflected)indices.push(a,a+1,b,a+1,b+1,b);
+            else indices.push(a,b,a+1,a+1,b,b+1);
         }
     }
     // No cap on closed-loop roads; front/back ends are coincident.
@@ -227,7 +248,11 @@ export function buildRoadGeometry(frames:RoadFrame[],settings:RoadSettings,close
             const f=frames[side===0?0:frames.length-1],profile=sections[side===0?0:sections.length-1];
             const tris=capTriangles(profile),base=positions.length/3;
             // At start (local travel points forward), outside normal is -forward.
-            const n=norm(mul(f.forward,side===0?-1:1));
+            const endCorner=corners[side===0?0:corners.length-1];
+            // In a reflected affine basis the outward cap is the signed
+            // profile plane normal, not necessarily the forward vector.
+            const n=reflected?norm(mul(cross(endCorner.right,f.up),side===0?1:-1)):
+                norm(mul(f.forward,side===0?-1:1));
             const extent=widths[side===0?0:widths.length-1]/2+positive(settings.shoulderWidth,0)+positive(settings.curbWidth,0);
             for(const p of profile){
                 const uv=roadUV((p.x+extent)/(2*extent),p.y,settings);
@@ -238,7 +263,7 @@ export function buildRoadGeometry(frames:RoadFrame[],settings:RoadSettings,close
             const profileCCW=signedArea(profile)>0;
             for(const tri of tris){
                 const [a,b,c]=tri.map(k=>k+base);
-                if((side===1)===profileCCW)indices.push(a,b,c);
+                if(((side===1)===profileCCW)!==reflected)indices.push(a,b,c);
                 else indices.push(a,c,b);
             }
         }

@@ -95,12 +95,11 @@ try{
   {name:'open',frames:line(257),closed:false},
   {name:'affine',frames:line(257,v(1.8),v(.2,.7)),closed:false},
   {name:'mirrored',frames:line(257,v(-1.8),v(.2,.7)),closed:false},
-  {name:'closed',frames:loop(257),closed:true}
+  {name:'closed',frames:loop(257),closed:true},
+  {name:'mirrored-closed',frames:loop(257).map(f=>({...f,position:{...f.position,x:-f.position.x},right:{...f.right,x:-f.right.x},up:{...f.up,x:-f.up.x},forward:{...f.forward,x:-f.forward.x}})),closed:true}
  ];
  let comparisons=0;
  for(const c of cases)for(const generator of generators){
-  // Road's legacy winding is not mirror-compensated; do not certify it.
-  if(c.name==='mirrored'&&generator.type==='ribbon')continue;
   for(const mode of [0,1]){
    const ctx=context(c.frames,c.closed,c.name),snapshot=JSON.stringify(c.frames);
    const actual=run(graph(generator,keys,mode),ctx);
@@ -116,6 +115,49 @@ try{
    if(c.closed)seamAudit(actual,generator.type);
    comparisons++;
   }
+ }
+ // Reflect the entire sampled frame in X. Mesh positions/normals must
+ // transform as polar vectors; triangle order reverses exactly once.
+ const reflectStream=a=>a.map((x,i)=>i%3===0?-x:x);
+ const reflectFrame=f=>({...f,...Object.fromEntries(['position','right','up','forward'].map(k=>[k,{...f[k],x:-f[k].x}]))});
+ for(const closed of [false,true])for(const thickness of [0,.12]){
+  const g={...generators[0],thickness},frames=closed?loop(129):line(129);
+  const raw=graph(g,keys,1);
+  const positive=run(raw,context(frames,closed,'positive'));
+  const negative=run(raw,context(frames.map(reflectFrame),closed,'negative'));
+  closeArray(negative.positions,reflectStream(positive.positions));
+  closeArray(negative.normals,reflectStream(positive.normals));
+  assert.deepEqual(negative.uvs,positive.uvs);
+  for(let i=0;i<positive.indices.length;i+=3)
+   assert.deepEqual(negative.indices.slice(i,i+3),[positive.indices[i],positive.indices[i+2],positive.indices[i+1]]);
+  meshAudit(negative);if(closed)seamAudit(negative,'ribbon');
+ }
+ // Reject inconsistent or singular bases atomically rather than producing
+ // a half-inside-out mesh. A valid reflected build remains cached.
+ {
+  const runner=new GeometryGraphRunner(),frames=line(33,v(-1));
+  const ctx=context(frames,false,'reflected-good'),p=compileGeometryGraph(graph(generators[0],keys));
+  const good=runner.evaluate(p,ctx),metrics=runner.metrics;
+  const mixed=frames.map((f,i)=>i===16?{...f,right:v(1)}:f);
+  const singular=frames.map((f,i)=>i===16?{...f,right:v()}:f);
+  assert.throws(()=>runner.evaluate(p,context(mixed,false,'mixed')),/handedness changed/);
+  assert.throws(()=>runner.evaluate(p,context(singular,false,'singular')),/degenerate/);
+  assert.deepEqual(runner.metrics,metrics);
+  assert.deepEqual(runner.evaluate(p,ctx),good);
+  assert.deepEqual(runner.metrics,{computed:0,reused:4,nodes:4});
+ }
+ // Standalone Road keeps the legacy default; positive frames are identical.
+ {
+  const {buildRoadGeometry}=require(tmp+'/Core/SplineRoadMath.js');
+  const settings={width:2,endWidth:0,shoulderWidth:0,shoulderDrop:0,curbWidth:0,curbHeight:0,
+   thickness:.12,capEnds:true,uvLength:2,startProgress:0,endProgress:1};
+  const ordinary=line(33),reflected=line(33,v(-1));
+  assert.deepEqual(buildRoadGeometry(ordinary,settings),buildRoadGeometry(ordinary,{...settings,correctReflectedBasis:true}));
+  const legacy=buildRoadGeometry(reflected,settings);
+  assert.deepEqual(legacy,buildRoadGeometry(reflected,{...settings,correctReflectedBasis:false}));
+  const fixed=buildRoadGeometry(reflected,{...settings,correctReflectedBasis:true});
+  assert.deepEqual(fixed.positions,legacy.positions);assert.deepEqual(fixed.uvs,legacy.uvs);
+  assert.notDeepEqual(fixed.indices,legacy.indices);meshAudit(fixed);
  }
  // Run actual installed presets through Core, not just the Visual parser.
  for(const [file,closed] of [['BankingRoadGraph.json',false],['TwistedExtrudeGraph.json',false],['ClosedLoopTwistGraph.json',true]]){

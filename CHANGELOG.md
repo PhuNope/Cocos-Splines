@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Correct reflected Geometry Graph Ribbon side/cap winding and normals without changing standalone Road defaults; expand mirrored roll regression.
+
 - Add independent roll mesh regression, preset evaluation, branch-cache rollback and bounded 2/16-key headless profiling.
 
 - Add three runnable Roll Curve Gallery comparisons and installable graph presets; repair stale-selection setup in the Inspector regression.

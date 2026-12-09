@@ -1182,6 +1182,7 @@ export class GeometryGraphRunner {
                         startProgress:0,endProgress:1,
                         widthAt:(i:number)=>frames[i].widthFactor,
                         cornerMode:(node.cornerMode??0) as RoadCornerMode,
+                        correctReflectedBasis:true,
                     };
                     const geometry=buildRoadGeometry(frames,settings,source.closed);
                     validateMesh(geometry);
