@@ -254,6 +254,38 @@ try{
  // Equal-distance frames with varying roll must fail, even when endpoints match.
  const zero=context([{...line(2)[0]},{...line(2)[0]}],false,'zero');
  assert.throws(()=>run(graph(generators[0],[{progress:0,degrees:0},{progress:.5,degrees:90},{progress:1,degrees:0}]),zero),/nonzero sampled path distance/);
+ // Unwrapped variation includes hidden full turns and reversals.
+ {
+  const r=new GeometryGraphRunner(),g=generators[0],coarse=context(line(2),false,'coarse');
+  const evalKeys=(keys,mode=0,ctx=coarse)=>r.evaluate(compileGeometryGraph(graph(g,keys,mode)),ctx);
+  const spike=[{progress:0,degrees:0},{progress:.5,degrees:720},{progress:1,degrees:0}];
+  const coarseMesh=evalKeys(spike);
+  const expected={id:'transform',sampledSegments:1,thresholdDegrees:45,maxTravelDegrees:1440,
+   totalTravelDegrees:1440,overBudgetSegments:1,worstSegment:0,recommendedUniformSegments:32,exceedsFrameBudget:false};
+  assert.deepEqual(r.rollSamplingDiagnostics,[expected]);
+  r.rollSamplingDiagnostics[0].maxTravelDegrees=0;
+  assert.deepEqual(evalKeys(spike),coarseMesh);assert.equal(r.metrics.reused,4);
+  assert.deepEqual(r.rollSamplingDiagnostics,[expected]);
+  evalKeys(spike,1);assert.equal(r.rollSamplingDiagnostics[0].recommendedUniformSegments,48);
+  assert.equal(r.rollSamplingDiagnostics[0].maxTravelDegrees,1440);
+  const uniform=Array.from({length:33},(_,i)=>({position:v(0,0,i),right:v(1),up:v(0,1),forward:v(0,0,1),distance:i}));
+  evalKeys(spike,0,context(uniform,false,'uniform'));
+  assert.equal(r.rollSamplingDiagnostics[0].overBudgetSegments,0);
+  assert.equal(r.rollSamplingDiagnostics[0].maxTravelDegrees,45);
+  const sharp=[{progress:0,degrees:0},{progress:.001,degrees:720},{progress:1,degrees:0}];
+  evalKeys(sharp);assert.equal(r.rollSamplingDiagnostics[0].recommendedUniformSegments,16000);
+  assert.equal(r.rollSamplingDiagnostics[0].exceedsFrameBudget,true);
+  const saved=r.rollSamplingDiagnostics;
+  assert.throws(()=>evalKeys([{progress:0,degrees:0},{progress:1,degrees:1}],0,context(loop(9),true,'invalid')),/whole number of turns/);
+  assert.deepEqual(r.rollSamplingDiagnostics,saved);
+  const scalar=graph(g,null);scalar.nodes[1].frameTwist=360;
+  r.evaluate(compileGeometryGraph(scalar),coarse);
+  assert.equal(r.rollSamplingDiagnostics[0].maxTravelDegrees,360);
+  evalKeys([{progress:0,degrees:30},{progress:1,degrees:30}]);
+  assert.equal(r.rollSamplingDiagnostics[0].worstSegment,-1);
+  r.evaluate(compileGeometryGraph(graph(g,null)),coarse);assert.deepEqual(r.rollSamplingDiagnostics,[]);
+  evalKeys(spike);r.clear();assert.deepEqual(r.rollSamplingDiagnostics,[]);
+ }
  // At maximum frame count, compare two vs sixteen keys describing exactly
  // the same linear unwrapped 720-degree function. The vertex streams and
  // cache counts are deterministic; wall-clock timings are not.

@@ -5,7 +5,7 @@
  */
 const idPattern=/^[a-zA-Z][a-zA-Z0-9_-]{0,39}$/;
 const types=new Set(['spline','meshAsset','offset','width','ribbon','tube',
-  'extrude','meshDeform','output']);
+  'extrude','meshDeform','output','transform','noise','reverse','clip','resample','conform','mergePath','mergeMesh']);
 function validTiming(t){
   return t&&typeof t==='object'&&typeof t.id==='string'&&idPattern.test(t.id)&&
     typeof t.type==='string'&&types.has(t.type)&&
@@ -52,6 +52,33 @@ function formatGeometryGraphProfile(input){
     lines.push(a.id+' ('+a.type+') | '+
       (a.cached?'cached':ms(a.durationMs))+' | '+
       (b.cached?'cached':ms(b.durationMs)));
+  }
+  if(input.rollSampling!==undefined){
+    const reports=input.rollSampling;
+    const transformIds=new Set(cold.nodes.filter(n=>n.type==='transform').map(n=>n.id));
+    if(!Array.isArray(reports)||reports.length>32||new Set(reports.map(r=>r?.id)).size!==reports.length||
+       !reports.every(r=>r&&transformIds.has(r.id)&&r.thresholdDegrees===45&&
+          Number.isInteger(r.sampledSegments)&&r.sampledSegments>=1&&r.sampledSegments<=1024&&
+          Number.isFinite(r.totalTravelDegrees)&&r.totalTravelDegrees>=0&&r.totalTravelDegrees<=120000&&
+          Number.isFinite(r.maxTravelDegrees)&&r.maxTravelDegrees>=0&&r.maxTravelDegrees<=r.totalTravelDegrees+1e-7&&
+          Number.isInteger(r.overBudgetSegments)&&r.overBudgetSegments>=0&&r.overBudgetSegments<=r.sampledSegments&&
+          Number.isInteger(r.worstSegment)&&r.worstSegment>=-1&&r.worstSegment<r.sampledSegments&&
+          (r.maxTravelDegrees===0)===(r.worstSegment===-1)&&
+          (r.maxTravelDegrees>45+1e-8)===(r.overBudgetSegments>0)&&
+          Number.isInteger(r.recommendedUniformSegments)&&r.recommendedUniformSegments>=1&&r.recommendedUniformSegments<=1000000&&
+          r.exceedsFrameBudget===(r.recommendedUniformSegments>1024)))
+      throw Error('Invalid Geometry Graph roll sampling report.');
+    if(reports.length){
+      lines.push('Roll sampling · advisory (45° travel per interval)');
+      for(const r of reports){
+        lines.push(r.id+' | '+r.sampledSegments+' intervals | max '+r.maxTravelDegrees.toFixed(2)+'° | '+
+          r.overBudgetSegments+' over budget'+(r.worstSegment>=0?' | worst interval #'+(r.worstSegment+1):''));
+        lines.push('  Conservative uniform arc target: '+r.recommendedUniformSegments+' segments'+
+          (r.exceedsFrameBudget?' (exceeds 1024-segment graph limit; soften the roll curve)':
+           r.overBudgetSegments?' (increase Samples Per Curve or resample before Transform)':'')+'.');
+      }
+      lines.push('Advisory only: uses authored unwrapped angle travel at each Transform input; downstream sampling, curvature and surface quality are not certified.');
+    }
   }
   lines.push('CPU node evaluation only; excludes frame sampling, JSON validation, Mesh upload and gizmos. Timings are diagnostic, not frame-rate benchmarks.');
   return lines.join('\n');

@@ -13,7 +13,7 @@ import type {GraphMultiMeshChunk} from '../Core/SplineGeometryGraphMultiMesh';
 import type {CollisionGeometry} from '../Core/SplineGraphCollisionMath';
 import {createWorldFrameField} from '../Core/SplineWorldFrames';
 import {buildMeshGizmoLines,MeshGizmoLines} from '../Core/SplineMeshGizmos';
-import {DEFAULT_GEOMETRY_GRAPH,GeometryGraphRunner,parseGeometryGraph,GeometryGraphProfile,GeometryGraphPlan,GeometryGraphContext,GeometryGraphSplineSource,graphProfileSlots,compileGraphNoiseField}
+import {DEFAULT_GEOMETRY_GRAPH,GeometryGraphRunner,parseGeometryGraph,GeometryGraphProfile,GeometryGraphPlan,GeometryGraphContext,GeometryGraphSplineSource,GeometryRollSamplingDiagnostic,graphProfileSlots,compileGraphNoiseField}
     from '../Core/SplineGeometryGraph';
 import {parseGraphProfileAsset} from '../Core/SplineProfileExtrudeMath';
 import {readGraphSourceMeshAsset,graphMeshDataFingerprint}
@@ -266,6 +266,7 @@ export class SplineGeometryGraphRenderer extends Component {
     public profileGraph():{
         cold:GeometryGraphProfile;warm:GeometryGraphProfile;
         graphVersion:number;outputId:string;sampledFrames:number;
+        rollSampling:GeometryRollSamplingDiagnostic[];
     }{
         const plan=this.planFor(this.activeGraphJson());
         const slots=this.splineSlots(plan);
@@ -287,6 +288,7 @@ export class SplineGeometryGraphRenderer extends Component {
             cold,warm,graphVersion:plan.version??1,
             outputId:selected||plan.output,
             sampledFrames:context.frames.length,
+            rollSampling:runner.rollSamplingDiagnostics,
         };
     }
     /** Explicit bake evaluates current inputs using an isolated runner.

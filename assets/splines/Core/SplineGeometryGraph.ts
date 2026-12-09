@@ -147,7 +147,7 @@ interface GraphPath {kind:'path';frames:GraphFrame[];closed:boolean}
 interface GraphMesh {kind:'mesh';geometry:RoadGeometry}
 interface GraphMeshSource {kind:'meshSource';geometry:Readonly<MeshGeometry>}
 type GraphValue=GraphPath|GraphMesh|GraphMeshSource;
-interface CacheEntry {key:string;version:number;value:GraphValue}
+interface CacheEntry {key:string;version:number;value:GraphValue;rollSampling?:GeometryRollSamplingDiagnostic}
 const finite=(x:unknown):x is number=>typeof x==='number'&&Number.isFinite(x);
 const bound=(x:unknown,min:number,max:number,name:string):number=>{
     if(!finite(x)||x<min||x>max)throw Error('Geometry Graph '+name+' must be between '+min+' and '+max+'.');
@@ -233,6 +233,52 @@ const deepCopyFrames=(frames:ReadonlyArray<RoadFrame>):GraphFrame[]=>frames.map(
  * (including inverse-world bases); do not normalize in renderer-local space.
  * Positive angles move right toward up. Distance is the transformed path
  * metric, not the frame index. */
+/** Advisory unwrapped angular travel, including reversals inside a sample interval. */
+export interface GeometryRollSamplingDiagnostic {
+    id:string;sampledSegments:number;thresholdDegrees:number;maxTravelDegrees:number;
+    totalTravelDegrees:number;overBudgetSegments:number;worstSegment:number;
+    recommendedUniformSegments:number;exceedsFrameBudget:boolean;
+}
+function diagnoseRollSampling(source:GraphPath,node:GeometryGraphNode):GeometryRollSamplingDiagnostic|undefined{
+    if(node.frameRollKeys===undefined&&node.frameRoll===undefined&&node.frameTwist===undefined)return undefined;
+    const start=node.frameRoll??0;
+    const keys=node.frameRollKeys??[{progress:0,degrees:start},{progress:1,degrees:start+(node.frameTwist??0)}];
+    const smooth=node.frameRollMode===1,thresholdDegrees=45;
+    const frames=source.frames,first=frames[0].distance,total=frames[frames.length-1].distance-first;
+    const sampledSegments=frames.length-1;
+    let totalTravelDegrees=0,maxRate=0;
+    for(let i=1;i<keys.length;i++){
+        const delta=Math.abs(keys[i].degrees-keys[i-1].degrees);
+        totalTravelDegrees+=delta;
+        maxRate=Math.max(maxRate,delta/(keys[i].progress-keys[i-1].progress)*(smooth?1.5:1));
+    }
+    let maxTravelDegrees=0,overBudgetSegments=0,worstSegment=-1;
+    const ease=(t:number)=>smooth?t*t*(3-2*t):t;
+    if(total>1e-10&&totalTravelDegrees>0){
+        let keyIndex=1;
+        for(let i=0;i<sampledSegments;i++){
+            const from=(frames[i].distance-first)/total,to=(frames[i+1].distance-first)/total;
+            if(to<=from)continue;
+            while(keyIndex<keys.length-1&&keys[keyIndex].progress<=from)keyIndex++;
+            let travel=0;
+            for(let j=keyIndex;j<keys.length;j++){
+                const a=keys[j-1],b=keys[j],span=b.progress-a.progress;
+                const lo=Math.max(from,a.progress),hi=Math.min(to,b.progress);
+                if(hi>lo)travel+=Math.abs(b.degrees-a.degrees)*
+                    Math.max(0,ease((hi-a.progress)/span)-ease((lo-a.progress)/span));
+                if(b.progress>=to)break;
+            }
+            if(travel>maxTravelDegrees){maxTravelDegrees=travel;worstSegment=i;}
+            if(travel>thresholdDegrees+1e-8)overBudgetSegments++;
+        }
+    }
+    // Sufficient uniform arc spacing from maximum slope, not a guarantee
+    // for nonuniform or downstream-reduced frame fields.
+    const recommendedUniformSegments=Math.max(1,Math.ceil(maxRate/thresholdDegrees));
+    return {id:node.id,sampledSegments,thresholdDegrees,maxTravelDegrees,totalTravelDegrees,
+        overBudgetSegments,worstSegment,recommendedUniformSegments,
+        exceedsFrameBudget:recommendedUniformSegments>1024};
+}
 function rollPath(source:GraphPath,node:GeometryGraphNode):GraphPath{
     const keys=node.frameRollKeys;
     const start=keys?keys[0].degrees:node.frameRoll??0;
@@ -1013,6 +1059,10 @@ export class GeometryGraphRunner {
     private lastProfile:GeometryGraphProfile|null=null;
     constructor(private readonly profileClock:()=>number=defaultProfileClock){}
     get metrics():GeometryGraphMetrics{return {...this.last};}
+    /** Detached reports from last successful evaluation, including cache hits. */
+    get rollSamplingDiagnostics():GeometryRollSamplingDiagnostic[]{
+        return Array.from(this.cache.values()).flatMap(entry=>entry.rollSampling?[{...entry.rollSampling}]:[]);
+    }
     /** Null before first profiled success. Clone all arrays to protect cache. */
     get profile():GeometryGraphProfile|null{
         const p=this.lastProfile;
@@ -1085,6 +1135,7 @@ export class GeometryGraphRunner {
                 const start=timings?this.profileClock():0;
                 const source=input?.value;
                 let value:GraphValue;
+                let rollSampling:GeometryRollSamplingDiagnostic|undefined;
                 if(node.type==='spline'){
                     value={kind:'path',frames:deepCopyFrames(splineSource!.frames),closed:splineSource!.closed};
                 }else if(node.type==='meshAsset'){
@@ -1113,7 +1164,9 @@ export class GeometryGraphRunner {
                     }))};
                 }else if(node.type==='transform'){
                     if(source?.kind!=='path')throw Error('Geometry Graph Transform input is not a path.');
-                    value=rollPath(transformPath(source,node,context.worldUvLinear),node);
+                    const transformed=transformPath(source,node,context.worldUvLinear);
+                    value=rollPath(transformed,node);
+                    rollSampling=diagnoseRollSampling(transformed,node);
                 }else if(node.type==='noise'){
                     if(source?.kind!=='path')throw Error('Geometry Graph Noise input is not a path.');
                     value=noisePath(source,node,context.worldUvLinear,node.noiseMode===1?noiseField:undefined);
@@ -1268,7 +1321,7 @@ export class GeometryGraphRunner {
                 }
                 // The internal values are not exposed to callers; only a clone
                 // is returned from the selected output.
-                next.set(node.id,{key,version:++this.sequence,value});
+                next.set(node.id,{key,version:++this.sequence,value,rollSampling});
                 computed++;
                 if(timings){
                     const durationMs=elapsedMs(start,this.profileClock());
