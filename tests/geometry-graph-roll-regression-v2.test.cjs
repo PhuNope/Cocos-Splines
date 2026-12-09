@@ -348,6 +348,83 @@ try{
    assert.throws(()=>editor.parseGraph(JSON.stringify(raw(spike,0,bad))));
   }
  }
+ // Downstream guard: preserve protected rings through safe path nodes.
+ // Reject frame-rebuilding operations before they can erase a hidden turn.
+ {
+  const editor=require(root+'/dist/SplineGeometryGraphVisualModel.js');
+  const {supportsGraphLod}=require(tmp+'/Core/SplineGraphLodMath.js');
+  const spike=[{progress:0,degrees:0},{progress:.5,degrees:360},{progress:1,degrees:0}];
+  const g={...generators[0],thickness:0,capEnds:false};
+  const raw=(sampling=1,extras=[])=>{
+   const data=graph(g,spike);data.nodes[1].frameRollSampling=sampling;
+   let input='transform';
+   for(const e of extras){data.nodes.splice(data.nodes.length-2,0,{...e,input});input=e.id;}
+   data.nodes.find(n=>n.id==='geometry').input=input;return data;
+  };
+  const ctx=context(line(9),false,'guard');
+  const r=new GeometryGraphRunner(),base=compileGeometryGraph(raw());
+  const good=r.evaluate(base,ctx),saved=r.rollSamplingDiagnostics;
+  assert.equal(supportsGraphLod(base.nodes),false);
+  assert.equal(supportsGraphLod(raw(0).nodes),false);
+  assert.equal(supportsGraphLod([{type:'spline'},{type:'ribbon'},{type:'output'}]),true);
+  const safe=[{id:'width',type:'width',multiplier:1},{id:'offset',type:'offset',right:0,up:0},
+   {id:'constant',type:'transform',frameRoll:0},{id:'reverse',type:'reverse'},{id:'back',type:'reverse'}];
+  const kept=r.evaluate(compileGeometryGraph(raw(1,safe)),ctx);
+  closeArray(kept.positions,good.positions);closeArray(kept.normals,good.normals);
+  assert.deepEqual(kept.indices,good.indices);closeArray(kept.uvs,good.uvs);
+  assert.equal(kept.ringCount,good.ringCount);
+  const clip=r.evaluate(compileGeometryGraph(raw(1,[{id:'clip',type:'clip',clipStart:.25,clipEnd:.75}])),ctx);
+  assert(clip.ringCount>=3&&clip.ringCount<good.ringCount);
+  // Retain the exact original rings that fall inside the clipped interval.
+  for(let i=0;i<good.ringCount;i++){
+   const z=good.positions[i*6+2];
+   if(z>10&&z<30){
+    const j=Array.from({length:clip.ringCount},(_,j)=>j).find(j=>clip.positions[j*6+2]===z);
+    assert(j!==undefined);closeArray(clip.positions.slice(j*6,j*6+6),good.positions.slice(i*6,i*6+6));
+   }
+  }
+  r.evaluate(base,ctx);
+  const blocked=[
+   {id:'resample',type:'resample',resampleSegments:3},
+   {id:'noise',type:'noise',noiseRight:0},
+   {id:'conform',type:'conform'},
+   {id:'again',type:'transform',frameTwist:360},
+   {id:'again',type:'transform',frameTwist:-360,frameRollSampling:1}
+  ];
+  for(const node of blocked){
+   const data=raw(1,[...safe,node]);
+   assert.throws(()=>r.evaluate(compileGeometryGraph(data),ctx),/adaptive Roll/);
+   assert.deepEqual(r.rollSamplingDiagnostics,saved);
+   assert.deepEqual(r.evaluate(base,ctx),good);assert.equal(r.metrics.reused,4);
+  }
+  const deform=raw();deform.nodes[2]={id:'geometry',type:'meshDeform',input:'transform'};
+  assert.throws(()=>r.evaluate(compileGeometryGraph(deform),ctx),/meshDeform cannot preserve/);
+  const merge=raw(1,[{id:'join',type:'mergePath',pathInputB:'other'}]);
+  merge.nodes.splice(1,0,{id:'other',type:'spline',slot:1});
+  const mergeCtx={...ctx,splineSources:[ctx,context(line(9),false,'other')]};
+  assert.throws(()=>r.evaluate(compileGeometryGraph(merge),mergeCtx),/mergePath cannot preserve/);
+  // Guard either Merge Path port, not only its primary input.
+  const join=merge.nodes.find(n=>n.id==='join');join.input='other';join.pathInputB='transform';
+  assert.throws(()=>r.evaluate(compileGeometryGraph(merge),mergeCtx),/mergePath cannot preserve/);
+  // Legacy graphs can still deliberately discard or reconstruct roll samples.
+  const legacy=raw(0,[{id:'resample',type:'resample',resampleSegments:3}]);
+  assert.equal(run(legacy,ctx).ringCount,4);
+  const legacyThenAdaptive=raw(0,[{id:'again',type:'transform',frameTwist:360,frameRollSampling:1}]);
+  assert.throws(()=>run(legacyThenAdaptive,ctx),/multiple varying Roll/);
+  const constant=raw(1,[{id:'resample',type:'resample',resampleSegments:3}]);
+  constant.nodes[1].frameRollKeys=[{progress:0,degrees:30},{progress:1,degrees:30}];
+  assert.equal(run(constant,ctx).ringCount,4);
+  // Independent branches remain independent, even when another branch has
+  // opted into adaptive roll. Cache hits must not lose the provenance.
+  const multi=raw();multi.version=2;
+  multi.nodes.push({id:'plainResample',type:'resample',input:'source',resampleSegments:3},
+   {id:'plainRoad',type:'ribbon',input:'plainResample',width:2},{id:'plain',type:'output',input:'plainRoad'});
+  const multiPlan=compileGeometryGraph(multi);
+  const outputs=r.evaluateOutputs(multiPlan,ctx);
+  assert.deepEqual(outputs.output,good);assert.equal(outputs.plain.ringCount,4);
+  assert.deepEqual(r.evaluateOutputs(multiPlan,ctx),outputs);
+  assert.match(editor.renderNodeParameters(JSON.stringify(raw()),'transform'),/protects downstream rings/);
+ }
  // At maximum frame count, compare two vs sixteen keys describing exactly
  // the same linear unwrapped 720-degree function. The vertex streams and
  // cache counts are deterministic; wall-clock timings are not.

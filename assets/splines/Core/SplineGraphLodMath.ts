@@ -45,7 +45,9 @@ export function graphLodPathDistance(camera:V3,sources:ReadonlyArray<GeometryGra
 }
 /** Conservative allowlist: path operations that can change their semantics
  * when sample density changes (e.g. Conform, Noise, Clip, Resample, Merge
- * Path, Mesh Deform) stay at full resolution in this first LOD slice. */
+ * Path, Mesh Deform) stay at full resolution in this first LOD slice.
+ * Transform is intentionally excluded even with Adaptive Roll: reducing the
+ * source first changes the sampled centerline/basis before refinement. */
 const SUPPORTED=new Set(['spline','offset','width','reverse','ribbon','tube','extrude','mergeMesh','output']);
 export function supportsGraphLod(nodes:ReadonlyArray<{type:string}>):boolean{
     return nodes.every(n=>SUPPORTED.has(n.type));

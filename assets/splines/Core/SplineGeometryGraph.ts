@@ -145,7 +145,9 @@ export interface GeometryGraphPlan {
     outputs?:string[];
 }
 interface GraphFrame extends RoadFrame {widthFactor:number}
-interface GraphPath {kind:'path';frames:GraphFrame[];closed:boolean}
+interface GraphPath {kind:'path';frames:GraphFrame[];closed:boolean;
+    /** Internal branch provenance, never serialized or exposed as a frame property. */
+    varyingRoll?:'sampled'|'adaptive'}
 interface GraphMesh {kind:'mesh';geometry:RoadGeometry}
 interface GraphMeshSource {kind:'meshSource';geometry:Readonly<MeshGeometry>}
 type GraphValue=GraphPath|GraphMesh|GraphMeshSource;
@@ -286,6 +288,23 @@ function diagnoseRollSampling(source:GraphPath,node:GeometryGraphNode):GeometryR
 /** Refine the already sampled path, never the authored spline. Split at
  * roll keys then bound the local angular slope of each monotone piece.
  * Existing frames and their arc distances are retained verbatim. */
+function hasVaryingRoll(node:GeometryGraphNode):boolean{
+    const keys=node.frameRollKeys;
+    return keys?keys.some(k=>k.degrees!==keys[0].degrees):(node.frameTwist??0)!==0;
+}
+/** Refuse operations that would discard or reconstruct protected rings.
+ * Legacy sampled rolls retain their previous behavior. A second variable
+ * roll cannot independently guarantee the combined angular travel budget. */
+function assertRollDownstreamSafe(node:GeometryGraphNode,source?:GraphValue,secondary?:GraphValue):void{
+    const a=source?.kind==='path'?source.varyingRoll:undefined;
+    const b=secondary?.kind==='path'?secondary.varyingRoll:undefined;
+    const protectedInput=a==='adaptive'||b==='adaptive';
+    if(protectedInput&&['resample','noise','conform','mergePath','meshDeform'].includes(node.type))
+        throw Error('Geometry Graph adaptive Roll: '+node.type+' cannot preserve protected samples; move the operation before the adaptive Transform or disable Adaptive.');
+    if(node.type==='transform'&&hasVaryingRoll(node)&&
+       (protectedInput||a!==undefined&&node.frameRollSampling===1))
+        throw Error('Geometry Graph adaptive Roll cannot combine multiple varying Roll Transforms on one path; combine the curves into a single Transform or disable Adaptive.');
+}
 function refineRollSampling(source:GraphPath,node:GeometryGraphNode,linear?:ReadonlyArray<number>):GraphPath{
     if(node.frameRollSampling!==1)return source;
     const start=node.frameRoll??0;
@@ -1197,6 +1216,8 @@ export class GeometryGraphRunner {
                 }
                 const start=timings?this.profileClock():0;
                 const source=input?.value;
+                const secondaryPath=inputs.get('pathInputB')?.value;
+                assertRollDownstreamSafe(node,source,secondaryPath);
                 let value:GraphValue;
                 let rollSampling:GeometryRollSamplingDiagnostic|undefined;
                 if(node.type==='spline'){
@@ -1387,6 +1408,16 @@ export class GeometryGraphRunner {
                 }else{
                     if(source?.kind!=='mesh')throw Error('Geometry Graph output input is not a mesh.');
                     value=source;
+                }
+                // Propagate provenance centrally across every path operation.
+                // Copy the wrapper (no mutation of upstream cached paths).
+                if(value.kind==='path'){
+                    const a=source?.kind==='path'?source.varyingRoll:undefined;
+                    const b=secondaryPath?.kind==='path'?secondaryPath.varyingRoll:undefined;
+                    const inherited=a==='adaptive'||b==='adaptive'?'adaptive':a??b;
+                    const varyingRoll=node.type==='transform'&&hasVaryingRoll(node)?
+                        (node.frameRollSampling===1?'adaptive':'sampled'):inherited;
+                    if(varyingRoll!==undefined)value={...value,varyingRoll};
                 }
                 // The internal values are not exposed to callers; only a clone
                 // is returned from the selected output.

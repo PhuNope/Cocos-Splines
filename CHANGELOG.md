@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Protect adaptive Roll samples from downstream frame-rebuilding operations and stacked variable rolls; document conservative full-resolution LOD policy.
+
 - Add opt-in bounded adaptive Roll Sampling, preserving original samples and reporting refined interval counts.
 
 - Add unwrapped roll sampling diagnostics and conservative resolution advice to Geometry Graph CPU profiles.
