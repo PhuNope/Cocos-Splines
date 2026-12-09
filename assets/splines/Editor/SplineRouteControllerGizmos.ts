@@ -104,7 +104,7 @@ export class SplineRouteControllerGizmos{
         if(!EDITOR_NOT_IN_PREVIEW||!c.showGizmos||c.enabled===false||!c.node?.isValid||
            c.node.activeInHierarchy===false||!g?.beginColor||!g?.drawLine)return;
         try{
-            const size=c.gizmoMarkerSize,plan=buildItineraryGuide(c.previewAuthoredItineraryGuide(),c.gizmoSamples,size);
+            const size=c.gizmoMarkerSize,plan=buildItineraryGuide(c.previewSelectedItineraryGuide(),c.gizmoSamples,size);
             const v=(p:GuidePoint)=>new Vec3(p.x,p.y,p.z);
             const color=(kind:ItineraryGuideKind)=>{const [r,bg,b]=colors[kind];g.beginColor(c.node,new Color(r,bg,b,255));};
             const draw=(a:GuidePoint,b:GuidePoint)=>g.drawLine(c.node,v(a),v(b));

@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add explicit Route Controller Inspector optimization, selected preview and confirmed authored waypoint-order application.
+
 - Draw bounded selected-only authored route itinerary guides using Cocos-Gizmos v3, with direction arrows, transfer/return and reachability markers.
 
 - Handle exact-marker constrained legacy route retries and add actual follower/controller/junction/traffic end-to-end directional cycle regression.

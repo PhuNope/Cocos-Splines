@@ -508,6 +508,27 @@ try {
           assert(unreachable.markers.some(m=>m.kind==='unreachable'));
           assert(unreachable.markers.some(m=>m.kind==='unchecked'));
           high.enabled=true;low.enabled=true;high.connections[1].exitDirection=2;
+
+          // Explicit editor optimization, selected guide, one-use apply,
+          // no commands or mutation for stale/unchanged plans.
+          controller.repeat=false;controller.waypoints=[rows[1],rows[0]];
+          const authored=controller.prepareAuthoredWaypointOrder();
+          assert.equal(authored.report.status,'reachable');assert.deepEqual(authored.report.order,[1,0]);
+          assert.deepEqual(controller.previewSelectedItineraryGuide().legs.map(l=>l.waypointIndex),[1,0]);
+          const reversed=controller.waypoints;
+          controller.gizmoPreviewProgress=.31;
+          assert.throws(()=>controller.previewSelectedItineraryGuide(),/stale/);
+          assert.equal(controller.applyAuthoredWaypointOrder(authored.token).status,'rejected');
+          assert.equal(controller.waypoints,reversed);
+          controller.gizmoPreviewProgress=.3;
+          const valid=controller.prepareAuthoredWaypointOrder();
+          assert.equal(controller.applyAuthoredWaypointOrder(valid.token).status,'applied');
+          assert.deepEqual(controller.waypoints,rows);assert.equal(controller.waypoints[0],rows[0]);
+          assert.equal(controller.applyAuthoredWaypointOrder(valid.token).status,'rejected');
+          const unchanged=controller.prepareAuthoredWaypointOrder(),sameRows=controller.waypoints;
+          assert.equal(controller.applyAuthoredWaypointOrder(unchanged.token).status,'unchanged');assert.equal(controller.waypoints,sameRows);
+          controller.clearAuthoredWaypointOrder();controller.repeat=true;controller.waypoints=rows;
+          assert.equal(lease.followerControllerOwner(f),undefined);assert(!f.isPlaying);near(f.currentProgress,.3);
           globalThis.Gizmos3D=undefined;assert.doesNotThrow(()=>controller.onDrawGizmosSelected());
         }finally{globalThis.Gizmos3D=priorGizmo;env.EDITOR_NOT_IN_PREVIEW=priorEditor;controller.waypoints=rows;}
         const plan=controller.prepareDirectionalItinerary();assert.equal(plan.status,'reachable',plan.message);

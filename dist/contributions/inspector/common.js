@@ -27,6 +27,7 @@ const style=`
 .spl-index-input{width:57px;max-width:57px;background:transparent;border:1px solid var(--color-border-normal,#364551);color:inherit;border-radius:4px;padding:3px}
 `;
 const configs={
+  routeController:{title:'Spline Route Controller',groups:[{title:'Follower & itinerary',fields:['follower','waypoints','playOnStart','repeat','requireReachableItinerary']},{title:'Retry policy',fields:['maxRouteRetries','retryDelay']},{title:'Selected scene guide',fields:['showGizmos','gizmoPreviewProgress','gizmoReverse','gizmoSamples','gizmoMarkerSize']}]},
   populationBatch:{title:'Spline Population Batch Controller',groups:[{title:'Batch members',fields:['controllers','runOnStart']}]},
   noise:{title:'Spline Noise Layers',groups:[{title:'Source & seed',fields:['spline','seed']},{title:'Noise layers',fields:['layers']},{title:'Scene gizmos (selected)',fields:['showGizmos','gizmoSamples','showSourceGizmos','showDisplacementGizmos']}]},
   modifiers:{title:'Spline Modifiers',groups:[{title:'Keyed spline modifiers',fields:['spline','interpolation','keys']},{title:'Scene gizmos (selected)',fields:['showGizmos','gizmoSamples','showOffsetGizmos','showWidthGizmos','gizmoBaseWidth','showKeyGizmos','showFrameGizmos']}]},

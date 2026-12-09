@@ -27,6 +27,8 @@ interface OrderSnapshot{
     follower:SplineAnimate;source:SplineContainer;progress:number;direction:1|-1;
     repeat:boolean;policy:readonly unknown[];rows:readonly (readonly unknown[])[];
 }
+let authoredOrderSerial=0;
+interface AuthoredOrderRecommendation{token:number;report:OrderPreview;snapshot:OrderSnapshot;signature:string}
 interface OrderRecommendation{
     report:OrderPreview;signature:string;snapshot:OrderSnapshot;startIndex:number;order:number[];
 }
@@ -73,6 +75,7 @@ export class SplineRouteController extends Component {
     private retryRemaining=0;
     private pendingStart=false;
     private orderRecommendation:OrderRecommendation|null=null;
+    private authoredOrder:AuthoredOrderRecommendation|null=null;
     private executionOrder:number[]|null=null;
     private driven:SplineAnimate|null=null;
     private itinerary:Waypoint[]=[];
@@ -131,6 +134,77 @@ export class SplineRouteController extends Component {
             Array.from(this.waypoints,w=>this.readWaypoint(w)),0,this.repeat,
             f.routeCostSpace===RouteCostSpace.World?'world':'local',
             (from,dir,to)=>f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress));
+    }
+    private authoredOrderSnapshot():OrderSnapshot{
+        const f=this.follower;
+        if(!EDITOR_NOT_IN_PREVIEW||this.driven||this.pendingStart||this.enabled===false||
+           this.node?.isValid===false||this.node?.activeInHierarchy===false||
+           !this.live(f)||!active(f.spline)||!Array.isArray(this.waypoints)||this.waypoints.length<1||this.waypoints.length>8||
+           !Number.isFinite(this.gizmoPreviewProgress)||this.gizmoPreviewProgress<0||this.gizmoPreviewProgress>1||
+           typeof this.gizmoReverse!=='boolean'||typeof this.repeat!=='boolean')
+            throw Error('Authored optimization requires Edit Mode, an active source and 1–8 waypoints.');
+        return {follower:f,source:f.spline,progress:this.gizmoPreviewProgress,direction:this.gizmoReverse?-1:1,repeat:this.repeat,
+            policy:[f.routeCostSpace,f.routeTransferPenalty,f.routeMaxWorldGap],
+            rows:this.waypoints.map(w=>[w,w.spline,w.positionMode,w.progress,w.distance,w.dwellSeconds,this.readWaypoint(w).progress])};
+    }
+    private optimizeAuthored(before:OrderSnapshot):OrderPreview{
+        const f=before.follower;
+        return previewOptimizedSplineItinerary({spline:before.source,progress:before.progress},before.direction,
+            this.waypoints.map(w=>this.readWaypoint(w)),0,before.repeat,
+            f.routeCostSpace===RouteCostSpace.World?'world':'local',
+            (from,dir,to)=>f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress));
+    }
+    /** Only an explicit Inspector action runs subset optimization. The
+     * result is retained in memory, never serialized or used to move a follower. */
+    public prepareAuthoredWaypointOrder():{token:number;report:OrderPreview}{
+        this.authoredOrder=null;
+        const before=this.authoredOrderSnapshot(),report=this.optimizeAuthored(before);
+        if(!equalOrderSnapshot(before,this.authoredOrderSnapshot()))throw Error('Authored configuration changed during optimization.');
+        const token=++authoredOrderSerial;
+        if(report.status==='reachable'&&report.preview)this.authoredOrder={token,report,snapshot:before,signature:orderSignature(report)};
+        return {token,report};
+    }
+    public clearAuthoredWaypointOrder():void{this.authoredOrder=null;}
+    /** Revalidate the selected order using at most nine greedy leg queries.
+     * No subset DP on redraw. Invalid/stale optimization emits no guide. */
+    public previewSelectedItineraryGuide():ItineraryPreview<SplineContainer>{
+        const saved=this.authoredOrder;
+        if(!saved)return this.previewAuthoredItineraryGuide();
+        const before=this.authoredOrderSnapshot();
+        if(!equalOrderSnapshot(saved.snapshot,before)||orderSignature(saved.report)!==saved.signature)
+            throw Error('Optimized itinerary is stale. Optimize or clear preview.');
+        const f=before.follower,order=saved.report.order;
+        const preview=previewSplineItinerary({spline:before.source,progress:before.progress},before.direction,
+            order.map(i=>this.readWaypoint(this.waypoints[i])),0,before.repeat,
+            f.routeCostSpace===RouteCostSpace.World?'world':'local',
+            (from,dir,to)=>f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress));
+        for(const leg of preview.legs)leg.waypointIndex=order[leg.waypointIndex];
+        if(orderSignature({...saved.report,preview})!==saved.signature)
+            throw Error('Optimized itinerary geometry is stale. Optimize or clear preview.');
+        return preview;
+    }
+    /** Scene IPC calls this synchronously, then records one native snapshot
+     * if changed. No runtime command, lease or row value changes. */
+    public applyAuthoredWaypointOrder(token:number):WaypointOrderApplyResult{
+        const saved=this.authoredOrder;
+        const rejected=(message:string):WaypointOrderApplyResult=>({status:'rejected',message,order:[]});
+        if(!saved||saved.token!==token)return rejected('Unknown or stale authored recommendation.');
+        this.authoredOrder=null;
+        try{
+            const before=this.authoredOrderSnapshot();
+            if(!equalOrderSnapshot(saved.snapshot,before)||orderSignature(saved.report)!==saved.signature)
+                return rejected('Authored configuration changed. Optimize again.');
+            const fresh=this.optimizeAuthored(before);
+            if(fresh.status!=='reachable'||orderSignature(fresh)!==saved.signature||
+               !equalOrderSnapshot(before,this.authoredOrderSnapshot()))
+                return rejected('Route topology or optimized recommendation changed. Optimize again.');
+            const order=fresh.order,rows=this.waypoints;
+            if(order.length!==rows.length||new Set(order).size!==order.length||order.some(i=>!Number.isInteger(i)||i<0||i>=rows.length))
+                return rejected('Invalid authored waypoint permutation.');
+            if(order.every((i,j)=>i===j))return {status:'unchanged',message:'Authored order already optimal.',order:[...order]};
+            this.waypoints=order.map(i=>rows[i]);
+            return {status:'applied',message:'Authored waypoint order updated.',order:[...order]};
+        }catch(error){return rejected(String(error));}
     }
     /** Read-only order recommendation for at most eight remaining waypoints.
      * Does not reorder serialized rows, acquire a lease or start movement.
@@ -340,10 +414,10 @@ export class SplineRouteController extends Component {
         catch(error){return this.fail(error);}
     }
     public stopRoute():void{
-        this.orderRecommendation=null;
+        this.authoredOrder=null;this.orderRecommendation=null;
         this.pendingStart=false;this.release(!EDITOR_NOT_IN_PREVIEW);this.stateValue='idle';this.index=-1;this.remaining=0;this.error='';this.itinerary=[];this.executionOrder=null;this.repeatSnapshot=false;this.visited=0;this.retryCount=0;this.retryRemaining=0;
     }
-    onEnable():void{this.orderRecommendation=null;if(!EDITOR_NOT_IN_PREVIEW)this.pendingStart=this.playOnStart;}
+    onEnable():void{this.authoredOrder=null;this.orderRecommendation=null;if(!EDITOR_NOT_IN_PREVIEW)this.pendingStart=this.playOnStart;}
     onDisable():void{this.stopRoute();}
     onDestroy():void{this.stopRoute();}
     lateUpdate(dt:number):void{

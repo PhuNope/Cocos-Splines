@@ -159,3 +159,11 @@ console.log('INSPECTOR PASS: no dockable panel; stable native ui-prop rendering;
 // Road sharp-corner fix must be configurable in the custom Cocos Inspector.
 const roadInspectorSource=require('node:fs').readFileSync(require('node:path').join(__dirname,'../src/contributions/inspector/common.js'),'utf8');
 assert(roadInspectorSource.includes("title:'Sharp corners',fields:['cornerMode','cornerTrimSafety']"));
+
+const routeInspector=require(root+'/dist/contributions/inspector/RouteController.js');
+assert.equal(pkg.contributions.inspector.section.node['Splines.SplineRouteController'],'./dist/contributions/inspector/RouteController.js');
+for(const field of ['follower','waypoints','repeat','maxRouteRetries','gizmoPreviewProgress','showGizmos'])
+ assert(routeInspector.template.includes('spl-field-'+field));
+assert(routeInspector.template.includes('Optimize &amp; Preview'));
+assert.match(routeInspector.formatPlan({status:'reachable',message:'OK',token:1,order:[1,0],cost:4,distance:3,switchCount:1,dwellSeconds:2,costSpace:'local',repeat:false}),/2 → 1/);
+assert.throws(()=>routeInspector.formatPlan({status:'reachable',message:'OK',token:1,order:[0,0]}),/Invalid/);

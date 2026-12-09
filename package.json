@@ -472,6 +472,9 @@
       "respawn-population-batch": {
         "methods": ["respawnPopulationBatch"]
       },
+      "query-authored-itinerary-order": {"methods":["queryAuthoredItineraryOrder"]},
+      "clear-authored-itinerary-order": {"methods":["clearAuthoredItineraryOrder"]},
+      "apply-authored-itinerary-order": {"methods":["applyAuthoredItineraryOrder"]},
       "query-population-batch-summary": {
         "methods": ["queryPopulationBatchSummary"]
       },
@@ -655,6 +658,7 @@
           "Splines.SplineNoise": "./dist/contributions/inspector/Noise.js",
           "Splines.SplineObjectController": "./dist/contributions/inspector/ObjectController.js",
           "Splines.SplinePopulationBatchController": "./dist/contributions/inspector/PopulationBatchController.js",
+          "Splines.SplineRouteController": "./dist/contributions/inspector/RouteController.js",
           "Splines.SplineObjectBender": "./dist/contributions/inspector/Bender.js",
           "Splines.SplineMorph": "./dist/contributions/inspector/Morph.js",
           "Splines.SplineJunctionMesh": "./dist/contributions/inspector/JunctionMesh.js",

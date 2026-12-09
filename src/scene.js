@@ -1460,6 +1460,33 @@ function queryPlacementSummary(uuid,includeRows=false,focusIndex=null){
     }
 }
 /** Plain, bounded IPC snapshot; never return native component references. */
+function authoredItineraryController(uuid){
+    if(!require('cc/env').EDITOR_NOT_IN_PREVIEW)throw Error('Authored itinerary operations require Edit Mode.');
+    const node=resolve(uuid);
+    if(!node||node.isValid===false||node.activeInHierarchy===false)throw Error('Select an active Route Controller Node.');
+    const matches=node.components.filter(c=>classOf(c)==='Splines.SplineRouteController');
+    if(matches.length!==1||matches[0].enabled===false||matches[0].isValid===false)throw Error('Expected exactly one active Route Controller.');
+    return matches[0];
+}
+function queryAuthoredItineraryOrder(uuid){
+    try{
+        const {token,report}=authoredItineraryController(uuid).prepareAuthoredWaypointOrder();
+        const p=report.preview;
+        return {ok:true,token,status:report.status,message:report.message,order:[...report.order],repeat:report.fixedFirst,
+            ...(p?{cost:p.cost,distance:p.distance,switchCount:p.switchCount,dwellSeconds:p.dwellSeconds,costSpace:p.costSpace}:{})};
+    }catch(e){return {ok:false,error:String(e?.message||e)};}
+}
+function clearAuthoredItineraryOrder(uuid){
+    try{authoredItineraryController(uuid).clearAuthoredWaypointOrder();return {ok:true,message:'Optimized preview cleared.'};}
+    catch(e){return {ok:false,error:String(e?.message||e)};}
+}
+function applyAuthoredItineraryOrder(uuid,token){
+    try{
+        const r=authoredItineraryController(uuid).applyAuthoredWaypointOrder(token);
+        if(r.status==='rejected')return {ok:false,committed:false,error:r.message};
+        return {ok:true,committed:r.status==='applied',message:r.message,order:r.order};
+    }catch(e){return {ok:false,committed:false,error:String(e?.message||e)};}
+}
 function queryPopulationBatchSummary(uuid){
     const node=resolve(uuid);
     if(!node||node.isValid===false||node.activeInHierarchy===false)
@@ -1586,5 +1613,5 @@ function queryTrafficConflicts(uuid){
     try{return {ok:true,...comp.diagnoseConflicts()};}
     catch(error){return {ok:false,error:String(error instanceof Error?error.message:error)};}
 }
-exports.methods={...junctionScene,snapshotGeometryGraphForBake,snapshotGeometryGraphAlbedoForBake,snapshotGeometryGraphTexturedAlbedoForBake,snapshotGeometryGraphConstantOrmForBake,snapshotGeometryGraphSampledOrmForBake,snapshotGeometryGraphEmissiveForBake,snapshotGeometryGraphNormalForBake,snapshotGeometryGraphPbrForBake,snapshotGeometryGraphAllPbrForBake,snapshotGeometryGraphPbrLodPackage,queryPbrAssignment,queryPbrRecordedSources,queryGeometryGraphAsset,queryGeometryProfileAsset,rebuildGeometryGraph,profileGeometryGraph,queryExampleGallery,queryPbrLodGroupScene,queryPbrLodAlignment,createPbrLodGroupHierarchy,validatePbrLodPackageHierarchy,verifyPbrLodGroupIntegrity,auditPbrLodGroupHierarchy,capturePbrLodCreationLifecycleScene,capturePbrLodSerializationHierarchy,inspectPbrLodTextureHierarchy,queryScenePbrLodHealth,revalidatePbrLodOriginalHierarchy,planPbrLodBaselineRefresh,commitPbrLodBaselineRefresh,rollbackPbrLodBaselineRefresh,queryTrafficConflicts,queryPlacementSummary,queryPopulationBatchSummary,respawnPopulationBatch,spawnPrefabs,executeTool,querySpline:query,querySvgGeometry,querySvgGroupGeometry,queryJsonGeometry,querySplineAuthoring,querySplineAuthoringGroup,queryAuthoringGroupWrapper,restoreAuthoringComponentArrays,restoreAuthoringSplineReference,restoreAuthoringPrefabAssets,restoreAuthoringMaterialAssets,restoreAuthoringMaterialSourceAssets,restoreAuthoringTerrainAsset,restoreAuthoringTerrainColliderAsset,restoreAuthoringColliderMeshAsset,restoreAuthoringDeformMeshAsset,restoreAuthoringBenderRestAssets,verifyPortableAuthoringBender,rebuildPortableAuthoringDeform,restoreAuthoringGraphInputAssets,restoreAuthoringSharedGraphAsset,rebuildPortableAuthoringGraph,queryKnotEditFrame,listSurfaceTargets,snapToSurfaceTarget,queryKnotOrientations,queryKnotBatchState,queryArcDistribution,queryResamplePlan,queryResampleValid,queryTopologyCopyReadback,refreshPreview,rebuildRoad,rebuildComponent,describeHandles,queryAnimate:animate,previewAnimate,restoreAnimate,describeSplit,moveKnot,placeAfter};
+exports.methods={...junctionScene,queryAuthoredItineraryOrder,clearAuthoredItineraryOrder,applyAuthoredItineraryOrder,snapshotGeometryGraphForBake,snapshotGeometryGraphAlbedoForBake,snapshotGeometryGraphTexturedAlbedoForBake,snapshotGeometryGraphConstantOrmForBake,snapshotGeometryGraphSampledOrmForBake,snapshotGeometryGraphEmissiveForBake,snapshotGeometryGraphNormalForBake,snapshotGeometryGraphPbrForBake,snapshotGeometryGraphAllPbrForBake,snapshotGeometryGraphPbrLodPackage,queryPbrAssignment,queryPbrRecordedSources,queryGeometryGraphAsset,queryGeometryProfileAsset,rebuildGeometryGraph,profileGeometryGraph,queryExampleGallery,queryPbrLodGroupScene,queryPbrLodAlignment,createPbrLodGroupHierarchy,validatePbrLodPackageHierarchy,verifyPbrLodGroupIntegrity,auditPbrLodGroupHierarchy,capturePbrLodCreationLifecycleScene,capturePbrLodSerializationHierarchy,inspectPbrLodTextureHierarchy,queryScenePbrLodHealth,revalidatePbrLodOriginalHierarchy,planPbrLodBaselineRefresh,commitPbrLodBaselineRefresh,rollbackPbrLodBaselineRefresh,queryTrafficConflicts,queryPlacementSummary,queryPopulationBatchSummary,respawnPopulationBatch,spawnPrefabs,executeTool,querySpline:query,querySvgGeometry,querySvgGroupGeometry,queryJsonGeometry,querySplineAuthoring,querySplineAuthoringGroup,queryAuthoringGroupWrapper,restoreAuthoringComponentArrays,restoreAuthoringSplineReference,restoreAuthoringPrefabAssets,restoreAuthoringMaterialAssets,restoreAuthoringMaterialSourceAssets,restoreAuthoringTerrainAsset,restoreAuthoringTerrainColliderAsset,restoreAuthoringColliderMeshAsset,restoreAuthoringDeformMeshAsset,restoreAuthoringBenderRestAssets,verifyPortableAuthoringBender,rebuildPortableAuthoringDeform,restoreAuthoringGraphInputAssets,restoreAuthoringSharedGraphAsset,rebuildPortableAuthoringGraph,queryKnotEditFrame,listSurfaceTargets,snapToSurfaceTarget,queryKnotOrientations,queryKnotBatchState,queryArcDistribution,queryResamplePlan,queryResampleValid,queryTopologyCopyReadback,refreshPreview,rebuildRoad,rebuildComponent,describeHandles,queryAnimate:animate,previewAnimate,restoreAnimate,describeSplit,moveKnot,placeAfter};
 exports.load=function(){};exports.unload=function(){};

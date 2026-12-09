@@ -62,6 +62,7 @@ async function resolveSharedGraphSource(assetUuid){
     if(typeof file!=='string')throw Error('Cannot resolve the shared Graph asset on disk.');
     return {url,file,root:path.join(project,'assets')};
 }
+let authoredItineraryEditBusy=false;
 function selected(){return Editor.Selection.getSelected('node')||[];}
 // Editor.Selection.select() ADDS a selection in Creator 3.8.
 // Use a single-selection helper for all Inspector navigation actions.
@@ -2942,6 +2943,37 @@ const methods={
                 error:(committed?'Batch committed, but Scene snapshot failed. Inspect Scene history before retrying: ':
                     dispatched?'Batch outcome unknown. Inspect the Scene before retrying: ':'')+String(error?.message||error)};
         }finally{populationBatchEditBusy=false;}
+    },
+    async queryAuthoredItineraryOrder(uuid){
+        try{if(selected().length!==1||selected()[0]!==uuid)throw Error('Select one Route Controller.');
+            const r=await invokeScene('queryAuthoredItineraryOrder',uuid);
+            if(selected().length!==1||selected()[0]!==uuid)throw Error('Selection changed; optimize again.');
+            return r;
+        }catch(e){return {ok:false,error:String(e?.message||e)};}
+    },
+    async clearAuthoredItineraryOrder(uuid){
+        try{if(selected().length!==1||selected()[0]!==uuid)throw Error('Select one Route Controller.');
+            return await invokeScene('clearAuthoredItineraryOrder',uuid);
+        }catch(e){return {ok:false,error:String(e?.message||e)};}
+    },
+    async applyAuthoredItineraryOrder(uuid,token){
+        if(authoredItineraryEditBusy)return {ok:false,error:'An itinerary edit is already running.',committed:false};
+        authoredItineraryEditBusy=true;let dispatched=false,committed=false;
+        try{
+            const matches=()=>selected().length===1&&selected()[0]===uuid&&typeof uuid==='string';
+            if(!matches()||!Number.isSafeInteger(token)||token<1)throw Error('Select one Route Controller and optimize first.');
+            if(typeof Editor.Dialog?.info!=='function')throw Error('Native confirmation unavailable.');
+            const answer=await Editor.Dialog.info('Apply the optimized waypoint order?',{title:'Apply Waypoint Order',
+                detail:'Reorders existing authored waypoint rows only. No runtime commands. Native Undo/Redo is not certified.',
+                buttons:['Apply Order','Cancel'],default:1,cancel:1});
+            if(answer?.response!==0)return {ok:false,committed:false,error:'Canceled. Optimize again to apply.'};
+            if(!matches())throw Error('Selection changed during confirmation.');
+            dispatched=true;const r=await invokeScene('applyAuthoredItineraryOrder',uuid,token);
+            if(r?.committed!==true){if(r?.committed===false)return r;throw Error(r?.error||'Unknown Scene result.');}
+            committed=true;await snapshot();return {...r,snapshotRecorded:true};
+        }catch(e){return {ok:false,committed:committed?true:dispatched?null:false,snapshotRecorded:false,
+            error:(committed?'Order committed but snapshot failed. Inspect Scene history: ':dispatched?'Edit outcome unknown. Inspect Scene: ':'')+String(e?.message||e)};}
+        finally{authoredItineraryEditBusy=false;}
     },
     async queryPopulationBatchSummary(expectedUuid){
         try{
