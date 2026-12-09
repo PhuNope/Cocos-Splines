@@ -95,11 +95,27 @@ try{
   return {position:v(5*Math.cos(a),0,5*Math.sin(a)),right:v(Math.cos(a),0,Math.sin(a)),
    up:v(0,1),forward:v(-Math.sin(a),0,Math.cos(a)),distance:i};
  });
- const loop={frames:loopFrames,closed:true,revision:'roll-closed'};
- assert.throws(()=>evaluateTransform({frameTwist:90},loop),/whole number of turns/);
- const loopRoll=evaluateTransform({frameRoll:30,frameTwist:360},loop);
+ const rollLoopContext={frames:loopFrames,closed:true,revision:'roll-closed'};
+ assert.throws(()=>evaluateTransform({frameTwist:90},rollLoopContext),/whole number of turns/);
+ const loopRoll=evaluateTransform({frameRoll:30,frameTwist:360},rollLoopContext);
  assert.deepEqual(loopRoll.positions.slice(0,6),loopRoll.positions.slice(-6));
- assert.deepEqual(loopRoll.uvs,evaluateTransform({},loop).uvs);
+ assert.deepEqual(loopRoll.uvs,evaluateTransform({},rollLoopContext).uvs);
+ // Smoothstep roll uses normalized distance rather than sample index.
+ const smooth=evaluateTransform({frameTwist:180,frameRollMode:1},uneven);
+ for(let i=0;i<uneven.frames.length;i++){
+  const t=uneven.frames[i].distance/2,angle=Math.PI*t*t*(3-2*t);
+  near(smooth.positions[i*6],-2*Math.cos(angle));
+  near(smooth.positions[i*6+1],-2*Math.sin(angle));
+ }
+ assert.deepEqual(smooth.uvs,unrolled.uvs);
+ assert.deepEqual(smooth.indices,unrolled.indices);
+ assert.deepEqual(evaluateTransform({frameTwist:180,frameRollMode:0},uneven),twist);
+ assert.deepEqual(evaluateTransform({frameRollMode:1},uneven),unrolled);
+ const smoothLoop=evaluateTransform({frameRoll:30,frameTwist:-360,frameRollMode:1},rollLoopContext);
+ assert.deepEqual(smoothLoop.positions.slice(0,6),smoothLoop.positions.slice(-6));
+ assert.throws(()=>evaluateTransform({frameTwist:90,frameRollMode:1},rollLoopContext),/whole number of turns/);
+ for(const params of [{frameRollMode:2},{frameRollMode:.5},{frameRollMode:'1'},{frameRollMode:null},{frameRoll:null},{frameTwist:null}])
+  assert.throws(()=>evaluateTransform(params,uneven));
  // Noise Path: deterministic displacement, metric, seam, nonuniform world frame, cache.
  const noiseGraph={version:1,output:'output',nodes:[
   {id:'source',type:'spline'},{id:'noise',type:'noise',input:'source'},

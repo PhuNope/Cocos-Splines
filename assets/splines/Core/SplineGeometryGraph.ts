@@ -46,6 +46,8 @@ export interface GeometryGraphNode {
     rotateX?:number;rotateY?:number;rotateZ?:number;pathScale?:number;
     /** Roll around the sampled forward basis: start angle and total twist in degrees. */
     frameRoll?:number;frameTwist?:number;
+    /** 0: linear (default), 1: smoothstep over normalized sampled distance. */
+    frameRollMode?:number;
     /** Noise amplitudes are offsets along the upstream right/up/forward basis. */
     /** 0: inline single layer (legacy). 1: explicit host noise field. */
     noiseMode?:number;
@@ -222,7 +224,8 @@ function rollPath(source:GraphPath,node:GeometryGraphNode):GraphPath{
         if(!Number.isFinite(t)||t<0||t>1)throw Error('Invalid Geometry Graph frame roll distance.');
         // Whole-turn closed seams share exactly the same trigonometric
         // coefficients; no rounding discontinuity at the final ring.
-        const degrees=source.closed&&i===frames.length-1?start:start+twist*t;
+        const progress=node.frameRollMode===1?t*t*(3-2*t):t;
+        const degrees=source.closed&&i===frames.length-1?start:start+twist*progress;
         const angle=(degrees%360)*Math.PI/180,c=Math.cos(angle),s=Math.sin(angle);
         const r=f.right,u=f.up;
         const right={x:c*r.x+s*u.x,y:c*r.y+s*u.y,z:c*r.z+s*u.z};
@@ -665,7 +668,7 @@ export function compileGeometryGraph(graph:GeometryGraph):GeometryGraphPlan{
         const keys=['id','type',...geometryInputPorts(node.type).map(p=>p.key),...(node.type==='spline'?['slot']:
             node.type==='meshAsset'?['slot']:
             node.type==='offset'?['right','up']:
-            node.type==='transform'?['translateX','translateY','translateZ','rotateX','rotateY','rotateZ','pathScale','frameRoll','frameTwist']:
+            node.type==='transform'?['translateX','translateY','translateZ','rotateX','rotateY','rotateZ','pathScale','frameRoll','frameTwist','frameRollMode']:
             node.type==='noise'?['noiseMode','noiseRight','noiseUp','noiseForward','noiseFrequency','noiseOctaves','noisePersistence','noisePhase','noiseSeed','noiseFadeEnds']:
             node.type==='clip'?['clipStart','clipEnd']:
             node.type==='resample'?['resampleSegments']:
@@ -703,8 +706,12 @@ export function compileGeometryGraph(graph:GeometryGraph):GeometryGraphPlan{
             for(const k of ['rotateX','rotateY','rotateZ'] as const)
                 bound(node[k]??0,-360,360,'Transform '+k);
             bound(node.pathScale??1,.01,100,'Transform pathScale');
-            bound(node.frameRoll??0,-360,360,'Transform frameRoll');
-            bound(node.frameTwist??0,-3600,3600,'Transform frameTwist');
+            bound(node.frameRoll===undefined?0:node.frameRoll,-360,360,'Transform frameRoll');
+            bound(node.frameTwist===undefined?0:node.frameTwist,-3600,3600,'Transform frameTwist');
+            if(node.frameRollMode!==undefined){
+                const mode=bound(node.frameRollMode,0,1,'Transform frame roll mode');
+                if(!Number.isInteger(mode))throw Error('Geometry Graph frameRollMode must be integer 0 or 1.');
+            }
         }
         if(node.type==='noise'){
             const rules:Array<[keyof GeometryGraphNode,number,number,number,boolean?]>=[

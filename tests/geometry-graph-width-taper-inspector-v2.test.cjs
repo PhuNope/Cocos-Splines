@@ -151,6 +151,15 @@ try{
  const rollHtml=model.renderNodeParameters(rollGraph,'transform');
  assert.match(rollHtml,/data-graph-param="frameRoll"/);
  assert.match(rollHtml,/data-graph-param="frameTwist"/);
+ assert.match(rollHtml,/data-graph-param="frameRollMode"/);
+ assert.match(rollHtml,/Smoothstep/);
+ const easedRoll=model.applyGraphEdit(rollGraph,'param',{id:'transform',key:'frameRollMode',value:1});
+ assert.equal(model.parseGraph(easedRoll).map.get('transform').frameRollMode,1);
+ for(const value of [2,.5,null,'1']){
+  assert.throws(()=>model.applyGraphEdit(rollGraph,'param',{id:'transform',key:'frameRollMode',value}));
+  const bad=JSON.parse(rollGraph);bad.nodes[1].frameRollMode=value;
+  assert.throws(()=>model.parseGraph(JSON.stringify(bad)));
+ }
  const rollNode=JSON.parse(rollGraph);rollNode.nodes[1].frameRoll=90;rollNode.nodes[1].frameTwist=-720;
  assert.equal(model.parseGraph(JSON.stringify(rollNode)).map.get('transform').frameTwist,-720);
  rollNode.nodes[1].frameTwist=3601;assert.throws(()=>model.parseGraph(JSON.stringify(rollNode)));
