@@ -61,6 +61,63 @@ try{
   pf.isWaitingForTraffic=true;const commands=pf.commands.length;assert(!pr.replanCurrentWaypoint());pr.lateUpdate(100);assert.equal(pf.commands.length,commands);pf.isWaitingForTraffic=false;assert(pr.replanCurrentWaypoint());
   pf.arrive();pr.lateUpdate(0);b.unreachable=true;pr.lateUpdate(0);assert.equal(pr.state,'retrying');assert.equal(pr.routeRetryCount,0);pr.lateUpdate(100);assert.equal(pr.routeRetryCount,1);pr.lateUpdate(100);assert.equal(pr.state,'failed');assert.match(pr.lastError,/No route/);assert.equal(pf.routeDestination,null);
   b.unreachable=false;assert(pr.startRoute());pf.pause();pr.lateUpdate(0);assert.equal(pr.state,'retrying');pr.lateUpdate(.5);assert.equal(pr.state,'traveling');assert(pf.isPlaying);pr.stopRoute();
+
+  // Optimized order is read-only and carries arrival direction. Compare
+  // the subset DP against an independent exhaustive permutation oracle.
+  {
+   const {previewOptimizedSplineItinerary:opt}=require(dir+'/Core/SplineRouteItineraryMath.js');
+   const anchor=id=>({spline:id,progress:.5}),waypoints=Array.from({length:5},(_,i)=>({...anchor(i+1),dwellSeconds:i+1}));
+   const diagnose=(from,dir,to)=>{
+    const a=from.spline,b=to.spline;
+    if((a*3+b+dir+9)%7===0)return {status:'unreachable',message:'blocked',route:null};
+    const cost=1+(a*11+b*7+dir+20)%13,end=(a+b)%3===0?-dir:dir;
+    return {status:'reachable',message:'OK',route:{steps:[{kind:'travel',direction:end,distance:cost}],
+      cost,distance:cost,switchCount:0}};
+   };
+   const permute=xs=>xs.length?xs.flatMap((x,i)=>permute(xs.filter((_,j)=>i!==j)).map(t=>[x,...t])):[[]];
+   for(const repeat of [false,true])for(const direction of [1,-1]){
+    const orders=repeat?permute([1,2,3,4]).map(x=>[0,...x]):permute([0,1,2,3,4]);
+    const valid=[];
+    for(const order of orders){
+     let from=anchor(99),dir=direction,cost=0,ok=true;
+     for(const i of repeat?[...order,0]:order){
+      const to=waypoints[i],d=diagnose(from,dir,to);
+      if(d.status!=='reachable'){ok=false;break;}
+      cost+=d.route.cost;dir=d.route.steps.at(-1).direction;from=to;
+     }
+     if(ok)valid.push({order,cost});
+    }
+    valid.sort((a,b)=>a.cost-b.cost||a.order.join('').localeCompare(b.order.join('')));
+    const r=opt(anchor(99),direction,waypoints,0,repeat,'world',diagnose);
+    assert.equal(r.status,valid.length?'reachable':'unreachable');
+    if(valid.length){
+     assert.deepEqual(r.order,valid[0].order);assert.equal(r.preview.cost,valid[0].cost);
+     assert.equal(r.preview.dwellSeconds,15);assert.equal(r.preview.legs.length,repeat?6:5);
+     assert.equal(r.preview.legs.at(-1).repeatReturn,repeat);assert.equal(r.fixedFirst,repeat);
+    }
+    assert(r.plannerQueries<=5+2*5*5);
+   }
+   const empty=(from,dir,to)=>({status:'reachable',message:'OK',route:{steps:[],distance:0,cost:0,switchCount:0}});
+   const suffix=opt(anchor(99),-1,waypoints,2,false,'local',empty);
+   assert.deepEqual(suffix.order,[2,3,4]);assert(suffix.preview.legs.every(l=>l.arrivalDirection===-1));
+   assert.throws(()=>opt(anchor(99),1,waypoints,2,true,'local',empty),/start index 0/);
+   assert.throws(()=>opt(anchor(99),1,Array(9).fill(waypoints[0]),0,false,'local',empty),/at most 8/);
+   const max=opt(anchor(99),1,Array.from({length:8},(_,i)=>({...anchor(i+1),dwellSeconds:0})),0,false,'local',empty);
+   assert.deepEqual(max.order,[0,1,2,3,4,5,6,7]);assert(max.plannerQueries<=136);assert(max.visitedStates<=2048);
+   const failed=opt(anchor(99),1,waypoints,0,false,'local',()=>({status:'unreachable',message:'blocked',route:null}));
+   assert.equal(failed.status,'unreachable');assert.equal(failed.preview,null);
+   const invalid=opt(anchor(99),1,waypoints,0,false,'local',()=>({status:'invalid',message:'invalid topology',route:null}));
+   assert.equal(invalid.status,'invalid');assert.match(invalid.message,/invalid topology/);
+   const malformed=opt(anchor(99),1,waypoints,0,false,'local',()=>({status:'reachable',message:'bad',route:{steps:[],distance:0,cost:NaN,switchCount:0}}));
+   assert.equal(malformed.status,'invalid');
+   // Greedy authored sequence is unreachable but another order works.
+   const f=new SplineAnimate(),c=new SplineRouteController(),first=new SplineContainer(),second=new SplineContainer();
+   first.requiredDirection=-1;second.arrivalDirection=-1;c.follower=f;c.waypoints=[w(first),w(second)];
+   assert.equal(c.previewItinerary().status,'unreachable');
+   const recommendation=c.previewOptimizedItinerary();
+   assert.equal(recommendation.status,'reachable');assert.deepEqual(recommendation.order,[1,0]);
+   assert.deepEqual(c.waypoints.map(x=>x.spline),[first,second]);assert.equal(f.commands.length,0);assert.equal(c.state,'idle');
+  }
   // Group shares the same ownership lease, and does not mutate route settings.
   const {SplineGroupController}=require(dir+'/Components/SplineGroupController.js');
   const {followerControllerRate,followerControllerOwner}=require(dir+'/Core/SplineFollowerControlRegistry.js');

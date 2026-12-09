@@ -4,6 +4,7 @@ const {ccclass,property}=_decorator;
 @ccclass('CocosSplinesRouteControllerExampleV2')
 export class CocosSplinesRouteControllerExampleV2 extends Component{
     @property({type:SplineRouteController}) route:SplineRouteController|null=null;
+    public previewOptimizedItinerary(){return this.route?.previewOptimizedItinerary()??null;}
     public startItinerary():boolean{return this.route?.startRoute()??false;}
     public pauseItinerary():boolean{return this.route?.pauseRoute()??false;}
     public resumeItinerary():boolean{return this.route?.resumeRoute()??false;}

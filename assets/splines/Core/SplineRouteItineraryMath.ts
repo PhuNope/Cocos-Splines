@@ -49,3 +49,107 @@ export function previewSplineItinerary<T>(
     }
     return report;
 }
+
+export const MAX_OPTIMIZED_ITINERARY_WAYPOINTS=8;
+export interface OptimizedItineraryPreview<T>{
+    status:'reachable'|'unreachable'|'invalid';message:string;
+    order:number[];preview:ItineraryPreview<T>|null;
+    plannerQueries:number;visitedStates:number;
+    /** Repeat preview pins authored first waypoint; no perpetual-loop proof. */
+    fixedFirst:boolean;
+}
+type OptimizationLeg={route:NetworkRoute;direction:NetworkDirection;message:string};
+type OptimizationState={mask:number;last:number;direction:NetworkDirection;order:number[];
+    distance:number;cost:number;switchCount:number};
+/** Exact subset DP over the deterministic single-leg planner results.
+ * Arrival direction is part of the state. This does not enumerate alternative
+ * paths to the same waypoint, model traffic, or guarantee a repeating cycle.
+ * Repeat pins waypoint 0 and scores one return to it. No runtime writes.
+ */
+export function previewOptimizedSplineItinerary<T>(
+    start:ItineraryAnchor<T>,direction:NetworkDirection,waypoints:ReadonlyArray<ItineraryWaypoint<T>>,
+    startIndex:number,repeat:boolean,costSpace:'local'|'world',
+    inspect:(from:ItineraryAnchor<T>,direction:NetworkDirection,to:ItineraryAnchor<T>)=>ItineraryDiagnosis
+):OptimizedItineraryPreview<T>{
+    const validAnchor=(a:ItineraryAnchor<T>)=>!!a&&!!a.spline&&Number.isFinite(a.progress)&&a.progress>=0&&a.progress<=1;
+    if(!validAnchor(start)||![1,-1].includes(direction)||!Array.isArray(waypoints)||waypoints.length<1||waypoints.length>128||
+       !Number.isInteger(startIndex)||startIndex<0||startIndex>=waypoints.length||typeof repeat!=='boolean'||
+       !['local','world'].includes(costSpace)||Array.from(waypoints).some(w=>!validAnchor(w)||!Number.isFinite(w.dwellSeconds)||w.dwellSeconds<0||w.dwellSeconds>3600))
+        throw Error('Invalid optimized itinerary inputs.');
+    if(repeat&&startIndex!==0)throw Error('Optimized repeat preview requires start index 0.');
+    const points=waypoints.slice(startIndex).map(w=>({...w})),n=points.length;
+    if(n>MAX_OPTIMIZED_ITINERARY_WAYPOINTS)throw Error('Optimized itinerary supports at most 8 waypoints.');
+    const origin={...start},full=(1<<n)-1;
+    const cache=new Map<string,OptimizationLeg|null>(),states=new Map<number,OptimizationState>();
+    let plannerQueries=0,visitedStates=0;
+    const output=(status:OptimizedItineraryPreview<T>['status'],message:string,order:number[]=[],preview:ItineraryPreview<T>|null=null):
+        OptimizedItineraryPreview<T>=>({status,message,order,preview,plannerQueries,visitedStates,fixedFirst:repeat});
+    const anchor=(index:number):ItineraryAnchor<T>=>index<0?{...origin}:{spline:points[index].spline,progress:points[index].progress};
+    const leg=(from:number,dir:NetworkDirection,to:number):OptimizationLeg|null=>{
+        const key=from+':'+dir+':'+to;
+        if(cache.has(key))return cache.get(key)!;
+        plannerQueries++;
+        const d=inspect(anchor(from),dir,anchor(to));
+        if(!d||!['reachable','unreachable','invalid'].includes(d.status)||typeof d.message!=='string')
+            throw Error('Invalid itinerary planner diagnosis.');
+        if(d.status==='invalid')throw Error(d.message||'Invalid itinerary planner result.');
+        if(d.status==='unreachable'){if(d.route!==null)throw Error('Invalid unreachable planner result.');cache.set(key,null);return null;}
+        const r=d.route;
+        if(!r||!Array.isArray(r.steps)||![r.cost,r.distance,r.switchCount].every(v=>Number.isFinite(v)&&v>=0)||
+           !Number.isSafeInteger(r.switchCount)||r.steps.some(s=>!s||!['travel','switch'].includes(s.kind)||![1,-1].includes(s.direction)))
+            throw Error('Invalid itinerary planner route.');
+        const result={route:{...r,steps:r.steps.map(s=>({...s}))},direction:r.steps.at(-1)?.direction??dir,message:d.message};
+        cache.set(key,result);return result;
+    };
+    const compare=(a:OptimizationState,b:OptimizationState):number=>{
+        const primary=a.cost-b.cost||a.switchCount-b.switchCount||a.distance-b.distance;
+        if(primary)return primary;
+        for(let i=0;i<a.order.length;i++)if(a.order[i]!==b.order[i])return a.order[i]-b.order[i];
+        return 0;
+    };
+    const extend=(state:OptimizationState,to:number,l:OptimizationLeg,append=true):OptimizationState=>{
+        const next={mask:state.mask|(1<<to),last:to,direction:l.direction,order:append?[...state.order,to]:state.order,
+            cost:state.cost+l.route.cost,distance:state.distance+l.route.distance,switchCount:state.switchCount+l.route.switchCount};
+        if(!Number.isFinite(next.cost)||!Number.isFinite(next.distance)||!Number.isSafeInteger(next.switchCount))
+            throw Error('Optimized itinerary totals overflow.');
+        return next;
+    };
+    const key=(mask:number,last:number,dir:NetworkDirection)=>(mask*n+last)*2+Number(dir===1);
+    const add=(state:OptimizationState)=>{
+        const k=key(state.mask,state.last,state.direction),prior=states.get(k);
+        if(!prior||compare(state,prior)<0)states.set(k,state);
+    };
+    const seed:OptimizationState={mask:0,last:-1,direction,order:[],cost:0,distance:0,switchCount:0};
+    try{
+        for(let i=0;i<(repeat?1:n);i++){const l=leg(-1,direction,i);if(l)add(extend(seed,i,l));}
+        let best:OptimizationState|null=null;
+        for(let mask=1;mask<=full;mask++)for(let last=0;last<n;last++)for(const dir of [-1,1] as const){
+            const state=states.get(key(mask,last,dir));if(!state)continue;
+            visitedStates++;
+            if(mask===full){
+                let candidate=state;
+                if(repeat){const l=leg(last,dir,0);if(!l)continue;candidate=extend(state,0,l,false);}
+                if(!best||compare(candidate,best)<0)best=candidate;
+                continue;
+            }
+            for(let to=0;to<n;to++)if(!(mask&(1<<to))){
+                const l=leg(last,dir,to);if(l)add(extend(state,to,l));
+            }
+        }
+        if(!best)return output('unreachable','No complete waypoint order reachable under the single-leg planner.');
+        const order=best.order.map(i=>i+startIndex);
+        const preview:ItineraryPreview<T>={status:'reachable',message:'All optimized preview legs reachable.',costSpace,
+            distance:best.distance,cost:best.cost,switchCount:best.switchCount,dwellSeconds:0,legs:[]};
+        let last=-1,dir=direction;
+        const sequence=repeat?[...best.order,0]:best.order;
+        for(let i=0;i<sequence.length;i++){
+            const to=sequence[i],l=leg(last,dir,to)!;
+            const repeatReturn=repeat&&i===sequence.length-1;
+            preview.legs.push({waypointIndex:to+startIndex,repeatReturn,from:anchor(last),to:anchor(to),startDirection:dir,
+                arrivalDirection:l.direction,status:'reachable',message:l.message,route:{...l.route,steps:l.route.steps.map(s=>({...s}))}});
+            if(!repeatReturn)preview.dwellSeconds+=points[to].dwellSeconds;
+            last=to;dir=l.direction;
+        }
+        return output('reachable','Best order under deterministic single-leg planner.',order,preview);
+    }catch(error){return output('invalid',String(error));}
+}

@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add bounded direction-aware optimized waypoint-order preview to SplineRouteController, without changing authored or live routes.
+
 - Normalize absolute SVG geometry and viewport length attributes at 96 CSS px/in without introducing relative CSS layout.
 
 - Accept bounded descriptive SVG title/desc and common RDF/DC/CC metadata without expanding metadata into geometry or fetching resources.
