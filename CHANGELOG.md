@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add six-case native Roll QA Gallery and installable presets with CPU evidence and manual acceptance checklist.
+
 - Protect adaptive Roll samples from downstream frame-rebuilding operations and stacked variable rolls; document conservative full-resolution LOD policy.
 
 - Add opt-in bounded adaptive Roll Sampling, preserving original samples and reporting refined interval counts.

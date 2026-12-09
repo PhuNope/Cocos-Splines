@@ -10,6 +10,7 @@ class Node {
  setParent(parent){this.parent=parent;parent.children.push(this);}
  setPosition(v){this.position=v;}
  setRotationFromEuler(){}
+ setScale(x,y,z){this.scale=[x,y,z];}
  addComponent(C){
   const value=new C();value.node=this;this.components.push(value);return value;
  }
@@ -25,12 +26,21 @@ class Material {
 class SplineContainer extends Component {refresh(){this.refreshed=true;}}
 class SplineKnot extends Component {}
 class SplineGeometryGraphRenderer extends Component {
+ // Deliberate CPU stubs: test wiring and report routing, not geometry.
+ profileGraph(){
+  const node=JSON.parse(this.graphJson).nodes.find(n=>n.type==='transform');
+  return {rollSampling:[{id:'transform',sampledSegments:node.frameRollSampling?16:2,overBudgetSegments:node.frameRollSampling?0:2}]};
+ }
+ snapshotGeometryForBake(){
+  return {outputs:[{geometry:{positions:[0,0,0,0,0,0,0,0,0,0,0,0],
+   normals:[0,1,0,0,1,0,0,1,0,0,1,0],ringCount:2,bands:1}}]};
+ }
  rebuild(){
   const data=this.profileAssetA?.json;
   if(!data){
    const graph=JSON.parse(this.graphJson);
    assert(graph.nodes.some(n=>n.type==='transform'));
-   assert.equal(this.samplesPerCurve,32);assert.equal(this.spline?.refreshed,true);
+   assert(this.node.name.startsWith('RR')?[2,8].includes(this.samplesPerCurve):this.samplesPerCurve===32);assert.equal(this.spline?.refreshed,true);
    assert.equal(this.useGraphAsset,false);assert.equal(this.rebuildOnChange,false);
    assert(this.material);
    this.node.getComponent(MeshRenderer).mesh={positions:[1,2,3]};
@@ -202,6 +212,21 @@ for(const [kind,file,closed,index] of [["GeometryGraphBankingRoad","BankingRoadG
  assert.equal(reference.spline.closed,closed);assert.equal(rolled.spline.closed,closed);
  assert.notEqual(reference.spline,rolled.spline);assert.notEqual(reference.material,rolled.material);
  demo.start();assert.equal(observed.length,before+2);
+}
+const qaMode=new CocosSplinesExampleGalleryV2();qaMode.node=new Node('Roll QA');
+qaMode.example=SplineExampleKind.GeometryGraphRollQa;assert.equal(qaMode.example,23);
+const qaStart=observed.length,log=console.log;let evidence;
+try{console.log=msg=>{if(msg.startsWith('[Cocos Splines Roll QA] '))evidence=JSON.parse(msg.slice('[Cocos Splines Roll QA] '.length));};
+ qaMode.start();qaMode.start();
+}finally{console.log=log;}
+assert.equal(observed.length,qaStart+6);assert.equal(evidence.scope,'native-cpu-probe');
+assert.equal(evidence.visualAcceptance,'MANUAL');assert.equal(evidence.passed,true);
+assert.equal(evidence.cases.length,6);
+for(const [i,c] of [{"id":"RR01","file":"RollQaCoarseRibbon.json","closed":false,"mirror":false,"samples":2},{"id":"RR02","file":"RollQaAdaptiveRibbon.json","closed":false,"mirror":false,"samples":2},{"id":"RR03","file":"RollQaFrameExtrude.json","closed":false,"mirror":false,"samples":2},{"id":"RR04","file":"RollQaDifferentialExtrude.json","closed":false,"mirror":false,"samples":2},{"id":"RR05","file":"RollQaClosedExtrude.json","closed":true,"mirror":false,"samples":8},{"id":"RR06","file":"RollQaMirroredRibbon.json","closed":false,"mirror":true,"samples":2}].entries()){
+ const graph=observed[qaStart+i];assert.equal(evidence.cases[i].id,c.id);
+ assert.deepEqual(JSON.parse(graph.graphJson),JSON.parse(fs.readFileSync(path.join(root,'examples/installable/GeometryGraph/RollQA',c.file),'utf8')));
+ assert.equal(graph.spline.closed,c.closed);assert.equal(graph.samplesPerCurve,c.samples);
+ assert.deepEqual(graph.node.scale,c.mirror?[-1,1,1]:undefined);
 }
 assert(require(root+'/package.json').scripts.test.includes('example-gallery-uv-atlas-v2.test.cjs'));
 console.log('EXAMPLE UV ATLAS GALLERY V2 PASS: Play creates two Geometry Graph renderers without asset drag/drop, preserves author assets, clones Profile JSON, and keeps original enum IDs.');

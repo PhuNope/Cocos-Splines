@@ -5,6 +5,7 @@
  */
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const PRISTINE_GALLERY_BLOBS=new Set([
+ 'b72ccfe89dd82b6033c8121c167c06a1346cdd98', // Roll Curve 23-mode
  '695802586d6a1928e9821e2ec32b3c9c78e86d62', // Atlas Priority 20-mode
  '8409dfab478a7cb3f4be983b9dcc4b4990b87d75', // Multi Hollow 19-mode
  'fb7636bf1b0f5f4abf41a5a732465dd61df169a8', // Multi Contour 18-mode
@@ -128,6 +129,13 @@ const FILES=Object.freeze([
  ['GeometryGraph/TwistedExtrudeGraph.json','examples/installable/GeometryGraph/TwistedExtrudeGraph.json'],
  ['GeometryGraph/ClosedLoopTwistGraph.json','examples/installable/GeometryGraph/ClosedLoopTwistGraph.json'],
  ['GeometryGraph/RollCurveSetup.md','examples/installable/GeometryGraph/RollCurveSetup.md'],
+ ['GeometryGraph/RollQA/RollQaCoarseRibbon.json','examples/installable/GeometryGraph/RollQA/RollQaCoarseRibbon.json'],
+ ['GeometryGraph/RollQA/RollQaAdaptiveRibbon.json','examples/installable/GeometryGraph/RollQA/RollQaAdaptiveRibbon.json'],
+ ['GeometryGraph/RollQA/RollQaFrameExtrude.json','examples/installable/GeometryGraph/RollQA/RollQaFrameExtrude.json'],
+ ['GeometryGraph/RollQA/RollQaDifferentialExtrude.json','examples/installable/GeometryGraph/RollQA/RollQaDifferentialExtrude.json'],
+ ['GeometryGraph/RollQA/RollQaClosedExtrude.json','examples/installable/GeometryGraph/RollQA/RollQaClosedExtrude.json'],
+ ['GeometryGraph/RollQA/RollQaMirroredRibbon.json','examples/installable/GeometryGraph/RollQA/RollQaMirroredRibbon.json'],
+ ['GeometryGraph/RollQA/NativeRollQA.md','examples/installable/GeometryGraph/RollQA/NativeRollQA.md'],
  ['GeometryGraph/TransformPathGraph.json','examples/installable/GeometryGraph/TransformPathGraph.json'],
  ['GeometryGraph/NoisePathGraph.json','examples/installable/GeometryGraph/NoisePathGraph.json'],
  ['GeometryGraph/PathProcessingGraph.json','examples/installable/GeometryGraph/PathProcessingGraph.json'],

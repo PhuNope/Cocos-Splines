@@ -425,6 +425,29 @@ try{
   assert.deepEqual(r.evaluateOutputs(multiPlan,ctx),outputs);
   assert.match(editor.renderNodeParameters(JSON.stringify(raw()),'transform'),/protects downstream rings/);
  }
+ // Native QA presets: real Core stream checks on straight and closed
+ // synthetic frames; the Gallery test separately covers scene wiring.
+ {
+  const fixtures=[{"id":"RR01","file":"RollQaCoarseRibbon.json","closed":false,"mirror":false,"samples":2},{"id":"RR02","file":"RollQaAdaptiveRibbon.json","closed":false,"mirror":false,"samples":2},{"id":"RR03","file":"RollQaFrameExtrude.json","closed":false,"mirror":false,"samples":2},{"id":"RR04","file":"RollQaDifferentialExtrude.json","closed":false,"mirror":false,"samples":2},{"id":"RR05","file":"RollQaClosedExtrude.json","closed":true,"mirror":false,"samples":8},{"id":"RR06","file":"RollQaMirroredRibbon.json","closed":false,"mirror":true,"samples":2}];
+  const meshes=[];
+  for(const c of fixtures){
+   const p=parseGeometryGraph(fs.readFileSync(path.join(root,'examples/installable/GeometryGraph/RollQA',c.file),'utf8'));
+   const frames=c.closed?loop(33):[{position:v(0,0,0),right:v(1),up:v(0,1),forward:v(0,0,1),distance:0},
+    {position:v(0,0,4),right:v(1),up:v(0,1),forward:v(0,0,1),distance:4},
+    {position:v(0,0,8),right:v(1),up:v(0,1),forward:v(0,0,1),distance:8}];
+   if(c.mirror)for(const f of frames)f.right={...f.right,x:-f.right.x};
+   const r=new GeometryGraphRunner(),m=r.evaluate(p,context(frames,c.closed,c.id));
+   const d=r.rollSamplingDiagnostics[0];assert.equal(d.overBudgetSegments>0,c.id==='RR01');
+   assert(m.positions.every(Number.isFinite));assert(m.normals.every(Number.isFinite));
+   if(c.closed)seamAudit(m,'extrude');
+   meshes.push(m);
+  }
+  assert(meshes[1].ringCount>meshes[0].ringCount);
+  assert.deepEqual(meshes[2].positions,meshes[3].positions);
+  assert.deepEqual(meshes[2].indices,meshes[3].indices);
+  assert.notDeepEqual(meshes[2].normals,meshes[3].normals);
+  closeArray(meshes[5].positions,meshes[1].positions.map((x,i)=>i%3===0?-x:x));
+ }
  // At maximum frame count, compare two vs sixteen keys describing exactly
  // the same linear unwrapped 720-degree function. The vertex streams and
  // cache counts are deterministic; wall-clock timings are not.

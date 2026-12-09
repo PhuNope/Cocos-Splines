@@ -29,6 +29,7 @@ export enum SplineExampleKind {
     MeshDeform=10, TrafficController=11, PrefabSpawning=12,
     GeometryGraphUVAtlas=13, GeometryGraphTriangleUV=14, GeometryGraphAdvancedAtlas=15, GeometryGraphProfileHoles=16, GeometryGraphMultiContour=17, GeometryGraphMultiHollow=18, GeometryGraphAtlasPriority=19,
     GeometryGraphBankingRoad=20, GeometryGraphTwistedExtrude=21, GeometryGraphClosedLoopTwist=22,
+    GeometryGraphRollQa=23,
 }
 Enum(SplineExampleKind);
 
@@ -73,6 +74,7 @@ export class CocosSplinesExampleGalleryV2 extends Component {
             case SplineExampleKind.GeometryGraphBankingRoad:this.showGeometryGraphBankingRoad();break;
             case SplineExampleKind.GeometryGraphTwistedExtrude:this.showGeometryGraphTwistedExtrude();break;
             case SplineExampleKind.GeometryGraphClosedLoopTwist:this.showGeometryGraphClosedLoopTwist();break;
+            case SplineExampleKind.GeometryGraphRollQa:this.showGeometryGraphRollQa();break;
         }
     }
     private child(parent:Node,name:string,at?:Vec3):Node {
@@ -594,6 +596,63 @@ export class CocosSplinesExampleGalleryV2 extends Component {
     }
     /** Two independent procedural outputs, no authored asset references.
      * The reference differs only by the Transform roll curve. */
+    private showGeometryGraphRollQa():void {
+        // Isolated runtime nodes; no scene/asset writes. Native GPU, undo and
+        // serialization acceptance are manual, not inferred from this probe.
+        const cases=[{"id":"RR01","name":"Coarse Ribbon","x":-5.5,"z":-5,"closed":false,"mirror":false,"samples":2,"graph":{"version":1,"nodes":[{"id":"source","type":"spline"},{"id":"transform","type":"transform","input":"source","frameRollKeys":[{"progress":0,"degrees":0},{"progress":0.5,"degrees":360},{"progress":1,"degrees":0}],"frameRollMode":0,"frameRollSampling":0},{"id":"surface","type":"ribbon","input":"transform","width":1.4,"thickness":0.1,"capEnds":true,"uvMetersPerRepeat":2,"surfaceNormalMode":0},{"id":"output","type":"output","input":"surface"}],"output":"output"}},{"id":"RR02","name":"Adaptive Ribbon","x":5.5,"z":-5,"closed":false,"mirror":false,"samples":2,"graph":{"version":1,"nodes":[{"id":"source","type":"spline"},{"id":"transform","type":"transform","input":"source","frameRollKeys":[{"progress":0,"degrees":0},{"progress":0.5,"degrees":360},{"progress":1,"degrees":0}],"frameRollMode":0,"frameRollSampling":1},{"id":"surface","type":"ribbon","input":"transform","width":1.4,"thickness":0.1,"capEnds":true,"uvMetersPerRepeat":2,"surfaceNormalMode":0},{"id":"output","type":"output","input":"surface"}],"output":"output"}},{"id":"RR03","name":"Frame Normals","x":-5.5,"z":0,"closed":false,"mirror":false,"samples":2,"graph":{"version":1,"nodes":[{"id":"source","type":"spline"},{"id":"transform","type":"transform","input":"source","frameRollKeys":[{"progress":0,"degrees":0},{"progress":1,"degrees":720}],"frameRollMode":0,"frameRollSampling":1},{"id":"surface","type":"extrude","input":"transform","width":1.4,"height":0.65,"profileShape":0,"capEnds":true,"uvMetersPerRepeat":2,"surfaceNormalMode":0},{"id":"output","type":"output","input":"surface"}],"output":"output"}},{"id":"RR04","name":"Differential Normals","x":5.5,"z":0,"closed":false,"mirror":false,"samples":2,"graph":{"version":1,"nodes":[{"id":"source","type":"spline"},{"id":"transform","type":"transform","input":"source","frameRollKeys":[{"progress":0,"degrees":0},{"progress":1,"degrees":720}],"frameRollMode":0,"frameRollSampling":1},{"id":"surface","type":"extrude","input":"transform","width":1.4,"height":0.65,"profileShape":0,"capEnds":true,"uvMetersPerRepeat":2,"surfaceNormalMode":1},{"id":"output","type":"output","input":"surface"}],"output":"output"}},{"id":"RR05","name":"Closed Seam","x":-5.5,"z":5,"closed":true,"mirror":false,"samples":8,"graph":{"version":1,"nodes":[{"id":"source","type":"spline"},{"id":"transform","type":"transform","input":"source","frameRollKeys":[{"progress":0,"degrees":0},{"progress":1,"degrees":360}],"frameRollMode":0,"frameRollSampling":1},{"id":"surface","type":"extrude","input":"transform","width":1.4,"height":0.65,"profileShape":0,"capEnds":false,"uvMetersPerRepeat":2,"surfaceNormalMode":1},{"id":"output","type":"output","input":"surface"}],"output":"output"}},{"id":"RR06","name":"Mirrored Ribbon","x":5.5,"z":5,"closed":false,"mirror":true,"samples":2,"graph":{"version":1,"nodes":[{"id":"source","type":"spline"},{"id":"transform","type":"transform","input":"source","frameRollKeys":[{"progress":0,"degrees":0},{"progress":0.5,"degrees":360},{"progress":1,"degrees":0}],"frameRollMode":0,"frameRollSampling":1},{"id":"surface","type":"ribbon","input":"transform","width":1.4,"thickness":0.1,"capEnds":true,"uvMetersPerRepeat":2,"surfaceNormalMode":0},{"id":"output","type":"output","input":"surface"}],"output":"output"}}];
+        const results:Array<{id:string;ok:boolean;segments?:number;overBudget?:number;vertices?:number;seamError?:number;error?:string}>=[];
+        for(const item of cases){
+            try{
+                const x=item.x,z=item.z;
+                const points=item.closed?
+                    [new Vec3(x-2.2,1,z),new Vec3(x,1,z-2.2),new Vec3(x+2.2,1,z),new Vec3(x,1,z+2.2)]:
+                    [new Vec3(x-4,1,z),new Vec3(x+4,1,z)];
+                const spline=this.spline(item.id+' · '+item.name,points);
+                spline.closed=item.closed;spline.refresh();
+                const node=this.child(spline.node,item.id+' Mesh');
+                // Reflect the renderer, not the source spline, to exercise
+                // the world-to-local basis conversion and winding correction.
+                if(item.mirror)node.setScale(-1,1,1);
+                const renderer=node.addComponent(MeshRenderer);
+                const graph=node.addComponent(SplineGeometryGraphRenderer);
+                graph.spline=spline;graph.useGraphAsset=false;
+                graph.graphJson=JSON.stringify(item.graph);
+                graph.samplesPerCurve=item.samples;graph.rebuildOnChange=false;
+                const material=new Material();material.initialize({effectName:'builtin-standard'});
+                material.setProperty('albedo',new Color(205,165,105));
+                graph.material=material;
+                graph.rebuild();
+                if(!renderer.mesh)throw Error('No generated Mesh.');
+                const profile=graph.profileGraph();
+                const roll=profile.rollSampling.find(r=>r.id==='transform');
+                if(!roll)throw Error('Missing roll diagnostics.');
+                const snapshot=graph.snapshotGeometryForBake().outputs[0].geometry;
+                const vertices=snapshot.positions.length/3;
+                if(vertices<1||snapshot.normals.length!==snapshot.positions.length||
+                   !snapshot.positions.every(Number.isFinite)||!snapshot.normals.every(Number.isFinite))
+                    throw Error('Invalid CPU mesh streams.');
+                const expectedWarning=item.id==='RR01';
+                if((roll.overBudgetSegments>0)!==expectedWarning)
+                    throw Error('Unexpected roll sampling budget result.');
+                let seamError=0;
+                if(item.closed){
+                    const count=snapshot.ringCount;
+                    for(let band=0;band<snapshot.bands;band++)for(let side=0;side<2;side++){
+                        const a=(band*count*2+side)*3,b=a+(count-1)*6;
+                        for(let axis=0;axis<3;axis++)
+                            seamError=Math.max(seamError,Math.abs(snapshot.positions[a+axis]-snapshot.positions[b+axis]),
+                                Math.abs(snapshot.normals[a+axis]-snapshot.normals[b+axis]));
+                    }
+                    if(!Number.isFinite(seamError)||seamError>1e-6)throw Error('Closed seam mismatch.');
+                }
+                results.push({id:item.id,ok:true,segments:roll.sampledSegments,
+                    overBudget:roll.overBudgetSegments,vertices,seamError});
+            }catch(error){results.push({id:item.id,ok:false,error:String(error)});}
+        }
+        // CPU evidence only; a successful log is not a native visual verdict.
+        console.log('[Cocos Splines Roll QA] '+JSON.stringify({scope:'native-cpu-probe',
+            cases:results,passed:results.every(r=>r.ok),visualAcceptance:'MANUAL'}));
+    }
     private showRollComparison(label:string,closed:boolean,graphData:{version:number;nodes:object[];output:string}):void {
         for(const rolled of [false,true]){
             const z=rolled?3.6:-3.6;

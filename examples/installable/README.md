@@ -8,7 +8,7 @@ These are **project-owned scripts** (not linked to the extension package). You c
 
 Run Install Examples again to upgrade unmodified TrainSingleSpline.ts and TrainRouteConsist.ts in place. For customized copies, import `CCBoolean` from `cc` and use `@property({ type: CCBoolean })` on `wrapClosed`, `backwards`, `loopRoute` and `playOnStart`, preserving their defaults and existing `.meta` files.
 
-## Quick start: 23 runnable examples
+## Quick start: 24 runnable examples
 
 1. Make or open a **3D Scene** in Cocos Creator 3.8.x and save it.
 2. Once script compilation finishes, choose **Extension → Cocos Splines → Create Example Gallery in Scene**. The Editor creates a Node with **CocosSplinesExampleGalleryV2**; clicking again selects the same Node.
@@ -41,6 +41,7 @@ Run Install Examples again to upgrade unmodified TrainSingleSpline.ts and TrainR
 | GeometryGraphBankingRoad | Unrolled vs banked Ribbon using five angle keys. |
 | GeometryGraphTwistedExtrude | Unrolled vs rectangular Extrude with two full turns. |
 | GeometryGraphClosedLoopTwist | Unrolled vs one-turn closed Extrude with matching seam. |
+| GeometryGraphRollQa | Six runtime comparison meshes and native CPU evidence log; manual visual/Undo/Redo checklist in GeometryGraph/RollQA/NativeRollQA.md. |
 
 ### Geometry Graph Roll Curve examples
 

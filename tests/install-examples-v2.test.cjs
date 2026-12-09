@@ -140,6 +140,13 @@ try {
   assert(transform.frameRollKeys.length>=2);
  }
  assert(fs.existsSync(path.join(first.folder,'GeometryGraph/RollCurveSetup.md')));
+ for(const file of ["RollQaCoarseRibbon.json","RollQaAdaptiveRibbon.json","RollQaFrameExtrude.json","RollQaDifferentialExtrude.json","RollQaClosedExtrude.json","RollQaMirroredRibbon.json"]){
+  const rel='GeometryGraph/RollQA/'+file;
+  assert(EXAMPLE_FILES.some(([target])=>target===rel));
+  assert.equal(fs.readFileSync(path.join(first.folder,rel),'utf8'),fs.readFileSync(path.join(root,'examples/installable',rel),'utf8'));
+  parseGraph(fs.readFileSync(path.join(first.folder,rel),'utf8'));
+ }
+ assert(fs.existsSync(path.join(first.folder,'GeometryGraph/RollQA/NativeRollQA.md')));
  const demo=JSON.parse(fs.readFileSync(
    path.join(first.folder,'GeometryGraph/BasicRibbonGraph.json'),'utf8'));
  assert.equal(demo.version,1);
