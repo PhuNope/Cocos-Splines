@@ -11,7 +11,7 @@ const TYPES=Object.freeze({
   spline:{input:null,output:'path',params:['slot']},
   meshAsset:{input:null,output:'meshSource',params:['slot']},
   offset:{input:'path',output:'path',params:['right','up']},
-  transform:{input:'path',output:'path',params:['translateX','translateY','translateZ','rotateX','rotateY','rotateZ','pathScale']},
+  transform:{input:'path',output:'path',params:['translateX','translateY','translateZ','rotateX','rotateY','rotateZ','pathScale','frameRoll','frameTwist']},
   noise:{input:'path',output:'path',params:['noiseMode','noiseRight','noiseUp','noiseForward','noiseFrequency','noiseOctaves','noisePersistence','noisePhase','noiseSeed','noiseFadeEnds']},
   reverse:{input:'path',output:'path',params:[]},
   clip:{input:'path',output:'path',params:['clipStart','clipEnd']},
@@ -45,6 +45,7 @@ const LIMITS=Object.freeze({
   right:[-1000,1000,0],up:[-1000,1000,0],
   translateX:[-1000,1000,0],translateY:[-1000,1000,0],translateZ:[-1000,1000,0],
   rotateX:[-360,360,0],rotateY:[-360,360,0],rotateZ:[-360,360,0],pathScale:[.01,100,1],
+  frameRoll:[-360,360,0],frameTwist:[-3600,3600,0],
   noiseMode:[0,1,0],noiseRight:[-1000,1000,0],noiseUp:[-1000,1000,0],noiseForward:[-1000,1000,0],
   noiseFrequency:[1,64,4],noiseOctaves:[1,6,2],noisePersistence:[0,1,.5],noisePhase:[-1000,1000,0],
   noiseSeed:[-2147483647,2147483647,12345],noiseFadeEnds:[0,.5,.1],
@@ -61,7 +62,7 @@ const LIMITS=Object.freeze({
   deformShape:[0,1,0],axis:[0,2,2],slot:[0,2,0],segments:[2,64,12],repeats:[1,16,1],
   repeatLayout:[0,1,0],tileLength:[0,10000,0],uvMode:[0,2,2],
 });
-const NODE_KEYS=new Set(['id','type','input','meshInput','meshInputB','pathInputB','mergeDirection','mergeMaxGap','mergeMaxAngle','right','up','translateX','translateY','translateZ','rotateX','rotateY','rotateZ','pathScale','noiseMode','noiseRight','noiseUp','noiseForward','noiseFrequency','noiseOctaves','noisePersistence','noisePhase','noiseSeed','noiseFadeEnds','clipStart','clipEnd','resampleSegments','conformRayHeight','conformRayDepth','conformOffset','conformMinNormalY','conformMissing','conformAlign','multiplier','midMultiplier','endMultiplier','taperMode','width','widthKeys',
+const NODE_KEYS=new Set(['id','type','input','meshInput','meshInputB','pathInputB','mergeDirection','mergeMaxGap','mergeMaxAngle','right','up','translateX','translateY','translateZ','rotateX','rotateY','rotateZ','pathScale','frameRoll','frameTwist','noiseMode','noiseRight','noiseUp','noiseForward','noiseFrequency','noiseOctaves','noisePersistence','noisePhase','noiseSeed','noiseFadeEnds','clipStart','clipEnd','resampleSegments','conformRayHeight','conformRayDepth','conformOffset','conformMinNormalY','conformMissing','conformAlign','multiplier','midMultiplier','endMultiplier','taperMode','width','widthKeys',
   'endWidth','uvMetersPerRepeat','thickness','capEnds','cornerMode','radius','radialSegments',
   'height','profileShape','profileSlot','profileKeys','profileInterpolation','profileMaterials','deformShape','axis','slot','segments','repeats','repeatLayout','tileLength','uvMode']);
 const finite=n=>typeof n==='number'&&Number.isFinite(n);

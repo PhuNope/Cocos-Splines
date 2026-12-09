@@ -143,3 +143,14 @@ try{
   'geometry-graph-width-taper-inspector-v2.test.cjs'));
  console.log('WIDTH CURVE INSPECTOR V2 PASS: optional Mid/End editing/clearing, smoothstep, validation, native property Undo, no layout writes.');
 }catch(error){console.error(error);process.exitCode=1;}
+
+ // Transform frame roll controls use existing typed visual graph mutation.
+ const rollGraph=JSON.stringify({version:1,output:'output',nodes:[
+  {id:'source',type:'spline'},{id:'transform',type:'transform',input:'source'},
+  {id:'ribbon',type:'ribbon',input:'transform'},{id:'output',type:'output',input:'ribbon'}]});
+ const rollHtml=model.renderNodeParameters(rollGraph,'transform');
+ assert.match(rollHtml,/data-graph-param="frameRoll"/);
+ assert.match(rollHtml,/data-graph-param="frameTwist"/);
+ const rollNode=JSON.parse(rollGraph);rollNode.nodes[1].frameRoll=90;rollNode.nodes[1].frameTwist=-720;
+ assert.equal(model.parseGraph(JSON.stringify(rollNode)).map.get('transform').frameTwist,-720);
+ rollNode.nodes[1].frameTwist=3601;assert.throws(()=>model.parseGraph(JSON.stringify(rollNode)));

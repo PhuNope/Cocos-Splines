@@ -63,6 +63,43 @@ try{
   assert.throws(()=>evaluateTransform(params));
  assert.throws(()=>evaluateTransform({rotateY:90},{...ctx,worldUvLinear:[1]}));
  assert.deepEqual(evaluateTransform({rotateY:90},{...ctx,worldUvLinear:[2,0,0,0,1,0,0,0,1]}),anisotropic);
+
+ // Frame roll and twist: cross-section basis changes, centerline and
+ // sampled arc metric do not. Use uneven distances to reject index easing.
+ const uneven={...ctx,revision:'roll-uneven',frames:[0,.25,1,2].map(z=>({position:v(0,0,z),right:v(1),up:v(0,1),forward:v(0,0,1),distance:z}))};
+ const rolled=evaluateTransform({frameRoll:90},uneven);
+ for(let i=0;i<4;i++){
+  near(rolled.positions[i*6],0);near(rolled.positions[i*6+1],-2);
+  near(rolled.positions[i*6+3],0);near(rolled.positions[i*6+4],2);
+  near(rolled.positions[i*6+2],uneven.frames[i].position.z);
+ }
+ const twist=evaluateTransform({frameTwist:180},uneven);
+ for(let i=0;i<4;i++){
+  const angle=uneven.frames[i].distance/2*Math.PI;
+  near(twist.positions[i*6],-2*Math.cos(angle));near(twist.positions[i*6+1],-2*Math.sin(angle));
+  near((twist.positions[i*6]+twist.positions[i*6+3])/2,0);
+  near((twist.positions[i*6+1]+twist.positions[i*6+4])/2,0);
+ }
+ const unrolled=evaluateTransform({},uneven);
+ assert.deepEqual(twist.uvs,unrolled.uvs);assert.deepEqual(twist.indices,unrolled.indices);
+ assert.deepEqual(evaluateTransform({frameRoll:360,frameTwist:0},uneven),unrolled);
+ const rollA=evaluateTransform({frameRoll:45,frameTwist:-180},uneven);
+ assert.deepEqual(tr.metrics,{computed:3,reused:1,nodes:4});
+ assert.deepEqual(evaluateTransform({frameRoll:45,frameTwist:-180},uneven),rollA);
+ assert.equal(tr.metrics.reused,4);
+ assert.deepEqual(uneven.frames.map(f=>f.right),Array(4).fill(v(1)));
+ for(const params of [{frameRoll:361},{frameTwist:3601},{frameTwist:'90'},{frameRoll:Infinity}])
+  assert.throws(()=>evaluateTransform(params,uneven));
+ const loopFrames=Array.from({length:9},(_,i)=>{
+  const a=i===8?0:i*Math.PI/4;
+  return {position:v(5*Math.cos(a),0,5*Math.sin(a)),right:v(Math.cos(a),0,Math.sin(a)),
+   up:v(0,1),forward:v(-Math.sin(a),0,Math.cos(a)),distance:i};
+ });
+ const loop={frames:loopFrames,closed:true,revision:'roll-closed'};
+ assert.throws(()=>evaluateTransform({frameTwist:90},loop),/whole number of turns/);
+ const loopRoll=evaluateTransform({frameRoll:30,frameTwist:360},loop);
+ assert.deepEqual(loopRoll.positions.slice(0,6),loopRoll.positions.slice(-6));
+ assert.deepEqual(loopRoll.uvs,evaluateTransform({},loop).uvs);
  // Noise Path: deterministic displacement, metric, seam, nonuniform world frame, cache.
  const noiseGraph={version:1,output:'output',nodes:[
   {id:'source',type:'spline'},{id:'noise',type:'noise',input:'source'},

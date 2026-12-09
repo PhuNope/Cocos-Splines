@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add distance-based cross-section frame roll and twist to Geometry Graph Transform, with whole-turn closed seam validation.
+
 - Compare ordinary and directional optimized itineraries in the Inspector, including repeat closure and read-only constrained route gizmos.
 
 - Add explicit Route Controller Inspector optimization, selected preview and confirmed authored waypoint-order application.

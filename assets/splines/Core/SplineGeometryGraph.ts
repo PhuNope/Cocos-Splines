@@ -44,6 +44,8 @@ export interface GeometryGraphNode {
     /** Renderer-local translation and XYZ Euler degrees; scale affects path positions, not profile size. */
     translateX?:number;translateY?:number;translateZ?:number;
     rotateX?:number;rotateY?:number;rotateZ?:number;pathScale?:number;
+    /** Roll around the sampled forward basis: start angle and total twist in degrees. */
+    frameRoll?:number;frameTwist?:number;
     /** Noise amplitudes are offsets along the upstream right/up/forward basis. */
     /** 0: inline single layer (legacy). 1: explicit host noise field. */
     noiseMode?:number;
@@ -202,6 +204,34 @@ const deepCopyFrames=(frames:ReadonlyArray<RoadFrame>):GraphFrame[]=>frames.map(
  * Distance deltas track transformed sampled world chords, preserving the
  * upstream metric for zero-length chords and exact identity transforms.
  */
+/** Rotate the cross-section basis, not the path. Linear combinations of
+ * the existing right/up vectors preserve their represented affine frame
+ * (including inverse-world bases); do not normalize in renderer-local space.
+ * Positive angles move right toward up. Distance is the transformed path
+ * metric, not the frame index. */
+function rollPath(source:GraphPath,node:GeometryGraphNode):GraphPath{
+    const start=node.frameRoll??0,twist=node.frameTwist??0;
+    if(start%360===0&&twist===0)return source;
+    if(source.closed&&twist%360!==0)
+        throw Error('Geometry Graph closed Transform frameTwist must be a whole number of turns (360 degrees).');
+    const frames=source.frames,first=frames[0].distance,total=frames[frames.length-1].distance-first;
+    if(twist!==0&&(!Number.isFinite(total)||total<=1e-10))
+        throw Error('Geometry Graph frameTwist requires a nonzero sampled path distance.');
+    const result=frames.map((f,i)=>{
+        const t=twist===0?0:(f.distance-first)/total;
+        if(!Number.isFinite(t)||t<0||t>1)throw Error('Invalid Geometry Graph frame roll distance.');
+        // Whole-turn closed seams share exactly the same trigonometric
+        // coefficients; no rounding discontinuity at the final ring.
+        const degrees=source.closed&&i===frames.length-1?start:start+twist*t;
+        const angle=(degrees%360)*Math.PI/180,c=Math.cos(angle),s=Math.sin(angle);
+        const r=f.right,u=f.up;
+        const right={x:c*r.x+s*u.x,y:c*r.y+s*u.y,z:c*r.z+s*u.z};
+        const up={x:c*u.x-s*r.x,y:c*u.y-s*r.y,z:c*u.z-s*r.z};
+        if(!vec(right)||!vec(up))throw Error('Geometry Graph frame roll produced invalid basis.');
+        return {...f,right,up};
+    });
+    return {kind:'path',closed:source.closed,frames:result};
+}
 function transformPath(source:GraphPath,node:GeometryGraphNode,worldLinear?:ReadonlyArray<number>):GraphPath{
     const scale=node.pathScale??1,tx=node.translateX??0,ty=node.translateY??0,tz=node.translateZ??0;
     const rx=node.rotateX??0,ry=node.rotateY??0,rz=node.rotateZ??0;
@@ -635,7 +665,7 @@ export function compileGeometryGraph(graph:GeometryGraph):GeometryGraphPlan{
         const keys=['id','type',...geometryInputPorts(node.type).map(p=>p.key),...(node.type==='spline'?['slot']:
             node.type==='meshAsset'?['slot']:
             node.type==='offset'?['right','up']:
-            node.type==='transform'?['translateX','translateY','translateZ','rotateX','rotateY','rotateZ','pathScale']:
+            node.type==='transform'?['translateX','translateY','translateZ','rotateX','rotateY','rotateZ','pathScale','frameRoll','frameTwist']:
             node.type==='noise'?['noiseMode','noiseRight','noiseUp','noiseForward','noiseFrequency','noiseOctaves','noisePersistence','noisePhase','noiseSeed','noiseFadeEnds']:
             node.type==='clip'?['clipStart','clipEnd']:
             node.type==='resample'?['resampleSegments']:
@@ -673,6 +703,8 @@ export function compileGeometryGraph(graph:GeometryGraph):GeometryGraphPlan{
             for(const k of ['rotateX','rotateY','rotateZ'] as const)
                 bound(node[k]??0,-360,360,'Transform '+k);
             bound(node.pathScale??1,.01,100,'Transform pathScale');
+            bound(node.frameRoll??0,-360,360,'Transform frameRoll');
+            bound(node.frameTwist??0,-3600,3600,'Transform frameTwist');
         }
         if(node.type==='noise'){
             const rules:Array<[keyof GeometryGraphNode,number,number,number,boolean?]>=[
@@ -1031,7 +1063,7 @@ export class GeometryGraphRunner {
                     }))};
                 }else if(node.type==='transform'){
                     if(source?.kind!=='path')throw Error('Geometry Graph Transform input is not a path.');
-                    value=transformPath(source,node,context.worldUvLinear);
+                    value=rollPath(transformPath(source,node,context.worldUvLinear),node);
                 }else if(node.type==='noise'){
                     if(source?.kind!=='path')throw Error('Geometry Graph Noise input is not a path.');
                     value=noisePath(source,node,context.worldUvLinear,node.noiseMode===1?noiseField:undefined);
