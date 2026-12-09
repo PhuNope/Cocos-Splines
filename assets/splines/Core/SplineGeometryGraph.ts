@@ -63,6 +63,8 @@ export interface GeometryGraphNode {
     clipStart?:number;clipEnd?:number;
     /** Number of equal-input-arc intervals (output has count+1 frames). */
     resampleSegments?:number;
+    /** 0 uniform replacement (default), 1 retain every input ring and add grid samples. */
+    resampleMode?:number;
     conformRayHeight?:number;conformRayDepth?:number;conformOffset?:number;
     conformMinNormalY?:number;conformMissing?:number;conformAlign?:number;
     multiplier?:number;
@@ -299,7 +301,8 @@ function assertRollDownstreamSafe(node:GeometryGraphNode,source?:GraphValue,seco
     const a=source?.kind==='path'?source.varyingRoll:undefined;
     const b=secondary?.kind==='path'?secondary.varyingRoll:undefined;
     const protectedInput=a==='adaptive'||b==='adaptive';
-    if(protectedInput&&['resample','noise','conform','mergePath','meshDeform'].includes(node.type))
+    if(protectedInput&&((node.type==='resample'&&node.resampleMode!==1)||
+       ['noise','conform','mergePath','meshDeform'].includes(node.type)))
         throw Error('Geometry Graph adaptive Roll: '+node.type+' cannot preserve protected samples; move the operation before the adaptive Transform or disable Adaptive.');
     if(node.type==='transform'&&hasVaryingRoll(node)&&
        (protectedInput||a!==undefined&&node.frameRollSampling===1))
@@ -627,7 +630,50 @@ function clipPath(source:GraphPath,node:GeometryGraphNode,linear?:ReadonlyArray<
     const selected=[sample(frames,from),...frames.filter(f=>f.distance>from&&f.distance<to),sample(frames,to)];
     return {kind:'path',closed:false,frames:selected.map(f=>({...f,distance:f.distance-from}))};
 }
+/** Ring-preserving refinement of an already sampled path. Never rebuild
+ * distance, remove rings, unwrap a rolled basis, or mutate upstream frames.
+ * Merge the requested uniform grid with all original distances. This is
+ * not a decimator or exact roll reconstruction. Retain duplicate rings. */
+function preserveResampleRings(source:GraphPath,count:number,linear?:ReadonlyArray<number>):GraphPath{
+    const frames=source.frames,first=frames[0].distance,last=frames[frames.length-1].distance,span=last-first;
+    if(!finite(span)||span<=1e-9)throw Error('Geometry Graph Preserve Rings requires a nonzero sampled path.');
+    const {sample,chord}=sampledPathMetric(linear);
+    if(source.closed&&chord(frames[0].position,frames[frames.length-1].position)>1e-4)
+        throw Error('Geometry Graph Preserve Rings requires coincident closed-loop endpoints.');
+    const inserts:Array<{before:number;distance:number}>=[];
+    let next=1;
+    // Skip redundant grid points, never original rings.
+    const epsilon=Math.max(1e-9,Math.max(Math.abs(first),Math.abs(last))*Number.EPSILON*4);
+    for(let i=1;i<count;i++){
+        const distance=first+span*i/count;
+        while(next<frames.length-1&&frames[next].distance<distance)next++;
+        const a=frames[next-1],b=frames[next];
+        if(Math.abs(distance-a.distance)<=epsilon||Math.abs(b.distance-distance)<=epsilon)continue;
+        if(!(distance>a.distance&&distance<b.distance))
+            throw Error('Geometry Graph Preserve Rings grid distance precision is insufficient.');
+        if(frames.length+inserts.length>=1025)
+            throw Error('Geometry Graph Preserve Rings exceeds 1025 frames; reduce Resample segments or upstream samples.');
+        if(inserts.length&&distance<=inserts[inserts.length-1].distance)
+            throw Error('Geometry Graph Preserve Rings grid distance precision is insufficient.');
+        inserts.push({before:next,distance});
+    }
+    if(!inserts.length)return source;
+    const output:GraphFrame[]=[frames[0]];
+    let cursor=0;
+    for(let i=1;i<frames.length;i++){
+        while(cursor<inserts.length&&inserts[cursor].before===i){
+            const f=sample(frames,inserts[cursor++].distance);
+            if(chord(output[output.length-1].position,f.position)<=1e-9||
+               chord(f.position,frames[i].position)<=1e-9)
+                throw Error('Geometry Graph Preserve Rings produced a coincident inserted sample.');
+            output.push(f);
+        }
+        output.push(frames[i]);
+    }
+    return {kind:'path',closed:source.closed,frames:output};
+}
 function resamplePath(source:GraphPath,node:GeometryGraphNode,linear?:ReadonlyArray<number>):GraphPath{
+    if(node.resampleMode===1)return preserveResampleRings(source,node.resampleSegments??32,linear);
     const frames=source.frames,count=node.resampleSegments??32;
     const first=frames[0].distance,last=frames[frames.length-1],span=last.distance-first;
     if(span<=1e-9)throw Error('Geometry Graph Resample requires a nonzero sampled path.');
@@ -832,7 +878,7 @@ export function compileGeometryGraph(graph:GeometryGraph):GeometryGraphPlan{
             node.type==='transform'?['translateX','translateY','translateZ','rotateX','rotateY','rotateZ','pathScale','frameRoll','frameTwist','frameRollMode','frameRollKeys','frameRollSampling']:
             node.type==='noise'?['noiseMode','noiseRight','noiseUp','noiseForward','noiseFrequency','noiseOctaves','noisePersistence','noisePhase','noiseSeed','noiseFadeEnds']:
             node.type==='clip'?['clipStart','clipEnd']:
-            node.type==='resample'?['resampleSegments']:
+            node.type==='resample'?['resampleSegments','resampleMode']:
             node.type==='conform'?['conformRayHeight','conformRayDepth','conformOffset','conformMinNormalY','conformMissing','conformAlign']:
             node.type==='mergePath'?['mergeDirection','mergeMaxGap','mergeMaxAngle']:
             node.type==='width'?['multiplier','midMultiplier','endMultiplier','taperMode','widthKeys']:
@@ -901,6 +947,8 @@ export function compileGeometryGraph(graph:GeometryGraph):GeometryGraphPlan{
         if(node.type==='resample'){
             const count=bound(node.resampleSegments===undefined?32:node.resampleSegments,3,1024,'Resample segments');
             if(!Number.isInteger(count))throw Error('Geometry Graph Resample segments must be an integer.');
+            if(node.resampleMode!==undefined&&node.resampleMode!==0&&node.resampleMode!==1)
+                throw Error('Geometry Graph Resample mode must be integer 0 or 1.');
         }
         if(node.type==='conform'){
             const h=bound(node.conformRayHeight===undefined?10:node.conformRayHeight,0,10000,'Conform ray height');

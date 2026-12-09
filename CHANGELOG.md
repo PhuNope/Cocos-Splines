@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add opt-in Preserve Rings Resample mode for protected adaptive Roll paths, preserving original frames and distance/UV coordinates.
+
 - Close headless Adaptive Resample optimization review, retain adaptive default, and report both experimental policies' timing/work/retention tradeoffs.
 
 - Add opt-in stable-span cache admission masks for Adaptive Resample and paired retention/performance benchmark.

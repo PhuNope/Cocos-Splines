@@ -425,6 +425,69 @@ try{
   assert.deepEqual(r.evaluateOutputs(multiPlan,ctx),outputs);
   assert.match(editor.renderNodeParameters(JSON.stringify(raw()),'transform'),/protects downstream rings/);
  }
+ // Preserve Rings Resample retains original rings and distance coordinates.
+ {
+  const editor=require(root+'/dist/SplineGeometryGraphVisualModel.js');
+  const spike=[{progress:0,degrees:0},{progress:.5,degrees:360},{progress:1,degrees:0}];
+  const raw=(g,rollKeys=spike,mode=1,count=3,smooth=0)=>{
+   const data=graph(g,rollKeys,smooth);data.nodes[1].frameRollSampling=1;
+   if(mode!==null){data.nodes.splice(2,0,{id:'resample',type:'resample',input:'transform',resampleMode:mode,resampleSegments:count});
+    data.nodes[3].input='resample';}
+   return data;
+  };
+  const g={...generators[0],thickness:0,capEnds:false},ctx=context(line(2),false,'preserve');
+  const r=new GeometryGraphRunner(),base=compileGeometryGraph(raw(g,spike,null));
+  const original=r.evaluate(base,ctx);
+  assert.equal(original.ringCount,17);
+  const data=raw(g),plan=compileGeometryGraph(data);
+  const refined=r.evaluate(plan,ctx);
+  assert.equal(refined.ringCount,19);
+  assert.equal(r.rollSamplingDiagnostics[0].overBudgetSegments,0);
+  for(let i=0;i<original.ringCount;i++){
+   const z=original.positions[i*6+2];
+   const j=Array.from({length:refined.ringCount},(_,k)=>k).find(k=>refined.positions[k*6+2]===z);
+   assert(j!==undefined);
+   closeArray(refined.positions.slice(j*6,j*6+6),original.positions.slice(i*6,i*6+6),0);
+   closeArray(refined.uvs.slice(j*4,j*4+4),original.uvs.slice(i*4,i*4+4),0);
+  }
+  assert.deepEqual(run(raw(g,spike,1,16),ctx),original,'aligned grid is exact no-op');
+  assert.deepEqual(r.evaluate(plan,ctx),refined);assert.equal(r.metrics.reused,5);
+  const saved=r.rollSamplingDiagnostics;
+  assert.throws(()=>r.evaluate(compileGeometryGraph(raw(g,spike,0)),ctx),/adaptive Roll/);
+  const narrow=[{progress:0,degrees:0},{progress:.001,degrees:720},{progress:1,degrees:0}];
+  assert.throws(()=>r.evaluate(compileGeometryGraph(raw(g,narrow,1,1024)),ctx),/exceeds 1025 frames/);
+  assert.deepEqual(r.rollSamplingDiagnostics,saved);
+  assert.deepEqual(r.evaluate(plan,ctx),refined);assert.equal(r.metrics.reused,5);
+  const narrowBase=run(raw(g,narrow,null),ctx),narrowRefined=run(raw(g,narrow,1,7),ctx);
+  for(let i=0;i<narrowBase.ringCount;i++){
+   const z=narrowBase.positions[i*6+2];
+   assert(Array.from({length:narrowRefined.ringCount},(_,j)=>narrowRefined.positions[j*6+2]).includes(z));
+  }
+  for(const mirror of [false,true])for(const generator of generators){
+   const frames=loop(33).map(f=>mirror?reflectFrame(f):f);
+   const c=context(frames,true,'preserve-loop-'+mirror);
+   const before=JSON.stringify(frames);
+   const m=run(raw(generator,keys,1,11,1),c);
+   const old=run(raw(generator,keys,null,11,1),c);
+   assert(m.ringCount>=old.ringCount);seamAudit(m,generator.type);
+   assert(m.positions.every(Number.isFinite)&&m.normals.every(Number.isFinite));
+   assert.equal(JSON.stringify(frames),before);
+  }
+  const chain=raw(g);chain.nodes.splice(3,0,{id:'again',type:'resample',input:'resample',resampleMode:1,resampleSegments:5});
+  chain.nodes[4].input='again';
+  assert(run(chain,ctx).ringCount>=refined.ringCount);
+  chain.nodes[3].resampleMode=0;assert.throws(()=>run(chain,ctx),/adaptive Roll/);
+  const plain=raw(g,null,0,3),absent=JSON.parse(JSON.stringify(plain));delete absent.nodes[2].resampleMode;
+  assert.deepEqual(run(plain,ctx),run(absent,ctx));assert.equal(run(plain,ctx).ringCount,4);
+  const edited=editor.applyGraphEdit(JSON.stringify(data),'param',{id:'resample',key:'resampleMode',value:1});
+  assert.equal(editor.parseGraph(edited).map.get('resample').resampleMode,1);
+  assert.match(editor.renderNodeParameters(edited,'resample'),/Preserve Rings \(add only\)/);
+  for(const bad of [null,true,'1',.5,2]){
+   const invalid=raw(g,spike,bad===null?1:bad);invalid.nodes[2].resampleMode=bad;
+   assert.throws(()=>compileGeometryGraph(invalid),/Resample mode/);
+   assert.throws(()=>editor.parseGraph(JSON.stringify(invalid)));
+  }
+ }
  // Native QA presets: real Core stream checks on straight and closed
  // synthetic frames; the Gallery test separately covers scene wiring.
  {
