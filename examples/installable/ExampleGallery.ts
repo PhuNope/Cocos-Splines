@@ -612,7 +612,7 @@ export class CocosSplinesExampleGalleryV2 extends Component {
                 const node=this.child(spline.node,item.id+' Mesh');
                 // Reflect the renderer, not the source spline, to exercise
                 // the world-to-local basis conversion and winding correction.
-                if(item.mirror)node.setScale(-1,1,1);
+                if(item.mirror)node.setScale(new Vec3(-1,1,1));
                 const renderer=node.addComponent(MeshRenderer);
                 const graph=node.addComponent(SplineGeometryGraphRenderer);
                 graph.spline=spline;graph.useGraphAsset=false;

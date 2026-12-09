@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Repair Roll QA Gallery typecheck and add bounded native Roll evidence review CLI and tests.
+
 - Add six-case native Roll QA Gallery and installable presets with CPU evidence and manual acceptance checklist.
 
 - Protect adaptive Roll samples from downstream frame-rebuilding operations and stacked variable rolls; document conservative full-resolution LOD policy.

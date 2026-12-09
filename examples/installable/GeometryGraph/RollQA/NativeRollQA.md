@@ -29,3 +29,14 @@ Persistent Edit Mode checks:
 6. RR12: reinstall examples after editing a copied preset; verify custom contents and .meta UUID stay unchanged. Older installed docs may remain unchanged; read this new guide directly.
 
 Evidence: record Creator version, plugin commit, platform/GPU, date, CPU probe line, screenshot or short video for RR01–RR06, and PASS/FAIL/NOT RUN per check with actual error text. A headless mock is not native evidence.
+
+## Evidence review (from installed extension directory)
+
+Use Node.js from the extension root, not the installed assets folder:
+
+```sh
+node docs/native-qa/review-native-roll.cjs init PREVIEW_BUILD.txt roll-review.json
+node docs/native-qa/review-native-roll.cjs review roll-review.json
+```
+
+Fill environment, save exactly one CPU Console line to a local file, set `cpuLog` to its relative path, and fill all RR01–RR12 manual statuses, observations and relative evidence paths. Keep files next to the manifest or in subfolders. Review hashes captured evidence, checks CPU counts/budget/seam consistency and reports INCOMPLETE, REVIEW_REQUIRED or READY_FOR_HUMAN_REVIEW. None certifies native acceptance or authenticates the declared build. Exit 0 means ready for human review, 1 incomplete/review required, 2 invalid input. No files are overwritten. Screenshots and videos still require human inspection.

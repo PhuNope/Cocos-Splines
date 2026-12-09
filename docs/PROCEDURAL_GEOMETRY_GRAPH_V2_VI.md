@@ -537,3 +537,7 @@ When a Transform applies a **varying** adaptive Roll curve, the internal path ca
 ## Phase 4.5b6a — Native Roll QA fixture
 
 Install Examples → Create Example Gallery in Scene → GeometryGraphRollQa → Play. Six independent runtime meshes and `[Cocos Splines Roll QA]` JSON log exercise coarse/adaptive Ribbon, frame/differential Extrude, closed seam and reflected renderer scale. CPU probe reports mesh presence, finite streams, angular budget and closed seam error. The log explicitly leaves visual acceptance MANUAL. Installable GeometryGraph/RollQA contains six matching graph presets and NativeRollQA.md for persistent Edit Mode, Undo/Redo, rollback, save/reopen and culling checks. No automatic Scene save or user asset edits. Native NOT RUN at implementation.
+
+## Phase 4.5b6b — Roll QA evidence review
+
+Use `docs/native-qa/review-native-roll.cjs init PREVIEW_BUILD.txt roll-review.json` via Node, then fill the manifest and run `review roll-review.json` with the same script. The reviewer validates the six-case CPU log, comparison counts, budget/seam consistency, twelve manual rows and bounded relative evidence files with SHA-256. No synthetic native pass, no automatic visual certification; READY_FOR_HUMAN_REVIEW only means the declared evidence is complete and structurally consistent. Fix Gallery reflected renderer scale to the Vec3 overload used by offline declarations. Native acceptance remains pending.

@@ -5,6 +5,7 @@
  */
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const PRISTINE_GALLERY_BLOBS=new Set([
+ '4de53ac0c4c88cf212a0adec5994b2ea3d240637', // Roll QA initial 24-mode
  'b72ccfe89dd82b6033c8121c167c06a1346cdd98', // Roll Curve 23-mode
  '695802586d6a1928e9821e2ec32b3c9c78e86d62', // Atlas Priority 20-mode
  '8409dfab478a7cb3f4be983b9dcc4b4990b87d75', // Multi Hollow 19-mode

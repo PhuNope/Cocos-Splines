@@ -10,7 +10,7 @@ class Node {
  setParent(parent){this.parent=parent;parent.children.push(this);}
  setPosition(v){this.position=v;}
  setRotationFromEuler(){}
- setScale(x,y,z){this.scale=[x,y,z];}
+ setScale(v){assert(v instanceof Vec3);this.scale=[v.x,v.y,v.z];}
  addComponent(C){
   const value=new C();value.node=this;this.components.push(value);return value;
  }
