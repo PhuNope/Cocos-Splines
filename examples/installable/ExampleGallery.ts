@@ -28,6 +28,7 @@ export enum SplineExampleKind {
     Projector=6, Triggers=7, Modifiers=8, Morph=9,
     MeshDeform=10, TrafficController=11, PrefabSpawning=12,
     GeometryGraphUVAtlas=13, GeometryGraphTriangleUV=14, GeometryGraphAdvancedAtlas=15, GeometryGraphProfileHoles=16, GeometryGraphMultiContour=17, GeometryGraphMultiHollow=18, GeometryGraphAtlasPriority=19,
+    GeometryGraphBankingRoad=20, GeometryGraphTwistedExtrude=21, GeometryGraphClosedLoopTwist=22,
 }
 Enum(SplineExampleKind);
 
@@ -69,6 +70,9 @@ export class CocosSplinesExampleGalleryV2 extends Component {
             case SplineExampleKind.GeometryGraphMultiContour:this.showGeometryGraphMultiContour();break;
             case SplineExampleKind.GeometryGraphMultiHollow:this.showGeometryGraphMultiHollow();break;
             case SplineExampleKind.GeometryGraphAtlasPriority:this.showGeometryGraphAtlasPriority();break;
+            case SplineExampleKind.GeometryGraphBankingRoad:this.showGeometryGraphBankingRoad();break;
+            case SplineExampleKind.GeometryGraphTwistedExtrude:this.showGeometryGraphTwistedExtrude();break;
+            case SplineExampleKind.GeometryGraphClosedLoopTwist:this.showGeometryGraphClosedLoopTwist();break;
         }
     }
     private child(parent:Node,name:string,at?:Vec3):Node {
@@ -578,6 +582,50 @@ export class CocosSplinesExampleGalleryV2 extends Component {
         console.log('[Cocos Splines Example] '+(advanced?'GeometryGraphAdvancedAtlas':triangle?'GeometryGraphTriangleUV':'GeometryGraphUVAtlas')+
             (advanced?': Left = legacy triangle Atlas, Right = advanced Atlas':': Left = Quad Islands, Right = '+(triangle?'triangle UV Atlas':'quad UV Atlas'))+
             '. Add a checker material to see UV0; no JSON assets are required.');
+    }
+    private showGeometryGraphBankingRoad():void {
+        this.showRollComparison('Banking Road',false,{"version":1,"nodes":[{"id":"source","type":"spline"},{"id":"transform","type":"transform","input":"source","frameRollMode":1,"frameRollKeys":[{"progress":0,"degrees":0},{"progress":0.25,"degrees":25},{"progress":0.5,"degrees":-30},{"progress":0.75,"degrees":20},{"progress":1,"degrees":0}]},{"id":"ribbon","type":"ribbon","input":"transform","width":3,"thickness":0.12,"capEnds":true,"uvMetersPerRepeat":2},{"id":"output","type":"output","input":"ribbon"}],"output":"output"});
+    }
+    private showGeometryGraphTwistedExtrude():void {
+        this.showRollComparison('Twisted Extrude',false,{"version":1,"nodes":[{"id":"source","type":"spline"},{"id":"transform","type":"transform","input":"source","frameRollMode":0,"frameRollKeys":[{"progress":0,"degrees":0},{"progress":0.35,"degrees":180},{"progress":0.7,"degrees":540},{"progress":1,"degrees":720}]},{"id":"extrude","type":"extrude","input":"transform","width":1.8,"height":0.75,"profileShape":0,"capEnds":true,"uvMetersPerRepeat":2},{"id":"output","type":"output","input":"extrude"}],"output":"output"});
+    }
+    private showGeometryGraphClosedLoopTwist():void {
+        this.showRollComparison('Closed Loop Twist',true,{"version":1,"nodes":[{"id":"source","type":"spline"},{"id":"transform","type":"transform","input":"source","frameRollMode":1,"frameRollKeys":[{"progress":0,"degrees":0},{"progress":0.5,"degrees":180},{"progress":1,"degrees":360}]},{"id":"extrude","type":"extrude","input":"transform","width":1.6,"height":0.65,"profileShape":0,"capEnds":false,"uvMetersPerRepeat":2},{"id":"output","type":"output","input":"extrude"}],"output":"output"});
+    }
+    /** Two independent procedural outputs, no authored asset references.
+     * The reference differs only by the Transform roll curve. */
+    private showRollComparison(label:string,closed:boolean,graphData:{version:number;nodes:object[];output:string}):void {
+        for(const rolled of [false,true]){
+            const z=rolled?3.6:-3.6;
+            const points=closed?
+                [new Vec3(-3,1,z),new Vec3(0,1,z-2.5),new Vec3(3,1,z),new Vec3(0,1,z+2.5)]:
+                [new Vec3(-8,1,z),new Vec3(-3,1.4,z-1),new Vec3(3,1.6,z+1),new Vec3(8,1,z)];
+            const name=label+(rolled?' / Roll curve':' / Reference');
+            const spline=this.spline(name,points);
+            spline.closed=closed;
+            spline.refresh();
+            const node=this.child(spline.node,'Geometry Graph · '+name);
+            const renderer=node.addComponent(MeshRenderer);
+            const graph=node.addComponent(SplineGeometryGraphRenderer);
+            const data=JSON.parse(JSON.stringify(graphData));
+            if(!rolled){
+                const transform=data.nodes.find((n:{id:string})=>n.id==='transform');
+                delete transform.frameRollKeys;
+            }
+            graph.spline=spline;
+            graph.graphJson=JSON.stringify(data);
+            graph.useGraphAsset=false;
+            graph.samplesPerCurve=32;
+            graph.rebuildOnChange=false;
+            const material=new Material();
+            material.initialize({effectName:'builtin-standard'});
+            material.setProperty('albedo',rolled?new Color(250,175,75):new Color(80,175,240));
+            graph.material=material;
+            try{
+                graph.rebuild();
+                if(!renderer.mesh)console.warn('[Cocos Splines Example] Roll graph did not output a mesh: '+name);
+            }catch(error){console.warn('[Cocos Splines Example] Roll graph failed: '+name,error);}
+        }
     }
     private showPositioner():void {
         const spline=this.spline('06 — Non-animated Positioners',[

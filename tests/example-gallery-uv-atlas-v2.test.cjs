@@ -27,6 +27,15 @@ class SplineKnot extends Component {}
 class SplineGeometryGraphRenderer extends Component {
  rebuild(){
   const data=this.profileAssetA?.json;
+  if(!data){
+   const graph=JSON.parse(this.graphJson);
+   assert(graph.nodes.some(n=>n.type==='transform'));
+   assert.equal(this.samplesPerCurve,32);assert.equal(this.spline?.refreshed,true);
+   assert.equal(this.useGraphAsset,false);assert.equal(this.rebuildOnChange,false);
+   assert(this.material);
+   this.node.getComponent(MeshRenderer).mesh={positions:[1,2,3]};
+   observed.push(this);return;
+  }
   assert(data&&data.format==='cocos-splines/profile');
   assert(data.uv.sideIslandMode===2);
   const graph=JSON.parse(this.graphJson);
@@ -179,5 +188,20 @@ assert.deepEqual(equalProfile.holes,weightedProfile.holes);
 assert.equal(equalProfile.uv.atlasPriority,undefined);
 assert.deepEqual(weightedProfile.uv.atlasPriority,{outer:2,inner:.5,cap:1});
 assert.deepEqual(equalProfile.uv.atlasPixelPadding,weightedProfile.uv.atlasPixelPadding);
+for(const [kind,file,closed,index] of [["GeometryGraphBankingRoad","BankingRoadGraph.json",false,20],["GeometryGraphTwistedExtrude","TwistedExtrudeGraph.json",false,21],["GeometryGraphClosedLoopTwist","ClosedLoopTwistGraph.json",true,22]]){
+ const demo=new CocosSplinesExampleGalleryV2();
+ demo.node=new Node(kind);demo.example=SplineExampleKind[kind];
+ assert.equal(demo.example,index);
+ const before=observed.length;demo.start();
+ assert.equal(observed.length,before+2);
+ const [reference,rolled]=observed.slice(before);
+ const expected=JSON.parse(fs.readFileSync(path.join(root,'examples/installable/GeometryGraph',file),'utf8'));
+ assert.deepEqual(JSON.parse(rolled.graphJson),expected);
+ const plain=JSON.parse(JSON.stringify(expected));delete plain.nodes[1].frameRollKeys;
+ assert.deepEqual(JSON.parse(reference.graphJson),plain);
+ assert.equal(reference.spline.closed,closed);assert.equal(rolled.spline.closed,closed);
+ assert.notEqual(reference.spline,rolled.spline);assert.notEqual(reference.material,rolled.material);
+ demo.start();assert.equal(observed.length,before+2);
+}
 assert(require(root+'/package.json').scripts.test.includes('example-gallery-uv-atlas-v2.test.cjs'));
 console.log('EXAMPLE UV ATLAS GALLERY V2 PASS: Play creates two Geometry Graph renderers without asset drag/drop, preserves author assets, clones Profile JSON, and keeps original enum IDs.');

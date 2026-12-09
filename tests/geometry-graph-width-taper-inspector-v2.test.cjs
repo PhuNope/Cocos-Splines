@@ -177,7 +177,10 @@ try{
  ui.$.vgProperties.events.pointerup({pointerId:9,type:'pointerup'});
  assert.equal(commits.length,rollCount+1);assert.equal(dump.value.graphJson.value,rollSnapshot);
  dump.value.graphJson.value=afterRoll;panel.update.call(ui,dump);
- rollDown(10);rollMove(10);ui.$.vgProperties.events.lostpointercapture({pointerId:10,type:'lostpointercapture'});
+ // A changed native dump intentionally clears graph selection. Re-select
+ // before testing the next actual gesture, just as a user must.
+ ui.$.vgStage.events.click({target:card('transform')});
+ rollDown(10);assert(ui._vgRollDrag,'Lost-capture test must start a real drag');rollMove(10);ui.$.vgProperties.events.lostpointercapture({pointerId:10,type:'lostpointercapture'});
  assert.equal(commits.length,rollCount+1);
  clickRoll('remove',1);assert.equal(rollKeys().length,2);
  assert(commits.slice(rollStart).every(c=>c.key==='graphJson'));

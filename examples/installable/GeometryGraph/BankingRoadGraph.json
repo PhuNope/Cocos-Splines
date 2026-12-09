@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "nodes": [
+    {
+      "id": "source",
+      "type": "spline"
+    },
+    {
+      "id": "transform",
+      "type": "transform",
+      "input": "source",
+      "frameRollMode": 1,
+      "frameRollKeys": [
+        {
+          "progress": 0,
+          "degrees": 0
+        },
+        {
+          "progress": 0.25,
+          "degrees": 25
+        },
+        {
+          "progress": 0.5,
+          "degrees": -30
+        },
+        {
+          "progress": 0.75,
+          "degrees": 20
+        },
+        {
+          "progress": 1,
+          "degrees": 0
+        }
+      ]
+    },
+    {
+      "id": "ribbon",
+      "type": "ribbon",
+      "input": "transform",
+      "width": 3,
+      "thickness": 0.12,
+      "capEnds": true,
+      "uvMetersPerRepeat": 2
+    },
+    {
+      "id": "output",
+      "type": "output",
+      "input": "ribbon"
+    }
+  ],
+  "output": "output"
+}

@@ -8,7 +8,7 @@ These are **project-owned scripts** (not linked to the extension package). You c
 
 Run Install Examples again to upgrade unmodified TrainSingleSpline.ts and TrainRouteConsist.ts in place. For customized copies, import `CCBoolean` from `cc` and use `@property({ type: CCBoolean })` on `wrapClosed`, `backwards`, `loopRoute` and `playOnStart`, preserving their defaults and existing `.meta` files.
 
-## Quick start: 20 runnable examples
+## Quick start: 23 runnable examples
 
 1. Make or open a **3D Scene** in Cocos Creator 3.8.x and save it.
 2. Once script compilation finishes, choose **Extension → Cocos Splines → Create Example Gallery in Scene**. The Editor creates a Node with **CocosSplinesExampleGalleryV2**; clicking again selects the same Node.
@@ -38,6 +38,13 @@ Run Install Examples again to upgrade unmodified TrainSingleSpline.ts and TrainR
 | GeometryGraphMultiContour | One versus three disconnected solid contours along a spline. No JSON drag/drop required. |
 | GeometryGraphMultiHollow | Three solid versus three hollow contours, one hole in each. No JSON drag/drop required. |
 | GeometryGraphAtlasPriority | Same hollow profile with equal vs weighted outer/inner/cap UV density. No JSON drag/drop required. |
+| GeometryGraphBankingRoad | Unrolled vs banked Ribbon using five angle keys. |
+| GeometryGraphTwistedExtrude | Unrolled vs rectangular Extrude with two full turns. |
+| GeometryGraphClosedLoopTwist | Unrolled vs one-turn closed Extrude with matching seam. |
+
+### Geometry Graph Roll Curve examples
+
+Choose **GeometryGraphBankingRoad**, **GeometryGraphTwistedExtrude**, or **GeometryGraphClosedLoopTwist** and press Play. Each creates a blue unrolled reference and an orange rolled comparison, with independent splines and local Graph JSON. No assets need to be assigned. See GeometryGraph/RollCurveSetup.md for persistent Edit Mode setups and native acceptance checks.
 
 ### Geometry Graph Triangle UV — no JsonAsset setup required
 

@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "nodes": [
+    {
+      "id": "source",
+      "type": "spline"
+    },
+    {
+      "id": "transform",
+      "type": "transform",
+      "input": "source",
+      "frameRollMode": 1,
+      "frameRollKeys": [
+        {
+          "progress": 0,
+          "degrees": 0
+        },
+        {
+          "progress": 0.5,
+          "degrees": 180
+        },
+        {
+          "progress": 1,
+          "degrees": 360
+        }
+      ]
+    },
+    {
+      "id": "extrude",
+      "type": "extrude",
+      "input": "transform",
+      "width": 1.6,
+      "height": 0.65,
+      "profileShape": 0,
+      "capEnds": false,
+      "uvMetersPerRepeat": 2
+    },
+    {
+      "id": "output",
+      "type": "output",
+      "input": "extrude"
+    }
+  ],
+  "output": "output"
+}

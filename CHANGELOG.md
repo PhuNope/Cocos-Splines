@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add three runnable Roll Curve Gallery comparisons and installable graph presets; repair stale-selection setup in the Inspector regression.
+
 - Add Visual Graph multi-key roll editor with numeric and drag controls, signed curve plot, bounded edits and guarded single-commit gestures.
 
 - Add bounded multi-key Geometry Graph Transform roll curves with absolute unwrapped angles, per-interval easing and closed seam validation.

@@ -130,6 +130,16 @@ try {
  assert(fs.existsSync(path.join(first.folder,'GeometryGraph/NativePbrTextureQaFixture.md')));
  assert(fs.existsSync(path.join(first.folder,'GeometryGraph/NativeLodCameraProbe.ts')));
  assert(fs.existsSync(path.join(first.folder,'GeometryGraph/NativeLodProbeMath.ts')));
+ const {parseGraph}=require('../dist/SplineGeometryGraphVisualModel');
+ for(const file of ["BankingRoadGraph.json","TwistedExtrudeGraph.json","ClosedLoopTwistGraph.json"]){
+  const rel='GeometryGraph/'+file;
+  assert(EXAMPLE_FILES.some(([target])=>target===rel));
+  const data=fs.readFileSync(path.join(first.folder,rel),'utf8');
+  assert.equal(data,fs.readFileSync(path.join(root,'examples/installable',rel),'utf8'));
+  const transform=parseGraph(data).map.get('transform');
+  assert(transform.frameRollKeys.length>=2);
+ }
+ assert(fs.existsSync(path.join(first.folder,'GeometryGraph/RollCurveSetup.md')));
  const demo=JSON.parse(fs.readFileSync(
    path.join(first.folder,'GeometryGraph/BasicRibbonGraph.json'),'utf8'));
  assert.equal(demo.version,1);

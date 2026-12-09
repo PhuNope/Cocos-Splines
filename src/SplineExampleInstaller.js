@@ -5,6 +5,7 @@
  */
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const PRISTINE_GALLERY_BLOBS=new Set([
+ '695802586d6a1928e9821e2ec32b3c9c78e86d62', // Atlas Priority 20-mode
  '8409dfab478a7cb3f4be983b9dcc4b4990b87d75', // Multi Hollow 19-mode
  'fb7636bf1b0f5f4abf41a5a732465dd61df169a8', // Multi Contour 18-mode
  'c0d728b91ba6454c4b2a69f207ecfc9fd1074892', // Profile Holes 17-mode
@@ -123,6 +124,10 @@ const FILES=Object.freeze([
  ['Population/SharedOccupancyGraphSetup.md','examples/installable/Population/SharedOccupancyGraphSetup.md'],
  ['GeometryGraph/BasicRibbonGraph.json','examples/installable/GeometryGraph/BasicRibbonGraph.json'],
  ['GeometryGraph/BasicTubeGraph.json','examples/installable/GeometryGraph/BasicTubeGraph.json'],
+ ['GeometryGraph/BankingRoadGraph.json','examples/installable/GeometryGraph/BankingRoadGraph.json'],
+ ['GeometryGraph/TwistedExtrudeGraph.json','examples/installable/GeometryGraph/TwistedExtrudeGraph.json'],
+ ['GeometryGraph/ClosedLoopTwistGraph.json','examples/installable/GeometryGraph/ClosedLoopTwistGraph.json'],
+ ['GeometryGraph/RollCurveSetup.md','examples/installable/GeometryGraph/RollCurveSetup.md'],
  ['GeometryGraph/TransformPathGraph.json','examples/installable/GeometryGraph/TransformPathGraph.json'],
  ['GeometryGraph/NoisePathGraph.json','examples/installable/GeometryGraph/NoisePathGraph.json'],
  ['GeometryGraph/PathProcessingGraph.json','examples/installable/GeometryGraph/PathProcessingGraph.json'],
