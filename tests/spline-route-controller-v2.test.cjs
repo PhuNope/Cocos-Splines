@@ -110,6 +110,54 @@ try{
    assert.equal(invalid.status,'invalid');assert.match(invalid.message,/invalid topology/);
    const malformed=opt(anchor(99),1,waypoints,0,false,'local',()=>({status:'reachable',message:'bad',route:{steps:[],distance:0,cost:NaN,switchCount:0}}));
    assert.equal(malformed.status,'invalid');
+
+   // A longer first leg arrives with the direction required by the next
+   // waypoint. The other permutation is impossible.
+   const pair=[{...anchor(1),dwellSeconds:1},{...anchor(2),dwellSeconds:2}];
+   const noRoute={status:'unreachable',message:'blocked',route:null};
+   const route=(cost,end)=>({status:'reachable',message:'OK',route:{steps:[{kind:'travel',direction:end,distance:cost}],distance:cost,cost,switchCount:0}});
+   const constrained=(from,dir,to,arrival)=>{
+    if(from.spline===99&&to.spline===1)return route(arrival===1?1:3,arrival);
+    if(from.spline===1&&to.spline===2&&dir===-1&&arrival===-1)return route(2,-1);
+    return noRoute;
+   };
+   const greedy=(from,dir,to)=>constrained(from,dir,to,1);
+   assert.equal(opt(anchor(99),1,pair,0,false,'local',greedy).status,'unreachable');
+   const improved=opt(anchor(99),1,pair,0,false,'local',greedy,constrained);
+   assert.equal(improved.status,'reachable');assert.deepEqual(improved.order,[0,1]);
+   assert.equal(improved.preview.cost,5);assert(improved.alternativeArrivalDirections);
+   assert.deepEqual(improved.preview.legs.map(l=>l.arrivalDirection),[-1,-1]);
+   const wrong=opt(anchor(99),1,pair,0,false,'local',greedy,()=>route(1,1));
+   assert.equal(wrong.status,'invalid');assert.match(wrong.message,/wrong itinerary arrival/);
+   // Exhaustive order AND direction oracle for both repeat and open.
+   const both=(from,dir,to,arrival)=>{
+    const a=from.spline,b=to.spline;
+    if((a*3+b+dir+arrival+12)%7===0)return noRoute;
+    return route(1+(a*11+b*7+dir+arrival+22)%13,arrival);
+   };
+   for(const repeat of [false,true]){
+    const valid=[];
+    for(const order of repeat?permute([1,2,3,4]).map(x=>[0,...x]):permute([0,1,2,3,4])){
+     const sequence=repeat?[...order,0]:order;
+     for(let mask=0;mask<1<<sequence.length;mask++){
+      let from=anchor(99),dir=1,cost=0,ok=true;
+      const arrivals=[];
+      for(let j=0;j<sequence.length;j++){
+       const to=waypoints[sequence[j]],arrival=mask&(1<<j)?-1:1,d=both(from,dir,to,arrival);
+       if(d.status!=='reachable'){ok=false;break;}
+       cost+=d.route.cost;arrivals.push(arrival);from=to;dir=arrival;
+      }
+      if(ok)valid.push({order,cost,arrivals});
+     }
+    }
+    valid.sort((a,b)=>a.cost-b.cost||a.order.join('').localeCompare(b.order.join(''))||
+     a.arrivals.reduce((v,x,i)=>v||b.arrivals[i]-x,0));
+    const actual=opt(anchor(99),1,waypoints,0,repeat,'world',greedy,both);
+    assert.equal(actual.status,'reachable');assert.equal(actual.preview.cost,valid[0].cost);
+    assert.deepEqual(actual.order,valid[0].order);
+    assert.deepEqual(actual.preview.legs.map(l=>l.arrivalDirection),valid[0].arrivals);
+    assert(actual.plannerQueries<=2*(5+2*5*5));
+   }
    // Greedy authored sequence is unreachable but another order works.
    const f=new SplineAnimate(),c=new SplineRouteController(),first=new SplineContainer(),second=new SplineContainer();
    first.requiredDirection=-1;second.arrivalDirection=-1;c.follower=f;c.waypoints=[w(first),w(second)];

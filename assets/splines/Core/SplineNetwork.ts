@@ -157,8 +157,10 @@ export function planSplineRoute(startSpline:SplineContainer,startProgress:number
     // Route filters are per-query; the shared graph snapshot remains unchanged.
     const excluded=(options.excludedExits??[]).map(x=>[x.junctionId,x.exitIndex] as const)
         .sort((a,b)=>a[0].localeCompare(b[0])||a[1]-b[1]);
+    if(options.goalDirection!==undefined&&options.goalDirection!==1&&options.goalDirection!==-1)
+        throw Error('Invalid Network goal direction.');
     const queryKey=JSON.stringify([startId,startProgress,endId,targetProgress,
-        options.startDirection??null,options.transferPenalty??0,
+        options.startDirection??null,options.goalDirection??null,options.transferPenalty??0,
         options.maxWorldGap??null,costSpace,excluded]);
     const graph=signature===null?compileNetwork(startSpline,targetSpline,registry,costSpace):
         memo.snapshot(signature,()=>compileNetwork(startSpline,targetSpline,registry,costSpace));

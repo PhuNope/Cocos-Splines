@@ -86,6 +86,14 @@ try{
    assert(two.splines.has('A')&&two.junctions.has('J'));
    query(.2,.8);
    assert.equal(evaluations,2,'Changing start progress only reruns Dijkstra');
+   // Goal direction partitions positive/negative memo entries.
+   assert(query(.1,.8,{goalDirection:1}));
+   assert.equal(query(.1,.8,{goalDirection:-1}),null);
+   const goalHits=getSplineNetworkCacheStats().routeHits;
+   assert.equal(query(.1,.8,{goalDirection:-1}),null);
+   assert.equal(getSplineNetworkCacheStats().routeHits,goalHits+1);
+   assert.throws(()=>query(.1,.8,{goalDirection:null}),/goal direction/);
+   assert(query(.1,.8));
    const builds=getSplineNetworkCacheStats().graphBuilds;
    A.rev='geometry-2';query();
    assert.equal(getSplineNetworkCacheStats().graphBuilds,builds+1,

@@ -714,9 +714,9 @@ export class SplineAnimate extends Component {
         return this.inspectRouteFrom(this.source()!,this.currentProgress,this._travelDirection,destination,progress);
     }
     /** Read-only hypothetical leg using the same routing policy as this follower. */
-    public inspectRouteFrom(source:SplineContainer,sourceProgress:number,direction:Direction,destination:SplineContainer,progress=1):SplineRouteDiagnosis{
+    public inspectRouteFrom(source:SplineContainer,sourceProgress:number,direction:Direction,destination:SplineContainer,progress=1,goalDirection?:Direction):SplineRouteDiagnosis{
         return inspectSplineRoute(source,sourceProgress,destination,progress,{
-            startDirection:direction,transferPenalty:this.routeTransferPenalty,
+            startDirection:direction,goalDirection,transferPenalty:this.routeTransferPenalty,
             costSpace:this.routeCostSpace===RouteCostSpace.World?'world':'local',
             ...(this.routeMaxWorldGap>0?{maxWorldGap:this.routeMaxWorldGap}:{})
         });

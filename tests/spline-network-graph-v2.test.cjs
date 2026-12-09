@@ -80,5 +80,18 @@ try{
  assert.equal(fullyBlocked,null);
  assert.throws(()=>findNetworkRoute(S,J,anchor('A',0),anchor('C',1),
    {excludedExits:[{junctionId:'J1',exitIndex:-1}]}),/excluded exit/);
+
+ // First-arrival direction is optional and may select a longer route.
+ const directional=[{id:'early',links:[link('X',.3,0),link('Y',.1,1,1)]},
+  {id:'late',links:[link('X',.6,0),link('Y',.8,1,2)]}];
+ const unrestricted=findNetworkRoute(only,directional,anchor('X',.2),anchor('Y',.5),{startDirection:1});
+ const plus=findNetworkRoute(only,directional,anchor('X',.2),anchor('Y',.5),{startDirection:1,goalDirection:1});
+ const minus=findNetworkRoute(only,directional,anchor('X',.2),anchor('Y',.5),{startDirection:1,goalDirection:-1});
+ assert.deepEqual(unrestricted,plus);near(plus.distance,5);near(minus.distance,7);
+ assert.equal(minus.steps.at(-1).direction,-1);
+ assert.equal(findNetworkRoute(only,[],anchor('X',.2),anchor('X',.5),{startDirection:1,goalDirection:-1}),null);
+ assert.equal(findNetworkRoute(only,directional,anchor('Y',.5),anchor('Y',.5),{startDirection:1,goalDirection:-1}),null);
+ assert.deepEqual(findNetworkRoute(only,directional,anchor('Y',.5),anchor('Y',.5),{startDirection:1,goalDirection:1}).steps,[]);
+ assert.throws(()=>findNetworkRoute(only,directional,anchor('X',.2),anchor('Y',.5),{goalDirection:0}),/options/);
  console.log('NETWORK GRAPH PASS: shortest paths, direction, closed seam, deterministic ties, gap filtering and validation.');
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

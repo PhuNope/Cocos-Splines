@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add opt-in first-arrival direction constraints for optimized itinerary previews and retain ES2020 compatibility.
+
 - Add bounded direction-aware optimized waypoint-order preview to SplineRouteController, without changing authored or live routes.
 
 - Normalize absolute SVG geometry and viewport length attributes at 96 CSS px/in without introducing relative CSS layout.

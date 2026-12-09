@@ -24,6 +24,8 @@ export interface NetworkJunction {id:string;links:readonly NetworkLink[]}
 export interface NetworkAnchor {splineId:string;progress:number}
 export interface NetworkRouteOptions {
     startDirection?:NetworkDirection;
+    /** Optional first-arrival direction constraint (preview/planning only). */
+    goalDirection?:NetworkDirection;
     /** Default local preserves existing projects. World uses sampled true world arc. */
     costSpace?:'local'|'world';
     transferPenalty?:number;
@@ -103,7 +105,8 @@ export function findNetworkRoute(
     if(!finite(penalty)||penalty<0||penalty>1e9||
        (options.costSpace!==undefined&&options.costSpace!=='local'&&options.costSpace!=='world')||
        (maxGap!==undefined&&(!finite(maxGap)||maxGap<0))||
-       (options.startDirection!==undefined&&options.startDirection!==1&&options.startDirection!==-1))
+       (options.startDirection!==undefined&&options.startDirection!==1&&options.startDirection!==-1)||
+       (options.goalDirection!==undefined&&options.goalDirection!==1&&options.goalDirection!==-1))
         throw Error('Invalid Network route options.');
     const excluded=new Set<string>();
     const excludedList=options.excludedExits??[];
@@ -267,7 +270,12 @@ export function findNetworkRoute(
     while(heap.length){
         const item=heap.pop()!;
         if(item.cost>dist[item.id]+EPS||item.switches!==changes[item.id])continue;
-        if(destinations.has(item.id)){finish=item.id;break;}
+        if(destinations.has(item.id)){
+            if(options.goalDirection===undefined||state[item.id].direction===options.goalDirection){finish=item.id;break;}
+            // Arrival at the wrong direction is terminal, not an opportunity
+            // to pass the waypoint and return later with another direction.
+            continue;
+        }
         for(const e of adj[item.id]){
             const cost=item.cost+e.cost;
             const switches=item.switches+(e.step.kind==='switch'?1:0);

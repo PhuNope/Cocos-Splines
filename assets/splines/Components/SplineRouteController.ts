@@ -84,12 +84,13 @@ export class SplineRouteController extends Component {
     /** Read-only order recommendation for at most eight remaining waypoints.
      * Does not reorder serialized rows, acquire a lease or start movement.
      * Repeat mode pins first waypoint and evaluates one return leg. */
-    public previewOptimizedItinerary(startIndex=0):OptimizedItineraryPreview<SplineContainer>{
+    public previewOptimizedItinerary(startIndex=0,considerArrivalDirections=false):OptimizedItineraryPreview<SplineContainer>{
         const f=this.follower;if(!this.live(f)||!active(f.currentSpline))throw Error('Route preview requires an active follower source.');
         const itinerary=Array.from(this.waypoints,w=>this.readWaypoint(w));
         return previewOptimizedSplineItinerary({spline:f.currentSpline!,progress:f.currentProgress},f.travelDirection,
             itinerary,startIndex,this.repeat,f.routeCostSpace===RouteCostSpace.World?'world':'local',
-            (from,dir,to)=>f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress));
+            (from,dir,to)=>f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress),
+            considerArrivalDirections?(from,dir,to,arrival)=>f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress,arrival):undefined);
     }
     private preview(f:SplineAnimate,itinerary:Waypoint[],index:number,repeat:boolean):ItineraryPreview<SplineContainer>{
         return previewSplineItinerary({spline:f.currentSpline!,progress:f.currentProgress},f.travelDirection,itinerary,index,repeat,
