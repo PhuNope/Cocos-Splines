@@ -233,8 +233,9 @@ export interface AdaptiveResampleOptions {
     proofCacheEntries?:number;
     /** Maximum stored correspondence pieces; zero selects original sweep. Omit for workload-aware default. */
     correspondenceCachePieces?:number;
-    /** Adaptive (default) skips cache admission for the first candidate. */
-    cacheAdmission?:'adaptive'|'eager';
+    /** Adaptive (default) skips first candidate; overlap also skips candidates
+     * with no unchanged adjacent boundary pair. Experimental Core policy. */
+    cacheAdmission?:'adaptive'|'eager'|'overlap';
 }
 export interface AdaptiveResampleResult extends ResampleResult {
     continuousBound:PiecewiseDeviationBound;
@@ -256,6 +257,22 @@ export function adaptiveCacheCapacity(arcCells:number,maxProofWork:number):{proo
         throw Error('Invalid Adaptive cache capacity workload.');
     return {proofEntries:Math.min(4096,maxProofWork,Math.max(128,arcCells*2)),
         correspondencePieces:Math.min(32768,maxProofWork,Math.max(256,arcCells*4))};
+}
+/** Exact shared distance span in two sorted candidate boundary lists.
+ * A shared boundary alone is insufficient; both adjacent ends must match.
+ * Linear scan, no per-piece keys, no heuristic floating-point comparison.
+ * This predicts possible reuse, not proof identity (controls are checked
+ * independently by the proof cache). Inputs are internal validated lists.
+ */
+function hasSharedCandidateSpan(previous:readonly number[],current:readonly number[]):boolean{
+    let a=0,b=0;
+    while(a+1<previous.length&&b+1<current.length){
+        if(previous[a]===current[b]&&previous[a+1]===current[b+1])return true;
+        if(previous[a+1]<current[b+1])a++;
+        else if(previous[a+1]>current[b+1])b++;
+        else{a++;b++;}
+    }
+    return false;
 }
 export function adaptiveResampleSpline(source:readonly M.KnotData[],closed:boolean,
     options:AdaptiveResampleOptions):AdaptiveResampleResult {
@@ -285,8 +302,8 @@ export function adaptiveResampleSpline(source:readonly M.KnotData[],closed:boole
     if(!Number.isFinite(length)||length<=1e-6)throw Error('Cannot adaptively resample zero-length or invalid spline.');
     const sourceControls=Array.from({length:segments},(_,i)=>M.segment(lut.knots,i,closed));
     const admission=options.cacheAdmission??'adaptive';
-    if(admission!=='adaptive'&&admission!=='eager')throw Error('Invalid Adaptive cache admission policy.');
-    const deferFirst=admission==='adaptive';
+    if(admission!=='adaptive'&&admission!=='eager'&&admission!=='overlap')throw Error('Invalid Adaptive cache admission policy.');
+    const deferFirst=admission!=='eager';
     const capacity=deferFirst?adaptiveCacheCapacity(steps*segments,maxProofWork):{proofEntries:4096,correspondencePieces:32768};
     const arcSession=createArcCorrespondenceSession(lut,options.correspondenceCachePieces??capacity.correspondencePieces,deferFirst);
     const proofSession=createPiecewiseDeviationSession(sourceControls,options.tolerance,{closed,worldLinear:matrix,maxDepth},options.proofCacheEntries??capacity.proofEntries,deferFirst);
@@ -315,9 +332,14 @@ export function adaptiveResampleSpline(source:readonly M.KnotData[],closed:boole
     for(let i=1;i<segments;i++)authoredDistances.add(lut.lengths[i*steps]);
     // Full-candidate proof, shared fitting cache and cumulative work budget.
     // Reconstruct every control from returned Knot offsets, including seam.
+    let previousCandidate:readonly number[]=[];
     function evaluate(candidate:readonly number[]){
         const spanCount=candidate.length-1,count=closed?spanCount:spanCount+1;
-        const correspondence=arcSession.build(candidate);
+        // Only exact adjacent spans shared with the immediately previous
+        // completed candidate indicate likely reuse. A split/merge of the
+        // entire path often offers none. Opt-in; do not alter default policy.
+        const allowCache=admission!=='overlap'||hasSharedCandidateSpan(previousCandidate,candidate);
+        const correspondence=arcSession.build(candidate,allowCache);
         const remaining=maxProofWork-proofWork;
         if(correspondence.pieces.length>Math.min(remaining,65535))
             throw Error('Adaptive Resample proof work budget exhausted; tolerance not proved.');
@@ -347,7 +369,8 @@ export function adaptiveResampleSpline(source:readonly M.KnotData[],closed:boole
             if(i<0||i>=knots.length)throw Error('Missing adaptive protected corner.');
             verifyAdaptiveCornerDirections(anchor,targetControls[(i+spanCount-1)%spanCount],targetControls[i],matrix);
         }
-        const proof=proofSession.bound(targetControls,correspondence.pieces,Math.min(65535,remaining));
+        const proof=proofSession.bound(targetControls,correspondence.pieces,Math.min(65535,remaining),allowCache);
+        if(admission==='overlap')previousCandidate=candidate.slice();
         proofNodes+=proof.visited;proofWork+=Math.max(proof.visited,correspondence.pieces.length);
         return {knots,count,spanCount,targetControls,correspondence,proof};
     }

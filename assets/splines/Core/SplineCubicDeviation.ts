@@ -302,12 +302,22 @@ export function createPiecewiseDeviationSession(source:readonly CubicControls[],
     const cache:ProofCache={capacity:deferFirst?0:capacity,source:new Map(),proof:new Map(),
         stats:{sourceHits:0,sourceMisses:0,proofHits:0,proofMisses:0,computedNodes:0,sourceEntries:0,proofEntries:0,capacity}};
     return {
-        bound(target:readonly CubicControls[],pieces:readonly CubicCorrespondencePiece[],budget=maxNodes):PiecewiseDeviationBound {
-            const result=boundPiecewiseImpl(snapshot,target,pieces,tolerance,{closed,worldLinear:matrix,maxDepth,maxNodes:budget},cache);
-            // A second valid invocation is the first opportunity to admit
-            // entries in deferred mode. No first-call keys or intervals retained.
-            cache.capacity=capacity;
-            return result;
+        bound(target:readonly CubicControls[],pieces:readonly CubicCorrespondencePiece[],budget=maxNodes,allowCache=true):PiecewiseDeviationBound {
+            if(typeof allowCache!=='boolean')throw Error('Invalid proof cache eligibility.');
+            // Suspend both lookup and admission for a non-reusable candidate,
+            // but preserve previously admitted entries and logical counters.
+            const previousCapacity=cache.capacity;
+            if(!allowCache)cache.capacity=0;
+            try{
+                const result=boundPiecewiseImpl(snapshot,target,pieces,tolerance,{closed,worldLinear:matrix,maxDepth,maxNodes:budget},cache);
+                // A second valid invocation is the first opportunity to admit
+                // entries in deferred mode. No first-call keys retained.
+                cache.capacity=capacity;
+                return result;
+            }catch(error){
+                cache.capacity=previousCapacity;
+                throw error;
+            }
         },
         stats():PiecewiseProofCacheStats {
             return {...cache.stats,sourceEntries:cache.source.size,proofEntries:cache.proof.size};
@@ -527,9 +537,10 @@ export function createArcCorrespondenceSession(lut:ArcLUT,capacity=32768,deferFi
         return data;
     }
     return {
-        build(targetDistances:readonly number[]):ArcCorrespondence {
+        build(targetDistances:readonly number[],allowCache=true):ArcCorrespondence {
+            if(typeof allowCache!=='boolean')throw Error('Invalid arc cache eligibility.');
             validateArcTargets(grid,targetDistances);calls++;
-            if(capacity===0||(deferFirst&&calls===1)||hasStationary||targetDistances.some((d,i)=>i>0&&d===targetDistances[i-1])){
+            if(!allowCache||capacity===0||(deferFirst&&calls===1)||hasStationary||targetDistances.some((d,i)=>i>0&&d===targetDistances[i-1])){
                 fallbackCalls++;
                 const result=buildArcCubicCorrespondence(grid,targetDistances);
                 builtPieces+=result.pieces.length;return result;

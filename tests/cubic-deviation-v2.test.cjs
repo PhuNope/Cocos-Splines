@@ -265,6 +265,42 @@ try{
  const capArc=arcPair.optimized(capGrid,65536);
  assert.throws(()=>capArc.build([0,.5,maxN]),/piece budget/);
  assert.deepEqual(capArc.build([0,maxN]),arcPairs(capGrid,[0,maxN]));
+ // Per-invocation cache suspension: do not look up or retain anything
+ // while disabled; re-enable prior entries without changing logical proof.
+ {
+  const arc=createArcCorrespondenceSession(nonDyadic,128);
+  const expected=arcPairs(nonDyadic,bounds);
+  assert.deepEqual(arc.build(bounds,false),expected);
+  assert.equal(arc.stats().storedPieces,0);assert.equal(arc.stats().fallbackCalls,1);
+  assert.deepEqual(arc.build(bounds,true),expected);
+  const admitted=arc.stats();
+  assert(admitted.storedPieces>0);
+  assert.deepEqual(arc.build(bounds,false),expected);
+  assert.equal(arc.stats().storedPieces,admitted.storedPieces);
+  assert.equal(arc.stats().spanHits,admitted.spanHits);
+  assert.deepEqual(arc.build(bounds,true),expected);
+  assert(arc.stats().spanHits>admitted.spanHits);
+  assert.throws(()=>arc.build(bounds,null),/eligibility/);
+  const p=createPiecewiseDeviationSession(source,1e-7,{},128);
+  const baseline=piecewise(source,target,two,1e-7);
+  assert.deepEqual(p.bound(target,two,8191,false),baseline);
+  assert.equal(p.stats().sourceEntries,0);assert.equal(p.stats().proofEntries,0);
+  assert.deepEqual(p.bound(target,two),baseline);
+  const saved=p.stats();assert(saved.proofEntries>0);
+  assert.deepEqual(p.bound(target,two,8191,false),baseline);
+  assert.equal(p.stats().sourceHits,saved.sourceHits);assert.equal(p.stats().proofHits,saved.proofHits);
+  assert.equal(p.stats().proofEntries,saved.proofEntries);
+  assert.throws(()=>p.bound(target,two,0,false),/Invalid/);
+  assert.throws(()=>p.bound(target,two,8191,'false'),/eligibility/);
+  assert.deepEqual(p.bound(target,two),baseline);
+  assert(p.stats().proofHits>saved.proofHits);
+  assert.deepEqual(p.bound(target,two,1,true),piecewise(source,target,two,1e-7,{maxNodes:1}));
+  const deferred=createPiecewiseDeviationSession(source,1e-7,{},128,true);
+  assert.deepEqual(deferred.bound(target,two,8191,false),baseline);
+  assert.equal(deferred.stats().proofEntries,0);
+  assert.deepEqual(deferred.bound(target,two),baseline);
+  assert(deferred.stats().proofEntries>0);
+ }
  // Explicit affine linear metric is applied to the interval difference.
  const matrix=[0,-3,0,2,0,0,0,0,.5];
  const offset=[v(1),v(1),v(1),v(1)];

@@ -47,6 +47,7 @@ const variants={
  correspondenceOnly:{proofCacheEntries:0,cacheAdmission:'eager'},
  eagerBoth:{cacheAdmission:'eager'},
  deferredFixed:{proofCacheEntries:4096,correspondenceCachePieces:32768},
+ overlap:{cacheAdmission:'overlap'},
  complete:{}
 };
 const omitCache=({adaptiveCache,correspondenceCache,...value})=>value;
@@ -147,7 +148,7 @@ try{
  for(const s of scenarios){
   const original=JSON.stringify(s.source),options={tolerance:s.tolerance,samplesPerCurve:steps,
    cornerAngleDegrees:s.cornerAngleDegrees??45,...(s.worldLinear?{space:'world',worldLinear:s.worldLinear}:{})};
-  const timings={seed:[],complete:[],uncached:[],proofOnly:[],correspondenceOnly:[],eagerBoth:[],deferredFixed:[],readback:[]};
+  const timings={seed:[],complete:[],uncached:[],proofOnly:[],correspondenceOnly:[],eagerBoth:[],deferredFixed:[],overlap:[],readback:[]};
   let variantReference;
   let reference,seedReference,readbackReference;
   // One warmup, then three measured independent runs. Every run uses
@@ -205,7 +206,17 @@ try{
    assert.equal(seed.count-result.count,result.adaptiveWork.removedKnots);
    assert.equal(readback.status,'within',s.name+' readback');
    assert(readback.upperSquared<=s.tolerance**2);
-   if(s.multiGate)assert(result.adaptiveWork.attempts>1,s.name+' must exercise multiple candidates');
+   if(s.multiGate){
+    assert(result.adaptiveWork.attempts>1,s.name+' must exercise multiple candidates');
+    // These dense analytic lobes exercise a full-path split followed by
+    // merge trial. There is no unchanged adjacent boundary pair between
+    // consecutive candidates in this measured fixture.
+    const gated=values.overlap;
+    assert.equal(gated.adaptiveCache.proofEntries,0,s.name+' overlap admission');
+    assert.equal(gated.adaptiveCache.sourceEntries,0);
+    assert.equal(gated.correspondenceCache.storedPieces,0);
+    assert.equal(gated.correspondenceCache.fallbackCalls,gated.correspondenceCache.calls);
+   }
    if(s.linearGate){
     assert.equal(result.adaptiveCache.sourceEntries,0,s.name+' first proof must not retain source cache');
     assert.equal(result.adaptiveCache.proofEntries,0);
@@ -257,12 +268,12 @@ try{
   'Node headless only; timing is observational, not a native Creator SLA.',
   'Speedup = uncached median / variant median. Above 1 is faster; below 1 is slower.',
   'Same-run comparisons, rotating order, three measured rounds per variant.','',
-  '| Scenario | Uncached ms | Eager proof ms | Eager arc ms | Eager both ms | Deferred fixed ms | Workload-aware ms | Adaptive speedup | Proof nodes saved | Pieces saved |',
-  '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|'];
+  '| Scenario | Uncached ms | Eager proof ms | Eager arc ms | Eager both ms | Deferred fixed ms | Workload-aware ms | Overlap ms | Adaptive speedup | Proof nodes saved | Pieces saved |',
+  '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|'];
  for(const [name,row] of Object.entries(report)){
   const c=row.comparison,u=c.uncached,b=c.complete;
   md.push('| '+[name,fmt(u.medianMs),fmt(c.proofOnly.medianMs),fmt(c.correspondenceOnly.medianMs),
-   fmt(c.eagerBoth.medianMs),fmt(c.deferredFixed.medianMs),fmt(b.medianMs),fmt(b.speedup),u.computedNodes-b.computedNodes,u.builtPieces-b.builtPieces].join(' | ')+' |');
+   fmt(c.eagerBoth.medianMs),fmt(c.deferredFixed.medianMs),fmt(b.medianMs),fmt(c.overlap.medianMs),fmt(b.speedup),u.computedNodes-b.computedNodes,u.builtPieces-b.builtPieces].join(' | ')+' |');
  }
  md.push('','## Subdivision microprofile','',
   '| Case | Nested reference ms | Workspace ms | Speedup |','|---|---:|---:|---:|');
@@ -273,7 +284,7 @@ try{
  md.push('','## Arc correspondence allocation microprofile','','| Case | Object-cache ms | Packed-cache ms | Speedup | Miss piece/range objects (reference → packed) | Packed numeric payload bytes |','|---|---:|---:|---:|---:|---:|');
  for(const [name,row] of Object.entries(correspondence))md.push('| '+[name,fmt(row.latency.reference.medianMs),fmt(row.latency.packed.medianMs),fmt(row.speedup),row.missPieceObjects.reference+' → '+row.missPieceObjects.packed,row.packedNumericPayloadBytes].join(' | ')+' |');
  md.push('','Object counts are structural counts on cache misses only. Numeric payload excludes typed array, Map and engine overhead; not a heap measurement.','Every cache variant and subdivision reference must produce identical proof results. Cache entry counts are not measured heap bytes.',
-  'Default adaptive admission skips storing first-candidate results; eager variants preserve the previous policy for comparison. Workload-aware default caps use source cell count and logical work budget; deferred fixed isolates capacity effects.','');
+  'Default adaptive admission skips storing first-candidate results; eager variants preserve the previous policy for comparison. Workload-aware default caps use source cell count and logical work budget; deferred fixed isolates capacity effects. Experimental overlap skips lookup/admission when the immediately preceding completed candidate shares no exact adjacent span; default remains unchanged.','');
  const summary=md.join('\n');
  fs.writeFileSync(path.join(root,'builds','adaptive-profile-v2.md'),summary);
  if(process.env.GITHUB_STEP_SUMMARY)fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,summary);

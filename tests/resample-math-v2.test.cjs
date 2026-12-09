@@ -266,6 +266,20 @@ try{
  assert.deepEqual(adaptiveCacheCapacity(128,64),{proofEntries:64,correspondencePieces:64});
  assert.throws(()=>adaptiveCacheCapacity(0,64),/workload/);
  assert.throws(()=>adaptiveCacheCapacity(32,NaN),/workload/);
+ // Experimental overlap policy cannot alter geometry, proof or work budgets.
+ const overlap=adaptiveResampleSpline(rounded,false,{tolerance:.05,cacheAdmission:'overlap'});
+ assert.deepEqual(withoutCache(overlap),withoutCache(lazy));
+ assert(overlap.adaptiveCache.proofEntries<=overlap.adaptiveCache.capacity);
+ assert(overlap.correspondenceCache.storedPieces<=overlap.correspondenceCache.capacity);
+ const overlapRepeat=adaptiveResampleSpline(rounded,false,{tolerance:.05,cacheAdmission:'overlap'});
+ assert.deepEqual(overlapRepeat,overlap);
+ for(const options of [
+  {tolerance:.05,maxRefinementAttempts:0},
+  {tolerance:.05,proofCacheEntries:0,correspondenceCachePieces:0},
+  {tolerance:.05,proofCacheEntries:1,correspondenceCachePieces:1}]){
+  assert.deepEqual(withoutCache(adaptiveResampleSpline(rounded,false,{...options,cacheAdmission:'overlap'})),
+   withoutCache(adaptiveResampleSpline(rounded,false,options)));
+ }
  const noCaches=adaptiveResampleSpline(rounded,false,{tolerance:.05,proofCacheEntries:0,correspondenceCachePieces:0});
  assert.deepEqual(withoutCache(lazy),withoutCache(noCaches));
  assert.equal(noCaches.adaptiveCache.proofEntries,0);assert.equal(noCaches.correspondenceCache.storedPieces,0);

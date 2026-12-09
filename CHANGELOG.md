@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add opt-in overlap-gated Adaptive Resample cache policy and benchmark comparison without changing defaults or proof budgets.
+
 - Reduce Arc Correspondence cache-miss piece allocations and retain packed numeric span snapshots; add exact reference comparisons and microprofile.
 
 - Share outward-rounded cubic blossom restriction intermediates without changing certified results; add frozen-reference parity and microprofile.
