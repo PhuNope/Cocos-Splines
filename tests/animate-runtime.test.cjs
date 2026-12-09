@@ -422,6 +422,92 @@ try {
       near(changed.currentProgress,.8);assert.equal(directionGate.waiting(alt,1),0);
       changed.onDisable();alt.onDisable();
     }
+
+    // End-to-end directional itinerary: use actual runtime components,
+    // a two-road closed direction state, and coincident junction positions.
+    // Only engine primitives and spline geometry are mocked.
+    {
+      const {SplineRouteController,SplineRouteWaypoint}=require(path.join(out,'Components','SplineRouteController.js'));
+      const {JunctionTrafficSignal:CycleSignal}=require(path.join(out,'Components','SplineJunction.js'));
+      const {splineTrafficGate:cycleGate}=require(path.join(out,'Core','SplineTrafficGate.js'));
+      const matrix={m00:1,m05:1,m10:1,m12:0,m13:0,m14:0};
+      const cycleRoad=id=>{
+        const node=new Node(id);node.worldMatrix={...matrix};
+        return {...source,node,enabled:true,closed:false,segmentCount:1,samplesPerCurve:32};
+      };
+      const forward=cycleRoad('itinerary-e2e-forward'),backward=cycleRoad('itinerary-e2e-backward');
+      const makeJunction=(id,progress,capForward,capBackward)=>{
+        const j=new SplineJunction();j.node=new Node(id);
+        const x=new SplineJunctionLink(),y=new SplineJunctionLink();
+        x.spline=forward;x.progress=progress;x.exitDirection=1;x.maxFollowers=capForward;
+        y.spline=backward;y.progress=progress;y.exitDirection=2;y.maxFollowers=capBackward;
+        j.connections=[x,y];j.onEnable();return j;
+      };
+      const high=makeJunction('itinerary-e2e-high',.8,1,1),low=makeJunction('itinerary-e2e-low',.2,1,1);
+      const f=new SplineAnimate();f.node=new Node('itinerary-e2e-follower');f.target=new Node('itinerary-e2e-target');
+      f.spline=forward;f.alignToSpline=false;f.method=AnimateMethod.Time;f.duration=4;
+      f.loopMode=LoopMode.Once;f.startProgress=.3;f.playOnStart=false;f.enableTrafficCapacity=true;f.onEnable();
+      const controller=new SplineRouteController();controller.node=new Node('itinerary-e2e-controller');
+      controller.follower=f;controller.playOnStart=false;controller.repeat=true;controller.maxRouteRetries=2;controller.retryDelay=.25;
+      const waypoint=(s,dwell)=>{const w=new SplineRouteWaypoint();w.spline=s;w.progress=.5;w.dwellSeconds=dwell;return w;};
+      const rows=[waypoint(forward,.25),waypoint(backward,.5)];controller.waypoints=rows;controller.onEnable();
+      const arrivals=[],switches=[],reaches=[];
+      f.AddOnRouteArrivedEvent(e=>arrivals.push({spline:e.spline,progress:e.progress,direction:e.direction}));
+      for(const j of [high,low]){
+        j.onReach=[()=>reaches.push(j.node.uuid)];
+        j.onSwitch=[()=>switches.push(j.node.uuid)];
+      }
+      const tick=dt=>{f.update(dt);controller.lateUpdate(dt);};
+      try{
+        const plan=controller.prepareDirectionalItinerary();assert.equal(plan.status,'reachable',plan.message);
+        assert(plan.requiresCycleClosure);assert.deepEqual(plan.order,[0,1]);
+        assert.deepEqual(plan.preview.legs.map(l=>l.arrivalDirection),[1,-1,1]);
+        assert.equal(controller.startPreparedDirectionalItinerary(plan).status,'started');
+        assert.equal(lease.followerControllerOwner(f),controller);assert.equal(controller.waypoints,rows);
+        tick(1);assert.equal(controller.state,'dwelling');near(f.currentProgress,.5);
+        assert.equal(controller.completedWaypoints,1);assert.equal(controller.completedDirectionalCycles,0);
+        high.setTrafficSignal(1,CycleSignal.Red);
+        tick(.25);assert.equal(controller.state,'traveling');assert.equal(f.routeArrivalDirection,-1);
+        tick(3);assert(controller.isWaitingForTraffic);near(f.currentProgress,.8);
+        assert.equal(cycleGate.waiting(high,1),1);assert.equal(arrivals.length,1);
+        const before=reaches.length;tick(.1);assert.equal(reaches.length,before);
+        assert(!controller.replanCurrentWaypoint());assert(controller.pauseRoute());assert(controller.resumeRoute());
+        // Invalid topology cancels only the pending queue. Restoring it
+        // retries from the exact marker, not by seeking or overshooting.
+        high.connections[1].exitDirection=1;tick(.1);
+        assert.equal(controller.state,'retrying');assert(!f.isWaitingForTraffic);
+        near(f.currentProgress,.8);assert.equal(cycleGate.waiting(high,1),0);
+        high.connections[1].exitDirection=2;controller.lateUpdate(.25);
+        assert.equal(controller.state,'traveling');assert.equal(controller.routeRetryCount,1);
+        tick(.1);assert(controller.isWaitingForTraffic);near(f.currentProgress,.8);
+        assert.equal(cycleGate.waiting(high,1),1);assert.equal(reaches.length,before+1);
+        high.setTrafficSignal(1,CycleSignal.Green);tick(3);
+        assert.equal(controller.state,'dwelling');assert.equal(f.currentSpline,backward);near(f.currentProgress,.5);
+        assert.equal(f.travelDirection,-1);assert.equal(cycleGate.count(high,1),1);
+        low.setTrafficSignal(0,CycleSignal.Red);tick(.5);tick(3);
+        assert(controller.isWaitingForTraffic);near(f.currentProgress,.2);
+        assert.equal(cycleGate.count(high,1),1,'occupied prior exit retained while awaiting next admission');
+        assert.equal(cycleGate.waiting(low,0),1);
+        low.setTrafficSignal(0,CycleSignal.Green);tick(3);
+        assert.equal(controller.state,'dwelling');assert.equal(controller.completedDirectionalCycles,1);
+        assert.equal(f.currentSpline,forward);near(f.currentProgress,.5);assert.equal(f.travelDirection,1);
+        assert.equal(cycleGate.count(high,1),0);assert.equal(cycleGate.count(low,0),1);
+        tick(.25);tick(3);assert.equal(controller.state,'dwelling');assert.equal(f.currentSpline,backward);
+        tick(.5);tick(3);assert.equal(controller.completedDirectionalCycles,2);
+        assert.deepEqual(arrivals.map(e=>e.direction),[1,-1,1,-1,1]);
+        assert(arrivals.every(e=>Math.abs(e.progress-.5)<1e-8));
+        assert.deepEqual(switches,[high.node.uuid,low.node.uuid,high.node.uuid,low.node.uuid]);
+        assert.equal(controller.completedWaypoints,5);assert.equal(controller.waypoints,rows);
+        controller.stopRoute();assert.equal(lease.followerControllerOwner(f),undefined);
+        assert.equal(f.routeArrivalDirection,null);assert.equal(cycleGate.count(low,0),1);
+        f.onDisable();assert.equal(cycleGate.count(low,0),0);
+      }finally{
+        controller.onDestroy();f.onDestroy();high.onDisable();low.onDisable();
+      }
+      assert.equal(cycleGate.waiting(high,1),0);assert.equal(cycleGate.waiting(low,0),0);
+      assert.equal(cycleGate.count(high,1),0);assert.equal(cycleGate.count(low,0),0);
+      console.log('DIRECTIONAL ITINERARY E2E PASS: two cycles, gate waits, topology recovery, exact entry retry, reservation and lease cleanup.');
+    }
     const legacyArrival=makeFollower(JunctionMode.Off);
     legacyArrival.routeDestination=a;
     legacyArrival.routeDestinationProgress=.3;

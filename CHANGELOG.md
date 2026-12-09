@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Handle exact-marker constrained legacy route retries and add actual follower/controller/junction/traffic end-to-end directional cycle regression.
+
 - Execute explicitly prepared direction-closed repeat itineraries, preserving initial arrival direction across cycle returns and retries.
 
 - Execute explicitly prepared one-pass directional itineraries using validated waypoint order and fixed arrival constraints without modifying authored waypoint rows.

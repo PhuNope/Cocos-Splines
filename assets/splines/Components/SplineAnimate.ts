@@ -2176,6 +2176,63 @@ export class SplineAnimate extends Component {
     /** Time-preserving traversal across multiple markers, loop seams and junctions.
      * Safety budget prevents infinite route cycles with coincident junction positions.
      */
+    /** Constrained legacy traversal may begin/retry at an exact junction
+     * entry after the old wait was canceled. Normal crossing tests exclude
+     * their starting point. Admit only the planner's first actual switch;
+     * never synthesize a trigger crossing or advance manual/RoundRobin. */
+    private tryConstrainedEntrySwitch(spline:SplineContainer):boolean{
+        const direction=this._routeArrivalDirection,goal=this.routeDestination,progress=this.routeDestinationProgress;
+        if(direction===null||!goal||this.junctionMode!==JunctionMode.ShortestRoute||this._trafficWait)return false;
+        const from=this.currentProgress,dir=this._travelDirection,raw=this._raw;
+        const route=this.planRouteTo(goal,progress,direction),step=route?.steps[0];
+        if(!step||step.kind!=='switch'||step.fromSplineId!==spline.node.uuid||Math.abs(step.fromProgress-from)>1e-8)return false;
+        const junction=route!.junctions.get(step.junctionId);
+        const entry=junction?.connections[step.entryIndex];
+        if(!junction||!entry||entry.spline!==spline||Math.abs(entry.getProgress()-from)>1e-8||
+           !junction.enabled||!SplineJunction.active.has(junction)){
+            this.stopConstrainedRoute('Direction-constrained junction entry is no longer valid.');return true;
+        }
+        // A fresh command at the marker is a new reach attempt. Retries
+        // of an existing FIFO wait still go through retryTrafficWait only.
+        this.apply(raw);this.syncSpatialTraffic();
+        const revision=this.laneChangeRevision;
+        this._requestedExit=-1;
+        try{junction.reaches(this,step.entryIndex,dir);}finally{this._requestedExit=-1;}
+        const same=()=>this.playing&&this.enabled&&this.source()===spline&&this._raw===raw&&
+            this._travelDirection===dir&&this.laneChangeRevision===revision&&
+            this.junctionMode===JunctionMode.ShortestRoute&&this.routeDestination===goal&&
+            this.routeDestinationProgress===progress&&this._routeArrivalDirection===direction&&this.stopOnRouteArrival;
+        if(!same())return true;
+        // Reach handlers may edit topology or signals. Replan before any
+        // reservation. Do not silently substitute a different junction.
+        const selected=nextShortestJunctionExit(junction,step.entryIndex,spline,from,dir,goal,progress,{
+            goalDirection:direction,transferPenalty:this.routeTransferPenalty,
+            costSpace:this.routeCostSpace===RouteCostSpace.World?'world':'local',
+            ...(this.routeMaxWorldGap>0?{maxWorldGap:this.routeMaxWorldGap}:{})
+        });
+        let destination=selected===null?null:junction.pick(step.entryIndex,selected);
+        if(!destination?.link.spline||junction.connections[step.entryIndex]!==entry||
+           !junction.enabled||!SplineJunction.active.has(junction)||entry.spline!==spline||
+           Math.abs(entry.getProgress()-from)>1e-8){
+            this.stopConstrainedRoute('Direction-constrained junction entry changed during reach.');return true;
+        }
+        const alternate=this.alternateTrafficExit(junction,step.entryIndex,spline,from,dir,destination);
+        if(alternate){
+            destination=alternate;
+            this.node.emit('spline-traffic-rerouted',{follower:this,junction,entryIndex:step.entryIndex,
+                exitIndex:destination.index,progress:from});
+            if(!same())return true;
+        }
+        if(!this.admitJunctionTransfer(junction,destination,spline,from)){
+            this._trafficWait={junction,entryIndex:step.entryIndex,exitIndex:destination.index,
+                link:destination.link,source:spline,progress:from,direction:dir,laneTransfer:!!this.laneTransition};
+            this.node.emit('spline-traffic-blocked',{follower:this,junction,entryIndex:step.entryIndex,
+                exitIndex:destination.index,progress:from,capacity:destination.link.maxFollowers,
+                trafficSignal:destination.link.trafficSignal,trafficPriority:this.trafficPriority,
+                queuePosition:this.trafficQueuePosition});
+        }else this.commitJunctionSwitch(junction,step.entryIndex,destination,dir,spline,from);
+        return true;
+    }
     private advance(dt:number,rate=1,profilePlayback=false,laneLegs?:LaneSweepLeg[]):void {
         let remaining=Math.max(0,dt);
         let iterations=0;
@@ -2196,6 +2253,10 @@ export class SplineAnimate extends Component {
                 this.apply(this._raw);
                 this.notifyRouteArrival(spline,immediate,this._travelDirection);
                 if(!this.playing)break;
+            }
+            if(this.tryConstrainedEntrySwitch(spline)){
+                if(this._trafficWait||!this.playing)break;
+                continue;
             }
             const duration=this.getDuration();
             const dir=this._travelDirection;
