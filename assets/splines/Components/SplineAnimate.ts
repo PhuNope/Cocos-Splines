@@ -225,7 +225,12 @@ export class SplineAnimate extends Component {
     private _travelDirection:Direction=1;
     private _activeSpline:SplineContainer|null=null;
     private _requestedExit=-1;
-    private _arrivalDelivered:{spline:SplineContainer;progress:number}|null=null;
+    private _arrivalDelivered:{spline:SplineContainer;progress:number;direction:Direction}|null=null;
+    private _routeArrivalDirection:Direction|null=null;
+    private _routeNavigationError='';
+    /** Runtime-only constraint, set by followRouteTo and cleared by cancellation. */
+    public get routeArrivalDirection():Direction|null{return this._routeArrivalDirection;}
+    public get routeNavigationError():string{return this._routeNavigationError;}
     private _headwayBlocked=false;
     private _proximityBlocked=false;
     private _trafficWait:{junction:SplineJunction;entryIndex:number;exitIndex:number;
@@ -534,7 +539,8 @@ export class SplineAnimate extends Component {
         return this.junctionMode===JunctionMode.ShortestRoute&&
             this.routeDestination!==null&&this.source()===this.routeDestination&&
             Number.isFinite(goal)&&this._arrivalDelivered?.spline===this.routeDestination&&
-            Math.abs(this._arrivalDelivered.progress-clamp01(goal))<=1e-8;
+            Math.abs(this._arrivalDelivered.progress-clamp01(goal))<=1e-8&&
+            (this._routeArrivalDirection===null||this._arrivalDelivered.direction===this._routeArrivalDirection);
     }
 
     private coordinateRaw(spline:SplineContainer|null,mode:SplinePositionMode,progress:number,distance:number):number {
@@ -687,6 +693,7 @@ export class SplineAnimate extends Component {
         const baseline=this.poolRouteBaseline;
         if(baseline){this.junctionMode=baseline.mode;this.routeDestination=baseline.destination;
             this.routeDestinationProgress=baseline.progress;this.stopOnRouteArrival=baseline.stop;}
+        this._routeArrivalDirection=null;this._routeNavigationError='';
         advanceSplinePoolEpoch(this);
         this._endReachedCallbacks.clear();this._beginningReachedCallbacks.clear();this._routeArrivedCallbacks.clear();
     }
@@ -701,17 +708,17 @@ export class SplineAnimate extends Component {
     }
     public reverseTravel():void {this.resetProfileRate();this.resetPhysicalMotion();this._travelDirection=this._travelDirection===1?-1:1;this.cancelTrafficWait();this.syncSpatialTraffic();splineProximityRegistry.clearVelocity(this);}
     /** Read-only route preview for tools/gameplay. Does not move the follower. */
-    public planRouteTo(destination:SplineContainer,progress=1):SplineRoute|null{
+    public planRouteTo(destination:SplineContainer,progress=1,goalDirection?:Direction):SplineRoute|null{
         const current=this.source();
         return current?planSplineRoute(current,this.currentProgress,destination,progress,{
-            startDirection:this._travelDirection,transferPenalty:this.routeTransferPenalty,
+            startDirection:this._travelDirection,goalDirection,transferPenalty:this.routeTransferPenalty,
             costSpace:this.routeCostSpace===RouteCostSpace.World?'world':'local',
             ...(this.routeMaxWorldGap>0?{maxWorldGap:this.routeMaxWorldGap}:{})
         }):null;
     }
     /** Safe read-only explanation for reachable, no-route, or invalid topology. */
-    public inspectRouteTo(destination:SplineContainer,progress=1):SplineRouteDiagnosis{
-        return this.inspectRouteFrom(this.source()!,this.currentProgress,this._travelDirection,destination,progress);
+    public inspectRouteTo(destination:SplineContainer,progress=1,goalDirection?:Direction):SplineRouteDiagnosis{
+        return this.inspectRouteFrom(this.source()!,this.currentProgress,this._travelDirection,destination,progress,goalDirection);
     }
     /** Read-only hypothetical leg using the same routing policy as this follower. */
     public inspectRouteFrom(source:SplineContainer,sourceProgress:number,direction:Direction,destination:SplineContainer,progress=1,goalDirection?:Direction):SplineRouteDiagnosis{
@@ -722,14 +729,17 @@ export class SplineAnimate extends Component {
         });
     }
     /** Activate runtime shortest-route junction choice without changing existing modes by default. */
-    public followRouteTo(destination:SplineContainer,progress=1,stopOnArrival=this.stopOnRouteArrival):void{
+    public followRouteTo(destination:SplineContainer,progress=1,stopOnArrival=this.stopOnRouteArrival,goalDirection?:Direction):void{
+        if(goalDirection!==undefined&&(goalDirection!==1&&goalDirection!==-1||
+            stopOnArrival!==true||!Number.isFinite(progress)||progress<0||progress>1))
+            throw Error('Direction-constrained route requires direction +1/-1, valid progress and Stop On Route Arrival.');
         const nextProgress=clamp01(progress);
         // Keep the reached physical marker as a replan anchor. Explicit
         // destination changes relinquish the old queue immediately, even
         // when paused; the occupied exit is deliberately not released.
         if(this.enablePhysicalMotion&&this.junctionMode===JunctionMode.ShortestRoute&&this._trafficWait?.physicalRoute){
             if(this.routeDestination!==destination||this.routeDestinationProgress!==nextProgress||
-                this.stopOnRouteArrival!==stopOnArrival){
+                this.stopOnRouteArrival!==stopOnArrival||this._routeArrivalDirection!==(goalDirection??null)){
                 splineTrafficGate.cancelWait(this);
                 this.resetPhysicalMotion();
             }
@@ -737,6 +747,7 @@ export class SplineAnimate extends Component {
         this.routeDestination=destination;
         this.routeDestinationProgress=nextProgress;
         this.stopOnRouteArrival=stopOnArrival;
+        this._routeArrivalDirection=goalDirection??null;this._routeNavigationError='';
         this.junctionMode=JunctionMode.ShortestRoute;
         this._arrivalDelivered=null;
     }
@@ -747,8 +758,26 @@ export class SplineAnimate extends Component {
     public suspendRouteNavigation():void{this.pause();this.cancelTrafficWait();}
     public cancelRouteNavigation():void{
         this.pause();this.cancelTrafficWait();this._arrivalDelivered=null;
-        this.routeDestination=null;
+        this.routeDestination=null;this._routeArrivalDirection=null;this._routeNavigationError='';
         if(this.junctionMode===JunctionMode.ShortestRoute)this.junctionMode=JunctionMode.Off;
+    }
+    private stopConstrainedRoute(message:string):void{
+        // Only remove the pending queue; retain an occupied exit.
+        this.cancelTrafficWait();this.pause();this._routeNavigationError=message;
+    }
+    private validateConstrainedRoute(spline:SplineContainer):boolean{
+        if(this._routeArrivalDirection===null||this.junctionMode!==JunctionMode.ShortestRoute)return true;
+        if(!this.routeDestination||!this.stopOnRouteArrival||
+           !Number.isFinite(this.routeDestinationProgress)||this.routeDestinationProgress<0||this.routeDestinationProgress>1){
+            this.stopConstrainedRoute('Invalid direction-constrained route destination.');return false;
+        }
+        if(this.routeArrived){this.pause();return false;}
+        const d=this.inspectRouteFrom(spline,this.currentProgress,this._travelDirection,
+            this.routeDestination,this.routeDestinationProgress,this._routeArrivalDirection);
+        if(d.status!=='reachable'||!d.route){
+            this.stopConstrainedRoute(d.message||'Direction-constrained route is unreachable.');return false;
+        }
+        this._routeNavigationError='';return true;
     }
     private pendingRouteArrival(spline:SplineContainer):number|null{
         if(this.junctionMode!==JunctionMode.ShortestRoute||
@@ -756,8 +785,14 @@ export class SplineAnimate extends Component {
         return this.routeArrived?null:clamp01(this.routeDestinationProgress);
     }
     private notifyRouteArrival(spline:SplineContainer,progress:number,direction:Direction):void{
+        if(this._routeArrivalDirection!==null&&this.junctionMode===JunctionMode.ShortestRoute&&
+           (direction!==this._routeArrivalDirection||this._travelDirection!==direction||
+            this.routeDestination!==spline||Math.abs(this.routeDestinationProgress-progress)>1e-8||
+            !this.stopOnRouteArrival)){
+            this.stopConstrainedRoute('Direction-constrained arrival no longer matches the active destination.');return;
+        }
         // Mark delivered before callbacks, to be safe against re-entrant scripts.
-        this._arrivalDelivered={spline,progress};
+        this._arrivalDelivered={spline,progress,direction};
         const stopped=this.stopOnRouteArrival;
         if(stopped)this.playing=false;
         const payload:SplineRouteArrivalEvent={follower:this,target:this.target||this.node,
@@ -975,7 +1010,7 @@ export class SplineAnimate extends Component {
             excluded.push({junctionId:junction.node.uuid,exitIndex:current.index});
         const other=nextShortestJunctionExit(junction,entryIndex,spline,progress,
             dir,this.routeDestination,this.routeDestinationProgress,{
-                transferPenalty:this.routeTransferPenalty,
+                goalDirection:this._routeArrivalDirection??undefined,transferPenalty:this.routeTransferPenalty,
                 costSpace:this.routeCostSpace===RouteCostSpace.World?'world':'local',
                 ...(this.routeMaxWorldGap>0?{maxWorldGap:this.routeMaxWorldGap}:{}),
                 excludedExits:excluded,
@@ -1068,11 +1103,14 @@ export class SplineAnimate extends Component {
             const resolved=nextShortestJunctionExit(wait.junction,wait.entryIndex,
                 wait.source,wait.progress,wait.direction,
                 this.routeDestination,this.routeDestinationProgress,{
-                    transferPenalty:this.routeTransferPenalty,
+                    goalDirection:this._routeArrivalDirection??undefined,transferPenalty:this.routeTransferPenalty,
                     costSpace:this.routeCostSpace===RouteCostSpace.World?'world':'local',
                     ...(this.routeMaxWorldGap>0?{maxWorldGap:this.routeMaxWorldGap}:{})
                 });
-            if(resolved===null){this.cancelTrafficWait();return false;}
+            if(resolved===null){
+                if(this._routeArrivalDirection!==null){this.stopConstrainedRoute('Direction-constrained traffic replan has no valid exit.');return true;}
+                this.cancelTrafficWait();return false;
+            }
             exitIndex=resolved;
         }
         const link=wait.junction.connections[exitIndex];
@@ -1187,6 +1225,7 @@ export class SplineAnimate extends Component {
             splineProximityRegistry.clearVelocity(this);
             return;
         }
+        if(!this.validateConstrainedRoute(spline))return;
         if(this.enablePhysicalMotion){
             const error=this.physicalConfigurationError(spline);
             if(error){
@@ -1365,7 +1404,7 @@ export class SplineAnimate extends Component {
      * On Reach or mutate admission state while forecasting. */
     private physicalShortestJunction(spline:SplineContainer,from:number,dir:Direction):PhysicalJunctionStop|null{
         const route=planSplineRoute(spline,from,this.routeDestination!,this.routeDestinationProgress,{
-            startDirection:dir,transferPenalty:this.routeTransferPenalty,
+            startDirection:dir,goalDirection:this._routeArrivalDirection??undefined,transferPenalty:this.routeTransferPenalty,
             costSpace:this.routeCostSpace===RouteCostSpace.World?'world':'local',
             maxWorldGap:this.routeMaxWorldGap>0?Math.min(1e-5,this.routeMaxWorldGap):1e-5,
         });
@@ -1708,7 +1747,7 @@ export class SplineAnimate extends Component {
         const carrySettings=()=>[this.speed,this.physicalAcceleration,this.physicalDeceleration,this.physicalRollingJunctions,
             this.enableHeadway,this.headwayWorldGap,this.currentLaneId,this.trafficPriority,followerControllerRate(this),
             this.junctionMode,this.enableTrafficCapacity,this.routeDestination,this.routeDestinationProgress,
-            this.stopOnRouteArrival,this.routeTransferPenalty,this.routeCostSpace,this.routeMaxWorldGap,
+            this.stopOnRouteArrival,this._routeArrivalDirection,this.routeTransferPenalty,this.routeCostSpace,this.routeMaxWorldGap,
             this.enableProximityAvoidance,this.proximityRadius,this.proximitySafetyGap,this.proximitySweepSamples,
             this.proximityPredictAgents,this.proximityPredictionHorizon,this.proximityPredictAcceleration,
             this.proximityPredictRotationEnvelope,this.proximityUseColliderBounds,this.proximityCollider,
@@ -1781,9 +1820,9 @@ export class SplineAnimate extends Component {
             const junctionMode=this.junctionMode,capacity=this.enableTrafficCapacity,priority=this.trafficPriority,
                 rolling=this.physicalRollingJunctions;
             const routeSettings=[this.routeDestination,this.routeDestinationProgress,this.stopOnRouteArrival,
-                this.routeTransferPenalty,this.routeCostSpace,this.routeMaxWorldGap];
+                this._routeArrivalDirection,this.routeTransferPenalty,this.routeCostSpace,this.routeMaxWorldGap];
             const sameRoute=()=>routeSettings.every((v,i)=>v===[this.routeDestination,this.routeDestinationProgress,
-                this.stopOnRouteArrival,this.routeTransferPenalty,this.routeCostSpace,this.routeMaxWorldGap][i]);
+                this.stopOnRouteArrival,this._routeArrivalDirection,this.routeTransferPenalty,this.routeCostSpace,this.routeMaxWorldGap][i]);
             if(junctionMode===JunctionMode.ShortestRoute&&this.routeArrived){
                 this.playing=false;this.resetPhysicalMotion();return;
             }
@@ -2142,6 +2181,7 @@ export class SplineAnimate extends Component {
         let iterations=0;
         while(remaining>1e-8&&this.playing&&iterations++<512){
             const spline=this.source();if(!spline||spline.count<2)break;
+            if(!this.validateConstrainedRoute(spline))break;
             if(!this.enableTrafficCapacity&&this.trafficReservation)
                 splineTrafficGate.release(this);
             if(this._trafficWait){
@@ -2316,7 +2356,7 @@ export class SplineAnimate extends Component {
                         if(this.routeDestination){
                             const exit=nextShortestJunctionExit(junction,e.entry,spline,
                                 hit.progress,dir,this.routeDestination,this.routeDestinationProgress,{
-                                    transferPenalty:this.routeTransferPenalty,
+                                    goalDirection:this._routeArrivalDirection??undefined,transferPenalty:this.routeTransferPenalty,
                                     costSpace:this.routeCostSpace===RouteCostSpace.World?'world':'local',
                                     ...(this.routeMaxWorldGap>0?{maxWorldGap:this.routeMaxWorldGap}:{})
                                 });

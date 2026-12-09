@@ -378,6 +378,50 @@ try {
     assert.equal(ends,1,'Boundary event is preserved at route destination 1');
     assert(!boundaryArrival.isPlaying);
 
+
+    // Direction-constrained first-arrival command: choose a backward exit
+    // instead of the cheaper forward exit, retain existing gate semantics.
+    {
+      const alt=new SplineJunction();alt.node=new Node('direction-alt');
+      const e=new SplineJunctionLink();e.spline=a;e.progress=.8;
+      const x=new SplineJunctionLink();x.spline=b;x.progress=.9;x.exitDirection=2;
+      alt.connections=[e,x];alt.onEnable();
+      const forward=makeFollower(JunctionMode.ShortestRoute);
+      assert.equal(forward.planRouteTo(b,.4,1).steps.find(z=>z.kind==='switch').junctionId,junction.node.uuid);
+      assert.equal(forward.planRouteTo(b,.4,-1).steps.find(z=>z.kind==='switch').junctionId,alt.node.uuid);
+      const constrained=makeFollower(JunctionMode.ShortestRoute);
+      let hits=[];constrained.onRouteArrived=[p=>hits.push(p.direction)];
+      constrained.followRouteTo(b,.4,true,-1);assert.equal(constrained.routeArrivalDirection,-1);
+      constrained.update(10);assert.equal(constrained.currentSpline,b);near(constrained.currentProgress,.4);
+      assert.equal(constrained.travelDirection,-1);assert(constrained.routeArrived&&!constrained.isPlaying);
+      assert.deepEqual(hits,[-1]);constrained.play();constrained.update(1);
+      near(constrained.currentProgress,.4);assert.deepEqual(hits,[-1]);
+      constrained.cancelRouteNavigation();assert.equal(constrained.routeArrivalDirection,null);
+      constrained.onDisable();forward.onDisable();
+      const invalid=makeFollower(JunctionMode.ShortestRoute);
+      assert.throws(()=>invalid.followRouteTo(b,.4,false,-1),/Stop On Route Arrival/);
+      assert.throws(()=>invalid.followRouteTo(b,.4,true,0),/direction/);
+      invalid.followRouteTo(a,0,true,-1);invalid.update(1);
+      near(invalid.currentProgress,0);assert(!invalid.isPlaying&&!invalid.routeArrived);assert(invalid.routeNavigationError);
+      invalid.followRouteTo(a,.3,true);assert.equal(invalid.routeArrivalDirection,null);assert.equal(invalid.routeNavigationError,'');
+      invalid.play();invalid.update(3);assert(invalid.routeArrived);invalid.onDisable();
+      const {splineTrafficGate:directionGate}=require(path.join(out,'Core','SplineTrafficGate.js'));
+      const {JunctionTrafficSignal:DirectionSignal}=require(path.join(out,'Components','SplineJunction.js'));
+      x.maxFollowers=1;alt.setTrafficSignal(1,DirectionSignal.Red);
+      const waiting=makeFollower(JunctionMode.ShortestRoute);waiting.enableTrafficCapacity=true;
+      waiting.followRouteTo(b,.4,true,-1);waiting.update(10);
+      assert(waiting.isWaitingForTraffic);near(waiting.currentProgress,.8);assert.equal(directionGate.waiting(alt,1),1);
+      alt.setTrafficSignal(1,DirectionSignal.Green);waiting.update(10);
+      assert(waiting.routeArrived&&waiting.travelDirection===-1);assert.equal(directionGate.count(alt,1),1);
+      waiting.cancelRouteNavigation();assert.equal(directionGate.count(alt,1),1);
+      waiting.onDisable();assert.equal(directionGate.count(alt,1),0);
+      const changed=makeFollower(JunctionMode.ShortestRoute);changed.enableTrafficCapacity=true;
+      alt.setTrafficSignal(1,DirectionSignal.Red);changed.followRouteTo(b,.4,true,-1);changed.update(10);
+      assert(changed.isWaitingForTraffic);x.exitDirection=1;
+      changed.update(1);assert(!changed.isPlaying&&!changed.routeArrived&&!changed.isWaitingForTraffic);
+      near(changed.currentProgress,.8);assert.equal(directionGate.waiting(alt,1),0);
+      changed.onDisable();alt.onDisable();
+    }
     const legacyArrival=makeFollower(JunctionMode.Off);
     legacyArrival.routeDestination=a;
     legacyArrival.routeDestinationProgress=.3;
@@ -832,7 +876,7 @@ try {
       short.update(1);near(short.target.worldPosition.x,6);near(short.currentPhysicalSpeed,0);short.onDisable();
       dst.evaluateWorldPosition=p=>new Vec3(5+p*10,0,0);dstRevision++;
       // ShortestRoute with a destination in the middle of the next spline.
-      const routed=make();routed.followRouteTo(dst,.3,true);
+      const routed=make();routed.followRouteTo(dst,.3,true,1);
       let arrived=0;routed.onRouteArrived=[e=>{arrived++;near(e.progress,.3);}];
       gate.setTrafficSignal(1,PhysicalSignal.Red);
       routed.update(5);assert(routed.isWaitingForTraffic&&routed.isPlaying);
@@ -840,7 +884,7 @@ try {
       gate.setTrafficSignal(1,PhysicalSignal.Green);
       routed.update(.1);assert.equal(routed.currentSpline,dst);
       routed.update(5);near(routed.target.worldPosition.x,8);near(routed.currentPhysicalSpeed,0);
-      assert(!routed.isPlaying&&routed.routeArrived);assert.equal(arrived,1);
+      assert(!routed.isPlaying&&routed.routeArrived);assert.equal(arrived,1);assert.equal(routed.routeArrivalDirection,1);
       routed.update(1);assert.equal(arrived,1);routed.onDisable();
       // Rolling ShortestRoute uses the actual interior destination as its
       // braking boundary, not the end of the destination spline.

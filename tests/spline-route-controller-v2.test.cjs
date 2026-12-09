@@ -213,6 +213,13 @@ try{
    const suffix=r.prepareOptimizedWaypointOrder(1);assert.deepEqual(suffix.order,[2,1]);
    assert.equal(r.applyOptimizedWaypointOrder(suffix).status,'applied');assert.deepEqual(r.waypoints,[prefix,rowB,rowA]);
   }
+  // An externally constrained command with the same destination is not
+  // owned by the ordinary itinerary controller.
+  {
+   const f=new SplineAnimate(),r=new SplineRouteController();r.follower=f;r.waypoints=[w(a)];
+   assert(r.startRoute());f.routeArrivalDirection=-1;r.lateUpdate(0);
+   assert.equal(r.state,'failed');assert.equal(f.cancels,0);assert.equal(f.routeDestination,a);
+  }
   // Group shares the same ownership lease, and does not mutate route settings.
   const {SplineGroupController}=require(dir+'/Components/SplineGroupController.js');
   const {followerControllerRate,followerControllerOwner}=require(dir+'/Core/SplineFollowerControlRegistry.js');

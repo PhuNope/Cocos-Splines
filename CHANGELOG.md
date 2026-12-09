@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add explicit runtime first-arrival direction constraints to single-leg follower route commands, including traffic replans and physical route forecasting.
+
 - Add explicit guarded runtime preparation/application of unconstrained optimized waypoint order without starting or modifying active routes.
 
 - Add opt-in first-arrival direction constraints for optimized itinerary previews and retain ES2020 compatibility.

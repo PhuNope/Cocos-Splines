@@ -181,7 +181,7 @@ export class SplineRouteController extends Component {
     private ownsCommand():boolean{
         const f=this.driven,w=this.itinerary[this.index];
         return !!f&&!!w&&followerControllerOwner(f)===this&&f.junctionMode===JunctionMode.ShortestRoute&&
-            f.routeDestination===w.spline&&f.routeDestinationProgress===w.progress&&f.stopOnRouteArrival;
+            f.routeDestination===w.spline&&f.routeDestinationProgress===w.progress&&f.stopOnRouteArrival&&f.routeArrivalDirection==null;
     }
     private release(cancel:boolean):void{
         const f=this.driven;
