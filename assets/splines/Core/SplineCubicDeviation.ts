@@ -286,6 +286,13 @@ const rangeKey=(r:CubicRange)=>numberKey(r.from)+':'+numberKey(r.to);
 function cachePut<T>(map:Map<string,T>,key:string,value:T,capacity:number):void {
     if(map.size<capacity)map.set(key,value);
 }
+/** Optional per-target-span cache eligibility. Validate sparse arrays too;
+ * masks are advisory only and never change correspondence/proof coverage. */
+function validateSpanCacheMask(mask:readonly boolean[]|undefined,count:number):void{
+    if(mask!==undefined&&(!Array.isArray(mask)||mask.length!==count||
+        !Array.from(mask).every(value=>typeof value==='boolean')))
+        throw Error('Invalid target span cache eligibility mask.');
+}
 /** A bounded per-operation session, with immutable source snapshot and
  * fixed tolerance, depth, closed flag and metric. No caller-supplied
  * cache entries. Logical visited counts and budgets remain identical
@@ -302,14 +309,14 @@ export function createPiecewiseDeviationSession(source:readonly CubicControls[],
     const cache:ProofCache={capacity:deferFirst?0:capacity,source:new Map(),proof:new Map(),
         stats:{sourceHits:0,sourceMisses:0,proofHits:0,proofMisses:0,computedNodes:0,sourceEntries:0,proofEntries:0,capacity}};
     return {
-        bound(target:readonly CubicControls[],pieces:readonly CubicCorrespondencePiece[],budget=maxNodes,allowCache=true):PiecewiseDeviationBound {
+        bound(target:readonly CubicControls[],pieces:readonly CubicCorrespondencePiece[],budget=maxNodes,allowCache=true,spanCacheMask?:readonly boolean[]):PiecewiseDeviationBound {
             if(typeof allowCache!=='boolean')throw Error('Invalid proof cache eligibility.');
             // Suspend both lookup and admission for a non-reusable candidate,
             // but preserve previously admitted entries and logical counters.
             const previousCapacity=cache.capacity;
             if(!allowCache)cache.capacity=0;
             try{
-                const result=boundPiecewiseImpl(snapshot,target,pieces,tolerance,{closed,worldLinear:matrix,maxDepth,maxNodes:budget},cache);
+                const result=boundPiecewiseImpl(snapshot,target,pieces,tolerance,{closed,worldLinear:matrix,maxDepth,maxNodes:budget},cache,spanCacheMask);
                 // A second valid invocation is the first opportunity to admit
                 // entries in deferred mode. No first-call keys retained.
                 cache.capacity=capacity;
@@ -329,11 +336,12 @@ export function boundPiecewiseCubicDeviation(source:readonly CubicControls[],tar
     return boundPiecewiseImpl(source,target,pieces,tolerance,options);
 }
 function boundPiecewiseImpl(source:readonly CubicControls[],target:readonly CubicControls[],
-    pieces:readonly CubicCorrespondencePiece[],tolerance:number,options:PiecewiseDeviationOptions,cache?:ProofCache):PiecewiseDeviationBound {
+    pieces:readonly CubicCorrespondencePiece[],tolerance:number,options:PiecewiseDeviationOptions,cache?:ProofCache,spanCacheMask?:readonly boolean[]):PiecewiseDeviationBound {
     const {maxDepth,maxNodes}=validatedBudget(tolerance,options);
     const matrix=options.worldLinear===undefined?undefined:snapshotAffineLinear(options.worldLinear);
     if(options.closed!==undefined&&typeof options.closed!=='boolean')throw Error('Invalid closed correspondence flag.');
     validatePath(source,options.closed===true);validatePath(target,options.closed===true);
+    validateSpanCacheMask(spanCacheMask,target.length);
     if(!Array.isArray(pieces)||pieces.length<1||pieces.length>65536)throw Error('Invalid cubic correspondence piece count.');
     validateCoverage(pieces,'source',source.length);validateCoverage(pieces,'target',target.length);
     if(pieces.some(p=>p.source.from===p.source.to&&p.target.from===p.target.to))
@@ -343,14 +351,15 @@ function boundPiecewiseImpl(source:readonly CubicControls[],target:readonly Cubi
         ({status,reason,visited,lowerSquared,upperSquared:status==='within'?upperSquared:null,
             pieces:pieces.length,examinedPieces,witnessPiece});
     let unresolved:CubicDeviationBound['reason']|null=null;
-    const targetKeys=cache&&cache.capacity>0?target.map(controlsKey):undefined;
+    const targetKeys=cache&&cache.capacity>0?target.map((c,i)=>!spanCacheMask||spanCacheMask[i]?controlsKey(c):undefined):undefined;
     const workspace:SubdivisionWorkspace={};
     for(let i=0;i<pieces.length;i++){
         if(visited>=maxNodes)return result('unresolved','budget');
         const {source:a,target:b}=pieces[i];
-        const sourceKey=targetKeys?a.segment+':'+rangeKey(a):'';
-        const proofKey=targetKeys?sourceKey+'|'+targetKeys[b.segment]+'|'+rangeKey(b):'';
-        const hit=targetKeys?cache!.proof.get(proofKey):undefined;
+        const targetKey=targetKeys?.[b.segment],eligible=targetKey!==undefined;
+        const sourceKey=eligible?a.segment+':'+rangeKey(a):'';
+        const proofKey=eligible?sourceKey+'|'+targetKey+'|'+rangeKey(b):'';
+        const hit=eligible?cache!.proof.get(proofKey):undefined;
         let bound:CubicDeviationBound;
         if(hit&&hit.visited<=maxNodes-visited){
             // Charge logical visits even on a hit; preserve proof order and
@@ -358,19 +367,19 @@ function boundPiecewiseImpl(source:readonly CubicControls[],target:readonly Cubi
             cache!.stats.proofHits++;bound=hit;
         }else{
             if(cache)cache.stats.proofMisses++;
-            let x=targetKeys?cache!.source.get(sourceKey):undefined;
+            let x=eligible?cache!.source.get(sourceKey):undefined;
             if(x)cache!.stats.sourceHits++;
             else{
                 if(cache)cache.stats.sourceMisses++;
                 x=restrict(source[a.segment],a.from,a.to);
-                if(targetKeys)cachePut(cache!.source,sourceKey,x,cache!.capacity);
+                if(eligible)cachePut(cache!.source,sourceKey,x,cache!.capacity);
             }
             const y=restrict(target[b.segment],b.from,b.to);
             const delta=x.map((p,k)=>p.map((v,j)=>intervalDifference(v,y[k][j])) as unknown as IPoint) as unknown as ICubic;
             bound=boundDifference(matrix?transformDifference(delta,matrix):delta,tolerance,maxDepth,maxNodes-visited,workspace);
             if(cache)cache.stats.computedNodes+=bound.visited;
             // Incomplete/budget-specific results cannot be replayed.
-            if(targetKeys&&bound.status!=='unresolved')cachePut(cache!.proof,proofKey,bound,cache!.capacity);
+            if(eligible&&bound.status!=='unresolved')cachePut(cache!.proof,proofKey,bound,cache!.capacity);
         }
         visited+=bound.visited;examinedPieces++;
         lowerSquared=Math.max(lowerSquared,bound.lowerSquared);
@@ -537,18 +546,21 @@ export function createArcCorrespondenceSession(lut:ArcLUT,capacity=32768,deferFi
         return data;
     }
     return {
-        build(targetDistances:readonly number[],allowCache=true):ArcCorrespondence {
+        build(targetDistances:readonly number[],allowCache=true,spanCacheMask?:readonly boolean[]):ArcCorrespondence {
             if(typeof allowCache!=='boolean')throw Error('Invalid arc cache eligibility.');
-            validateArcTargets(grid,targetDistances);calls++;
-            if(!allowCache||capacity===0||(deferFirst&&calls===1)||hasStationary||targetDistances.some((d,i)=>i>0&&d===targetDistances[i-1])){
+            validateArcTargets(grid,targetDistances);
+            validateSpanCacheMask(spanCacheMask,targetDistances.length-1);calls++;
+            if(!allowCache||(spanCacheMask&&!spanCacheMask.some(Boolean))||capacity===0||(deferFirst&&calls===1)||hasStationary||targetDistances.some((d,i)=>i>0&&d===targetDistances[i-1])){
                 fallbackCalls++;
                 const result=buildArcCubicCorrespondence(grid,targetDistances);
                 builtPieces+=result.pieces.length;return result;
             }
             const pieces:CubicCorrespondencePiece[]=[],targetCount=targetDistances.length-1;
             for(let i=0;i<targetCount;i++){
-                const lo=targetDistances[i],hi=targetDistances[i+1],key=numberKey(lo)+':'+numberKey(hi);
-                const block=blocks.get(key);
+                const lo=targetDistances[i],hi=targetDistances[i+1];
+                const eligible=!spanCacheMask||spanCacheMask[i];
+                const key=eligible?numberKey(lo)+':'+numberKey(hi):'';
+                const block=eligible?blocks.get(key):undefined;
                 if(block){
                     const count=block.length/stride;
                     spanHits++;reusedPieces+=count;
@@ -557,10 +569,12 @@ export function createArcCorrespondenceSession(lut:ArcLUT,capacity=32768,deferFi
                         pieces.push({source:{segment:block[j],from:block[j+1],to:block[j+2]},
                             target:{segment:i,from:block[j+3],to:block[j+4]}});
                 }else{
-                    spanMisses++;
+                    // Only eligible cache lookups count as span misses;
+                    // all actual construction still charges builtPieces.
+                    if(eligible)spanMisses++;
                     const offset=pieces.length,count=appendSpan(lo,hi,i,pieces);
                     builtPieces+=count;
-                    if(storedPieces+count<=capacity){
+                    if(eligible&&storedPieces+count<=capacity){
                         blocks.set(key,packSpan(pieces,offset,count));storedPieces+=count;
                     }
                 }

@@ -234,8 +234,9 @@ export interface AdaptiveResampleOptions {
     /** Maximum stored correspondence pieces; zero selects original sweep. Omit for workload-aware default. */
     correspondenceCachePieces?:number;
     /** Adaptive (default) skips first candidate; overlap also skips candidates
-     * with no unchanged adjacent boundary pair. Experimental Core policy. */
-    cacheAdmission?:'adaptive'|'eager'|'overlap';
+     * with no unchanged adjacent boundary pair. stableSpans limits lookup
+     * and admission to exactly matching spans. Experimental Core policies. */
+    cacheAdmission?:'adaptive'|'eager'|'overlap'|'stableSpans';
 }
 export interface AdaptiveResampleResult extends ResampleResult {
     continuousBound:PiecewiseDeviationBound;
@@ -274,6 +275,20 @@ function hasSharedCandidateSpan(previous:readonly number[],current:readonly numb
     }
     return false;
 }
+/** One eligibility bit per current span. Exact ordered boundary comparison
+ * preserves shifted target indices and does not confuse shared endpoints
+ * with shared spans. Previous candidate is a detached completed snapshot. */
+function stableCandidateSpanMask(previous:readonly number[],current:readonly number[]):boolean[]{
+    const mask=Array<boolean>(current.length-1).fill(false);
+    let a=0,b=0;
+    while(a+1<previous.length&&b+1<current.length){
+        if(previous[a]===current[b]&&previous[a+1]===current[b+1])mask[b]=true;
+        if(previous[a+1]<current[b+1])a++;
+        else if(previous[a+1]>current[b+1])b++;
+        else{a++;b++;}
+    }
+    return mask;
+}
 export function adaptiveResampleSpline(source:readonly M.KnotData[],closed:boolean,
     options:AdaptiveResampleOptions):AdaptiveResampleResult {
     if(typeof closed!=='boolean'||!Array.isArray(source)||source.length<(closed?3:2)||source.length>512||
@@ -302,7 +317,7 @@ export function adaptiveResampleSpline(source:readonly M.KnotData[],closed:boole
     if(!Number.isFinite(length)||length<=1e-6)throw Error('Cannot adaptively resample zero-length or invalid spline.');
     const sourceControls=Array.from({length:segments},(_,i)=>M.segment(lut.knots,i,closed));
     const admission=options.cacheAdmission??'adaptive';
-    if(admission!=='adaptive'&&admission!=='eager'&&admission!=='overlap')throw Error('Invalid Adaptive cache admission policy.');
+    if(admission!=='adaptive'&&admission!=='eager'&&admission!=='overlap'&&admission!=='stableSpans')throw Error('Invalid Adaptive cache admission policy.');
     const deferFirst=admission!=='eager';
     const capacity=deferFirst?adaptiveCacheCapacity(steps*segments,maxProofWork):{proofEntries:4096,correspondencePieces:32768};
     const arcSession=createArcCorrespondenceSession(lut,options.correspondenceCachePieces??capacity.correspondencePieces,deferFirst);
@@ -338,8 +353,9 @@ export function adaptiveResampleSpline(source:readonly M.KnotData[],closed:boole
         // Only exact adjacent spans shared with the immediately previous
         // completed candidate indicate likely reuse. A split/merge of the
         // entire path often offers none. Opt-in; do not alter default policy.
-        const allowCache=admission!=='overlap'||hasSharedCandidateSpan(previousCandidate,candidate);
-        const correspondence=arcSession.build(candidate,allowCache);
+        const spanCacheMask=admission==='stableSpans'?stableCandidateSpanMask(previousCandidate,candidate):undefined;
+        const allowCache=spanCacheMask?spanCacheMask.some(Boolean):admission!=='overlap'||hasSharedCandidateSpan(previousCandidate,candidate);
+        const correspondence=arcSession.build(candidate,allowCache,spanCacheMask);
         const remaining=maxProofWork-proofWork;
         if(correspondence.pieces.length>Math.min(remaining,65535))
             throw Error('Adaptive Resample proof work budget exhausted; tolerance not proved.');
@@ -369,8 +385,8 @@ export function adaptiveResampleSpline(source:readonly M.KnotData[],closed:boole
             if(i<0||i>=knots.length)throw Error('Missing adaptive protected corner.');
             verifyAdaptiveCornerDirections(anchor,targetControls[(i+spanCount-1)%spanCount],targetControls[i],matrix);
         }
-        const proof=proofSession.bound(targetControls,correspondence.pieces,Math.min(65535,remaining),allowCache);
-        if(admission==='overlap')previousCandidate=candidate.slice();
+        const proof=proofSession.bound(targetControls,correspondence.pieces,Math.min(65535,remaining),allowCache,spanCacheMask);
+        if(admission==='overlap'||admission==='stableSpans')previousCandidate=candidate.slice();
         proofNodes+=proof.visited;proofWork+=Math.max(proof.visited,correspondence.pieces.length);
         return {knots,count,spanCount,targetControls,correspondence,proof};
     }

@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add opt-in stable-span cache admission masks for Adaptive Resample and paired retention/performance benchmark.
+
 - Fix adaptive policy benchmark classification of source-only interval reuse; report stable proof/span work savings separately.
 
 - Extend Adaptive Resample policy benchmark with stable-span reuse workloads and paired observations; retain existing cache default.

@@ -301,6 +301,43 @@ try{
   assert.deepEqual(deferred.bound(target,two),baseline);
   assert(deferred.stats().proofEntries>0);
  }
+ // Per-target-span mask: bypass changed spans even if their data is
+ // already cached. Stable spans are matched by current target index.
+ {
+  const p=createPiecewiseDeviationSession(source,1e-8,{},128);
+  assert.deepEqual(p.bound(target,two,8191,true,[true,false]),proof);
+  assert.equal(p.stats().proofEntries,1);assert.equal(p.stats().sourceEntries,1);
+  assert.deepEqual(p.bound(target,two,8191,true,[true,false]),proof);
+  assert.equal(p.stats().proofHits,1);
+  assert.deepEqual(p.bound(target,two,8191,true,[false,true]),proof);
+  assert.equal(p.stats().proofEntries,2);assert.equal(p.stats().proofHits,1);
+  assert.deepEqual(p.bound(target,two,8191,true,[false,false]),proof);
+  assert.equal(p.stats().proofHits,1);
+  assert.deepEqual(p.bound(shifted,two,8191,true,[true,false]),shiftedExpected);
+  assert.deepEqual(p.bound(target,two,1,true,[true,false]),piecewise(source,target,two,1e-8,{maxNodes:1}));
+  for(const invalid of [null,[],[true],[true,1],Array(2)]){
+   const before=p.stats();assert.throws(()=>p.bound(target,two,8191,true,invalid),/mask/);
+   assert.deepEqual(p.stats(),before);
+  }
+  const arc=createArcCorrespondenceSession(nonDyadic,128);
+  const expected=arcPairs(nonDyadic,bounds);
+  const count=expected.pieces.filter(p=>p.target.segment===1).length;
+  assert.deepEqual(arc.build(bounds,true,[false,true,false]),expected);
+  assert.equal(arc.stats().entries,1);assert.equal(arc.stats().storedPieces,count);
+  assert.equal(arc.stats().spanMisses,1);
+  const shiftedBounds=[0,.5,...bounds.slice(1)];
+  assert.deepEqual(arc.build(shiftedBounds,true,[false,false,true,false]),arcPairs(nonDyadic,shiftedBounds));
+  assert.equal(arc.stats().spanHits,1);assert.equal(arc.stats().reusedPieces,count);
+  assert.deepEqual(arc.build(bounds,true,[false,false,false]),expected);
+  assert.equal(arc.stats().fallbackCalls,1);assert.equal(arc.stats().storedPieces,count);
+  for(const invalid of [null,[],[true,false,1],Array(3)]){
+   const before=arc.stats();assert.throws(()=>arc.build(bounds,true,invalid),/mask/);
+   assert.deepEqual(arc.stats(),before);
+  }
+  const stationary=createArcCorrespondenceSession(flatLut,128);
+  assert.deepEqual(stationary.build([0,0,3,3],true,[true,false,true]),flat);
+  assert.equal(stationary.stats().storedPieces,0);
+ }
  // Explicit affine linear metric is applied to the interval difference.
  const matrix=[0,-3,0,2,0,0,0,0,.5];
  const offset=[v(1),v(1),v(1),v(1)];

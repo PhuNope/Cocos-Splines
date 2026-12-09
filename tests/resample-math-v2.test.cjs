@@ -280,6 +280,15 @@ try{
   assert.deepEqual(withoutCache(adaptiveResampleSpline(rounded,false,{...options,cacheAdmission:'overlap'})),
    withoutCache(adaptiveResampleSpline(rounded,false,options)));
  }
+ const stable=adaptiveResampleSpline(rounded,false,{tolerance:.05,cacheAdmission:'stableSpans'});
+ assert.deepEqual(withoutCache(stable),withoutCache(lazy));
+ assert.deepEqual(adaptiveResampleSpline(rounded,false,{tolerance:.05,cacheAdmission:'stableSpans'}),stable);
+ for(const opts of [{tolerance:.05,maxRefinementAttempts:0},{tolerance:.05,proofCacheEntries:0,correspondenceCachePieces:0},
+  {tolerance:.05,proofCacheEntries:1,correspondenceCachePieces:1},
+  {tolerance:.1,space:'world',worldLinear}]){
+  assert.deepEqual(withoutCache(adaptiveResampleSpline(rounded,false,{...opts,cacheAdmission:'stableSpans'})),
+   withoutCache(adaptiveResampleSpline(rounded,false,opts)));
+ }
  const noCaches=adaptiveResampleSpline(rounded,false,{tolerance:.05,proofCacheEntries:0,correspondenceCachePieces:0});
  assert.deepEqual(withoutCache(lazy),withoutCache(noCaches));
  assert.equal(noCaches.adaptiveCache.proofEntries,0);assert.equal(noCaches.correspondenceCache.storedPieces,0);

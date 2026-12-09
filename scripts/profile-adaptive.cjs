@@ -65,6 +65,7 @@ const variants={
  eagerBoth:{cacheAdmission:'eager'},
  deferredFixed:{proofCacheEntries:4096,correspondenceCachePieces:32768},
  overlap:{cacheAdmission:'overlap'},
+ stableSpans:{cacheAdmission:'stableSpans'},
  complete:{}
 };
 const omitCache=({adaptiveCache,correspondenceCache,...value})=>value;
@@ -165,7 +166,7 @@ try{
  for(const s of scenarios){
   const original=JSON.stringify(s.source),options={tolerance:s.tolerance,samplesPerCurve:steps,
    cornerAngleDegrees:s.cornerAngleDegrees??45,...(s.worldLinear?{space:'world',worldLinear:s.worldLinear}:{})};
-  const timings={seed:[],complete:[],uncached:[],proofOnly:[],correspondenceOnly:[],eagerBoth:[],deferredFixed:[],overlap:[],readback:[]};
+  const timings={seed:[],complete:[],uncached:[],proofOnly:[],correspondenceOnly:[],eagerBoth:[],deferredFixed:[],overlap:[],stableSpans:[],readback:[]};
   let variantReference;
   let reference,seedReference,readbackReference;
   // One warmup, then three measured independent runs. Every run uses
@@ -228,11 +229,12 @@ try{
     // These dense analytic lobes exercise a full-path split followed by
     // merge trial. There is no unchanged adjacent boundary pair between
     // consecutive candidates in this measured fixture.
-    const gated=values.overlap;
+    for(const gated of [values.overlap,values.stableSpans]){
     assert.equal(gated.adaptiveCache.proofEntries,0,s.name+' overlap admission');
     assert.equal(gated.adaptiveCache.sourceEntries,0);
     assert.equal(gated.correspondenceCache.storedPieces,0);
     assert.equal(gated.correspondenceCache.fallbackCalls,gated.correspondenceCache.calls);
+    }
    }
    if(s.reuseGate){
     // Verify the workload actually exercises stable span reuse, not merely
@@ -243,6 +245,11 @@ try{
     assert(values.overlap.adaptiveCache.proofHits>0,s.name+' complete proof reuse');
     assert(values.overlap.adaptiveCache.computedNodes<uncached.adaptiveCache.computedNodes);
     assert(values.overlap.correspondenceCache.builtPieces<uncached.correspondenceCache.builtPieces);
+    const stable=values.stableSpans;
+    assert(stable.adaptiveCache.proofHits>0,s.name+' stable-span proof reuse');
+    assert(stable.correspondenceCache.spanHits>0,s.name+' stable-span correspondence reuse');
+    assert(stable.adaptiveCache.computedNodes<uncached.adaptiveCache.computedNodes);
+    assert(stable.correspondenceCache.builtPieces<uncached.correspondenceCache.builtPieces);
    }
    if(s.linearGate){
     assert.equal(result.adaptiveCache.sourceEntries,0,s.name+' first proof must not retain source cache');
@@ -276,7 +283,8 @@ try{
     calls:v.correspondenceCache.calls,sourceHits:v.adaptiveCache.sourceHits,
     proofHits:v.adaptiveCache.proofHits,spanHits:v.correspondenceCache.spanHits}))),
    overlapComparison:comparePaired(timings.complete,timings.overlap),
-   pairedTimingsMs:{adaptive:timings.complete.slice(),overlap:timings.overlap.slice()},
+   stableSpanComparison:comparePaired(timings.complete,timings.stableSpans),
+   pairedTimingsMs:{adaptive:timings.complete.slice(),overlap:timings.overlap.slice(),stableSpans:timings.stableSpans.slice()},
    comparison:Object.fromEntries(Object.keys(variants).map(name=>{
     const value=variantReference[name],median=stats(timings[name]).medianMs;
     return [name,{medianMs:median,speedup:ratio(stats(timings.uncached).medianMs,median),
@@ -305,12 +313,12 @@ try{
   'Node headless only; timing is observational, not a native Creator SLA.',
   'Speedup = uncached median / variant median. Above 1 is faster; below 1 is slower.',
   'Same-run comparisons, rotating order, three measured rounds per variant.','',
-  '| Scenario | Uncached ms | Eager proof ms | Eager arc ms | Eager both ms | Deferred fixed ms | Workload-aware ms | Overlap ms | Adaptive speedup | Proof nodes saved | Pieces saved |',
-  '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|'];
+  '| Scenario | Uncached ms | Eager proof ms | Eager arc ms | Eager both ms | Deferred fixed ms | Workload-aware ms | Overlap ms | Stable spans ms | Adaptive speedup | Proof nodes saved | Pieces saved |',
+  '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|'];
  for(const [name,row] of Object.entries(report)){
   const c=row.comparison,u=c.uncached,b=c.complete;
   md.push('| '+[name,fmt(u.medianMs),fmt(c.proofOnly.medianMs),fmt(c.correspondenceOnly.medianMs),
-   fmt(c.eagerBoth.medianMs),fmt(c.deferredFixed.medianMs),fmt(b.medianMs),fmt(c.overlap.medianMs),fmt(b.speedup),u.computedNodes-b.computedNodes,u.builtPieces-b.builtPieces].join(' | ')+' |');
+   fmt(c.eagerBoth.medianMs),fmt(c.deferredFixed.medianMs),fmt(b.medianMs),fmt(c.overlap.medianMs),fmt(c.stableSpans.medianMs),fmt(b.speedup),u.computedNodes-b.computedNodes,u.builtPieces-b.builtPieces].join(' | ')+' |');
  }
  md.push('','## Overlap policy — paired rounds','','Candidate/default ratio below 1 is faster. Five percent descriptive margin; no timing threshold gates CI.','',
   'Stable reuse means a complete proof hit or an arc span hit; source-only interval hits are reported separately.','',
@@ -326,6 +334,12 @@ try{
   md.push('| '+[name,u.computedNodes+' → '+o.computedNodes,u.builtPieces+' → '+o.builtPieces,
    o.sourceHits+' / '+o.proofHits+' / '+o.spanHits].join(' | ')+' |');
  }
+ md.push('','### Stable spans — paired comparison and cache retention','','| Workload | Ratio vs adaptive | Observation | Proof entries overlap → stable | Arc pieces retained overlap → stable | Proof hits stable | Span hits stable |','|---|---:|---|---:|---:|---:|---:|');
+ for(const [name,row] of Object.entries(report)){
+  const p=row.stableSpanComparison,o=row.comparison.overlap,s=row.comparison.stableSpans;
+  md.push('| '+[name,fmt(p.medianRatio),p.observation,o.proofEntries+' → '+s.proofEntries,
+   o.storedPieces+' → '+s.storedPieces,s.proofHits,s.spanHits].join(' | ')+' |');
+ }
  md.push('',policyReview.recommendation+': '+policyReview.reason,'');
  md.push('','## Subdivision microprofile','',
   '| Case | Nested reference ms | Workspace ms | Speedup |','|---|---:|---:|---:|');
@@ -336,7 +350,7 @@ try{
  md.push('','## Arc correspondence allocation microprofile','','| Case | Object-cache ms | Packed-cache ms | Speedup | Miss piece/range objects (reference → packed) | Packed numeric payload bytes |','|---|---:|---:|---:|---:|---:|');
  for(const [name,row] of Object.entries(correspondence))md.push('| '+[name,fmt(row.latency.reference.medianMs),fmt(row.latency.packed.medianMs),fmt(row.speedup),row.missPieceObjects.reference+' → '+row.missPieceObjects.packed,row.packedNumericPayloadBytes].join(' | ')+' |');
  md.push('','Object counts are structural counts on cache misses only. Numeric payload excludes typed array, Map and engine overhead; not a heap measurement.','Every cache variant and subdivision reference must produce identical proof results. Cache entry counts are not measured heap bytes.',
-  'Default adaptive admission skips storing first-candidate results; eager variants preserve the previous policy for comparison. Workload-aware default caps use source cell count and logical work budget; deferred fixed isolates capacity effects. Experimental overlap skips lookup/admission when the immediately preceding completed candidate shares no exact adjacent span; default remains unchanged.','');
+  'Default adaptive admission skips storing first-candidate results; eager variants preserve the previous policy for comparison. Workload-aware default caps use source cell count and logical work budget; deferred fixed isolates capacity effects. Experimental overlap skips lookup/admission when the immediately preceding completed candidate shares no exact adjacent span; stableSpans gates each target span independently. Default remains unchanged.','');
  const summary=md.join('\n');
  fs.writeFileSync(path.join(root,'builds','adaptive-profile-v2.md'),summary);
  if(process.env.GITHUB_STEP_SUMMARY)fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,summary);
