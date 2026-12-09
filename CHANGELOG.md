@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add opt-in differential side normals for Geometry Graph Ribbon and Extrude, preserving topology and hard profile bands.
+
 - Correct reflected Geometry Graph Ribbon side/cap winding and normals without changing standalone Road defaults; expand mirrored roll regression.
 
 - Add independent roll mesh regression, preset evaluation, branch-cache rollback and bounded 2/16-key headless profiling.

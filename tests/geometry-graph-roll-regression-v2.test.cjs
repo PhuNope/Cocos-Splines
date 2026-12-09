@@ -159,6 +159,65 @@ try{
   assert.deepEqual(fixed.positions,legacy.positions);assert.deepEqual(fixed.uvs,legacy.uvs);
   assert.notDeepEqual(fixed.indices,legacy.indices);meshAudit(fixed);
  }
+ // Differential shading: two full turns over a straight, short centerline.
+ // Analytic swept surface tangent is dP/dz=(-k*y,k*x,1).
+ {
+  const editor=require(root+'/dist/SplineGeometryGraphVisualModel.js');
+  const frames=Array.from({length:257},(_,i)=>{
+   const z=8*i/256;return {position:v(0,0,z),right:v(1),up:v(0,1),forward:v(0,0,1),distance:z};
+  });
+  const twist=[{progress:0,degrees:0},{progress:1,degrees:720}],ctx=context(frames,false,'differential');
+  for(const generator of [generators[0],generators[2]]){
+   const raw=graph(generator,twist),opt=graph({...generator,surfaceNormalMode:1},twist);
+   const legacy=run(raw,ctx),fixed=run(opt,ctx);
+   assert.deepEqual(run(graph({...generator,surfaceNormalMode:0},twist),ctx),legacy);
+   for(const stream of ['positions','indices','uvs'])assert.deepEqual(fixed[stream],legacy[stream]);
+   const sideCount=fixed.bands*frames.length*2;
+   assert.deepEqual(fixed.normals.slice(sideCount*3),legacy.normals.slice(sideCount*3),'caps untouched');
+   const k=Math.PI/2;
+   for(let band=0;band<fixed.bands;band++){
+    const base=band*frames.length*2+128*2;
+    const edge=sub(xyz(fixed.positions,base+1),xyz(fixed.positions,base));
+    for(const idx of [base,base+1]){
+     const [x,y]=xyz(fixed.positions,idx),tangent=[-k*y,k*x,1];
+     const n=xyz(fixed.normals,idx);
+     assert(Math.abs(dot(n,tangent))<.001,'analytic longitudinal tangent orthogonality');
+     assert(Math.abs(dot(n,edge))<1e-7,'cross-section tangent orthogonality');
+     assert(Math.abs(Math.hypot(...n)-1)<1e-7);
+    }
+   }
+   assert.notDeepEqual(fixed.normals,legacy.normals);
+   const reflected=frames.map(f=>({...f,right:v(-1)}));
+   const mirrored=run(opt,context(reflected,false,'mirrored-differential'));
+   closeArray(mirrored.normals,fixed.normals.map((x,i)=>i%3===0?-x:x));
+   meshAudit(fixed);meshAudit(mirrored);
+   const closed=run(graph({...generator,surfaceNormalMode:1},keys,1),context(loop(257),true,'closed-differential'));
+   seamAudit(closed,generator.type);meshAudit(closed);
+   const r=new GeometryGraphRunner();
+   r.evaluate(compileGeometryGraph(raw),ctx);r.evaluate(compileGeometryGraph(opt),ctx);
+   assert.deepEqual(r.metrics,{computed:2,reused:2,nodes:4});
+   const json=editor.applyGraphEdit(JSON.stringify(raw),'param',{id:'geometry',key:'surfaceNormalMode',value:1});
+   assert.equal(editor.parseGraph(json).map.get('geometry').surfaceNormalMode,1);
+   assert.match(editor.renderNodeParameters(json,'geometry'),/Differential/);
+   for(const bad of [null,true,'1',.5,2]){
+    const invalid=graph({...generator,surfaceNormalMode:bad},twist);
+    assert.throws(()=>compileGeometryGraph(invalid));assert.throws(()=>editor.parseGraph(JSON.stringify(invalid)));
+   }
+  }
+  const invalid=graph({...generators[1],surfaceNormalMode:1},twist);
+  assert.throws(()=>compileGeometryGraph(invalid));assert.throws(()=>editor.parseGraph(JSON.stringify(invalid)));
+  // Quad UV island duplication must retain the per-endpoint normals.
+  const {buildProfileExtrudeGeometry}=require(tmp+'/Core/SplineProfileExtrudeMath.js');
+  const rolled=oracle(frames,twist,0,false).map(f=>({...f,widthFactor:1}));
+  const profile=[{x:-.5,y:-.5},{x:.5,y:-.5},{x:.5,y:.5},{x:-.5,y:.5}];
+  const settings={width:1.8,height:.75,profileShape:0,capEnds:true,uvMetersPerRepeat:2,profile,surfaceNormalMode:1};
+  const strip=buildProfileExtrudeGeometry(rolled,settings,false);
+  const quads=buildProfileExtrudeGeometry(rolled,{...settings,profileUV:{sideIslandMode:2}},false);
+  for(let band=0;band<strip.bands;band++)for(let i=0;i<frames.length-1;i++){
+   const start=band*frames.length*2+i*2,quad=(band*(frames.length-1)+i)*4;
+   closeArray(quads.normals.slice(quad*3,quad*3+12),strip.normals.slice(start*3,start*3+12));
+  }
+ }
  // Run actual installed presets through Core, not just the Visual parser.
  for(const [file,closed] of [['BankingRoadGraph.json',false],['TwistedExtrudeGraph.json',false],['ClosedLoopTwistGraph.json',true]]){
   const plan=parseGeometryGraph(fs.readFileSync(path.join(root,'examples/installable/GeometryGraph',file),'utf8'));

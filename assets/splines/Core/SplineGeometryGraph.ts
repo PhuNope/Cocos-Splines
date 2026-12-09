@@ -73,6 +73,8 @@ export interface GeometryGraphNode {
     widthKeys?:GeometryWidthKey[];
     width?:number;endWidth?:number;uvMetersPerRepeat?:number;
     thickness?:number;capEnds?:boolean;cornerMode?:number;
+    /** Ribbon/Extrude: 0 frame-based, 1 sampled surface differential. */
+    surfaceNormalMode?:number;
     radius?:number;radialSegments?:number;
     height?:number;profileShape?:number;profileSlot?:number;
     /** Ordered authored profile selection in normalized sampled arc distance. */
@@ -708,9 +710,9 @@ export function compileGeometryGraph(graph:GeometryGraph):GeometryGraphPlan{
             node.type==='conform'?['conformRayHeight','conformRayDepth','conformOffset','conformMinNormalY','conformMissing','conformAlign']:
             node.type==='mergePath'?['mergeDirection','mergeMaxGap','mergeMaxAngle']:
             node.type==='width'?['multiplier','midMultiplier','endMultiplier','taperMode','widthKeys']:
-            node.type==='ribbon'?['width','endWidth','uvMetersPerRepeat','thickness','capEnds','cornerMode']:
+            node.type==='ribbon'?['width','endWidth','uvMetersPerRepeat','thickness','capEnds','cornerMode','surfaceNormalMode']:
             node.type==='tube'?['radius','radialSegments','uvMetersPerRepeat','capEnds']:
-            node.type==='extrude'?['width','height','profileShape','profileSlot','profileKeys','profileInterpolation','profileMaterials','uvMetersPerRepeat','capEnds']:
+            node.type==='extrude'?['width','height','profileShape','profileSlot','profileKeys','profileInterpolation','profileMaterials','uvMetersPerRepeat','capEnds','surfaceNormalMode']:
             node.type==='meshDeform'?['axis','width','height','deformShape','segments','repeats','repeatLayout','tileLength','uvMode','uvMetersPerRepeat']:
             [])];
         onlyKeys(node as unknown as Record<string,unknown>,keys);
@@ -810,6 +812,9 @@ export function compileGeometryGraph(graph:GeometryGraph):GeometryGraphPlan{
                     throw Error('Geometry Graph width taperMode must be an integer 0 or 1.');
             }
         }
+        if((node.type==='ribbon'||node.type==='extrude')&&node.surfaceNormalMode!==undefined&&
+           node.surfaceNormalMode!==0&&node.surfaceNormalMode!==1)
+            throw Error('Geometry Graph surfaceNormalMode must be integer 0 or 1.');
         if(node.type==='ribbon'){
             bound(node.width??4,.05,100,'ribbon width');
             bound(node.endWidth??0,0,100,'ribbon end width');
@@ -1183,6 +1188,7 @@ export class GeometryGraphRunner {
                         widthAt:(i:number)=>frames[i].widthFactor,
                         cornerMode:(node.cornerMode??0) as RoadCornerMode,
                         correctReflectedBasis:true,
+                        surfaceNormalMode:node.surfaceNormalMode,
                     };
                     const geometry=buildRoadGeometry(frames,settings,source.closed);
                     validateMesh(geometry);
@@ -1224,6 +1230,7 @@ export class GeometryGraphRunner {
                     const geometry=buildProfileExtrudeGeometry(extrusionFrames,{
                         width:node.width??1,height:node.height??1,
                         profileShape:(node.profileShape??0) as GraphProfileShape,
+                        surfaceNormalMode:node.surfaceNormalMode,
                         profile:authored,profileSections,profileMaterials:node.profileMaterials,profileUV:authoredUV,profileHoles:authoredHoles,profileOuterContours:authoredOuterContours,profileOuterHoles:authoredOuterHoles,
                         worldUvLinear:context.worldUvLinear,
                         uvMetersPerRepeat:node.uvMetersPerRepeat??5,

@@ -6,7 +6,7 @@
  *   0 Rectangle, 1 Beveled rectangle, 2 U-channel (concave).
  * Separate side bands provide crisp profile corners and independent cap UVs.
  */
-import {RoadFrame,RoadGeometry,V3} from './SplineRoadMath';
+import {RoadFrame,RoadGeometry,V3,sampledBandNormal} from './SplineRoadMath';
 import {packProfileUvAtlas,unwrapProfileUvTriangles,UvAtlasIsland,UvAtlasPixelPadding,UvAtlasPriority} from './SplineUvAtlas';
 
 export enum GraphProfileShape {Rectangle=0,Beveled=1,UChannel=2}
@@ -425,6 +425,8 @@ export function validateProfileMaterialMapping(raw:unknown):ProfileMaterialMappi
     return result;
 }
 export interface ProfileExtrudeSettings {
+    /** 0 frame-based (default), 1 sampled surface differential. */
+    surfaceNormalMode?:number;
     profileMaterials?:ProfileMaterialMapping;
     /** Optional data-only polygon; absent preserves built-in preset. */
     profile?:ReadonlyArray<Readonly<GraphProfilePoint>>;
@@ -788,7 +790,11 @@ export function buildProfileExtrudeGeometry(
             }
             const n=unit(mul(cross(edge,longitudinal),handedness));
             const uv=keyedRingUV?.[fi]??ringUV?.[fi];
-            return {a:at(f,a),b:at(f,b),n,u0:uv?.start[j]??uvStart[j],u1:uv?.end[j]??uvEnd[j]};
+            const normalAt=(edgeIndex:number)=>settings.surfaceNormalMode===1?
+                sampledBandNormal(frames,fi,i=>at(frames[i],keyed?.[i]?.[edgeIndex]??profile[edgeIndex]),
+                    edge,n,-handedness,closed):n;
+            return {a:at(f,a),b:at(f,b),na:normalAt(j),nb:normalAt(nextEdge[j]),
+                u0:uv?.start[j]??uvStart[j],u1:uv?.end[j]??uvEnd[j]};
         };
         if(sideIslandMode===2){
             for(let fi=0;fi<frames.length-1;fi++){
@@ -796,8 +802,8 @@ export function buildProfileExtrudeGeometry(
                 const v=(frames[fi+1].distance-frames[fi].distance)/uvMetersPerRepeat;
                 if(!Number.isFinite(v)||v<0)
                     throw Error('Graph Profile Asset UV Quad Islands require ordered finite frames.');
-                const a=push(p.a,p.n,p.u0,0),b=push(p.b,p.n,p.u1,0);
-                const c=push(q.a,q.n,q.u0,v),d=push(q.b,q.n,q.u1,v);
+                const a=push(p.a,p.na,p.u0,0),b=push(p.b,p.nb,p.u1,0);
+                const c=push(q.a,q.na,q.u0,v),d=push(q.b,q.nb,q.u1,v);
                 if(handedness>0)indices.push(a,b,c,b,d,c);
                 else indices.push(a,c,b,b,c,d);
             }
@@ -805,7 +811,7 @@ export function buildProfileExtrudeGeometry(
         }
         for(let fi=0;fi<frames.length;fi++){
             const p=sideSample(fi),v=frames[fi].distance/uvMetersPerRepeat;
-            push(p.a,p.n,p.u0,v);push(p.b,p.n,p.u1,v);
+            push(p.a,p.na,p.u0,v);push(p.b,p.nb,p.u1,v);
         }
         const first=j*frames.length*2;
         for(let i=0;i<frames.length-1;i++){

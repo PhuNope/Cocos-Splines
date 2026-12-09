@@ -32,6 +32,8 @@ export interface RoadSettings {
     cornerTrimSafety?:number;
     /** Graph Ribbon uses a handedness-aware winding contract. Standalone Road defaults to legacy. */
     correctReflectedBasis?:boolean;
+    /** 0 frame-based (default), 1 sampled surface differential. */
+    surfaceNormalMode?:number;
 }
 export interface RoadGeometry {positions:number[];normals:number[];uvs:number[];indices:number[];bands:number;ringCount:number;triangleMaterialSlots?:number[];
     /** Optional authored sampling UVs before triangle rebasing/atlas packing.
@@ -50,6 +52,34 @@ const len=(a:V3):number=>Math.sqrt(a.x*a.x+a.y*a.y+a.z*a.z);
 const dot=(a:V3,b:V3):number=>a.x*b.x+a.y*b.y+a.z*b.z;
 const clamp=(v:number,lo:number,hi:number):number=>Math.min(hi,Math.max(lo,v));
 const norm=(v:V3):V3=>{const l=len(v);return l>1e-10?mul(v,1/l):{x:0,y:1,z:0};};
+/** Compute a per-endpoint normal for a hard-edged side band. The band
+ * tangent is exact for the sampled cross-section; longitudinal derivative
+ * uses unequal-distance central differences or a one-sided end difference.
+ * Degenerate samples fall back to the established frame normal. */
+export function sampledBandNormal(frames:ReadonlyArray<RoadFrame>,index:number,
+    sample:(i:number)=>V3,across:V3,fallback:V3,orientation:number,closed:boolean):V3 {
+    const last=frames.length-1;
+    const p0=sample(0),p1=sample(last);
+    const loop=closed&&last>=3&&len(sub(p0,p1))<=1e-7;
+    const i=loop&&index===last?0:index;
+    const p=sample(i);
+    const prev=i===0?(loop?last-1:0):i-1;
+    const next=i===last?last:i+1;
+    const before=i===0&&loop?frames[last].distance-frames[prev].distance:
+        frames[i].distance-frames[prev].distance;
+    const after=frames[next].distance-frames[i].distance;
+    let tangent:V3;
+    if(before>1e-10&&after>1e-10){
+        tangent=add(mul(sub(p,sample(prev)),after/before),
+            mul(sub(sample(next),p),before/after));
+    }else if(after>1e-10)tangent=sub(sample(next),p);
+    else if(before>1e-10)tangent=sub(p,sample(prev));
+    else return fallback;
+    const n=mul(cross(tangent,across),orientation);
+    const magnitude=len(n),scale=len(tangent)*len(across);
+    return Number.isFinite(magnitude)&&Number.isFinite(scale)&&scale>0&&magnitude>scale*1e-10?
+        mul(n,1/magnitude):fallback;
+}
 const finite=(v:number,def:number):number=>Number.isFinite(v)?v:def;
 const positive=(v:number,def:number):number=>Math.max(0,finite(v,def));
 export function crossSection(width:number,settings:RoadSettings):CrossPoint[]{
@@ -234,7 +264,11 @@ export function buildRoadGeometry(frames:RoadFrame[],settings:RoadSettings,close
             const ua=(a.x+overallHalf)/(2*overallHalf),ub=(b.x+overallHalf)/(2*overallHalf);
             const v=frame.distance/length;
             const uvA=roadUV(ua,v,settings),uvB=roadUV(ub,v,settings);
-            push(pa,n,uvA[0],uvA[1]);push(pb,n,uvB[0],uvB[1]);
+            const normalAt=(edge:number)=>settings.surfaceNormalMode===1?
+                sampledBandNormal(frames,i,j=>at(frames[j],sections[j][edge],corners[j]),
+                    across,n,reflected?-1:1,closed):n;
+            push(pa,normalAt(band),uvA[0],uvA[1]);
+            push(pb,normalAt((band+1)%profile.length),uvB[0],uvB[1]);
         }
         for(let i=0;i<frames.length-1;i++){
             const a=first+i*2,b=a+2;

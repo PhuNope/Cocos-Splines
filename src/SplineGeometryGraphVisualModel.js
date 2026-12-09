@@ -19,9 +19,9 @@ const TYPES=Object.freeze({
   conform:{input:'path',output:'path',params:['conformRayHeight','conformRayDepth','conformOffset','conformMinNormalY','conformMissing','conformAlign']},
   mergePath:{input:'path',output:'path',params:['mergeDirection','mergeMaxGap','mergeMaxAngle']},
   width:{input:'path',output:'path',params:['multiplier','midMultiplier','endMultiplier','taperMode']},
-  ribbon:{input:'path',output:'mesh',params:['width','endWidth','uvMetersPerRepeat','thickness','capEnds','cornerMode']},
+  ribbon:{input:'path',output:'mesh',params:['width','endWidth','uvMetersPerRepeat','thickness','capEnds','cornerMode','surfaceNormalMode']},
   tube:{input:'path',output:'mesh',params:['radius','radialSegments','uvMetersPerRepeat','capEnds']},
-  extrude:{input:'path',output:'mesh',params:['width','height','profileShape','profileSlot','profileInterpolation','uvMetersPerRepeat','capEnds']},
+  extrude:{input:'path',output:'mesh',params:['width','height','profileShape','profileSlot','profileInterpolation','uvMetersPerRepeat','capEnds','surfaceNormalMode']},
   meshDeform:{input:'path',output:'mesh',params:['width','height','axis','deformShape','segments','repeats','repeatLayout','tileLength','uvMode','uvMetersPerRepeat']},
   mergeMesh:{input:'mesh',output:'mesh',params:[]},
   output:{input:'mesh',output:'mesh',params:[]},
@@ -57,13 +57,13 @@ const LIMITS=Object.freeze({
   endMultiplier:[.01,20,1],taperMode:[0,1,0],
   width:[.05,100,4],endWidth:[0,100,0],
   uvMetersPerRepeat:[.01,10000,5],thickness:[0,20,0],
-  cornerMode:[0,1,0],radius:[.025,50,1],radialSegments:[3,32,12],
+  surfaceNormalMode:[0,1,0],cornerMode:[0,1,0],radius:[.025,50,1],radialSegments:[3,32,12],
   height:[.05,100,1],profileShape:[0,2,0],profileSlot:[0,2,0],profileInterpolation:[0,2,0],
   deformShape:[0,1,0],axis:[0,2,2],slot:[0,2,0],segments:[2,64,12],repeats:[1,16,1],
   repeatLayout:[0,1,0],tileLength:[0,10000,0],uvMode:[0,2,2],
 });
 const NODE_KEYS=new Set(['id','type','input','meshInput','meshInputB','pathInputB','mergeDirection','mergeMaxGap','mergeMaxAngle','right','up','translateX','translateY','translateZ','rotateX','rotateY','rotateZ','pathScale','frameRoll','frameTwist','frameRollMode','frameRollKeys','noiseMode','noiseRight','noiseUp','noiseForward','noiseFrequency','noiseOctaves','noisePersistence','noisePhase','noiseSeed','noiseFadeEnds','clipStart','clipEnd','resampleSegments','conformRayHeight','conformRayDepth','conformOffset','conformMinNormalY','conformMissing','conformAlign','multiplier','midMultiplier','endMultiplier','taperMode','width','widthKeys',
-  'endWidth','uvMetersPerRepeat','thickness','capEnds','cornerMode','radius','radialSegments',
+  'endWidth','uvMetersPerRepeat','thickness','capEnds','cornerMode','surfaceNormalMode','radius','radialSegments',
   'height','profileShape','profileSlot','profileKeys','profileInterpolation','profileMaterials','deformShape','axis','slot','segments','repeats','repeatLayout','tileLength','uvMode']);
 const finite=n=>typeof n==='number'&&Number.isFinite(n);
 const object=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
@@ -161,7 +161,7 @@ function validateGraph(graph) {
       }else{
         const [lo,hi]=LIMITS[key];
         if(!finite(value)||value<lo||value>hi||
-          (['cornerMode','radialSegments','profileShape','profileSlot','deformShape','axis','slot','segments','repeats','repeatLayout','uvMode','taperMode','noiseMode','noiseFrequency','noiseOctaves','noiseSeed','resampleSegments','conformMissing','conformAlign','mergeDirection','profileInterpolation','frameRollMode'].includes(key)&&!Number.isInteger(value)))
+          (['cornerMode','radialSegments','profileShape','profileSlot','deformShape','axis','slot','segments','repeats','repeatLayout','uvMode','taperMode','noiseMode','noiseFrequency','noiseOctaves','noiseSeed','resampleSegments','conformMissing','conformAlign','mergeDirection','profileInterpolation','frameRollMode','surfaceNormalMode'].includes(key)&&!Number.isInteger(value)))
           throw Error('Invalid Graph parameter '+key+'.');
       }
     }
@@ -618,6 +618,8 @@ function applyGraphEdit(json,action,details={}) {
     const replacement={id:name,type:kind,input:current.input,
       uvMetersPerRepeat:current.uvMetersPerRepeat??5};
     if(kind!=='meshDeform')replacement.capEnds=current.capEnds??false;
+    if(['ribbon','extrude'].includes(kind)&&current.surfaceNormalMode!==undefined)
+      replacement.surfaceNormalMode=current.surfaceNormalMode;
     if(['ribbon','extrude','meshDeform'].includes(kind)&&
        typeof current.width==='number')replacement.width=current.width;
     if(['extrude','meshDeform'].includes(kind)&&
@@ -754,7 +756,7 @@ function applyGraphEdit(json,action,details={}) {
     else {
       if(typeof value!=='number'||!finite(value))throw Error('Non-finite Graph parameter.');
       const [lo,hi]=LIMITS[key];
-      if(value<lo||value>hi||(['cornerMode','radialSegments','profileShape','profileSlot','deformShape','segments','repeats','repeatLayout','uvMode','axis','slot','taperMode','noiseMode','noiseFrequency','noiseOctaves','noiseSeed','resampleSegments','conformMissing','conformAlign','mergeDirection','profileInterpolation','frameRollMode'].includes(key)&&!Number.isInteger(value)))
+      if(value<lo||value>hi||(['cornerMode','radialSegments','profileShape','profileSlot','deformShape','segments','repeats','repeatLayout','uvMode','axis','slot','taperMode','noiseMode','noiseFrequency','noiseOctaves','noiseSeed','resampleSegments','conformMissing','conformAlign','mergeDirection','profileInterpolation','frameRollMode','surfaceNormalMode'].includes(key)&&!Number.isInteger(value)))
         throw Error(key+' out of range ('+lo+'–'+hi+').');
     }
     if(key==='tileLength'&&value>0&&value<.01)
@@ -1301,6 +1303,8 @@ function renderNodeParameters(graphJson,id){
       ['Rectangle','Beveled','U Channel'].map((name,i)=>
         '<option value="'+i+'"'+(value===i?' selected':'')+'>'+name+'</option>').join('')+
       '</select></label>';
+    if(key==='surfaceNormalMode')return '<label>Surface Normals <select data-graph-param="surfaceNormalMode">'+
+      ['Frame (default)','Differential (sampled surface)'].map((name,i)=>'<option value="'+i+'"'+(value===i?' selected':'')+'>'+name+'</option>').join('')+'</select></label>';
     if(key==='cornerMode')return '<label>'+escapeHtml(key)+
       ' <select data-graph-param="'+key+'"><option value="0"'+(value===0?' selected':'')+
       '>Legacy</option><option value="1"'+(value===1?' selected':'')+'>Join &amp; Trim</option></select></label>';
