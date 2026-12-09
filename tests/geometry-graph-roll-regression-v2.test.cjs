@@ -488,6 +488,67 @@ try{
    assert.throws(()=>editor.parseGraph(JSON.stringify(invalid)));
   }
  }
+ // Unwrapped authored provenance: key anchors, reversal, closed seam,
+ // clipping/refinement and cache isolation. No inferred atan2 or wrapping.
+ {
+  const spike=[{progress:0,degrees:15},{progress:.23,degrees:735},{progress:.61,degrees:-345},{progress:1,degrees:375}];
+  const g={...generators[0],thickness:0,capEnds:false};
+  const raw=(rollKeys=spike,smooth=0,extras=[])=>{
+   const data=graph(g,rollKeys,smooth);data.nodes[1].frameRollSampling=1;
+   let input='transform';
+   for(const e of extras){data.nodes.splice(data.nodes.length-2,0,{...e,input});input=e.id;}
+   data.nodes.find(n=>n.id==='geometry').input=input;return data;
+  };
+  const ctx=context(line(9),false,'provenance'),r=new GeometryGraphRunner();
+  const plan=compileGeometryGraph(raw());
+  const original=r.evaluate(plan,ctx),p=r.getRollPathProvenance('transform');
+  assert.equal(p.originId,'transform');assert.equal(p.closed,false);
+  assert.equal(p.frames.length,original.ringCount);
+  assert.equal(p.frames[0].degrees,15);assert.equal(p.frames.at(-1).degrees,375);
+  assert.equal(p.frames.at(-1).travelDegrees,2520);
+  const anchors=p.frames.filter(f=>f.keyIndex>=0);
+  assert.deepEqual(anchors.map(f=>[f.progress,f.degrees,f.keyIndex]),spike.map((k,i)=>[k.progress,k.degrees,i]));
+  assert(p.frames.every((f,i)=>!i||f.travelDegrees>=p.frames[i-1].travelDegrees));
+  assert(p.frames.every((f,i)=>!i||f.travelDegrees-p.frames[i-1].travelDegrees<=45+1e-8));
+  assert.equal(r.getRollPathProvenance('source'),null);assert.equal(r.getRollPathProvenance('geometry'),null);
+  const snapshot=r.getRollPathProvenance('transform');p.frames[0].degrees=999;p.frames.pop();
+  assert.deepEqual(r.getRollPathProvenance('transform'),snapshot);
+  const nodes=[{id:'width',type:'width',multiplier:1.2},{id:'offset',type:'offset',right:.1},
+   {id:'constant',type:'transform',frameRoll:30,pathScale:2,translateX:3},
+   {id:'reverse',type:'reverse'},{id:'clip',type:'clip',clipStart:.13,clipEnd:.83},
+   {id:'refine',type:'resample',resampleMode:1,resampleSegments:19}];
+  const chained=compileGeometryGraph(raw(spike,1,nodes));
+  r.evaluate(chained,ctx);
+  const authored=r.getRollPathProvenance('transform'),rev=r.getRollPathProvenance('reverse');
+  assert.deepEqual(rev.frames.map(f=>f.degrees),authored.frames.map(f=>f.degrees).reverse());
+  assert.deepEqual(rev.frames.map(f=>f.travelDegrees),authored.frames.map(f=>f.travelDegrees).reverse());
+  const clip=r.getRollPathProvenance('clip'),refine=r.getRollPathProvenance('refine');
+  assert.equal(clip.frames[0].distance,0);assert(clip.frames[0].interpolated);
+  assert(refine.frames.some(f=>f.interpolated));
+  for(const f of refine.frames){
+   const i=spike.findIndex((k,i)=>i>0&&k.progress>=f.progress);
+   const a=spike[i-1],b=spike[i],t=(f.progress-a.progress)/(b.progress-a.progress),u=t*t*(3-2*t);
+   assert(Math.abs(f.degrees-(a.degrees+(b.degrees-a.degrees)*u))<1e-8);
+  }
+  for(const f of clip.frames)assert(refine.frames.some(x=>JSON.stringify(x)===JSON.stringify(f)));
+  r.evaluate(chained,ctx);assert.deepEqual(r.getRollPathProvenance('refine'),refine);
+  const invalid=raw(spike,1,[...nodes,{id:'bad',type:'resample',resampleSegments:3}]);
+  assert.throws(()=>r.evaluate(compileGeometryGraph(invalid),ctx),/adaptive Roll/);
+  assert.deepEqual(r.getRollPathProvenance('refine'),refine);
+  // Closed geometric seam is identical, authored final angle is not wrapped.
+  for(const turns of [-2,1,2]){
+   const k=[{progress:0,degrees:15},{progress:1,degrees:15+turns*360}];
+   const mesh=r.evaluate(compileGeometryGraph(raw(k)),context(loop(33),true,'provenance-loop-'+turns));
+   seamAudit(mesh,'ribbon');
+   const p=r.getRollPathProvenance('transform');
+   assert.equal(p.closed,true);assert.equal(p.frames.at(-1).degrees-p.frames[0].degrees,turns*360);
+   assert.equal(p.frames.at(-1).travelDegrees,Math.abs(turns*360));
+  }
+  r.clear();assert.equal(r.getRollPathProvenance('transform'),null);
+  // Legacy sampled varying roll carries no certified provenance.
+  const legacy=raw();legacy.nodes[1].frameRollSampling=0;
+  r.evaluate(compileGeometryGraph(legacy),ctx);assert.equal(r.getRollPathProvenance('transform'),null);
+ }
  // Native QA presets: real Core stream checks on straight and closed
  // synthetic frames; the Gallery test separately covers scene wiring.
  {

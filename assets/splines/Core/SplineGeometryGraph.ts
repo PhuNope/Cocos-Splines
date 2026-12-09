@@ -146,7 +146,26 @@ export interface GeometryGraphPlan {
     /** V2 only; IDs are sorted and all are validated, reachable output nodes. */
     outputs?:string[];
 }
-interface GraphFrame extends RoadFrame {widthFactor:number}
+/** Detached authored-coordinate evidence, NOT a measured current basis angle.
+ * Reverse changes traversal order, not the original author's convention.
+ * Interpolated frames use the curve at a piecewise mapped source progress. */
+export interface GeometryRollFrameProvenance {
+    distance:number;progress:number;degrees:number;travelDegrees:number;
+    keyIndex:number;interpolated:boolean;
+}
+export interface GeometryRollPathProvenance {
+    originId:string;closed:boolean;frames:GeometryRollFrameProvenance[];
+}
+interface RollCurveProvenance {
+    readonly originId:string;
+    readonly keys:ReadonlyArray<Readonly<GeometryRollKey>>;
+    readonly travel:ReadonlyArray<number>;
+    readonly smooth:boolean;
+}
+interface RollFrameProvenance extends Omit<GeometryRollFrameProvenance,'distance'> {
+    readonly curve:RollCurveProvenance;
+}
+interface GraphFrame extends RoadFrame {widthFactor:number;rollProvenance?:RollFrameProvenance}
 interface GraphPath {kind:'path';frames:GraphFrame[];closed:boolean;
     /** Internal branch provenance, never serialized or exposed as a frame property. */
     varyingRoll?:'sampled'|'adaptive'}
@@ -319,7 +338,7 @@ function refineRollSampling(source:GraphPath,node:GeometryGraphNode,linear?:Read
     const output:GraphFrame[]=[frames[0]];
     // Preflight only the requested subdivisions, never allocate a huge array.
     const inserts:Array<{after:number;distance:number}>=[];
-    const keyDistances=keys.map(k=>first+total*k.progress);
+    const keyDistances=keys.map((k,i)=>i===0?first:i===keys.length-1?frames[frames.length-1].distance:first+total*k.progress);
     for(let i=1;i<keyDistances.length;i++)
         if(keyDistances[i]<=keyDistances[i-1])
             throw Error('Geometry Graph adaptive Roll key distance precision is insufficient.');
@@ -362,6 +381,37 @@ function refineRollSampling(source:GraphPath,node:GeometryGraphNode,linear?:Read
     }
     return {kind:'path',closed:source.closed,frames:output};
 }
+/** Snapshot the authored curve once per adaptive varying Transform.
+ * Absolute cumulative travel retains reversals and whole turns. */
+function createRollProvenance(node:GeometryGraphNode):RollCurveProvenance{
+    const start=node.frameRoll??0;
+    const keys=(node.frameRollKeys??[{progress:0,degrees:start},{progress:1,degrees:start+(node.frameTwist??0)}])
+        .map(k=>({progress:k.progress,degrees:k.degrees}));
+    const travel=[0];
+    for(let i=1;i<keys.length;i++)travel.push(travel[i-1]+Math.abs(keys[i].degrees-keys[i-1].degrees));
+    return {originId:node.id,keys,travel,smooth:node.frameRollMode===1};
+}
+function authoredRollAt(curve:RollCurveProvenance,progress:number,interpolated:boolean):RollFrameProvenance{
+    const keys=curve.keys,last=keys.length-1;
+    if(!finite(progress)||progress<0||progress>1)
+        throw Error('Geometry Graph invalid authored Roll provenance progress.');
+    let i=1;
+    while(i<last&&progress>keys[i].progress)i++;
+    const a=keys[i-1],b=keys[i];
+    if(progress===a.progress)return {curve,progress,degrees:a.degrees,travelDegrees:curve.travel[i-1],keyIndex:i-1,interpolated};
+    if(progress===b.progress)return {curve,progress,degrees:b.degrees,travelDegrees:curve.travel[i],keyIndex:i,interpolated};
+    const t=(progress-a.progress)/(b.progress-a.progress),u=curve.smooth?t*t*(3-2*t):t;
+    return {curve,progress,degrees:a.degrees+(b.degrees-a.degrees)*u,
+        travelDegrees:curve.travel[i-1]+Math.abs(b.degrees-a.degrees)*u,keyIndex:-1,interpolated};
+}
+function interpolateRollProvenance(a:GraphFrame,b:GraphFrame,t:number):RollFrameProvenance|undefined{
+    const x=a.rollProvenance,y=b.rollProvenance;
+    if(!x&&!y)return undefined;
+    if(!x||!y||x.curve!==y.curve)throw Error('Geometry Graph incompatible authored Roll provenance.');
+    const progress=Math.min(Math.max(x.progress,y.progress),Math.max(Math.min(x.progress,y.progress),
+        x.progress+(y.progress-x.progress)*t));
+    return authoredRollAt(x.curve,progress,true);
+}
 function rollPath(source:GraphPath,node:GeometryGraphNode):GraphPath{
     const keys=node.frameRollKeys;
     const start=keys?keys[0].degrees:node.frameRoll??0;
@@ -384,6 +434,9 @@ function rollPath(source:GraphPath,node:GeometryGraphNode):GraphPath{
         if(t===b.progress)return b.degrees;
         return a.degrees+(b.degrees-a.degrees)*ease((t-a.progress)/(b.progress-a.progress));
     };
+    const provenance=varying&&node.frameRollSampling===1?createRollProvenance(node):undefined;
+    const keyDistances=provenance?.keys.map((k,i)=>i===0?first:i===provenance.keys.length-1?
+        frames[frames.length-1].distance:first+total*k.progress);
     const result=frames.map((f,i)=>{
         const t=varying?(f.distance-first)/total:0;
         if(!Number.isFinite(t)||t<0||t>1)throw Error('Invalid Geometry Graph frame roll distance.');
@@ -395,6 +448,13 @@ function rollPath(source:GraphPath,node:GeometryGraphNode):GraphPath{
         const right={x:c*r.x+s*u.x,y:c*r.y+s*u.y,z:c*r.z+s*u.z};
         const up={x:c*u.x-s*r.x,y:c*u.y-s*r.y,z:c*u.z-s*r.z};
         if(!vec(right)||!vec(up))throw Error('Geometry Graph frame roll produced invalid basis.');
+        if(provenance){
+            // Use the exact authored progress at inserted key distances;
+            // arithmetic round-trip distance/total can differ by one ulp.
+            const keyIndex=keyDistances!.indexOf(f.distance);
+            const progress=keyIndex>=0?provenance.keys[keyIndex].progress:t;
+            return {...f,right,up,rollProvenance:authoredRollAt(provenance,progress,false)};
+        }
         return {...f,right,up};
     });
     return {kind:'path',closed:source.closed,frames:result};
@@ -607,7 +667,7 @@ function sampledPathMetric(linear?:ReadonlyArray<number>){
         const a=frames[lo],b=frames[hi];
         if(distance===b.distance)return {...b,distance};
         const t=(distance-a.distance)/(b.distance-a.distance);
-        const f={position:lerp(a.position,b.position,t),forward:basis(a.forward,b.forward,t),
+        const f:GraphFrame={position:lerp(a.position,b.position,t),forward:basis(a.forward,b.forward,t),
             right:basis(a.right,b.right,t),up:basis(a.up,b.up,t),distance,
             widthFactor:a.widthFactor+(b.widthFactor-a.widthFactor)*t};
         const r=world(f.right),u=world(f.up),d=world(f.forward);
@@ -615,6 +675,8 @@ function sampledPathMetric(linear?:ReadonlyArray<number>){
         if(![f.position,f.forward,f.right,f.up].every(vec)||!finite(volume)||
            volume<=1e-20||Math.abs(determinant(r,u,d))<volume*1e-6)
             throw Error('Geometry Graph path sampling produced an invalid frame.');
+        const roll=interpolateRollProvenance(a,b,t);
+        if(roll)f.rollProvenance=roll;
         return f;
     };
     const chord=(a:FrameVec3,b:FrameVec3)=>length({x:b.x-a.x,y:b.y-a.y,z:b.z-a.z});
@@ -1193,6 +1255,21 @@ export class GeometryGraphRunner {
     get rollSamplingDiagnostics():GeometryRollSamplingDiagnostic[]{
         return Array.from(this.cache.values()).flatMap(entry=>entry.rollSampling?[{...entry.rollSampling}]:[]);
     }
+    /** Bounded detached snapshot of one cached protected path, or null.
+     * Authored progress/travel refer to the originating Transform, not
+     * current arc-length-normalized progress or measured basis rotation.
+     * Never expose mutable cached frames or the shared curve descriptor. */
+    getRollPathProvenance(nodeId:string):GeometryRollPathProvenance|null{
+        const value=this.cache.get(nodeId)?.value;
+        if(value?.kind!=='path'||value.varyingRoll!=='adaptive')return null;
+        const first=value.frames[0].rollProvenance;
+        if(!first||value.frames.some(f=>f.rollProvenance?.curve!==first.curve))
+            throw Error('Geometry Graph protected path lost authored Roll provenance.');
+        return {originId:first.curve.originId,closed:value.closed,frames:value.frames.map(f=>{
+            const {progress,degrees,travelDegrees,keyIndex,interpolated}=f.rollProvenance!;
+            return {distance:f.distance,progress,degrees,travelDegrees,keyIndex,interpolated};
+        })};
+    }
     /** Null before first profiled success. Clone all arrays to protect cache. */
     get profile():GeometryGraphProfile|null{
         const p=this.lastProfile;
@@ -1466,6 +1543,11 @@ export class GeometryGraphRunner {
                     const varyingRoll=node.type==='transform'&&hasVaryingRoll(node)?
                         (node.frameRollSampling===1?'adaptive':'sampled'):inherited;
                     if(varyingRoll!==undefined)value={...value,varyingRoll};
+                    if(varyingRoll==='adaptive'){
+                        const curve=value.frames[0].rollProvenance?.curve;
+                        if(!curve||value.frames.some(f=>f.rollProvenance?.curve!==curve))
+                            throw Error('Geometry Graph protected path lost authored Roll provenance.');
+                    }
                 }
                 // The internal values are not exposed to callers; only a clone
                 // is returned from the selected output.
