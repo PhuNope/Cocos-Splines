@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Execute explicitly prepared direction-closed repeat itineraries, preserving initial arrival direction across cycle returns and retries.
+
 - Execute explicitly prepared one-pass directional itineraries using validated waypoint order and fixed arrival constraints without modifying authored waypoint rows.
 
 - Add explicit runtime first-arrival direction constraints to single-leg follower route commands, including traffic replans and physical route forecasting.

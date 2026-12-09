@@ -59,20 +59,24 @@ export interface OptimizedItineraryPreview<T>{
     fixedFirst:boolean;
     /** Whether both first-arrival directions were explicitly queried. */
     alternativeArrivalDirections:boolean;
+    /** Require the return leg to arrive with the same direction as the first visit. */
+    requiresCycleClosure:boolean;
 }
 type OptimizationLeg={route:NetworkRoute;direction:NetworkDirection;message:string};
 type OptimizationState={mask:number;last:number;direction:NetworkDirection;order:number[];arrivals:NetworkDirection[];
     distance:number;cost:number;switchCount:number};
 /** Exact subset DP over deterministic single-leg planner results.
  * Optional directional queries retain both feasible first-arrival states.
- * No arbitrary alternate paths within one direction, traffic or perpetual cycle proof.
- * Repeat pins waypoint 0 and scores one return to it. No runtime writes.
+ * Repeat pins waypoint 0 and scores entry plus one return cycle. Optional
+ * cycle closure requires matching first/return directions in a static graph.
+ * No arbitrary alternate paths within a direction or live traffic guarantee.
  */
 export function previewOptimizedSplineItinerary<T>(
     start:ItineraryAnchor<T>,direction:NetworkDirection,waypoints:ReadonlyArray<ItineraryWaypoint<T>>,
     startIndex:number,repeat:boolean,costSpace:'local'|'world',
     inspect:(from:ItineraryAnchor<T>,direction:NetworkDirection,to:ItineraryAnchor<T>)=>ItineraryDiagnosis,
-    inspectArrival?:(from:ItineraryAnchor<T>,direction:NetworkDirection,to:ItineraryAnchor<T>,arrival:NetworkDirection)=>ItineraryDiagnosis
+    inspectArrival?:(from:ItineraryAnchor<T>,direction:NetworkDirection,to:ItineraryAnchor<T>,arrival:NetworkDirection)=>ItineraryDiagnosis,
+    requireCycleClosure=false
 ):OptimizedItineraryPreview<T>{
     const validAnchor=(a:ItineraryAnchor<T>)=>!!a&&!!a.spline&&Number.isFinite(a.progress)&&a.progress>=0&&a.progress<=1;
     if(!validAnchor(start)||![1,-1].includes(direction)||!Array.isArray(waypoints)||waypoints.length<1||waypoints.length>128||
@@ -80,13 +84,15 @@ export function previewOptimizedSplineItinerary<T>(
        !['local','world'].includes(costSpace)||Array.from(waypoints).some(w=>!validAnchor(w)||!Number.isFinite(w.dwellSeconds)||w.dwellSeconds<0||w.dwellSeconds>3600))
         throw Error('Invalid optimized itinerary inputs.');
     if(repeat&&startIndex!==0)throw Error('Optimized repeat preview requires start index 0.');
+    if(typeof requireCycleClosure!=='boolean'||requireCycleClosure&&(!repeat||!inspectArrival))
+        throw Error('Cycle closure requires repeat and directional leg queries.');
     const points=waypoints.slice(startIndex).map(w=>({...w})),n=points.length;
     if(n>MAX_OPTIMIZED_ITINERARY_WAYPOINTS)throw Error('Optimized itinerary supports at most 8 waypoints.');
     const origin={...start},full=(1<<n)-1;
     const cache=new Map<string,OptimizationLeg|null>(),states=new Map<number,OptimizationState>();
     let plannerQueries=0,visitedStates=0;
     const output=(status:OptimizedItineraryPreview<T>['status'],message:string,order:number[]=[],preview:ItineraryPreview<T>|null=null):
-        OptimizedItineraryPreview<T>=>({status,message,order,preview,plannerQueries,visitedStates,fixedFirst:repeat,alternativeArrivalDirections:!!inspectArrival});
+        OptimizedItineraryPreview<T>=>({status,message,order,preview,plannerQueries,visitedStates,fixedFirst:repeat,alternativeArrivalDirections:!!inspectArrival,requiresCycleClosure:requireCycleClosure});
     const anchor=(index:number):ItineraryAnchor<T>=>index<0?{...origin}:{spline:points[index].spline,progress:points[index].progress};
     const leg=(from:number,dir:NetworkDirection,to:number,arrival?:NetworkDirection):OptimizationLeg|null=>{
         const key=from+':'+dir+':'+to+':'+(arrival??0);
@@ -127,20 +133,25 @@ export function previewOptimizedSplineItinerary<T>(
             throw Error('Optimized itinerary totals overflow.');
         return next;
     };
-    const key=(mask:number,last:number,dir:NetworkDirection)=>(mask*n+last)*2+Number(dir===1);
+    // For closed directional cycles, different initial arrival directions
+    // cannot dominate each other: they have different terminal constraints.
+    const key=(mask:number,last:number,dir:NetworkDirection,first:NetworkDirection|0)=>((mask*n+last)*2+Number(dir===1))*3+(first+1);
     const add=(state:OptimizationState)=>{
-        const k=key(state.mask,state.last,state.direction),prior=states.get(k);
+        const k=key(state.mask,state.last,state.direction,requireCycleClosure?state.arrivals[0]:0),prior=states.get(k);
         if(!prior||compare(state,prior)<0)states.set(k,state);
     };
     const seed:OptimizationState={mask:0,last:-1,direction,order:[],arrivals:[],cost:0,distance:0,switchCount:0};
     try{
         for(let i=0;i<(repeat?1:n);i++)for(const l of alternatives(-1,direction,i))add(extend(seed,i,l));
         let best:OptimizationState|null=null;
-        for(let mask=1;mask<=full;mask++)for(let last=0;last<n;last++)for(const dir of [-1,1] as const){
-            const state=states.get(key(mask,last,dir));if(!state)continue;
+        const firstDirections:readonly (NetworkDirection|0)[]=requireCycleClosure?[1,-1]:[0];
+        for(let mask=1;mask<=full;mask++)for(let last=0;last<n;last++)for(const dir of [-1,1] as const)for(const first of firstDirections){
+            const state=states.get(key(mask,last,dir,first));if(!state)continue;
             visitedStates++;
             if(mask===full){
-                const candidates=repeat?alternatives(last,dir,0).map(l=>extend(state,0,l,false)):[state];
+                const candidates=repeat?alternatives(last,dir,0)
+                    .filter(l=>!requireCycleClosure||l.direction===first)
+                    .map(l=>extend(state,0,l,false)):[state];
                 for(const candidate of candidates)if(!best||compare(candidate,best)<0)best=candidate;
                 continue;
             }
@@ -148,7 +159,7 @@ export function previewOptimizedSplineItinerary<T>(
                 for(const l of alternatives(last,dir,to))add(extend(state,to,l));
             }
         }
-        if(!best)return output('unreachable','No complete waypoint order reachable under the single-leg planner.');
+        if(!best)return output('unreachable',requireCycleClosure?'No direction-closed repeat itinerary reachable.':'No complete waypoint order reachable under the single-leg planner.');
         const order=best.order.map(i=>i+startIndex);
         const preview:ItineraryPreview<T>={status:'reachable',message:'All optimized preview legs reachable.',costSpace,
             distance:best.distance,cost:best.cost,switchCount:best.switchCount,dwellSeconds:0,legs:[]};
@@ -162,6 +173,6 @@ export function previewOptimizedSplineItinerary<T>(
             if(!repeatReturn)preview.dwellSeconds+=points[to].dwellSeconds;
             last=to;dir=l.direction;
         }
-        return output('reachable',inspectArrival?'Best order and first-arrival directions under constrained leg planner.':'Best order under deterministic single-leg planner.',order,preview);
+        return output('reachable',requireCycleClosure?'Best direction-closed repeat order under constrained leg planner.':inspectArrival?'Best order and first-arrival directions under constrained leg planner.':'Best order under deterministic single-leg planner.',order,preview);
     }catch(error){return output('invalid',String(error));}
 }

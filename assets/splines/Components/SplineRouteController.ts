@@ -32,7 +32,7 @@ interface OrderRecommendation{
  * Component/Node graphs or maps attached by the runtime route adapter. */
 function orderSignature(report:OrderPreview):string{
     const p=report.preview;
-    return JSON.stringify([report.status,report.alternativeArrivalDirections,report.fixedFirst,report.order,
+    return JSON.stringify([report.status,report.alternativeArrivalDirections,report.fixedFirst,report.requiresCycleClosure,report.order,
         p&&[p.status,p.costSpace,p.cost,p.distance,p.switchCount,p.dwellSeconds,p.legs.map(l=>[
             l.waypointIndex,l.repeatReturn,l.startDirection,l.arrivalDirection,l.status,
             l.from?.progress,l.to.progress,l.route&&[l.route.cost,l.route.distance,l.route.switchCount,l.route.steps]
@@ -80,6 +80,8 @@ export class SplineRouteController extends Component {
     /** Authored row indices in the committed one-pass directional itinerary. */
     public get directionalExecutionOrder():number[]|null{return this.executionOrder?[...this.executionOrder]:null;}
     public get waypointArrivalDirection():1|-1|null{return this.itinerary[this.index]?.arrivalDirection??null;}
+    /** Count completed returns to the first waypoint, excluding the initial arrival. */
+    public get completedDirectionalCycles():number{return this.executionOrder&&this.repeatSnapshot?Math.max(0,Math.floor((this.visited-1)/this.executionOrder.length)):0;}
     public get completedWaypoints():number{return this.visited;}
     public get dwellRemaining():number{return this.remaining;}
     public get lastError():string{return this.error;}
@@ -114,13 +116,13 @@ export class SplineRouteController extends Component {
     /** Read-only order recommendation for at most eight remaining waypoints.
      * Does not reorder serialized rows, acquire a lease or start movement.
      * Repeat mode pins first waypoint and evaluates one return leg. */
-    public previewOptimizedItinerary(startIndex=0,considerArrivalDirections=false):OptimizedItineraryPreview<SplineContainer>{
+    public previewOptimizedItinerary(startIndex=0,considerArrivalDirections=false,requireCycleClosure=false):OptimizedItineraryPreview<SplineContainer>{
         const f=this.follower;if(!this.live(f)||!active(f.currentSpline))throw Error('Route preview requires an active follower source.');
         const itinerary=Array.from(this.waypoints,w=>this.readWaypoint(w));
         return previewOptimizedSplineItinerary({spline:f.currentSpline!,progress:f.currentProgress},f.travelDirection,
             itinerary,startIndex,this.repeat,f.routeCostSpace===RouteCostSpace.World?'world':'local',
             (from,dir,to)=>f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress),
-            considerArrivalDirections?(from,dir,to,arrival)=>f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress,arrival):undefined);
+            considerArrivalDirections?(from,dir,to,arrival)=>f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress,arrival):undefined,requireCycleClosure);
     }
     private orderSnapshot():OrderSnapshot{
         const f=this.follower;
@@ -179,12 +181,11 @@ export class SplineRouteController extends Component {
         }catch(error){return rejected(String(error));}
     }
     /** Prepare an explicit, one-use recommendation with constrained arrivals.
-     * The first slice deliberately excludes repeat execution. */
+     * Repeat requires a return to the initial waypoint with matching direction. */
     public prepareDirectionalItinerary(startIndex=0):OrderPreview{
         this.orderRecommendation=null;
         const before=this.orderSnapshot();
-        if(before.repeat)throw Error('Directional itinerary execution currently requires Repeat off.');
-        const report=this.previewOptimizedItinerary(startIndex,true);
+        const report=this.previewOptimizedItinerary(startIndex,true,before.repeat);
         if(!equalOrderSnapshot(before,this.orderSnapshot()))throw Error('Waypoint configuration changed during recommendation.');
         if(report.status==='reachable'&&report.preview)
             this.orderRecommendation={report,signature:orderSignature(report),snapshot:before,startIndex,order:[...report.order]};
@@ -202,16 +203,24 @@ export class SplineRouteController extends Component {
             if(!report.alternativeArrivalDirections||orderSignature(report)!==saved.signature)
                 return rejected('Expected an unmodified directional recommendation.');
             const before=this.orderSnapshot();
-            if(before.repeat||!equalOrderSnapshot(saved.snapshot,before))return rejected('Waypoint or follower configuration changed.');
-            const fresh=this.previewOptimizedItinerary(saved.startIndex,true);
+            if(!equalOrderSnapshot(saved.snapshot,before))return rejected('Waypoint or follower configuration changed.');
+            const fresh=this.previewOptimizedItinerary(saved.startIndex,true,before.repeat);
             if(fresh.status!=='reachable'||!fresh.preview||orderSignature(fresh)!==saved.signature)
                 return rejected('Route topology or recommendation changed; prepare again.');
             const order=fresh.order,legs=fresh.preview.legs,start=saved.startIndex,rows=this.waypoints;
             if(order.length!==rows.length-start||new Set(order).size!==order.length||
-               order.some(i=>!Number.isInteger(i)||i<start||i>=rows.length)||legs.length!==order.length||
-               legs.some((l,i)=>l.waypointIndex!==order[i]||l.repeatReturn||l.status!=='reachable'||
+               order.some(i=>!Number.isInteger(i)||i<start||i>=rows.length)||legs.length!==order.length+(before.repeat?1:0)||
+               legs.slice(0,order.length).some((l,i)=>l.waypointIndex!==order[i]||l.repeatReturn||l.status!=='reachable'||
                    (l.arrivalDirection!==1&&l.arrivalDirection!==-1)))
                 return rejected('Invalid directional itinerary plan.');
+            if(before.repeat){
+                const closure=legs[order.length];
+                if(!fresh.requiresCycleClosure||start!==0||order[0]!==0||!closure.repeatReturn||closure.waypointIndex!==0||
+                   closure.status!=='reachable'||closure.arrivalDirection!==legs[0].arrivalDirection||
+                   closure.startDirection!==legs[order.length-1].arrivalDirection||
+                   closure.to.spline!==legs[0].to.spline||closure.to.progress!==legs[0].to.progress)
+                    return rejected('Directional repeat cycle does not close.');
+            }
             const itinerary=order.map((i,j)=>({...this.readWaypoint(rows[i]),arrivalDirection:legs[j].arrivalDirection!}));
             if(!Number.isInteger(this.maxRouteRetries)||this.maxRouteRetries<0||this.maxRouteRetries>32||
                !Number.isFinite(this.retryDelay)||this.retryDelay<.05||this.retryDelay>60)
@@ -220,11 +229,11 @@ export class SplineRouteController extends Component {
             const f=before.follower;
             if(!claimFollowerController(f,this))return rejected('Follower already controlled.');
             this.driven=f;this.itinerary=itinerary;this.executionOrder=[...order];this.index=-1;
-            this.visited=0;this.repeatSnapshot=false;this.retryBudget=this.maxRouteRetries;
+            this.visited=0;this.repeatSnapshot=before.repeat;this.retryBudget=this.maxRouteRetries;
             this.retryInterval=this.retryDelay;this.retryCount=0;this.retryRemaining=0;
             try{this.activate(0);}
             catch(error){this.fail(error);return rejected(String(error));}
-            return {status:'started',message:'Directional itinerary started.',order:[...order]};
+            return {status:'started',message:before.repeat?'Direction-closed repeat itinerary started.':'Directional itinerary started.',order:[...order]};
         }catch(error){return rejected(String(error));}
     }
     private preview(f:SplineAnimate,itinerary:Waypoint[],index:number,repeat:boolean):ItineraryPreview<SplineContainer>{
@@ -313,7 +322,7 @@ export class SplineRouteController extends Component {
     }
     public stopRoute():void{
         this.orderRecommendation=null;
-        this.pendingStart=false;this.release(!EDITOR_NOT_IN_PREVIEW);this.stateValue='idle';this.index=-1;this.remaining=0;this.error='';this.itinerary=[];this.executionOrder=null;this.visited=0;this.retryCount=0;this.retryRemaining=0;
+        this.pendingStart=false;this.release(!EDITOR_NOT_IN_PREVIEW);this.stateValue='idle';this.index=-1;this.remaining=0;this.error='';this.itinerary=[];this.executionOrder=null;this.repeatSnapshot=false;this.visited=0;this.retryCount=0;this.retryRemaining=0;
     }
     onEnable():void{this.orderRecommendation=null;if(!EDITOR_NOT_IN_PREVIEW)this.pendingStart=this.playOnStart;}
     onDisable():void{this.stopRoute();}

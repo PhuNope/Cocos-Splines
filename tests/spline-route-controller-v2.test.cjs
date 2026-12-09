@@ -158,6 +158,51 @@ try{
     assert.deepEqual(actual.preview.legs.map(l=>l.arrivalDirection),valid[0].arrivals);
     assert(actual.plannerQueries<=2*(5+2*5*5));
    }
+
+   // Closure must retain first arrival direction as an independent DP
+   // state: a cheaper prefix may merge into the same later state but
+   // cannot return to its own initial arrival direction.
+   const closurePoints=[{...anchor(1),dwellSeconds:2},{...anchor(2),dwellSeconds:3}];
+   const cycleLeg=(from,dir,to,arrival)=>{
+    if(from.spline===99&&to.spline===1)return route(arrival===1?1:4,arrival);
+    if(from.spline===1&&to.spline===2&&arrival===1)return route(2,1);
+    if(from.spline===2&&to.spline===1&&arrival===-1)return route(3,-1);
+    return noRoute;
+   };
+   const unclosed=opt(anchor(99),1,closurePoints,0,true,'local',greedy,cycleLeg);
+   assert.equal(unclosed.preview.cost,6);assert.equal(unclosed.preview.legs[0].arrivalDirection,1);
+   assert.equal(unclosed.preview.legs[2].arrivalDirection,-1);
+   const closed=opt(anchor(99),1,closurePoints,0,true,'local',greedy,cycleLeg,true);
+   assert.equal(closed.status,'reachable');assert(closed.requiresCycleClosure);assert.equal(closed.preview.cost,9);
+   assert.deepEqual(closed.preview.legs.map(l=>l.arrivalDirection),[-1,1,-1]);assert.equal(closed.preview.dwellSeconds,5);
+   const noClosure=(from,dir,to,arrival)=>from.spline===99&&arrival===-1?noRoute:cycleLeg(from,dir,to,arrival);
+   assert.equal(opt(anchor(99),1,closurePoints,0,true,'local',greedy,noClosure,true).status,'unreachable');
+   assert.throws(()=>opt(anchor(99),1,closurePoints,0,false,'local',greedy,cycleLeg,true),/Cycle closure/);
+   assert.throws(()=>opt(anchor(99),1,closurePoints,0,true,'local',greedy,undefined,true),/Cycle closure/);
+   // Independent exhaustive cycle oracle: optimize order AND all arrival
+   // directions, with the return direction forced to match the first.
+   const cycles=[];
+   for(const order of permute([1,2,3,4]).map(x=>[0,...x])){
+    for(let mask=0;mask<1<<order.length;mask++){
+     let from=anchor(99),dir=1,cost=0,ok=true;
+     const arrivals=order.map((_,i)=>mask&(1<<i)?-1:1);arrivals.push(arrivals[0]);
+     for(let j=0;j<arrivals.length;j++){
+      const to=waypoints[j===order.length?0:order[j]],d=both(from,dir,to,arrivals[j]);
+      if(d.status!=='reachable'){ok=false;break;}
+      cost+=d.route.cost;from=to;dir=arrivals[j];
+     }
+     if(ok)cycles.push({order,cost,arrivals});
+    }
+   }
+   cycles.sort((a,b)=>a.cost-b.cost||a.order.join('').localeCompare(b.order.join(''))||
+     a.arrivals.reduce((v,x,i)=>v||b.arrivals[i]-x,0));
+   const bestCycle=opt(anchor(99),1,waypoints,0,true,'world',greedy,both,true);
+   assert.equal(bestCycle.status,cycles.length?'reachable':'unreachable');
+   if(cycles.length){
+    assert.equal(bestCycle.preview.cost,cycles[0].cost);assert.deepEqual(bestCycle.order,cycles[0].order);
+    assert.deepEqual(bestCycle.preview.legs.map(l=>l.arrivalDirection),cycles[0].arrivals);
+   }
+   assert(bestCycle.plannerQueries<=2*(5+2*5*5));
    // Greedy authored sequence is unreachable but another order works.
    const f=new SplineAnimate(),c=new SplineRouteController(),first=new SplineContainer(),second=new SplineContainer();
    first.requiredDirection=-1;second.arrivalDirection=-1;c.follower=f;c.waypoints=[w(first),w(second)];
@@ -227,7 +272,7 @@ try{
    const f=new SplineAnimate(),r=new SplineRouteController(),first=new SplineContainer(),second=new SplineContainer();
    first.requiredDirection=-1;second.arrivalDirection=-1;r.follower=f;
    const original=[w(first,.4,1),w(second,.7,2)];r.waypoints=original;r.maxRouteRetries=2;r.retryDelay=.5;
-   r.repeat=true;assert.throws(()=>r.prepareDirectionalItinerary(),/Repeat off/);r.repeat=false;
+   r.repeat=true;assert.throws(()=>r.prepareDirectionalItinerary(1),/start index 0/);r.repeat=false;
    const p=r.prepareDirectionalItinerary();assert.deepEqual(p.order,[1,0]);
    assert.equal(r.applyOptimizedWaypointOrder(p).status,'rejected');assert.equal(f.commands.length,0);
    const ordinary=r.prepareOptimizedWaypointOrder();
@@ -263,6 +308,37 @@ try{
    f.arrive();r.lateUpdate(0);f.currentProgress=.1;r.lateUpdate(0);
    assert.equal(r.state,'failed');assert.match(r.lastError,/during dwell/);r.stopRoute();
    assert(r.startRoute(1));assert.equal(r.waypointIndex,1);assert.equal(r.waypointArrivalDirection,null);r.stopRoute();
+  }
+
+  // Repeat pins the first authored row and reuses its committed arrival
+  // direction on every return. No row mutation or automatic teleport.
+  {
+   const f=new SplineAnimate(),r=new SplineRouteController(),first=new SplineContainer(),second=new SplineContainer();
+   first.arrivalDirection=-1;second.arrivalDirection=1;r.follower=f;r.repeat=true;
+   const original=[w(first,.3,1),w(second,.6,2)];r.waypoints=original;r.maxRouteRetries=1;r.retryDelay=.5;
+   const plan=r.prepareDirectionalItinerary();assert.equal(plan.status,'reachable');assert(plan.requiresCycleClosure);
+   assert.deepEqual(plan.order,[0,1]);assert.deepEqual(plan.preview.legs.map(l=>l.arrivalDirection),[-1,1,-1]);
+   assert.equal(r.startPreparedDirectionalItinerary(plan).status,'started');assert.equal(r.completedDirectionalCycles,0);
+   for(let i=0;i<6;i++){
+    const index=i%2;assert.equal(r.waypointIndex,index);assert.equal(f.routeArrivalDirection,index?1:-1);
+    f.arrive();r.lateUpdate(0);assert.equal(r.completedDirectionalCycles,Math.floor(i/2));
+    assert.equal(r.dwellRemaining,index?2:1);assert.equal(r.completedWaypoints,i+1);
+    if(i===1){
+     first.unreachable=true;r.lateUpdate(2);assert.equal(r.state,'retrying');assert.equal(f.routeArrivalDirection,-1);
+     first.unreachable=false;r.lateUpdate(.5);assert.equal(r.state,'traveling');assert.equal(r.routeRetryCount,1);
+    }else{r.lateUpdate(index?2:1);assert.equal(r.state,'traveling');}
+   }
+   assert.deepEqual(f.commands.filter((c,i)=>i===0||c[0]!==f.commands[i-1][0]).map(c=>c[2]),[-1,1,-1,1,-1,1,-1]);
+   assert.equal(r.waypoints,original);assert.equal(r.completedDirectionalCycles,2);r.stopRoute();
+   assert.equal(r.completedDirectionalCycles,0);assert.equal(f.routeArrivalDirection,null);
+   const stale=r.prepareDirectionalItinerary();r.repeat=false;
+   assert.equal(r.startPreparedDirectionalItinerary(stale).status,'rejected');r.repeat=true;
+   // Single-waypoint repeat permits an empty return and remains bounded
+   // by the existing one-stage-per-lateUpdate orchestration.
+   r.waypoints=[w(first,.3,0)];const single=r.prepareDirectionalItinerary();
+   assert.equal(single.status,'reachable');assert.equal(r.startPreparedDirectionalItinerary(single).status,'started');
+   f.arrive();r.lateUpdate(100);assert.equal(r.completedWaypoints,1);assert.equal(r.state,'dwelling');
+   r.lateUpdate(100);assert.equal(r.state,'traveling');assert.equal(r.completedWaypoints,1);r.stopRoute();
   }
   // Group shares the same ownership lease, and does not mutate route settings.
   const {SplineGroupController}=require(dir+'/Components/SplineGroupController.js');
