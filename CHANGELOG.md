@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Execute explicitly prepared one-pass directional itineraries using validated waypoint order and fixed arrival constraints without modifying authored waypoint rows.
+
 - Add explicit runtime first-arrival direction constraints to single-leg follower route commands, including traffic replans and physical route forecasting.
 
 - Add explicit guarded runtime preparation/application of unconstrained optimized waypoint order without starting or modifying active routes.

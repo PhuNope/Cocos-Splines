@@ -7,13 +7,13 @@ try{
  class SplineContainer extends Component{constructor(){super();this.count=2;this.length=10;}distanceAtT(t){return t*t*10;}}
  class SplineAnimate extends Component{
   constructor(){super();this.currentSpline=new SplineContainer();this.currentProgress=0;this.travelDirection=1;this.routeCostSpace=0;this.inspections=[];this.junctionMode=0;this.routeDestination=null;this.routeDestinationProgress=0;this.stopOnRouteArrival=false;this.routeArrived=false;this.isPlaying=false;this.isWaitingForTraffic=false;this.commands=[];this.cancels=0;}
-  inspectRouteTo(s,p){return this.inspectRouteFrom(this.currentSpline,this.currentProgress,this.travelDirection,s,p);}
-  inspectRouteFrom(from,p,dir,s,goal){this.inspections.push([from,p,dir,s,goal]);return s.unreachable||s.requiredDirection&&dir!==s.requiredDirection?{status:'unreachable',route:null,message:'No route'}:{status:'reachable',route:{steps:s.empty?[]:[{kind:'travel',direction:s.arrivalDirection||dir,distance:5}],distance:s.empty?0:5,cost:s.empty?0:5.2,switchCount:s.empty?0:1},message:'OK'};}
+  inspectRouteTo(s,p,arrival){return this.inspectRouteFrom(this.currentSpline,this.currentProgress,this.travelDirection,s,p,arrival);}
+  inspectRouteFrom(from,p,dir,s,goal,arrival){this.inspections.push([from,p,dir,s,goal]);const end=s.arrivalDirection||dir;return s.unreachable||s.requiredDirection&&dir!==s.requiredDirection||arrival!==undefined&&arrival!==(s.empty?dir:end)?{status:'unreachable',route:null,message:'No route'}:{status:'reachable',route:{steps:s.empty?[]:[{kind:'travel',direction:end,distance:5}],distance:s.empty?0:5,cost:s.empty?0:5.2,switchCount:s.empty?0:1},message:'OK'};}
   suspendRouteNavigation(){this.pause();this.isWaitingForTraffic=false;}
   setCurrentSpline(s,p,d){if(this.failPlacement){this.failPlacement=false;throw Error('injected formation placement failure');}this.currentSpline=s;this.currentProgress=p;this.travelDirection=d;}
-  followRouteTo(s,p,stop){this.junctionMode=4;this.routeDestination=s;this.routeDestinationProgress=p;this.stopOnRouteArrival=stop;this.routeArrived=false;this.commands.push([s,p]);}
+  followRouteTo(s,p,stop,arrival){this.junctionMode=4;this.routeDestination=s;this.routeDestinationProgress=p;this.stopOnRouteArrival=stop;this.routeArrivalDirection=arrival??null;this.routeNavigationError='';this.routeArrived=false;this.commands.push(arrival===undefined?[s,p]:[s,p,arrival]);}
   play(){this.isPlaying=true;}pause(){this.isPlaying=false;}
-  cancelRouteNavigation(){this.pause();this.routeDestination=null;this.junctionMode=0;this.routeArrived=false;this.cancels++;}
+  cancelRouteNavigation(){this.pause();this.routeDestination=null;this.junctionMode=0;this.routeArrivalDirection=null;this.routeArrived=false;this.cancels++;}
   arrive(){this.currentSpline=this.routeDestination;this.currentProgress=this.routeDestinationProgress;this.travelDirection=this.currentSpline.arrivalDirection||this.travelDirection;this.routeArrived=true;this.pause();}
  }
  const orig=Module._load;let editor=false;
@@ -219,6 +219,50 @@ try{
    const f=new SplineAnimate(),r=new SplineRouteController();r.follower=f;r.waypoints=[w(a)];
    assert(r.startRoute());f.routeArrivalDirection=-1;r.lateUpdate(0);
    assert.equal(r.state,'failed');assert.equal(f.cancels,0);assert.equal(f.routeDestination,a);
+  }
+
+  // Explicit one-pass directional execution keeps authored indices and
+  // direction constraints across retry, dwell, pause and traffic waits.
+  {
+   const f=new SplineAnimate(),r=new SplineRouteController(),first=new SplineContainer(),second=new SplineContainer();
+   first.requiredDirection=-1;second.arrivalDirection=-1;r.follower=f;
+   const original=[w(first,.4,1),w(second,.7,2)];r.waypoints=original;r.maxRouteRetries=2;r.retryDelay=.5;
+   r.repeat=true;assert.throws(()=>r.prepareDirectionalItinerary(),/Repeat off/);r.repeat=false;
+   const p=r.prepareDirectionalItinerary();assert.deepEqual(p.order,[1,0]);
+   assert.equal(r.applyOptimizedWaypointOrder(p).status,'rejected');assert.equal(f.commands.length,0);
+   const ordinary=r.prepareOptimizedWaypointOrder();
+   assert.equal(r.startPreparedDirectionalItinerary(ordinary).status,'rejected');
+   const stale=r.prepareDirectionalItinerary();first.unreachable=true;
+   assert.equal(r.startPreparedDirectionalItinerary(stale).status,'rejected');first.unreachable=false;
+   const changed=r.prepareDirectionalItinerary();r.retryDelay=1;
+   assert.equal(r.startPreparedDirectionalItinerary(changed).status,'rejected');r.retryDelay=.5;
+   const p2=r.prepareDirectionalItinerary();assert.equal(r.startPreparedDirectionalItinerary(p2).status,'started');
+   assert.equal(r.waypoints,original);assert.deepEqual(r.directionalExecutionOrder,[1,0]);
+   assert.equal(r.waypointIndex,1);assert.equal(r.waypointArrivalDirection,-1);assert.deepEqual(f.commands,[[second,.7,-1]]);
+   assert.equal(r.startPreparedDirectionalItinerary(p2).status,'rejected');
+   f.isWaitingForTraffic=true;assert(!r.replanCurrentWaypoint());r.lateUpdate(5);
+   assert.equal(r.state,'traveling');assert.equal(f.commands.length,1);f.isWaitingForTraffic=false;
+   assert(r.pauseRoute());assert(r.resumeRoute());
+   f.arrive();r.lateUpdate(0);assert.equal(r.completedWaypoints,1);assert.equal(r.dwellRemaining,2);
+   first.unreachable=true;r.lateUpdate(2);assert.equal(r.state,'retrying');assert.equal(r.waypointIndex,0);
+   assert.equal(f.routeArrivalDirection,-1);assert.equal(r.routeRetryCount,0);
+   first.unreachable=false;r.lateUpdate(.5);assert.equal(r.state,'traveling');assert.equal(r.routeRetryCount,1);
+   assert.deepEqual(f.commands.at(-1),[first,.4,-1]);
+   f.arrive();r.lateUpdate(0);r.lateUpdate(1);assert.equal(r.state,'completed');assert.equal(r.completedWaypoints,2);
+   assert.equal(f.routeArrivalDirection,null);assert.equal(r.waypoints,original);r.stopRoute();
+   assert.equal(r.directionalExecutionOrder,null);
+   f.currentProgress=0;f.travelDirection=1;
+   const bad=r.prepareDirectionalItinerary();assert.equal(r.startPreparedDirectionalItinerary(bad).status,'started');
+   f.arrive();f.travelDirection=1;r.lateUpdate(0);assert.equal(r.state,'failed');assert.match(r.lastError,/arrival mismatch/);
+   assert.equal(r.completedWaypoints,0);r.stopRoute();
+   const external=r.prepareDirectionalItinerary();assert.equal(r.startPreparedDirectionalItinerary(external).status,'started');
+   f.followRouteTo(f.routeDestination,f.routeDestinationProgress,true);const cancels=f.cancels;
+   r.lateUpdate(0);assert.equal(r.state,'failed');assert.equal(f.cancels,cancels);
+   assert(f.isPlaying);f.cancelRouteNavigation();r.stopRoute();
+   const dwell=r.prepareDirectionalItinerary();assert.equal(r.startPreparedDirectionalItinerary(dwell).status,'started');
+   f.arrive();r.lateUpdate(0);f.currentProgress=.1;r.lateUpdate(0);
+   assert.equal(r.state,'failed');assert.match(r.lastError,/during dwell/);r.stopRoute();
+   assert(r.startRoute(1));assert.equal(r.waypointIndex,1);assert.equal(r.waypointArrivalDirection,null);r.stopRoute();
   }
   // Group shares the same ownership lease, and does not mutate route settings.
   const {SplineGroupController}=require(dir+'/Components/SplineGroupController.js');

@@ -15,6 +15,15 @@ export class CocosSplinesRouteControllerExampleV2 extends Component{
         const recommendation=this.recommendation;this.recommendation=null;
         return recommendation&&this.route?this.route.applyOptimizedWaypointOrder(recommendation):null;
     }
+    private directionalRecommendation:ReturnType<SplineRouteController['prepareDirectionalItinerary']>|null=null;
+    public prepareDirectionalItinerary(){
+        this.directionalRecommendation=null;
+        return this.directionalRecommendation=this.route?.prepareDirectionalItinerary()??null;
+    }
+    public startDirectionalItinerary(){
+        const recommendation=this.directionalRecommendation;this.directionalRecommendation=null;
+        return recommendation&&this.route?this.route.startPreparedDirectionalItinerary(recommendation):null;
+    }
     public startItinerary():boolean{return this.route?.startRoute()??false;}
     public pauseItinerary():boolean{return this.route?.pauseRoute()??false;}
     public resumeItinerary():boolean{return this.route?.resumeRoute()??false;}

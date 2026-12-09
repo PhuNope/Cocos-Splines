@@ -17,7 +17,8 @@ export class SplineRouteWaypoint {
     @property({min:0,max:3600,tooltip:'Seconds to wait after arrival.'}) dwellSeconds=0;
 }
 export type RouteControllerState='idle'|'traveling'|'dwelling'|'retrying'|'paused'|'completed'|'failed';
-interface Waypoint {spline:SplineContainer;progress:number;dwellSeconds:number}
+interface Waypoint {spline:SplineContainer;progress:number;dwellSeconds:number;arrivalDirection?:1|-1}
+export type DirectionalItineraryStartResult={status:'started'|'rejected';message:string;order:number[]};
 type OrderPreview=OptimizedItineraryPreview<SplineContainer>;
 export type WaypointOrderApplyResult={status:'applied'|'unchanged'|'rejected';message:string;order:number[]};
 interface OrderSnapshot{
@@ -64,6 +65,7 @@ export class SplineRouteController extends Component {
     private retryRemaining=0;
     private pendingStart=false;
     private orderRecommendation:OrderRecommendation|null=null;
+    private executionOrder:number[]|null=null;
     private driven:SplineAnimate|null=null;
     private itinerary:Waypoint[]=[];
     private index=-1;
@@ -74,7 +76,10 @@ export class SplineRouteController extends Component {
     private repeatSnapshot=false;
     private visited=0;
     public get state():RouteControllerState{return this.stateValue;}
-    public get waypointIndex():number{return this.index;}
+    public get waypointIndex():number{return this.executionOrder?.[this.index]??this.index;}
+    /** Authored row indices in the committed one-pass directional itinerary. */
+    public get directionalExecutionOrder():number[]|null{return this.executionOrder?[...this.executionOrder]:null;}
+    public get waypointArrivalDirection():1|-1|null{return this.itinerary[this.index]?.arrivalDirection??null;}
     public get completedWaypoints():number{return this.visited;}
     public get dwellRemaining():number{return this.remaining;}
     public get lastError():string{return this.error;}
@@ -127,7 +132,7 @@ export class SplineRouteController extends Component {
         if(!Array.isArray(this.waypoints)||this.waypoints.length<1||this.waypoints.length>128)
             throw Error('Invalid waypoint order configuration.');
         return {follower:f,source:f.currentSpline,progress:f.currentProgress,direction:f.travelDirection,repeat:this.repeat,
-            policy:[f.routeCostSpace,f.routeTransferPenalty,f.routeMaxWorldGap],
+            policy:[f.routeCostSpace,f.routeTransferPenalty,f.routeMaxWorldGap,this.maxRouteRetries,this.retryDelay],
             rows:Array.from(this.waypoints,w=>{
                 const normalized=this.readWaypoint(w);
                 return [w,w.spline,w.positionMode,w.progress,w.distance,w.dwellSeconds,normalized.progress];
@@ -155,7 +160,7 @@ export class SplineRouteController extends Component {
         if(!saved||saved.report!==report)return rejected('Unknown, stale or foreign waypoint recommendation.');
         this.orderRecommendation=null; // one attempt, including rejected attempts
         try{
-            if(orderSignature(report)!==saved.signature)return rejected('Waypoint recommendation was modified.');
+            if(report.alternativeArrivalDirections||orderSignature(report)!==saved.signature)return rejected('Expected an unmodified unconstrained recommendation.');
             const before=this.orderSnapshot();
             if(!equalOrderSnapshot(saved.snapshot,before))return rejected('Waypoint or follower configuration changed.');
             const fresh=this.previewOptimizedItinerary(saved.startIndex,false);
@@ -173,6 +178,55 @@ export class SplineRouteController extends Component {
             return {status:'applied',message:'Runtime waypoint order updated; route not started.',order:[...order]};
         }catch(error){return rejected(String(error));}
     }
+    /** Prepare an explicit, one-use recommendation with constrained arrivals.
+     * The first slice deliberately excludes repeat execution. */
+    public prepareDirectionalItinerary(startIndex=0):OrderPreview{
+        this.orderRecommendation=null;
+        const before=this.orderSnapshot();
+        if(before.repeat)throw Error('Directional itinerary execution currently requires Repeat off.');
+        const report=this.previewOptimizedItinerary(startIndex,true);
+        if(!equalOrderSnapshot(before,this.orderSnapshot()))throw Error('Waypoint configuration changed during recommendation.');
+        if(report.status==='reachable'&&report.preview)
+            this.orderRecommendation={report,signature:orderSignature(report),snapshot:before,startIndex,order:[...report.order]};
+        return report;
+    }
+    /** Start the latest prepared directional plan, without changing authored rows.
+     * Validate again before taking a lease. No automatic fallback to unconstrained
+     * execution; each retry keeps the same goal direction. */
+    public startPreparedDirectionalItinerary(report:OrderPreview):DirectionalItineraryStartResult{
+        const saved=this.orderRecommendation;
+        const rejected=(message:string):DirectionalItineraryStartResult=>({status:'rejected',message,order:[]});
+        if(!saved||saved.report!==report)return rejected('Unknown, stale or foreign directional recommendation.');
+        this.orderRecommendation=null;
+        try{
+            if(!report.alternativeArrivalDirections||orderSignature(report)!==saved.signature)
+                return rejected('Expected an unmodified directional recommendation.');
+            const before=this.orderSnapshot();
+            if(before.repeat||!equalOrderSnapshot(saved.snapshot,before))return rejected('Waypoint or follower configuration changed.');
+            const fresh=this.previewOptimizedItinerary(saved.startIndex,true);
+            if(fresh.status!=='reachable'||!fresh.preview||orderSignature(fresh)!==saved.signature)
+                return rejected('Route topology or recommendation changed; prepare again.');
+            const order=fresh.order,legs=fresh.preview.legs,start=saved.startIndex,rows=this.waypoints;
+            if(order.length!==rows.length-start||new Set(order).size!==order.length||
+               order.some(i=>!Number.isInteger(i)||i<start||i>=rows.length)||legs.length!==order.length||
+               legs.some((l,i)=>l.waypointIndex!==order[i]||l.repeatReturn||l.status!=='reachable'||
+                   (l.arrivalDirection!==1&&l.arrivalDirection!==-1)))
+                return rejected('Invalid directional itinerary plan.');
+            const itinerary=order.map((i,j)=>({...this.readWaypoint(rows[i]),arrivalDirection:legs[j].arrivalDirection!}));
+            if(!Number.isInteger(this.maxRouteRetries)||this.maxRouteRetries<0||this.maxRouteRetries>32||
+               !Number.isFinite(this.retryDelay)||this.retryDelay<.05||this.retryDelay>60)
+                return rejected('Invalid route retry policy.');
+            if(!equalOrderSnapshot(before,this.orderSnapshot()))return rejected('Waypoint configuration changed during validation.');
+            const f=before.follower;
+            if(!claimFollowerController(f,this))return rejected('Follower already controlled.');
+            this.driven=f;this.itinerary=itinerary;this.executionOrder=[...order];this.index=-1;
+            this.visited=0;this.repeatSnapshot=false;this.retryBudget=this.maxRouteRetries;
+            this.retryInterval=this.retryDelay;this.retryCount=0;this.retryRemaining=0;
+            try{this.activate(0);}
+            catch(error){this.fail(error);return rejected(String(error));}
+            return {status:'started',message:'Directional itinerary started.',order:[...order]};
+        }catch(error){return rejected(String(error));}
+    }
     private preview(f:SplineAnimate,itinerary:Waypoint[],index:number,repeat:boolean):ItineraryPreview<SplineContainer>{
         return previewSplineItinerary({spline:f.currentSpline!,progress:f.currentProgress},f.travelDirection,itinerary,index,repeat,
             f.routeCostSpace===RouteCostSpace.World?'world':'local',
@@ -181,7 +235,7 @@ export class SplineRouteController extends Component {
     private ownsCommand():boolean{
         const f=this.driven,w=this.itinerary[this.index];
         return !!f&&!!w&&followerControllerOwner(f)===this&&f.junctionMode===JunctionMode.ShortestRoute&&
-            f.routeDestination===w.spline&&f.routeDestinationProgress===w.progress&&f.stopOnRouteArrival&&f.routeArrivalDirection==null;
+            f.routeDestination===w.spline&&f.routeDestinationProgress===w.progress&&f.stopOnRouteArrival&&(f.routeArrivalDirection??null)===(w.arrivalDirection??null);
     }
     private release(cancel:boolean):void{
         const f=this.driven;
@@ -203,16 +257,16 @@ export class SplineRouteController extends Component {
         const f=this.driven,w=this.itinerary[index];
         if(!this.live(f)||followerControllerOwner(f)!==this||!w||!active(w.spline))
             throw Error('Route follower or waypoint no longer available.');
-        const diagnosis=f.inspectRouteTo(w.spline,w.progress);
+        const diagnosis=f.inspectRouteTo(w.spline,w.progress,w.arrivalDirection);
         if(resetRetries)this.retryCount=0;
         if(diagnosis.status!=='reachable'||!diagnosis.route){
             const message=diagnosis.message||'Waypoint unreachable.';
             if(diagnosis.status!=='unreachable'||this.retryCount>=this.retryBudget)throw Error(message);
             // Own a paused command for the pending waypoint. This cancels the
             // previous pending admission but never releases the occupied exit.
-            this.index=index;f.followRouteTo(w.spline,w.progress,true);this.scheduleRetry(message);return;
+            this.index=index;f.followRouteTo(w.spline,w.progress,true,w.arrivalDirection);this.scheduleRetry(message);return;
         }
-        this.index=index;f.followRouteTo(w.spline,w.progress,true);f.play();
+        this.index=index;f.followRouteTo(w.spline,w.progress,true,w.arrivalDirection);f.play();
         this.stateValue='traveling';this.error='';this.remaining=0;this.retryRemaining=0;
     }
     public startRoute(startIndex=0):boolean{
@@ -232,7 +286,7 @@ export class SplineRouteController extends Component {
             const itinerary=Array.from(this.waypoints,w=>this.readWaypoint(w));
             if(this.requireReachableItinerary){const report=this.preview(f,itinerary,startIndex,this.repeat);if(report.status!=='reachable')throw Error(report.message);}
             this.retryBudget=this.maxRouteRetries;this.retryInterval=this.retryDelay;this.retryCount=0;this.retryRemaining=0;
-            this.itinerary=itinerary;this.index=-1;this.visited=0;this.repeatSnapshot=this.repeat;
+            this.itinerary=itinerary;this.executionOrder=null;this.index=-1;this.visited=0;this.repeatSnapshot=this.repeat;
             if(!claimFollowerController(f,this))throw Error('Follower already controlled.');this.driven=f;this.activate(startIndex);return true;
         }catch(error){return this.fail(error);}
     }
@@ -259,7 +313,7 @@ export class SplineRouteController extends Component {
     }
     public stopRoute():void{
         this.orderRecommendation=null;
-        this.pendingStart=false;this.release(!EDITOR_NOT_IN_PREVIEW);this.stateValue='idle';this.index=-1;this.remaining=0;this.error='';this.itinerary=[];this.visited=0;this.retryCount=0;this.retryRemaining=0;
+        this.pendingStart=false;this.release(!EDITOR_NOT_IN_PREVIEW);this.stateValue='idle';this.index=-1;this.remaining=0;this.error='';this.itinerary=[];this.executionOrder=null;this.visited=0;this.retryCount=0;this.retryRemaining=0;
     }
     onEnable():void{this.orderRecommendation=null;if(!EDITOR_NOT_IN_PREVIEW)this.pendingStart=this.playOnStart;}
     onDisable():void{this.stopRoute();}
@@ -275,10 +329,13 @@ export class SplineRouteController extends Component {
             }
             if(this.stateValue==='paused')return;
             if(!active(this.itinerary[this.index]?.spline)){this.fail('Active waypoint became invalid.');return;}
+            const w=this.itinerary[this.index];
+            const correctArrival=()=>f.currentSpline===w.spline&&Math.abs(f.currentProgress-w.progress)<=1e-8&&f.travelDirection===w.arrivalDirection;
             if(this.stateValue==='traveling'){
                 if(f.routeArrived){
+                    if(w.arrivalDirection!==undefined&&!correctArrival()){this.fail('Directional waypoint arrival mismatch.');return;}
                     f.pause();this.visited++;this.remaining=this.itinerary[this.index].dwellSeconds;this.stateValue='dwelling';
-                }else if(!f.isPlaying)this.scheduleRetry('Follower stopped before waypoint arrival.');
+                }else if(!f.isPlaying)this.scheduleRetry(f.routeNavigationError||'Follower stopped before waypoint arrival.');
                 return;
             }
             if(this.stateValue==='retrying'){
@@ -289,6 +346,7 @@ export class SplineRouteController extends Component {
                 this.retryCount++;this.activate(this.index,false);return;
             }
             if(this.stateValue!=='dwelling')return;
+            if(w.arrivalDirection!==undefined&&(!f.routeArrived||!correctArrival())){this.fail('Directional waypoint changed during dwell.');return;}
             if(f.isPlaying){this.fail('Follower resumed externally during waypoint dwell.');return;}
             if(!Number.isFinite(dt)||dt<0)return;
             this.remaining=Math.max(0,this.remaining-dt);
