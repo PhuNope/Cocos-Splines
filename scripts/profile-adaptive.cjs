@@ -5,7 +5,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),
  cp=require('node:child_process'),{performance}=require('node:perf_hooks');
 const root=path.resolve(__dirname,'..'),core=path.join(root,'assets/splines/Core');
-const {comparePaired,classifyReuse,reviewPolicy}=require('./adaptive-policy-review.cjs');
+const {comparePaired,classifyReuse,reviewAlternatives}=require('./adaptive-policy-review.cjs');
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'spline-adaptive-profile-'));
 const v=(x=0,y=0,z=0)=>({x,y,z});
 const linear=(position)=>({position,tangentIn:v(),tangentOut:v(),mode:1});
@@ -298,7 +298,7 @@ try{
   report[s.name]=row;
   console.log('ADAPTIVE PROFILE '+s.name+' '+JSON.stringify(row));
  }
- const policyReview=reviewPolicy(report);
+ const policyReview=reviewAlternatives(report);
  assert(policyReview.coverageComplete,'Policy profile must cover single, no-stable-reuse and positive-reuse candidates.');
  const output=path.join(root,'builds','adaptive-profile-v2.json');
  fs.mkdirSync(path.dirname(output),{recursive:true});
@@ -339,6 +339,13 @@ try{
   const p=row.stableSpanComparison,o=row.comparison.overlap,s=row.comparison.stableSpans;
   md.push('| '+[name,fmt(p.medianRatio),p.observation,o.proofEntries+' → '+s.proofEntries,
    o.storedPieces+' → '+s.storedPieces,s.proofHits,s.spanHits].join(' | ')+' |');
+ }
+ md.push('','### Policy decision summary','','| Policy | Faster / neutral / slower / mixed | More proof work | More arc work | Less retained proof | Less retained arc |','|---|---:|---:|---:|---:|---:|');
+ for(const [name,a] of Object.entries(policyReview.alternatives)){
+  const c=a.observations;
+  md.push('| '+[name,[c.CONSISTENTLY_FASTER,c.WITHIN_MARGIN,c.CONSISTENTLY_SLOWER,c.MIXED].join(' / '),
+   a.moreProofWork.length,a.moreArcWork.length,a.lessRetainedProof.length,a.lessRetainedArc.length].join(' | ')+' |');
+  if(a.regressions.length)md.push('','Consistent slowdowns ('+name+'): '+a.regressions.map(r=>r.name+' ('+fmt(r.medianRatio)+'× time)').join(', '),'');
  }
  md.push('',policyReview.recommendation+': '+policyReview.reason,'');
  md.push('','## Subdivision microprofile','',

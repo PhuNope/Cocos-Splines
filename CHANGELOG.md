@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Close headless Adaptive Resample optimization review, retain adaptive default, and report both experimental policies' timing/work/retention tradeoffs.
+
 - Add opt-in stable-span cache admission masks for Adaptive Resample and paired retention/performance benchmark.
 
 - Fix adaptive policy benchmark classification of source-only interval reuse; report stable proof/span work savings separately.

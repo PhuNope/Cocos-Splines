@@ -54,4 +54,43 @@ function reviewPolicy(scenarios){
   recommendation:'KEEP_ADAPTIVE_DEFAULT',
   reason:'Observational same-run evidence only; review independent runs, high-reuse workloads and native behavior before changing the default.'};
 }
-module.exports={comparePaired,classifyReuse,reviewPolicy};
+// Summarize measured alternatives against the same unchanged default.
+// Separate time observations from deterministic work/retention deltas.
+// A small cache is not necessarily a faster cache.
+function reviewAlternatives(scenarios){
+ const base=reviewPolicy(scenarios);
+ const observations=()=>({CONSISTENTLY_FASTER:0,CONSISTENTLY_SLOWER:0,WITHIN_MARGIN:0,MIXED:0});
+ const groups=()=>({single:0,noStableReuse:0,positiveReuse:0});
+ const alternatives={};
+ for(const [policy,field] of [['overlap','overlapComparison'],['stableSpans','stableSpanComparison']]){
+  const counts=observations(),slowerByClass=groups(),fasterByClass=groups();
+  const moreProofWork=[],moreArcWork=[],lessRetainedProof=[],lessRetainedArc=[],regressions=[];
+  for(const [name,row] of Object.entries(scenarios)){
+   const actual=row[field],timings=row.pairedTimingsMs;
+   const expected=comparePaired(timings?.adaptive,timings?.[policy]);
+   if(!actual||actual.observation!==expected.observation||actual.medianRatio!==expected.medianRatio||
+      actual.rounds!==expected.rounds||actual.margin!==expected.margin)
+    throw Error('Inconsistent paired policy observation: '+name+'/'+policy);
+   const baseline=row.comparison?.complete,candidate=row.comparison?.[policy];
+   const keys=['computedNodes','builtPieces','proofEntries','storedPieces','proofHits','spanHits'];
+   for(const c of [baseline,candidate])
+    if(!c||!keys.every(k=>Number.isSafeInteger(c[k])&&c[k]>=0))
+     throw Error('Invalid policy work counters: '+name+'/'+policy);
+   counts[expected.observation]++;
+   if(expected.observation==='CONSISTENTLY_FASTER')fasterByClass[row.workloadClass]++;
+   if(expected.observation==='CONSISTENTLY_SLOWER'){
+    slowerByClass[row.workloadClass]++;
+    regressions.push({name,workloadClass:row.workloadClass,medianRatio:expected.medianRatio});
+   }
+   if(candidate.computedNodes>baseline.computedNodes)moreProofWork.push(name);
+   if(candidate.builtPieces>baseline.builtPieces)moreArcWork.push(name);
+   if(candidate.proofEntries<baseline.proofEntries)lessRetainedProof.push(name);
+   if(candidate.storedPieces<baseline.storedPieces)lessRetainedArc.push(name);
+  }
+  alternatives[policy]={observations:counts,fasterByClass,slowerByClass,regressions,
+   moreProofWork,moreArcWork,lessRetainedProof,lessRetainedArc};
+ }
+ return {...base,alternatives,recommendation:'KEEP_ADAPTIVE_DEFAULT',
+  reason:'No automatic promotion: alternative policies are workload-dependent. Review paired timing, deterministic work, retained entries and native evidence separately.'};
+}
+module.exports={comparePaired,classifyReuse,reviewPolicy,reviewAlternatives};
