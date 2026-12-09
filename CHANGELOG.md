@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Extend Adaptive Resample policy benchmark with stable-span reuse workloads and paired observations; retain existing cache default.
+
 - Add opt-in overlap-gated Adaptive Resample cache policy and benchmark comparison without changing defaults or proof budgets.
 
 - Reduce Arc Correspondence cache-miss piece allocations and retain packed numeric span snapshots; add exact reference comparisons and microprofile.

@@ -7,6 +7,9 @@ on:
       - 'assets/splines/Core/SplineResampleMath.ts'
       - 'assets/splines/Core/SplineMath.ts'
       - 'scripts/profile-adaptive.cjs'
+      - 'scripts/adaptive-policy-review.cjs'
+      - 'tests/fixtures/cubic-restriction-reference.cjs'
+      - 'tests/fixtures/arc-session-reference.cjs'
       - 'tests/fixtures/cubic-subdivision-reference.ts'
       - '.github/workflows/adaptive-performance.yml'
   workflow_dispatch:

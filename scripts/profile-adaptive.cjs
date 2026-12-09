@@ -5,6 +5,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),
  cp=require('node:child_process'),{performance}=require('node:perf_hooks');
 const root=path.resolve(__dirname,'..'),core=path.join(root,'assets/splines/Core');
+const {comparePaired,reviewPolicy}=require('./adaptive-policy-review.cjs');
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'spline-adaptive-profile-'));
 const v=(x=0,y=0,z=0)=>({x,y,z});
 const linear=(position)=>({position,tangentIn:v(),tangentOut:v(),mode:1});
@@ -27,6 +28,20 @@ const lobe=[
   const dx=3*u*u+18*u*t+3*t*t,dy=9*(1-2*t),h=1/(3*(n-1));
   return {position,mode:4,tangentIn:i?v(-dx*h,-dy*h):v(),tangentOut:i<n-1?v(dx*h,dy*h):v()};
  });
+ // Repeated independent analytic lobes. At joins the incoming and outgoing
+ // directions differ, so the original corner anchor is retained. Local
+ // refinements on one lobe leave other target spans available for reuse.
+ const repeatedLobes=(count,perLobe)=>{
+  const knots=[];
+  for(let j=0;j<count;j++){
+   const part=denseLobe(perLobe).map(k=>({...k,position:v(k.position.x+5*j,k.position.y,k.position.z)}));
+   if(j){
+    knots[knots.length-1].tangentOut=part[0].tangentOut;
+    knots.push(...part.slice(1));
+   }else knots.push(...part);
+  }
+  return knots;
+ };
  const corner=[linear(v()),linear(v(8)),linear(v(8,2))];
 const worldLinear=[2,.5,0,0,3,0,0,0,-1];
 const scenarios=[];
@@ -36,6 +51,8 @@ scenarios.push({name:'square_world_128',source:square(128),closed:true,tolerance
 scenarios.push({name:'curved_lobe',source:lobe,closed:false,tolerance:.05,corners:0});
 for(const n of [128,256])scenarios.push({name:'dense_lobe_'+n,source:denseLobe(n),closed:false,tolerance:.10,corners:0,multiGate:true});
 scenarios.push({name:'unprotected_corner',source:corner,closed:false,tolerance:.02,cornerAngleDegrees:0,corners:0});
+for(const perLobe of [9,33])scenarios.push({name:'repeated_lobes_'+perLobe,source:repeatedLobes(3,perLobe),
+ closed:false,tolerance:.1,corners:2,reuseGate:true});
 function stats(values){
  const sorted=values.slice().sort((a,b)=>a-b);
  return {samples:sorted.length,minMs:sorted[0],medianMs:sorted[Math.floor(sorted.length/2)],maxMs:sorted.at(-1)};
@@ -217,6 +234,14 @@ try{
     assert.equal(gated.correspondenceCache.storedPieces,0);
     assert.equal(gated.correspondenceCache.fallbackCalls,gated.correspondenceCache.calls);
    }
+   if(s.reuseGate){
+    // Verify the workload actually exercises stable span reuse, not merely
+    // a large source. Never gate on elapsed time.
+    assert(result.adaptiveWork.attempts>1,s.name+' multiple candidate coverage');
+    assert(values.overlap.correspondenceCache.spanHits>0,s.name+' overlap must reuse stable spans');
+    assert(values.overlap.correspondenceCache.reusedPieces>0);
+    assert(values.overlap.correspondenceCache.builtPieces<uncached.correspondenceCache.builtPieces);
+   }
    if(s.linearGate){
     assert.equal(result.adaptiveCache.sourceEntries,0,s.name+' first proof must not retain source cache');
     assert.equal(result.adaptiveCache.proofEntries,0);
@@ -245,6 +270,10 @@ try{
    seedWork:seedReference.adaptiveWork,completeWork:reference.adaptiveWork,cache:reference.adaptiveCache,correspondenceCache:reference.correspondenceCache,uncachedCorrespondencePieces:reference.correspondenceCache.builtPieces+reference.correspondenceCache.reusedPieces,uncachedComputedNodes:reference.adaptiveWork.proofNodes,
    proofPieces:reference.continuousBound.pieces,upperSquared:reference.continuousBound.upperSquared,
    readbackNodes:readbackReference.visited,latency:Object.fromEntries(Object.entries(timings).map(([name,values])=>[name,stats(values)])),
+   workloadClass:reference.correspondenceCache.calls===1?'single':
+    [variantReference.complete,variantReference.overlap].some(v=>v.adaptiveCache.proofHits>0||v.adaptiveCache.sourceHits>0||v.correspondenceCache.spanHits>0)?'positiveReuse':'zeroReuse',
+   overlapComparison:comparePaired(timings.complete,timings.overlap),
+   pairedTimingsMs:{adaptive:timings.complete.slice(),overlap:timings.overlap.slice()},
    comparison:Object.fromEntries(Object.keys(variants).map(name=>{
     const value=variantReference[name],median=stats(timings[name]).medianMs;
     return [name,{medianMs:median,speedup:ratio(stats(timings.uncached).medianMs,median),
@@ -256,13 +285,16 @@ try{
   report[s.name]=row;
   console.log('ADAPTIVE PROFILE '+s.name+' '+JSON.stringify(row));
  }
+ const policyReview=reviewPolicy(report);
+ assert(policyReview.coverageComplete,'Policy profile must cover single, zero-reuse and positive-reuse candidates.');
  const output=path.join(root,'builds','adaptive-profile-v2.json');
  fs.mkdirSync(path.dirname(output),{recursive:true});
  fs.writeFileSync(output,JSON.stringify({schema:'cocos-splines/adaptive-profile/v4',
   environment:'node-headless-not-native-cocos',node:process.version,platform:process.platform,
   arch:process.arch,commit:process.env.GITHUB_SHA||process.env.BUILD_SHA||null,
   notes:'Wall-clock timings are observational. Seed and complete are independent runs; their difference is not an isolated pruning timing. Work counts gate CI.',
-  subdivision,restriction,correspondence,scenarios:report},null,2)+'\n');
+  runId:process.env.GITHUB_RUN_ID||null,runAttempt:process.env.GITHUB_RUN_ATTEMPT||null,
+  cpuModel:os.cpus()[0]?.model||null,policyReview,subdivision,restriction,correspondence,scenarios:report},null,2)+'\n');
  const fmt=n=>n===null?'n/a':n.toFixed(3);
  const md=['# Adaptive performance comparison','',
   'Node headless only; timing is observational, not a native Creator SLA.',
@@ -275,6 +307,14 @@ try{
   md.push('| '+[name,fmt(u.medianMs),fmt(c.proofOnly.medianMs),fmt(c.correspondenceOnly.medianMs),
    fmt(c.eagerBoth.medianMs),fmt(c.deferredFixed.medianMs),fmt(b.medianMs),fmt(c.overlap.medianMs),fmt(b.speedup),u.computedNodes-b.computedNodes,u.builtPieces-b.builtPieces].join(' | ')+' |');
  }
+ md.push('','## Overlap policy — paired rounds','','Candidate/default ratio below 1 is faster. Five percent descriptive margin; no timing threshold gates CI.','',
+  '| Workload | Class | Median ratio | Range | Faster / neutral / slower | Observation |','|---|---|---:|---:|---:|---|');
+ for(const [name,row] of Object.entries(report)){
+  const p=row.overlapComparison;
+  md.push('| '+[name,row.workloadClass,fmt(p.medianRatio),fmt(p.minRatio)+'–'+fmt(p.maxRatio),
+   p.faster+' / '+p.neutral+' / '+p.slower,p.observation].join(' | ')+' |');
+ }
+ md.push('',policyReview.recommendation+': '+policyReview.reason,'');
  md.push('','## Subdivision microprofile','',
   '| Case | Nested reference ms | Workspace ms | Speedup |','|---|---:|---:|---:|');
  for(const [name,row] of Object.entries(subdivision))md.push('| '+[name,fmt(row.latency.nestedReference.medianMs),
