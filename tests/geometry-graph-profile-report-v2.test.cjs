@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict');
-const {formatGeometryGraphProfile}=require('../src/SplineGeometryGraphProfileReport');
+const {formatGeometryGraphProfile,formatRollLodProfile}=require('../src/SplineGeometryGraphProfileReport');
 const timings=[
  {id:'source',type:'spline',cached:false,durationMs:.25},
  {id:'road',type:'ribbon',cached:false,durationMs:1.125},
@@ -63,6 +63,28 @@ const noOp={...reduction.rollReduction[0],requestedSegments:1024,inputRings:17,o
  stops:{end:0,keyOrCoincident:0,spacing:0,target:16,travel:0,position:0,width:0,direction:0,magnitude:0,invalid:0}};
 assert.match(formatGeometryGraphProfile({...reduction,rollReduction:[noOp]}),/cumulatively removed 48/);
 assert.throws(()=>formatGeometryGraphProfile({...reduction,rollReduction:[{...noOp,referenceRings:17,referenceRemovedRings:0}]}),/Invalid/);
+const baseStage=reduction.rollReduction[0];
+const stage=(target,input,output)=>({...baseStage,id:'road',requestedSegments:target,inputRings:input,outputRings:output,
+ removedRings:input-output,referenceRings:65,referenceRemovedRings:65-output,
+ stops:{end:1,keyOrCoincident:0,spacing:output-2,target:0,travel:0,position:0,width:0,direction:0,magnitude:0,invalid:0}});
+const med=stage(32,65,33),far=stage(16,33,17);
+const lod={levels:[{level:1,generators:[{id:'road',level:1,inputRings:65,outputRings:33,stages:[med]}]},
+ {level:2,generators:[{id:'road',level:2,inputRings:65,outputRings:17,stages:[med,far]}]}]};
+assert.match(formatRollLodProfile(lod),/road \| 65 \| 33 \| 17/);
+assert.match(formatRollLodProfile(lod),/LOD2: target 16 segments/);
+assert.match(formatRollLodProfile(lod),/No continuous surface error certificate/i);
+const lodBefore=JSON.stringify(lod);
+for(const edit of [
+ p=>p.levels.reverse(),p=>p.levels[0].generators.push(p.levels[0].generators[0]),
+ p=>p.levels[1].generators[0].stages.pop(),p=>p.levels[1].generators[0].stages[1].referenceRings=33,
+ p=>p.levels[1].generators[0].stages[0].maxAccepted.position=.008,
+ p=>p.levels[1].generators[0].stages[1].requestedSegments=3,
+ p=>p.levels[1].generators[0].stages[1].limits.position=.1,
+ p=>p.levels[0].generators[0].id='<script>',p=>p.levels[1].generators[0].outputRings=34,
+ p=>p.levels[1].generators[0].stages[1].stops.spacing=999]){
+ const bad=JSON.parse(lodBefore);edit(bad);assert.throws(()=>formatRollLodProfile(bad),/Invalid/);
+}
+assert.equal(JSON.stringify(lod),lodBefore);
 const original=JSON.stringify(success);
 formatGeometryGraphProfile(success);
 assert.equal(JSON.stringify(success),original,'Formatting does not modify supplied data');

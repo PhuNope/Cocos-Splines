@@ -5,7 +5,7 @@
 const base=require('./common').makeInspector('geometryGraph');
 const graph=require('../../SplineGeometryGraphVisualModel');
 const conflict=require('../../SplineGeometryGraphConflict');
-const {formatGeometryGraphProfile}=require('../../SplineGeometryGraphProfileReport');
+const {formatGeometryGraphProfile,formatRollLodProfile}=require('../../SplineGeometryGraphProfileReport');
 const authored=require('../../SplineGeometryProfileEditor');
 const library=require('../../SplineGeometryProfileLibrary');
 const template=base.template+[
@@ -137,6 +137,7 @@ const template=base.template+[
  '<div class="spl-vg-properties" aria-live="polite">Select a node to edit its parameters.</div>',
  '<div class="spl-vg-toolbar">',
  '<button type="button" class="spl-btn spl-vg-profile">Profile CPU · Cold / Warm</button>',
+ '<button type="button" class="spl-btn spl-vg-roll-lod-profile">Analyze Roll LOD</button>',
  '</div>',
  '<pre class="spl-vg-profile-report" role="status" aria-live="polite"></pre>',
  '<div class="spl-vg-status" role="status">Ready.</div>',
@@ -242,7 +243,7 @@ const $={...base.$,
   vgProfileSnap:'.spl-profile-snap',
   vgProfilePreset:'.spl-profile-preset',vgProfileApplyPreset:'.spl-profile-apply-preset',
   vgProfileCreatePreset:'.spl-profile-create-preset',vgProfileExportDraft:'.spl-profile-export-draft',
-  vgProfile:'.spl-vg-profile',vgProfileReport:'.spl-vg-profile-report',
+  vgProfile:'.spl-vg-profile',vgRollLodProfile:'.spl-vg-roll-lod-profile',vgProfileReport:'.spl-vg-profile-report',
   vgSourceMode:'.spl-vg-source-mode',
   vgOrderSection:'.spl-vg-order-section',
   vgOrderList:'.spl-vg-order-list',vgOrderReset:'.spl-vg-order-reset',
@@ -717,9 +718,12 @@ function render(panel){
   const busy=!!panel._vgSharedBusy;
   if(panel.$?.vgProfile)
     panel.$.vgProfile.disabled=busy||!!draft||!!panel._vgProfileBusy;
+  if(panel.$?.vgRollLodProfile)
+    panel.$.vgRollLodProfile.disabled=busy||!!draft||!!panel._vgProfileBusy||
+      !!panel._vgTextureMulti||!!panel._vgAuthoredDraft||!!panel._vgAuthoredBusy;
   if(panel.$?.vgProfileReport)
     panel.$.vgProfileReport.textContent=panel._vgProfile?
-      formatGeometryGraphProfile(panel._vgProfile):'';
+      (panel._vgProfile.rollLod?formatRollLodProfile(panel._vgProfile.rollLod):formatGeometryGraphProfile(panel._vgProfile)):'';
   if(panel.$?.vgSourceMode)panel.$.vgSourceMode.textContent=draft?
     'Shared JsonAsset · UNSAVED DRAFT. Graph edits are temporary; node layout stays locked.':
     panel._vgShared?
@@ -1042,7 +1046,7 @@ const inspector={
       this._vgRenderAllOutputs!==renderAllOutputs;
     const changedOutput=this._vgProfileOutputId!==rendererOutputId;
     if(changedShared||changedProfiles||(!shared&&this._vgGraphJson!==graphJson)||
-       changedOutput){
+       changedOutput||changedOrder){
       this._vgProfile=null;
       this._vgProfileRequestToken=(this._vgProfileRequestToken||0)+1;
     }
@@ -1589,6 +1593,33 @@ const inspector={
         this._vgProfileBusy=false;render(this);
         if(token===this._vgProfileRequestToken&&message)
           status(this,message,isError);
+      }
+    })());
+    this.$?.vgRollLodProfile?.addEventListener('click',()=>void (async()=>{
+      if(this._vgProfileBusy||this._vgSharedBusy||this._vgSharedDraft||
+         this._vgTextureMulti||this._vgAuthoredDraft||this._vgAuthoredBusy)return;
+      const selected=()=>Editor.Selection?.getSelected?.('node')||[];
+      const ids=selected(),uuid=ids.length===1?ids[0]:null;
+      if(!uuid){status(this,'Select exactly one Geometry Graph Renderer Node.',true);return;}
+      const token=this._vgProfileRequestToken;
+      const current=()=>token===this._vgProfileRequestToken&&selected().length===1&&
+        selected()[0]===uuid&&!this._vgSharedDraft&&!this._vgAuthoredDraft&&!this._vgTextureMulti;
+      let message='',isError=false;
+      this._vgProfile=null;this._vgProfileBusy=true;render(this);
+      try{
+        const response=await Editor.Message.request('cocos-splines','profile-geometry-graph-roll-lod',uuid);
+        if(!current())return;
+        if(!response?.ok)throw Error(response?.error||'Unable to analyze Roll LOD.');
+        formatRollLodProfile(response.profile);
+        this._vgProfile={rollLod:response.profile};
+        message='Roll LOD manual snapshot complete. No graph JSON was written.';
+      }catch(error){
+        if(!current())return;
+        this._vgProfile=null;message=String(error?.message||error);isError=true;
+      }finally{
+        this._vgProfileBusy=false;
+        if(this._vgGraphJson!==null)render(this);
+        if(current()&&message)status(this,message,isError);
       }
     })());
     this.$?.vgEditShared?.addEventListener('click',()=>void (async()=>{

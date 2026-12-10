@@ -635,6 +635,11 @@
         "methods": [
           "profileGeometryGraph"
         ]
+      },
+      "profile-geometry-graph-roll-lod": {
+        "methods": [
+          "profileGeometryGraphRollLod"
+        ]
       }
     },
     "inspector": {

@@ -30,9 +30,22 @@ for(const name of ['graphJson','graphLayoutJson']){
 const dump={value:{graphJson:{value:basic},graphLayoutJson:{value:'{}'},
  useGraphAsset:{value:false},graphAsset:{value:null},outputId:{value:''}}};
 const original=globalThis.Editor;
-let calls=[],resolvePending=null,invalid=false;
-globalThis.Editor={Message:{request:async (_ext,message)=>{
+let calls=[],resolvePending=null,invalid=false,lodPending=null,lodInvalid=false,selection=['node-1'];
+const lodStage=(target,input,output)=>({id:'ribbon',requestedSegments:target,inputRings:input,outputRings:output,
+ removedRings:input-output,referenceRings:65,referenceRemovedRings:65-output,
+ stops:{end:1,keyOrCoincident:0,spacing:output-2,target:0,travel:0,position:0,width:0,direction:0,magnitude:0,invalid:0},
+ limits:{travelDegrees:45,position:.01,directionDegrees:2,magnitudeRelative:.01,widthFactor:.005},
+ configuredLimits:{travelDegrees:45,position:.01,directionDegrees:2,magnitudeRelative:.01,widthFactor:.005},
+ maxAccepted:{travelDegrees:10,position:.001,directionDegrees:.1,magnitudeRelative:.001,widthFactor:.001}});
+const lodProfile=()=>({levels:[1,2].map(level=>({level,generators:[{id:'ribbon',level,inputRings:65,
+ outputRings:level===1?33:17,stages:level===1?[lodStage(32,65,33)]:[lodStage(32,65,33),lodStage(16,33,17)]}]}))});
+globalThis.Editor={Selection:{getSelected:()=>selection},Message:{request:async (_ext,message,uuid)=>{
  calls.push(message);
+ if(message==='profile-geometry-graph-roll-lod'){
+  assert.equal(uuid,'node-1');
+  if(lodPending)return new Promise(resolve=>{lodPending=resolve;});
+  return {ok:true,profile:lodInvalid?{levels:[]}:lodProfile()};
+ }
  if(message==='profile-geometry-graph'){
   if(resolvePending)return new Promise(resolve=>{const old=resolvePending;resolvePending=v=>{old(v);resolve(v);};});
   return invalid?{ok:true,profile:{...profile(),outputId:'<img onerror=evil()>'}}:
@@ -59,6 +72,19 @@ async function run(){
   assert.match(ui.$.vgProfileReport.textContent,/ribbon \(ribbon\) \| 1.000 ms \| cached/);
   assert.equal(writes.length,0,'CPU profiling cannot modify ui-prop Scene dumps');
   assert.equal(dump.value.graphJson.value,basic);
+  assert.equal(ui.$.vgRollLodProfile.disabled,false);
+  ui.$.vgRollLodProfile.events.click();await tick();
+  assert.match(ui.$.vgProfileReport.textContent,/ribbon \| 65 \| 33 \| 17/);
+  assert.equal(writes.length,0);
+  lodInvalid=true;ui.$.vgRollLodProfile.events.click();await tick();
+  assert.match(ui.$.vgStatus.textContent,/Invalid Geometry Graph Roll LOD/);
+  assert.equal(ui.$.vgProfileReport.textContent,'');lodInvalid=false;
+  lodPending=true;ui.$.vgRollLodProfile.events.click();await tick();
+  assert.equal(ui.$.vgRollLodProfile.disabled,true);
+  selection=['node-2'];lodPending({ok:true,profile:lodProfile()});lodPending=null;await tick();
+  assert.equal(ui.$.vgProfileReport.textContent,'');selection=['node-1'];
+  ui.$.vgRollLodProfile.events.click();await tick();
+  assert.match(ui.$.vgProfileReport.textContent,/Roll-aware LOD/);
   ui.$.vgAddWidth.events.click();
   assert.equal(writes.length,1,'Only intentional graph edit creates a native dump');
   assert.deepEqual(graph.parseGraph(ui._vgGraphJson).ordered.map(n=>n.type),
@@ -85,6 +111,10 @@ async function run(){
   ui.$.vgEditShared.events.click();await tick();
   assert(ui._vgSharedDraft);
   assert.equal(ui.$.vgProfile.disabled,true,'Unsaved shared draft cannot be profiled as source');
+  assert.equal(ui.$.vgRollLodProfile.disabled,true);
+  const lodCalls=calls.filter(x=>x==='profile-geometry-graph-roll-lod').length;
+  ui.$.vgRollLodProfile.events.click();await tick();
+  assert.equal(calls.filter(x=>x==='profile-geometry-graph-roll-lod').length,lodCalls);
   const before=calls.filter(x=>x==='profile-geometry-graph').length;
   ui.$.vgProfile.events.click();await tick();
   assert.equal(calls.filter(x=>x==='profile-geometry-graph').length,before);

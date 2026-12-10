@@ -128,4 +128,53 @@ function formatGeometryGraphProfile(input){
   lines.push('CPU node evaluation only; excludes frame sampling, JSON validation, Mesh upload and gizmos. Timings are diagnostic, not frame-rate benchmarks.');
   return lines.join('\n');
 }
-module.exports={formatGeometryGraphProfile};
+/** Paired implicit LOD evidence, separate from authored Resample reports. */
+function formatRollLodProfile(input){
+ const bad=()=>{throw Error('Invalid Geometry Graph Roll LOD report.');};
+ if(!input||!Array.isArray(input.levels)||input.levels.length!==2)bad();
+ const [medium,far]=input.levels;
+ const defaults={travelDegrees:45,position:.01,directionDegrees:2,magnitudeRelative:.01,widthFactor:.005};
+ const errorKeys=Object.keys(defaults);
+ for(const [index,level] of input.levels.entries()){
+  if(!level||level.level!==index+1||!Array.isArray(level.generators)||!intRange(level.generators.length,1,32))bad();
+  const ids=new Set();
+  for(const g of level.generators){
+   if(!g||typeof g.id!=='string'||!idPattern.test(g.id)||ids.has(g.id)||g.level!==level.level||
+      !intRange(g.inputRings,2,1025)||!intRange(g.outputRings,2,g.inputRings)||
+      !Array.isArray(g.stages)||g.stages.length!==level.level)bad();
+   ids.add(g.id);
+   for(const [i,r] of g.stages.entries()){
+    const previous=g.stages[i-1];
+    if(!validReduction(r,new Set([g.id]))||
+       r.inputRings!==(previous?previous.outputRings:g.inputRings)||r.referenceRings!==g.inputRings||
+       ![3,4].some(min=>r.requestedSegments===Math.max(min,Math.ceil((g.inputRings-1)/(i===0?2:4))))||
+       !errorKeys.every(k=>r.limits[k]===defaults[k]&&r.configuredLimits[k]===defaults[k]))bad();
+   }
+   if(g.stages[g.stages.length-1].outputRings!==g.outputRings)bad();
+  }
+ }
+ const byId=new Map(far.generators.map(g=>[g.id,g]));
+ if(medium.generators.length!==far.generators.length)bad();
+ const sameStage=(a,b)=>['id','requestedSegments','inputRings','outputRings','removedRings','referenceRings','referenceRemovedRings'].every(k=>a[k]===b[k])&&
+   reductionStops.every(k=>a.stops[k]===b.stops[k])&&
+   ['maxAccepted','limits','configuredLimits'].every(field=>errorKeys.every(k=>a[field][k]===b[field][k]));
+ const lines=['Roll-aware LOD · manual CPU snapshot (all graph generators)',
+  'Generator | Full rings | LOD1 rings | LOD2 rings'];
+ for(const m of medium.generators){
+  const f=byId.get(m.id);
+  if(!f||m.inputRings!==f.inputRings||f.outputRings>m.outputRings||!sameStage(m.stages[0],f.stages[0]))bad();
+  lines.push(m.id+' | '+m.inputRings+' | '+m.outputRings+' | '+f.outputRings);
+  for(const [i,r] of f.stages.entries()){
+   const e=r.maxAccepted;
+   lines.push('  LOD'+(i+1)+': target '+r.requestedSegments+' segments · '+r.referenceRemovedRings+' cumulatively removed'+
+     ' ('+(100*r.referenceRemovedRings/r.referenceRings).toFixed(1)+'%)');
+   lines.push('  Sampled accepted maxima: travel '+e.travelDegrees.toFixed(3)+'° | position '+e.position.toFixed(6)+
+     ' | direction '+e.directionDegrees.toFixed(3)+'° | magnitude '+(100*e.magnitudeRelative).toFixed(3)+'% | width '+e.widthFactor.toFixed(6));
+   lines.push('  Retained-edge stops: '+reductionStops.filter(k=>r.stops[k]>0).map(k=>k+' '+r.stops[k]).join(', '));
+  }
+ }
+ lines.push('Fixed limits: travel 45° | World position 0.01 | direction 2° | magnitude 1% | width factor 0.005.');
+ lines.push('Targets are not guaranteed ring counts. Original sampled reference; no continuous surface error certificate, GPU or collider benchmark. Refresh after input changes.');
+ return lines.join('\n');
+}
+module.exports={formatGeometryGraphProfile,formatRollLodProfile};

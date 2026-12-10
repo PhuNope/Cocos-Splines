@@ -1976,6 +1976,14 @@ const methods={
         }catch(error){return alertError('bake-geometry-graph-mesh',error);}
         finally{meshBakeBusy=false;}
     },
+    async profileGeometryGraphRollLod(uuid){
+        try{
+            const ids=selected();
+            if(typeof uuid!=='string'||ids.length!==1||ids[0]!==uuid)
+                throw Error('Select exactly one Geometry Graph Renderer Node to analyze Roll LOD.');
+            return await invokeScene('profileGeometryGraphRollLod',uuid);
+        }catch(error){return alertError('profile-geometry-graph-roll-lod',error);}
+    },
     async profileGeometryGraph(){
         try{
             const ids=selected();

@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add Analyze Roll LOD Inspector action with selection-guarded IPC and validated paired per-generator sampled diagnostics, without Scene writes.
+
 - Expose detached per-generator Roll-aware LOD reduction stage diagnostics and an isolated paired renderer profile API; retain sampled limits and visual/collision state.
 
 - Add conservative Roll-aware runtime and export LOD after full Adaptive Roll evaluation, preserving cumulative sampled limits and full-resolution collision/default bake.
