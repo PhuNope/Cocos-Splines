@@ -100,14 +100,55 @@ try{
   const {previewSplineItinerary:greedy,previewOptimizedSplineItinerary:opt}=
     require(path.join(tmp,'Core/SplineRouteItineraryMath.js'));
   const waypoint=(spline,progress,dwellSeconds=0)=>({spline,progress,dwellSeconds});
-  const origin=waypoint('X',.2);
+  // ItineraryAnchor is not a dwell-bearing ItineraryWaypoint.
+  const startAnchor=(spline,progress)=>({spline,progress});
+  const origin=startAnchor('X',.2);
   const network=[{...only[0],worldArc:[{progress:0,distance:0},{progress:1,distance:20}]},
    {...only[1],worldArc:[{progress:0,distance:0},{progress:1,distance:10}]}];
   const blocked=[{junctionId:'late',exitIndex:0}];
+  // Independent route-step replay: validate the concrete path, rather than
+  // trusting aggregate distance/cost or only comparing planner outputs.
+  // These integration fixtures have linear world arcs by construction.
+  function replay(route,splines,junctions,options,from,dir,to,arrival){
+   let id=from.spline,progress=from.progress,distance=0,switches=0;
+   const atGoal=()=>id===to.spline&&Math.abs(progress-to.progress)<1e-9;
+   for(const step of route.steps){
+    assert(!atGoal(),'A first-arrival route must terminate at the waypoint');
+    near(step.fromProgress,progress);
+    if(step.kind==='travel'){
+     assert.equal(step.splineId,id);assert.equal(step.direction,dir);
+     const s=splines.find(s=>s.id===id);assert(s);
+     const seam=s.closed&&(dir===1?step.fromProgress===1&&step.toProgress===0:step.fromProgress===0&&step.toProgress===1);
+     if(!seam)assert((step.toProgress-step.fromProgress)*dir>0);
+     const length=options.costSpace==='world'?s.worldArc.at(-1).distance:s.length;
+     const expected=seam?0:Math.abs(step.toProgress-step.fromProgress)*length;
+     near(step.distance,expected);distance+=expected;
+    }else{
+     assert.equal(step.kind,'switch');
+     assert.equal(step.fromSplineId,id);
+     const j=junctions.find(j=>j.id===step.junctionId);assert(j);
+     const entry=j.links.find(l=>l.linkIndex===step.entryIndex);
+     const exit=j.links.find(l=>l.linkIndex===step.exitIndex);
+     assert(entry&&exit&&entry!==exit);
+     assert.equal(entry.splineId,id);near(entry.progress,progress);
+     assert.equal(exit.splineId,step.toSplineId);near(exit.progress,step.toProgress);
+     assert(!(options.excludedExits||[]).some(e=>e.junctionId===j.id&&e.exitIndex===exit.linkIndex));
+     dir=exit.exitDirection===1?1:exit.exitDirection===2?-1:dir;
+     assert.equal(step.direction,dir);assert.equal(step.distance,0);
+     id=exit.splineId;switches++;
+    }
+    progress=step.toProgress;
+   }
+   assert(atGoal(),'Route must end at the requested spline/progress');
+   if(arrival!==undefined)assert.equal(dir,arrival);
+   near(route.distance,distance);assert.equal(route.switchCount,switches);
+   near(route.cost,distance+switches*(options.transferPenalty||0));
+  }
   function planner(splines,junctions,options){
    return (from,dir,to,arrival)=>{
     const route=findNetworkRoute(splines,junctions,anchor(from.spline,from.progress),
       anchor(to.spline,to.progress),{...options,startDirection:dir,goalDirection:arrival});
+    if(route)replay(route,splines,junctions,options,from,dir,to,arrival);
     return {status:route?'reachable':'unreachable',message:route?'OK':'No route',route};
    };
   }
@@ -185,7 +226,7 @@ try{
   // Closed seam and empty final return leg must preserve arrival direction;
   // repeat dwell is counted once. Exercise both directions and metric spaces.
   const ring=[{id:'ring',length:10,closed:true,worldArc:[{progress:0,distance:0},{progress:1,distance:30}]}];
-  const ringStart=waypoint('ring',.9),ringPoints=[waypoint('ring',.1,2),waypoint('ring',.7,4),waypoint('ring',.1,8)];
+  const ringStart=startAnchor('ring',.9),ringPoints=[waypoint('ring',.1,2),waypoint('ring',.7,4),waypoint('ring',.1,8)];
   for(const space of ['local','world'])for(const dir of [1,-1]){
    const inspect=planner(ring,[],{costSpace:space});
    const p=check(inspect,ringStart,dir,ringPoints,0,true,space,true);
@@ -195,12 +236,14 @@ try{
   }
   // Exercise the maximum authored length with the actual network solver,
   // including empty legs and a nonempty closed-seam return.
-  const long=Array.from({length:128},(_,i)=>waypoint('ring',i%2?.75:.25,1));
+  const long=Array.from({length:128},(_,i)=>waypoint('ring',i%4<2?.25:.75,1));
   const query=planner(ring,[],{costSpace:'world'});
   const p=opt(ringStart,1,long,0,true,'world',query,query,true,true);
   assert.equal(p.status,'reachable');assert.equal(p.preview.legs.length,129);
   assert.equal(p.preview.dwellSeconds,128);assert(p.plannerQueries<=4*129);
   assert.deepEqual(p.order,long.map((_,i)=>i));
+  assert(p.preview.legs.slice(0,-1).some(l=>l.route.steps.length===0));
+  assert(p.preview.legs.at(-1).route.steps.some(s=>s.kind==='travel'&&s.fromProgress===1&&s.toProgress===0));
  }
- console.log('NETWORK GRAPH PASS: shortest paths, direction, closed seam, deterministic ties, gap filtering and validation.');
+ console.log('NETWORK GRAPH PASS: shortest paths, direction, closed seam, deterministic ties, gap filtering, itinerary exhaustive oracle and route replay.');
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

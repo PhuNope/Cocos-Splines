@@ -55,3 +55,10 @@ planner; this independently checks itinerary composition, not Dijkstra itself.
 It also checks known analytic costs, exclusions, determinism under reordered
 graph arrays, local/world metrics, transfer penalties, fixed/reordered suffixes,
 repeat closure, closed seams, empty routes and the 128-waypoint boundary.
+
+The regression also independently replays each returned concrete route against
+fixture topology, checking exact travel direction and seam handling, exit
+policy, first-arrival termination, distance, transfer penalty and aggregates.
+The world metric oracle is limited to the explicitly linear fixture arcs, not
+an independent validation of arbitrary sampled world arc interpolation. The
+128-waypoint fixture includes actual empty intermediate legs and a seam return.
