@@ -473,6 +473,7 @@
         "methods": ["respawnPopulationBatch"]
       },
       "query-authored-itinerary-order": {"methods":["queryAuthoredItineraryOrder"]},
+      "select-authored-fixed-order-guide": {"methods":["selectAuthoredFixedOrderGuide"]},
       "clear-authored-itinerary-order": {"methods":["clearAuthoredItineraryOrder"]},
       "apply-authored-itinerary-order": {"methods":["applyAuthoredItineraryOrder"]},
       "query-population-batch-summary": {

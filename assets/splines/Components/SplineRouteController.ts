@@ -28,6 +28,13 @@ interface OrderSnapshot{
     repeat:boolean;policy:readonly unknown[];rows:readonly (readonly unknown[])[];
 }
 let authoredOrderSerial=0;
+const FIXED_GUIDE_PAGE_SIZE=8,MAX_FIXED_GUIDE_STEPS=4096;
+export interface FixedItineraryGuideWindow{
+    token:number;page:number;pageCount:number;firstLeg:number;lastLeg:number;legCount:number;
+}
+interface FixedGuideCache{
+    token:number;page:number;snapshot:OrderSnapshot;report:OrderPreview;signature:string;
+}
 interface AuthoredOrderRecommendation{token:number;report:OrderPreview;snapshot:OrderSnapshot;signature:string}
 interface OrderRecommendation{
     report:OrderPreview;signature:string;snapshot:OrderSnapshot;startIndex:number;order:number[];
@@ -76,6 +83,7 @@ export class SplineRouteController extends Component {
     private pendingStart=false;
     private orderRecommendation:OrderRecommendation|null=null;
     private authoredOrder:AuthoredOrderRecommendation|null=null;
+    private fixedGuide:FixedGuideCache|null=null;
     private executionOrder:number[]|null=null;
     private driven:SplineAnimate|null=null;
     private itinerary:Waypoint[]=[];
@@ -159,7 +167,7 @@ export class SplineRouteController extends Component {
     /** Only an explicit Inspector action runs subset optimization. The
      * result is retained in memory, never serialized or used to move a follower. */
     public prepareAuthoredWaypointOrder(directional=false):{token:number;report:OrderPreview;ordinary:OrderPreview|null}{
-        this.authoredOrder=null;
+        this.clearAuthoredWaypointOrder();
         if(typeof directional!=='boolean')throw Error('Invalid authored optimization mode.');
         const before=this.authoredOrderSnapshot(),ordinary=directional?this.optimizeAuthored(before):null,
             report=this.optimizeAuthored(before,directional);
@@ -168,11 +176,10 @@ export class SplineRouteController extends Component {
         if(report.status==='reachable'&&report.preview)this.authoredOrder={token,report,snapshot:before,signature:orderSignature(report)};
         return {token,report,ordinary};
     }
-    /** Explicit read-only comparison, independent of the bounded Gizmo
-     * guide. Both planners use the same hypothetical authored anchor.
-     * No saved order token or guide is created by this operation. */
-    public compareAuthoredFixedOrderItinerary():{greedy:ItineraryPreview<SplineContainer>;optimized:OrderPreview;waypointCount:number;repeat:boolean;startDirection:1|-1}{
-        this.authoredOrder=null;
+    /** Explicit read-only comparison; cache a bounded reachable fixed
+     * plan for paged Gizmos, never an Apply or runtime execution token. */
+    public compareAuthoredFixedOrderItinerary():{greedy:ItineraryPreview<SplineContainer>;optimized:OrderPreview;waypointCount:number;repeat:boolean;startDirection:1|-1;guide:FixedItineraryGuideWindow|null}{
+        this.clearAuthoredWaypointOrder();
         const before=this.authoredOrderSnapshot(128),f=before.follower;
         const rows=this.waypoints.map(w=>this.readWaypoint(w));
         const start={spline:before.source,progress:before.progress};
@@ -182,13 +189,68 @@ export class SplineRouteController extends Component {
         const optimized=previewOptimizedSplineItinerary(start,before.direction,rows,0,before.repeat,space,inspect,
             (from,dir,to,arrival)=>f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress,arrival),before.repeat,true);
         if(!equalOrderSnapshot(before,this.authoredOrderSnapshot(128)))throw Error('Authored configuration changed during optimization.');
-        return {greedy,optimized,waypointCount:rows.length,repeat:before.repeat,startDirection:before.direction};
+        const preview=optimized.preview;
+        if(optimized.status==='reachable'&&preview&&preview.legs.reduce((n,l)=>n+(l.route?.steps.length??0),0)<=MAX_FIXED_GUIDE_STEPS){
+            // Keep separate plain step/anchor copies. Native spline maps are
+            // not used for drawing until the visible legs are revalidated.
+            const report:OrderPreview={...optimized,order:[...optimized.order],
+                preview:{...preview,legs:preview.legs.map(l=>({...l,from:l.from?{...l.from}:null,to:{...l.to},
+                    route:l.route?{...l.route,steps:l.route.steps.map(s=>({...s}))}:null}))}};
+            this.fixedGuide={token:++authoredOrderSerial,page:0,snapshot:before,report,signature:orderSignature(report)};
+        }
+        return {greedy,optimized,waypointCount:rows.length,repeat:before.repeat,startDirection:before.direction,
+            guide:this.fixedGuide?this.fixedGuideWindow(this.fixedGuide):null};
     }
-    public clearAuthoredWaypointOrder():void{this.authoredOrder=null;}
+    private fixedGuideWindow(saved:FixedGuideCache):FixedItineraryGuideWindow{
+        const legCount=saved.report.preview!.legs.length,firstLeg=saved.page*FIXED_GUIDE_PAGE_SIZE;
+        return {token:saved.token,page:saved.page,pageCount:Math.ceil(legCount/FIXED_GUIDE_PAGE_SIZE),
+            firstLeg,lastLeg:Math.min(legCount-1,firstLeg+FIXED_GUIDE_PAGE_SIZE-1),legCount};
+    }
+    private validateFixedGuide(saved:FixedGuideCache):OrderSnapshot{
+        const before=this.authoredOrderSnapshot(128);
+        if(!equalOrderSnapshot(saved.snapshot,before)||orderSignature(saved.report)!==saved.signature)
+            throw Error('Fixed-order guide is stale. Compare Fixed Order again.');
+        return before;
+    }
+    /** Select a page of the latest read-only recommendation. No reoptimization. */
+    public selectAuthoredFixedOrderGuide(token:number,page:number):FixedItineraryGuideWindow{
+        const saved=this.fixedGuide;
+        if(!saved||saved.token!==token)throw Error('Unknown or stale fixed-order guide.');
+        this.validateFixedGuide(saved);
+        if(!Number.isInteger(page)||page<0||page>=this.fixedGuideWindow(saved).pageCount)
+            throw Error('Invalid fixed-order guide page.');
+        // Stage and validate before committing the page. A stale page
+        // must not replace the previously selected page.
+        this.previewFixedGuidePage(saved,page);
+        saved.page=page;
+        return this.fixedGuideWindow(saved);
+    }
+    private previewFixedGuidePage(saved:FixedGuideCache,page:number):ItineraryPreview<SplineContainer>{
+        const before=this.validateFixedGuide(saved),f=before.follower,p=saved.report.preview!;
+        const first=page*FIXED_GUIDE_PAGE_SIZE,expected=p.legs.slice(first,first+FIXED_GUIDE_PAGE_SIZE);
+        let cost=0,distance=0,switchCount=0,dwellSeconds=0;
+        const legs=expected.map(l=>{
+            if(!l.from||!l.route||l.startDirection===null||l.arrivalDirection===null)throw Error('Invalid fixed-order guide leg.');
+            const d=f.inspectRouteFrom(l.from.spline,l.from.progress,l.startDirection,l.to.spline,l.to.progress,l.arrivalDirection);
+            const route=d.route,prior=l.route;
+            if(d.status!=='reachable'||!route||
+                (route.steps[route.steps.length-1]?.direction??l.startDirection)!==l.arrivalDirection||
+                route.cost!==prior.cost||route.distance!==prior.distance||route.switchCount!==prior.switchCount||
+                JSON.stringify(route.steps)!==JSON.stringify(prior.steps))
+                throw Error('Fixed-order guide page geometry is stale. Compare Fixed Order again.');
+            cost+=route.cost;distance+=route.distance;switchCount+=route.switchCount;
+            if(!l.repeatReturn)dwellSeconds+=this.readWaypoint(this.waypoints[l.waypointIndex]).dwellSeconds;
+            return {...l,from:{...l.from},to:{...l.to},route:{...route,steps:route.steps.map(s=>({...s}))}};
+        });
+        if(!equalOrderSnapshot(before,this.authoredOrderSnapshot(128)))throw Error('Fixed-order guide changed during validation.');
+        return {status:'reachable',message:'Validated visible fixed-order page only.',costSpace:p.costSpace,cost,distance,switchCount,dwellSeconds,legs};
+    }
+    public clearAuthoredWaypointOrder():void{this.authoredOrder=null;this.fixedGuide=null;}
     /** Revalidate the selected order using at most nine leg queries with
      * the originally selected directions, when present.
      * No subset DP on redraw. Invalid/stale optimization emits no guide. */
     public previewSelectedItineraryGuide():ItineraryPreview<SplineContainer>{
+        if(this.fixedGuide)return this.previewFixedGuidePage(this.fixedGuide,this.fixedGuide.page);
         const saved=this.authoredOrder;
         if(!saved)return this.previewAuthoredItineraryGuide();
         const before=this.authoredOrderSnapshot();
@@ -453,10 +515,10 @@ export class SplineRouteController extends Component {
         catch(error){return this.fail(error);}
     }
     public stopRoute():void{
-        this.authoredOrder=null;this.orderRecommendation=null;
+        this.clearAuthoredWaypointOrder();this.orderRecommendation=null;
         this.pendingStart=false;this.release(!EDITOR_NOT_IN_PREVIEW);this.stateValue='idle';this.index=-1;this.remaining=0;this.error='';this.itinerary=[];this.executionOrder=null;this.repeatSnapshot=false;this.visited=0;this.retryCount=0;this.retryRemaining=0;
     }
-    onEnable():void{this.authoredOrder=null;this.orderRecommendation=null;if(!EDITOR_NOT_IN_PREVIEW)this.pendingStart=this.playOnStart;}
+    onEnable():void{this.clearAuthoredWaypointOrder();this.orderRecommendation=null;if(!EDITOR_NOT_IN_PREVIEW)this.pendingStart=this.playOnStart;}
     onDisable():void{this.stopRoute();}
     onDestroy():void{this.stopRoute();}
     lateUpdate(dt:number):void{

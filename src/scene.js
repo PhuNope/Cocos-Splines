@@ -1483,14 +1483,14 @@ function queryAuthoredItineraryOrder(uuid,directional=false,fixedOrder=false){
         if(typeof directional!=='boolean'||typeof fixedOrder!=='boolean'||fixedOrder&&!directional)throw Error('Invalid itinerary optimization mode.');
         const controller=authoredItineraryController(uuid);
         if(fixedOrder){
-            const {greedy,optimized,waypointCount,repeat,startDirection}=controller.compareAuthoredFixedOrderItinerary();
+            const {greedy,optimized,waypointCount,repeat,startDirection,guide}=controller.compareAuthoredFixedOrderItinerary();
             const message=s=>String(s??'').slice(0,500);
             const summarize=p=>({status:p.status,message:message(p.message),cost:p.cost,distance:p.distance,
                 switchCount:p.switchCount,dwellSeconds:p.dwellSeconds,costSpace:p.costSpace,
                 legs:p.legs.map(l=>({waypointIndex:l.waypointIndex,repeatReturn:l.repeatReturn,status:l.status,message:message(l.message),
                     startDirection:l.startDirection,arrivalDirection:l.arrivalDirection,cost:l.route?.cost??null,
                     distance:l.route?.distance??null,switchCount:l.route?.switchCount??null}))});
-            return {ok:true,fixedOrder:true,waypointCount,repeat,startDirection,greedy:summarize(greedy),
+            return {ok:true,fixedOrder:true,waypointCount,repeat,startDirection,guide,greedy:summarize(greedy),
                 optimized:{status:optimized.status,message:message(optimized.message),order:[...optimized.order],
                     plannerQueries:optimized.plannerQueries,visitedStates:optimized.visitedStates,
                     requiresCycleClosure:optimized.requiresCycleClosure,preservesAuthoredOrder:optimized.preservesAuthoredOrder,
@@ -1505,6 +1505,13 @@ function queryAuthoredItineraryOrder(uuid,directional=false,fixedOrder=false){
                     arrivals:p.legs.map(l=>l.arrivalDirection)}:{})};
         };
         return {ok:true,...summarize(report),...(ordinary?{ordinary:summarize(ordinary)}:{})};
+    }catch(e){return {ok:false,error:String(e?.message||e)};}
+}
+function selectAuthoredFixedOrderGuide(uuid,token,page){
+    try{
+        if(!Number.isSafeInteger(token)||token<1||!Number.isInteger(page)||page<0||page>16)
+            throw Error('Invalid fixed-order guide page request.');
+        return {ok:true,guide:authoredItineraryController(uuid).selectAuthoredFixedOrderGuide(token,page)};
     }catch(e){return {ok:false,error:String(e?.message||e)};}
 }
 function clearAuthoredItineraryOrder(uuid){
@@ -1677,5 +1684,5 @@ function queryTrafficConflicts(uuid){
     try{return {ok:true,...comp.diagnoseConflicts()};}
     catch(error){return {ok:false,error:String(error instanceof Error?error.message:error)};}
 }
-exports.methods={...junctionScene,queryAuthoredItineraryOrder,clearAuthoredItineraryOrder,applyAuthoredItineraryOrder,snapshotGeometryGraphForBake,snapshotGeometryGraphAlbedoForBake,snapshotGeometryGraphTexturedAlbedoForBake,snapshotGeometryGraphConstantOrmForBake,snapshotGeometryGraphSampledOrmForBake,snapshotGeometryGraphEmissiveForBake,snapshotGeometryGraphNormalForBake,snapshotGeometryGraphPbrForBake,snapshotGeometryGraphAllPbrForBake,snapshotGeometryGraphPbrLodPackage,queryPbrAssignment,queryPbrRecordedSources,queryGeometryGraphAsset,queryGeometryProfileAsset,rebuildGeometryGraph,profileGeometryGraph,profileGeometryGraphRollLod,queryExampleGallery,queryPbrLodGroupScene,queryPbrLodAlignment,createPbrLodGroupHierarchy,validatePbrLodPackageHierarchy,verifyPbrLodGroupIntegrity,auditPbrLodGroupHierarchy,capturePbrLodCreationLifecycleScene,capturePbrLodSerializationHierarchy,inspectPbrLodTextureHierarchy,queryScenePbrLodHealth,revalidatePbrLodOriginalHierarchy,planPbrLodBaselineRefresh,commitPbrLodBaselineRefresh,rollbackPbrLodBaselineRefresh,queryTrafficConflicts,queryPlacementSummary,queryPopulationBatchSummary,respawnPopulationBatch,spawnPrefabs,executeTool,querySpline:query,querySvgGeometry,querySvgGroupGeometry,queryJsonGeometry,querySplineAuthoring,querySplineAuthoringGroup,queryAuthoringGroupWrapper,restoreAuthoringComponentArrays,restoreAuthoringSplineReference,restoreAuthoringPrefabAssets,restoreAuthoringMaterialAssets,restoreAuthoringMaterialSourceAssets,restoreAuthoringTerrainAsset,restoreAuthoringTerrainColliderAsset,restoreAuthoringColliderMeshAsset,restoreAuthoringDeformMeshAsset,restoreAuthoringBenderRestAssets,verifyPortableAuthoringBender,rebuildPortableAuthoringDeform,restoreAuthoringGraphInputAssets,restoreAuthoringSharedGraphAsset,rebuildPortableAuthoringGraph,queryKnotEditFrame,listSurfaceTargets,snapToSurfaceTarget,queryKnotOrientations,queryKnotBatchState,queryArcDistribution,queryResamplePlan,queryResampleValid,queryTopologyCopyReadback,refreshPreview,rebuildRoad,rebuildComponent,describeHandles,queryAnimate:animate,previewAnimate,restoreAnimate,describeSplit,moveKnot,placeAfter};
+exports.methods={...junctionScene,selectAuthoredFixedOrderGuide,queryAuthoredItineraryOrder,clearAuthoredItineraryOrder,applyAuthoredItineraryOrder,snapshotGeometryGraphForBake,snapshotGeometryGraphAlbedoForBake,snapshotGeometryGraphTexturedAlbedoForBake,snapshotGeometryGraphConstantOrmForBake,snapshotGeometryGraphSampledOrmForBake,snapshotGeometryGraphEmissiveForBake,snapshotGeometryGraphNormalForBake,snapshotGeometryGraphPbrForBake,snapshotGeometryGraphAllPbrForBake,snapshotGeometryGraphPbrLodPackage,queryPbrAssignment,queryPbrRecordedSources,queryGeometryGraphAsset,queryGeometryProfileAsset,rebuildGeometryGraph,profileGeometryGraph,profileGeometryGraphRollLod,queryExampleGallery,queryPbrLodGroupScene,queryPbrLodAlignment,createPbrLodGroupHierarchy,validatePbrLodPackageHierarchy,verifyPbrLodGroupIntegrity,auditPbrLodGroupHierarchy,capturePbrLodCreationLifecycleScene,capturePbrLodSerializationHierarchy,inspectPbrLodTextureHierarchy,queryScenePbrLodHealth,revalidatePbrLodOriginalHierarchy,planPbrLodBaselineRefresh,commitPbrLodBaselineRefresh,rollbackPbrLodBaselineRefresh,queryTrafficConflicts,queryPlacementSummary,queryPopulationBatchSummary,respawnPopulationBatch,spawnPrefabs,executeTool,querySpline:query,querySvgGeometry,querySvgGroupGeometry,queryJsonGeometry,querySplineAuthoring,querySplineAuthoringGroup,queryAuthoringGroupWrapper,restoreAuthoringComponentArrays,restoreAuthoringSplineReference,restoreAuthoringPrefabAssets,restoreAuthoringMaterialAssets,restoreAuthoringMaterialSourceAssets,restoreAuthoringTerrainAsset,restoreAuthoringTerrainColliderAsset,restoreAuthoringColliderMeshAsset,restoreAuthoringDeformMeshAsset,restoreAuthoringBenderRestAssets,verifyPortableAuthoringBender,rebuildPortableAuthoringDeform,restoreAuthoringGraphInputAssets,restoreAuthoringSharedGraphAsset,rebuildPortableAuthoringGraph,queryKnotEditFrame,listSurfaceTargets,snapToSurfaceTarget,queryKnotOrientations,queryKnotBatchState,queryArcDistribution,queryResamplePlan,queryResampleValid,queryTopologyCopyReadback,refreshPreview,rebuildRoad,rebuildComponent,describeHandles,queryAnimate:animate,previewAnimate,restoreAnimate,describeSplit,moveKnot,placeAfter};
 exports.load=function(){};exports.unload=function(){};

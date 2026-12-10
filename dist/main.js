@@ -2971,6 +2971,16 @@ const methods={
             return r;
         }catch(e){return {ok:false,error:String(e?.message||e)};}
     },
+    async selectAuthoredFixedOrderGuide(uuid,token,page){
+        try{
+            if(selected().length!==1||selected()[0]!==uuid)throw Error('Select one Route Controller.');
+            if(!Number.isSafeInteger(token)||token<1||!Number.isInteger(page)||page<0||page>16)
+                throw Error('Invalid fixed-order guide page request.');
+            const r=await invokeScene('selectAuthoredFixedOrderGuide',uuid,token,page);
+            if(selected().length!==1||selected()[0]!==uuid)throw Error('Selection changed; compare again.');
+            return r;
+        }catch(e){return {ok:false,error:String(e?.message||e)};}
+    },
     async clearAuthoredItineraryOrder(uuid){
         try{if(selected().length!==1||selected()[0]!==uuid)throw Error('Select one Route Controller.');
             return await invokeScene('clearAuthoredItineraryOrder',uuid);

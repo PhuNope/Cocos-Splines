@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Page long fixed-order itinerary Gizmos in eight-leg windows with a bounded nonserialized plan cache and visible-leg revalidation.
+
 - Compare greedy and fixed-order directional itinerary plans in Inspector for up to 128 authored waypoints, including closure and per-leg diagnostics.
 
 - Optimize arrival directions for fixed-order itineraries up to 128 waypoints, with guarded directional runtime execution and repeat closure.

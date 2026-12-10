@@ -256,7 +256,7 @@ try{
   }
 
   // Authored fixed-order comparison uses the hypothetical source, not
-  // the live anchor; no order token or optimized guide is produced.
+  // the live anchor; a bounded guide token is separate from Apply.
   {
    const f=new SplineAnimate(),r=new SplineRouteController(),source=new SplineContainer(),first=new SplineContainer(),second=new SplineContainer();
    f.spline=source;r.follower=f;r.gizmoPreviewProgress=.25;r.gizmoReverse=true;
@@ -272,7 +272,32 @@ try{
    assert.equal(p.optimized.preservesAuthoredOrder,true);assert.equal(p.optimized.requiresCycleClosure,true);
    assert(f.inspections.some(x=>x[0]===source&&x[1]===.25&&x[2]===-1));
    assert.equal(r.waypoints,rows);assert.equal(f.commands.length,0);assert.equal(r.state,'idle');
-   assert.throws(()=>r.previewSelectedItineraryGuide(),/1–8/);
+   assert.deepEqual(p.guide,{token:p.guide.token,page:0,pageCount:17,firstLeg:0,lastLeg:7,legCount:129});
+   const beforeQueries=f.inspections.length,firstPage=r.previewSelectedItineraryGuide();
+   assert.equal(f.inspections.length-beforeQueries,8);
+   assert.deepEqual(firstPage.legs.map(l=>l.waypointIndex),[0,1,2,3,4,5,6,7]);
+   const pageQueries=f.inspections.length;
+   assert.equal(r.selectAuthoredFixedOrderGuide(p.guide.token,15).firstLeg,120);
+   assert.equal(f.inspections.length-pageQueries,8);
+   const lastQueries=f.inspections.length;
+   assert.deepEqual(r.selectAuthoredFixedOrderGuide(p.guide.token,16),{...p.guide,page:16,firstLeg:128,lastLeg:128});
+   const returnPage=r.previewSelectedItineraryGuide();
+   assert.equal(f.inspections.length-lastQueries,2);
+   assert.equal(returnPage.legs.length,1);assert.equal(returnPage.legs[0].repeatReturn,true);assert.equal(returnPage.legs[0].waypointIndex,0);
+   assert.equal(r.applyAuthoredWaypointOrder(p.guide.token).status,'rejected');
+   assert.throws(()=>r.selectAuthoredFixedOrderGuide(p.guide.token,17),/page/);
+   assert.throws(()=>r.selectAuthoredFixedOrderGuide(p.guide.token+1,0),/stale/);
+   // A changed visible route suppresses drawing, without rerunning DP.
+   first.unreachable=true;
+   assert.throws(()=>r.previewSelectedItineraryGuide(),/stale/);
+   assert.throws(()=>r.selectAuthoredFixedOrderGuide(p.guide.token,0),/stale/);
+   first.unreachable=false;
+   r.gizmoReverse=false;assert.throws(()=>r.previewSelectedItineraryGuide(),/stale/);r.gizmoReverse=true;
+   // Consumer mutations cannot corrupt the saved step or anchor data.
+   p.optimized.preview.legs[128].route.steps[0].distance=999;
+   assert.equal(r.previewSelectedItineraryGuide().legs[0].route.steps[0].distance,5);
+   r.clearAuthoredWaypointOrder();assert.throws(()=>r.previewSelectedItineraryGuide(),/1–8/);
+   assert.throws(()=>r.selectAuthoredFixedOrderGuide(p.guide.token,0),/stale/);
    r.waypoints=rows.slice(0,2);const token=r.prepareAuthoredWaypointOrder().token;
    r.compareAuthoredFixedOrderItinerary();assert.equal(r.applyAuthoredWaypointOrder(token).status,'rejected');
    first.unreachable=true;const blocked=r.compareAuthoredFixedOrderItinerary();

@@ -210,3 +210,12 @@ const longFixed=JSON.parse(JSON.stringify(fixed));longFixed.repeat=false;longFix
 longFixed.greedy=fixedPlan(Array.from({length:128},(_,i)=>fixedLeg(i,1,1,1)),128);
 longFixed.optimized={...longFixed.optimized,order:Array.from({length:128},(_,i)=>i),requiresCycleClosure:false,plannerQueries:510,visitedStates:256,preview:longFixed.greedy};
 assert.match(routeInspector.formatFixedComparison(longFixed),/128 \| Forward/);
+
+assert(routeInspector.template.includes('Previous 8 Legs'));
+assert(routeInspector.template.includes('Next 8 Legs'));
+assert.deepEqual(pkg.contributions.messages['select-authored-fixed-order-guide'].methods,['selectAuthoredFixedOrderGuide']);
+const guide={token:9,page:16,pageCount:17,firstLeg:128,lastLeg:128,legCount:129};
+assert.deepEqual(routeInspector.validateGuideWindow(guide,129,9),guide);
+for(const change of [
+ g=>g.page=17,g=>g.firstLeg=127,g=>g.lastLeg=129,g=>g.token=8,g=>g.pageCount=16,g=>g.legCount=128
+]){const bad={...guide};change(bad);assert.throws(()=>routeInspector.validateGuideWindow(bad,129,9),/Invalid fixed-order/);}

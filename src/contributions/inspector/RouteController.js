@@ -1,7 +1,7 @@
 'use strict';
 const {makeInspector}=require('./common');
 const base=makeInspector('routeController');
-const initial='Optimize from the hypothetical Gizmo Preview Progress / Reverse. Compare Directions checks reordered arrivals. Compare Fixed Order keeps all authored rows (up to 128); report only.';
+const initial='Optimize from the hypothetical Gizmo Preview Progress / Reverse. Compare Fixed Order keeps all authored rows (up to 128); reachable guides are paged, preview only.';
 const template=base.template+`
 <details class="spl-section" open><summary>Optimize authored waypoint order</summary>
  <div class="spl-btns"><button type="button" class="spl-btn spl-route-optimize">Optimize &amp; Preview</button>
@@ -9,9 +9,12 @@ const template=base.template+`
  <button type="button" class="spl-btn spl-route-fixed">Compare Fixed Order</button>
  <button type="button" class="spl-btn spl-route-apply" disabled>Apply Order…</button>
  <button type="button" class="spl-btn spl-route-clear">Clear Preview</button></div>
+ <div class="spl-btns"><button type="button" class="spl-btn spl-route-prev" disabled>Previous 8 Legs</button>
+ <button type="button" class="spl-btn spl-route-next" disabled>Next 8 Legs</button></div>
+ <div class="spl-route-page" role="status">No fixed-order guide.</div>
  <div class="spl-placement-results spl-route-results" role="status">${initial}</div>
 </details>`;
-const $={...base.$,optimize:'.spl-route-optimize',directions:'.spl-route-directions',fixed:'.spl-route-fixed',apply:'.spl-route-apply',clear:'.spl-route-clear',results:'.spl-route-results'};
+const $={...base.$,optimize:'.spl-route-optimize',directions:'.spl-route-directions',fixed:'.spl-route-fixed',prev:'.spl-route-prev',next:'.spl-route-next',page:'.spl-route-page',apply:'.spl-route-apply',clear:'.spl-route-clear',results:'.spl-route-results'};
 function selection(){const ids=Editor.Selection.getSelected('node')||[];return ids.length===1?ids[0]:null;}
 function multi(dump){return [dump?.values,...Object.values(dump?.value||{}).map(v=>v?.values)].some(a=>Array.isArray(a)&&a.length>1);}
 function key(dump){return JSON.stringify([selection(),multi(dump),...['follower','waypoints','repeat','gizmoPreviewProgress','gizmoReverse'].map(k=>dump?.value?.[k]?.value??null)]);}
@@ -104,35 +107,62 @@ function formatFixedComparison(r){
   const a=g.legs[i],b=p?.legs[i],leg=l=>!l?'—':l.status==='reachable'?label(l.arrivalDirection)+' / '+l.cost.toFixed(3):l.status+' — '+l.message;
   lines.push((i===n?'Return to 1':String(i+1))+' | '+leg(a)+' | '+leg(b));
  }
- lines.push('Report only. Authored rows unchanged; no Apply token or optimized Gizmo guide. Static planner, not live traffic.');
+ lines.push('Preview only. Authored rows unchanged; no Apply token. Fixed-order Gizmo guide shows one page of locally revalidated legs, not a fresh global optimum. Static planner, not live traffic.');
  return lines.join('\n');
 }
-function buttons(p){const off=!selection()||multi(p._splineDump)||!!p._routeBusy;p.$.optimize.disabled=p.$.directions.disabled=p.$.fixed.disabled=p.$.clear.disabled=off;p.$.apply.disabled=off||!p._routeToken;}
-module.exports={...base,template,$,formatPlan,formatComparison,formatFixedComparison,
- update(dump){base.update.call(this,dump);const k=key(dump);if(this._routeKey!==k){this._routeKey=k;this._routeEpoch=(this._routeEpoch||0)+1;this._routeToken=null;this.$.results.textContent=initial;}buttons(this);},
+function validateGuideWindow(g,legCount,token){
+ if(!g||!Number.isSafeInteger(g.token)||g.token<1||token!==undefined&&g.token!==token||
+    !Number.isInteger(legCount)||legCount<1||legCount>129||g.legCount!==legCount||
+    g.pageCount!==Math.ceil(legCount/8)||!Number.isInteger(g.page)||g.page<0||g.page>=g.pageCount||
+    g.firstLeg!==g.page*8||g.lastLeg!==Math.min(legCount-1,g.firstLeg+7))
+    throw Error('Invalid fixed-order guide window.');
+ return {...g};
+}
+function buttons(p){
+ const off=!selection()||multi(p._splineDump)||!!p._routeBusy,g=p._routeGuide;
+ p.$.optimize.disabled=p.$.directions.disabled=p.$.fixed.disabled=p.$.clear.disabled=off;
+ p.$.apply.disabled=off||!p._routeToken;
+ p.$.prev.disabled=off||!g||g.page===0;p.$.next.disabled=off||!g||g.page+1>=g.pageCount;
+ p.$.page.textContent=g?'Guide page '+(g.page+1)+' / '+g.pageCount+' · Legs '+(g.firstLeg+1)+'–'+(g.lastLeg+1)+' / '+g.legCount+
+    ' · Marker ticks are page-local. Enable Show Gizmos.':'No fixed-order guide.';
+}
+module.exports={...base,template,$,formatPlan,formatComparison,formatFixedComparison,validateGuideWindow,
+ update(dump){base.update.call(this,dump);const k=key(dump);if(this._routeKey!==k){this._routeKey=k;this._routeEpoch=(this._routeEpoch||0)+1;this._routeToken=null;this._routeGuide=null;this.$.results.textContent=initial;}buttons(this);},
  ready(){base.ready.call(this);
   const run=async(action)=>{
    const uuid=selection(),k=key(this._splineDump),token=this._routeToken;
    if(!uuid||multi(this._splineDump)||this._routeBusy||action==='apply'&&!token)return;
    const epoch=this._routeEpoch=(this._routeEpoch||0)+1;
-   this._routeToken=null;this._routeBusy=true;buttons(this);
+   const guide=this._routeGuide,pageAction=action==='prev'||action==='next';
+   if(pageAction&&(!guide||guide.page+(action==='prev'?-1:1)<0||guide.page+(action==='prev'?-1:1)>=guide.pageCount))return;
+   this._routeToken=null;if(!pageAction)this._routeGuide=null;this._routeBusy=true;buttons(this);
    const current=()=>this._routeEpoch===epoch&&selection()===uuid&&key(this._splineDump)===k;
    try{
-    const r=await Editor.Message.request('cocos-splines',(action==='optimize'||action==='directions'||action==='fixed')?'query-authored-itinerary-order':action==='apply'?'apply-authored-itinerary-order':'clear-authored-itinerary-order',uuid,...(action==='apply'?[token]:action==='fixed'?[true,true]:action==='directions'?[true]:[]));
+    const r=pageAction?await Editor.Message.request('cocos-splines','select-authored-fixed-order-guide',uuid,guide.token,guide.page+(action==='prev'?-1:1)):
+      await Editor.Message.request('cocos-splines',(action==='optimize'||action==='directions'||action==='fixed')?'query-authored-itinerary-order':action==='apply'?'apply-authored-itinerary-order':'clear-authored-itinerary-order',uuid,...(action==='apply'?[token]:action==='fixed'?[true,true]:action==='directions'?[true]:[]));
     if(!current())return;
-    if(!r?.ok){this.$.results.textContent=r?.error||'Action failed.';return;}
+    if(!r?.ok){if(pageAction)this._routeGuide=null;this.$.results.textContent=r?.error||'Action failed.';return;}
+    if(pageAction){this._routeGuide=validateGuideWindow(r.guide,guide.legCount,guide.token);
+      if(this._routeGuide.page!==guide.page+(action==='prev'?-1:1))throw Error('Unexpected guide page.');return;}
     if(action==='optimize'){this.$.results.textContent=formatPlan(r);if(r.status==='reachable')this._routeToken=r.token;}
     else if(action==='directions')this.$.results.textContent=formatComparison(r);
-    else if(action==='fixed')this.$.results.textContent=formatFixedComparison(r);
+    else if(action==='fixed'){
+      this.$.results.textContent=formatFixedComparison(r);
+      if(r.guide!==null&&r.guide!==undefined){if(r.optimized.status!=='reachable')throw Error('Unexpected fixed-order guide.');
+        this._routeGuide=validateGuideWindow(r.guide,r.waypointCount+Number(r.repeat));
+        if(this._routeGuide.page!==0)throw Error('Unexpected initial guide page.');}
+    }
     else this.$.results.textContent=r.message||initial;
-   }catch(e){if(current())this.$.results.textContent=String(e?.message||e);}
+   }catch(e){if(current()){this._routeGuide=null;this.$.results.textContent=String(e?.message||e);}}
    finally{this._routeBusy=false;buttons(this);}
   };
   this.$.optimize.addEventListener('click',()=>run('optimize'));
   this.$.directions.addEventListener('click',()=>run('directions'));
   this.$.fixed.addEventListener('click',()=>run('fixed'));
+  this.$.prev.addEventListener('click',()=>run('prev'));
+  this.$.next.addEventListener('click',()=>run('next'));
   this.$.apply.addEventListener('click',()=>run('apply'));
   this.$.clear.addEventListener('click',()=>run('clear'));
  },
- close(){this._routeEpoch=(this._routeEpoch||0)+1;this._routeToken=null;this._routeKey=null;base.close.call(this);}
+ close(){this._routeEpoch=(this._routeEpoch||0)+1;this._routeToken=null;this._routeGuide=null;this._routeKey=null;base.close.call(this);}
 };
