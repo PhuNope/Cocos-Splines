@@ -6,6 +6,7 @@ assert.equal(pkg.name,'cocos-splines');assert.equal(pkg.editor,'>=3.8.2');
 function checkRel(p){assert(fs.existsSync(path.join(root,p)),`Missing ${p}`);}
 checkRel(pkg.main);checkRel(pkg.contributions.scene.script);
 checkRel('dist/SplineExampleInstaller.js');
+checkRel('dist/SplinePopulationBatchEvidence.js');
 checkRel('dist/SplineGeometryGraphVisualModel.js');
 checkRel('dist/SplinePopulationGraphVisualModel.js');
 checkRel('dist/SplineDensityMapImporter.js');

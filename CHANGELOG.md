@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Export bounded read-only Population Batch evidence JSON and compare captured observations offline, including complete accepted-index sets.
+
 - Show per-member Prefab variant counts and Population Graph stage diagnostics in Analyze Batch without re-planning or mutating the Scene.
 
 - Add 44-case Roll LOD compatibility headless matrix with glTF/material/UV/cache checks and separate native acceptance checklist.

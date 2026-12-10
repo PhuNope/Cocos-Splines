@@ -28,3 +28,5 @@ Enable Auto Footprint in the graph Shared Occupancy node to use the downstream W
 For graph consumers, Install Examples now provides SharedOccupancyPopulationGraph.json and AutoFootprintPopulationGraph.json. Follow SharedOccupancyGraphSetup.md for exact slot requirements and reference tests.
 
 Analyze Batch also reports accepted original Prefab slot counts per member and Graph stage candidate counts for graph-mode members. These are from the same simulated placement, not standalone previews; slot indexes are local to each controller. Native NOT RUN.
+
+After Analyze Batch, Select Batch Evidence JSON and copy to a local JSON file. Use the offline comparator described in docs/POPULATION_SHARED_OCCUPANCY_V2_VI.md to compare the same batch UUID across captures. This is static simulation evidence only, not native execution.

@@ -287,26 +287,58 @@ async function main(){
     return originalRequest(...args);
    };
    const beforeBatchCalls=calls.length;
-   assert.equal((await extension.methods.queryPopulationBatchSummary('batch')).ok,true);
+   const batchCapture=await extension.methods.queryPopulationBatchSummary('batch');
+   assert.equal(batchCapture.ok,true);assert.equal(batchCapture.capture.nodeUuid,'batch');
+   assert.equal(batchCapture.capture.pluginVersion,require(root+'/package.json').version);
+   assert.deepEqual(batchCapture.summary.rows[0].acceptedIndices,[0]);
    assert.equal(calls.length,beforeBatchCalls+1);
    assert.equal(calls.at(-1)[2].method,'queryPopulationBatchSummary');
    selectedIds=['batch','controller'];
    assert.equal((await extension.methods.queryPopulationBatchSummary('batch')).ok,false);
    selectedIds=['batch'];
    const batchUI={$:Object.fromEntries(Object.keys(batchPanel.$).map(k=>[k,control(k)]))};
+   Object.assign(batchUI.$.evidence,{value:'',hidden:true,focus(){},select(){this.selected=true;}});
    const dump={value:{controllers:{value:[]},runOnStart:{value:false}}};
    batchPanel.ready.call(batchUI);batchPanel.update.call(batchUI,dump);
    await batchUI.$.analyze.events.click();
    assert.match(batchUI.$.results.textContent,/Total: 7/);
    assert.equal(batchUI.$.analyze.disabled,false);
+   assert.equal(batchUI.$.evidence.hidden,false);
+   batchUI.$.evidenceSelect.events.click();assert.equal(batchUI.$.evidence.selected,true);
+   const {parseBatchEvidence,serializeBatchEvidence,compareBatchEvidence}=require(root+'/dist/SplinePopulationBatchEvidence');
+   const originalEvidence=batchUI.$.evidence.value,ev=parseBatchEvidence(originalEvidence);
+   assert.equal(ev.status,'COMPLETE_SIMULATION');assert.equal(ev.nativeAcceptance,'NOT_CERTIFIED');
+   assert.deepEqual(ev.summary.rows[0].acceptedIndices,[0]);
+   assert.equal(compareBatchEvidence(ev,ev).status,'OBSERVED_MATCH');
+   const changed=JSON.parse(originalEvidence);changed.summary.rows[0].acceptedIndices=[7];changed.summary.rows[0].acceptedExamples=[7];
+   const diff=compareBatchEvidence(ev,changed);assert.equal(diff.status,'OBSERVED_DIFFERENCES');
+   assert.deepEqual(diff.rows[0].addedAcceptedIndices,[7]);assert.deepEqual(diff.rows[0].removedAcceptedIndices,[0]);
+   const partialEvidence=parseBatchEvidence(serializeBatchEvidence(partialResult.summary,ev.capture));
+   assert.equal(partialEvidence.status,'PARTIAL_SIMULATION');
+   assert.equal(compareBatchEvidence(ev,partialEvidence).status,'PARTIAL_NOT_COMPARABLE');
+   assert.equal(compareBatchEvidence(ev,partialEvidence).totals,null);
+   const graphEvidence=parseBatchEvidence(serializeBatchEvidence(graphSnapshot.summary,ev.capture));
+   assert.equal(graphEvidence.summary.rows[0].summary.graphStages.length,5);
+   for(const corrupt of [
+    p=>p.summary.rows[0].acceptedIndices=[1],p=>p.summary.rows[0].acceptedIndices=[0,1],
+    p=>p.summary.rows[0].summary.prefabVariants[0].accepted=2,p=>p.summary.rows.push(p.summary.rows[0]),
+    p=>p.status='PARTIAL_SIMULATION',p=>p.nativeAcceptance='PASS',p=>p.capture.buildSha='abc'
+   ]){const bad=JSON.parse(originalEvidence);corrupt(bad);assert.throws(()=>parseBatchEvidence(JSON.stringify(bad)));}
+   const compareCli=path.join(root,'docs/native-qa/compare-population-batch.cjs'),oldFile=path.join(tmp,'batch-old.json'),newFile=path.join(tmp,'batch-new.json');
+   fs.writeFileSync(oldFile,originalEvidence);fs.writeFileSync(newFile,JSON.stringify(changed));
+   const sameCli=cp.spawnSync(process.execPath,[compareCli,oldFile,oldFile],{encoding:'utf8'});
+   assert.equal(sameCli.status,0,sameCli.stderr);assert.match(JSON.parse(sameCli.stdout).inputSha256.before,/^[a-f0-9]{64}$/);
+   assert.equal(cp.spawnSync(process.execPath,[compareCli,oldFile,newFile],{encoding:'utf8'}).status,1);
+   fs.writeFileSync(newFile,'{');assert.equal(cp.spawnSync(process.execPath,[compareCli,oldFile,newFile],{encoding:'utf8'}).status,2);
    Editor.Message.request=()=>new Promise(resolve=>{pendingResolve=resolve;});
    const pending=batchUI.$.analyze.events.click();
    selectedIds=['controller'];batchPanel.update.call(batchUI,dump);
    pendingResolve(snapshot);await pending;
    assert(!batchUI.$.results.textContent.includes('Total: 7'),'Discard stale response');
+   assert.equal(batchUI.$.evidence.hidden,true);assert.equal(batchUI.$.evidence.value,'');
    selectedIds=['batch'];batchPanel.update.call(batchUI,{...dump,values:[{},{}]});
    assert.equal(batchUI.$.analyze.disabled,true);
-   batchPanel.close.call(batchUI);
+   batchPanel.close.call(batchUI);assert.equal(batchUI.$.evidenceSelect.disabled,true);
    Editor.Message.request=originalRequest;
    // Mutation uses explicit confirmation and exactly one post-commit snapshot.
    selectedIds=['batch'];let decision=0,mutationCalls=0,snapshotCalls=0,snapshotFailure=false,changeSelection=false;

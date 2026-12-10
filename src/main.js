@@ -5,6 +5,17 @@ const {parseSplineJSON,serializeSplineJSON,parseSplineAuthoringJSON,serializeSpl
 const {installSplineExamples}=require('./SplineExampleInstaller');
 const {stagePortableBenderHierarchy}=require('./SplineBenderAuthoringStaging');
 const path=require('node:path');
+function placementCapture(nodeUuid){
+    let buildSha=null;
+    try{
+        const fs=require('node:fs'),file=path.join(__dirname,'../PREVIEW_BUILD.txt'),stat=fs.lstatSync(file);
+        if(stat.isFile()&&stat.size<=8192){
+            const matches=[...fs.readFileSync(file,'utf8').matchAll(/^Commit: ([a-f0-9]{40})\r?$/gim)];
+            if(matches.length===1)buildSha=matches[0][1].toLowerCase();
+        }
+    }catch(_){/* non-preview package: no known build SHA */}
+    return {nodeUuid,pluginVersion:require('../package.json').version,buildSha,capturedAt:new Date().toISOString()};
+}
 const {formatTextureInspection}=require('./SplineLodTextureInspection');
 const {makeReport,writeNewHealthReport}=require('./SplineLodHealthReport');
 const {writeLodQaFixture}=require('./SplineLodQaFixture');
@@ -2993,7 +3004,8 @@ const methods={
             const current=selected();
             if(current.length!==1||current[0]!==expectedUuid)
                 return {ok:false,error:'Selection changed; analyze again.'};
-            return result;
+            if(result?.ok!==true)return result;
+            return {...result,capture:placementCapture(expectedUuid)};
         }catch(error){return {ok:false,error:String(error?.message||error)};}
     },
     async queryPlacementSummary(includeRows=false,focusIndex=null){
@@ -3009,15 +3021,7 @@ const methods={
                 await invokeScene('queryPlacementSummary',uuid,true);
             if(selected().length!==1||selected()[0]!==uuid)throw Error('Selection changed during placement query.');
             if(result?.ok!==true)return result;
-            let buildSha=null;
-            try{
-                const fs=require('node:fs'),file=path.join(__dirname,'../PREVIEW_BUILD.txt'),stat=fs.lstatSync(file);
-                if(stat.isFile()&&stat.size<=8192){
-                    const match=fs.readFileSync(file,'utf8').match(/^Commit: ([a-f0-9]{40})\r?$/im);
-                    if(match)buildSha=match[1].toLowerCase();
-                }
-            }catch(_){/* non-preview package: no known build SHA */}
-            return {...result,capture:{nodeUuid:uuid,pluginVersion:require('../package.json').version,buildSha,capturedAt:new Date().toISOString()}};
+            return {...result,capture:placementCapture(uuid)};
         }catch(e){return alertError('query-placement-summary',e);}
     },
     async spawnPrefabs(kind,action){

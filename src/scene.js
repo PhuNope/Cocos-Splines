@@ -1584,7 +1584,7 @@ function queryPopulationBatchSummary(uuid){
                 internalPeers:row.internalPeers.map(identity),externalPeers:row.externalPeers.map(identity),
                 internalOccupantCount:row.internalOccupantCount,externalOccupantCount:row.externalOccupantCount,
                 publishesRoot:row.publishesRoot,spawnOnStart:row.spawnOnStart===true,rebuildOnChange:row.rebuildOnChange===true,
-                acceptedExamples:row.acceptedIndices.slice(0,3),
+                acceptedExamples:row.acceptedIndices.slice(0,3),acceptedIndices:row.acceptedIndices.slice(),
                 summary:{total:row.summary.total,accepted:row.summary.accepted,rejected:row.summary.rejected,byReason,examples,prefabVariants,
                     ...(graphStages?{graphStages}:{})}};
         });
