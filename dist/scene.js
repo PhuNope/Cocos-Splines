@@ -1478,10 +1478,25 @@ function authoredItineraryController(uuid){
     if(matches.length!==1||matches[0].enabled===false||matches[0].isValid===false)throw Error('Expected exactly one active Route Controller.');
     return matches[0];
 }
-function queryAuthoredItineraryOrder(uuid,directional=false){
+function queryAuthoredItineraryOrder(uuid,directional=false,fixedOrder=false){
     try{
-        if(typeof directional!=='boolean')throw Error('Invalid itinerary optimization mode.');
-        const {token,report,ordinary}=authoredItineraryController(uuid).prepareAuthoredWaypointOrder(directional);
+        if(typeof directional!=='boolean'||typeof fixedOrder!=='boolean'||fixedOrder&&!directional)throw Error('Invalid itinerary optimization mode.');
+        const controller=authoredItineraryController(uuid);
+        if(fixedOrder){
+            const {greedy,optimized,waypointCount,repeat,startDirection}=controller.compareAuthoredFixedOrderItinerary();
+            const message=s=>String(s??'').slice(0,500);
+            const summarize=p=>({status:p.status,message:message(p.message),cost:p.cost,distance:p.distance,
+                switchCount:p.switchCount,dwellSeconds:p.dwellSeconds,costSpace:p.costSpace,
+                legs:p.legs.map(l=>({waypointIndex:l.waypointIndex,repeatReturn:l.repeatReturn,status:l.status,message:message(l.message),
+                    startDirection:l.startDirection,arrivalDirection:l.arrivalDirection,cost:l.route?.cost??null,
+                    distance:l.route?.distance??null,switchCount:l.route?.switchCount??null}))});
+            return {ok:true,fixedOrder:true,waypointCount,repeat,startDirection,greedy:summarize(greedy),
+                optimized:{status:optimized.status,message:message(optimized.message),order:[...optimized.order],
+                    plannerQueries:optimized.plannerQueries,visitedStates:optimized.visitedStates,
+                    requiresCycleClosure:optimized.requiresCycleClosure,preservesAuthoredOrder:optimized.preservesAuthoredOrder,
+                    preview:optimized.preview?summarize(optimized.preview):null}};
+        }
+        const {token,report,ordinary}=controller.prepareAuthoredWaypointOrder(directional);
         const summarize=r=>{
             const p=r.preview;
             return {token,status:r.status,message:r.message,order:[...r.order],repeat:r.fixedFirst,

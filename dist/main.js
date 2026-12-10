@@ -2963,10 +2963,10 @@ const methods={
                     dispatched?'Batch outcome unknown. Inspect the Scene before retrying: ':'')+String(error?.message||error)};
         }finally{populationBatchEditBusy=false;}
     },
-    async queryAuthoredItineraryOrder(uuid,directional=false){
+    async queryAuthoredItineraryOrder(uuid,directional=false,fixedOrder=false){
         try{if(selected().length!==1||selected()[0]!==uuid)throw Error('Select one Route Controller.');
-            if(typeof directional!=='boolean')throw Error('Invalid itinerary optimization mode.');
-            const r=await invokeScene('queryAuthoredItineraryOrder',uuid,directional);
+            if(typeof directional!=='boolean'||typeof fixedOrder!=='boolean'||fixedOrder&&!directional)throw Error('Invalid itinerary optimization mode.');
+            const r=await invokeScene('queryAuthoredItineraryOrder',uuid,directional,...(fixedOrder?[true]:[]));
             if(selected().length!==1||selected()[0]!==uuid)throw Error('Selection changed; optimize again.');
             return r;
         }catch(e){return {ok:false,error:String(e?.message||e)};}

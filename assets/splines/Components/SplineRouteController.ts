@@ -135,14 +135,14 @@ export class SplineRouteController extends Component {
             f.routeCostSpace===RouteCostSpace.World?'world':'local',
             (from,dir,to)=>f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress));
     }
-    private authoredOrderSnapshot():OrderSnapshot{
+    private authoredOrderSnapshot(maxWaypoints=8):OrderSnapshot{
         const f=this.follower;
         if(!EDITOR_NOT_IN_PREVIEW||this.driven||this.pendingStart||this.enabled===false||
            this.node?.isValid===false||this.node?.activeInHierarchy===false||
-           !this.live(f)||!active(f.spline)||!Array.isArray(this.waypoints)||this.waypoints.length<1||this.waypoints.length>8||
+           !this.live(f)||!active(f.spline)||!Array.isArray(this.waypoints)||this.waypoints.length<1||this.waypoints.length>maxWaypoints||
            !Number.isFinite(this.gizmoPreviewProgress)||this.gizmoPreviewProgress<0||this.gizmoPreviewProgress>1||
            typeof this.gizmoReverse!=='boolean'||typeof this.repeat!=='boolean')
-            throw Error('Authored optimization requires Edit Mode, an active source and 1–8 waypoints.');
+            throw Error('Authored optimization requires Edit Mode, an active source and 1–'+maxWaypoints+' waypoints.');
         return {follower:f,source:f.spline,progress:this.gizmoPreviewProgress,direction:this.gizmoReverse?-1:1,repeat:this.repeat,
             policy:[f.routeCostSpace,f.routeTransferPenalty,f.routeMaxWorldGap],
             rows:this.waypoints.map(w=>[w,w.spline,w.positionMode,w.progress,w.distance,w.dwellSeconds,this.readWaypoint(w).progress])};
@@ -167,6 +167,22 @@ export class SplineRouteController extends Component {
         const token=++authoredOrderSerial;
         if(report.status==='reachable'&&report.preview)this.authoredOrder={token,report,snapshot:before,signature:orderSignature(report)};
         return {token,report,ordinary};
+    }
+    /** Explicit read-only comparison, independent of the bounded Gizmo
+     * guide. Both planners use the same hypothetical authored anchor.
+     * No saved order token or guide is created by this operation. */
+    public compareAuthoredFixedOrderItinerary():{greedy:ItineraryPreview<SplineContainer>;optimized:OrderPreview;waypointCount:number;repeat:boolean;startDirection:1|-1}{
+        this.authoredOrder=null;
+        const before=this.authoredOrderSnapshot(128),f=before.follower;
+        const rows=this.waypoints.map(w=>this.readWaypoint(w));
+        const start={spline:before.source,progress:before.progress};
+        const space=f.routeCostSpace===RouteCostSpace.World?'world':'local';
+        const inspect=(from:typeof start,dir:1|-1,to:typeof start)=>f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress);
+        const greedy=previewSplineItinerary(start,before.direction,rows,0,before.repeat,space,inspect);
+        const optimized=previewOptimizedSplineItinerary(start,before.direction,rows,0,before.repeat,space,inspect,
+            (from,dir,to,arrival)=>f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress,arrival),before.repeat,true);
+        if(!equalOrderSnapshot(before,this.authoredOrderSnapshot(128)))throw Error('Authored configuration changed during optimization.');
+        return {greedy,optimized,waypointCount:rows.length,repeat:before.repeat,startDirection:before.direction};
     }
     public clearAuthoredWaypointOrder():void{this.authoredOrder=null;}
     /** Revalidate the selected order using at most nine leg queries with

@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Compare greedy and fixed-order directional itinerary plans in Inspector for up to 128 authored waypoints, including closure and per-leg diagnostics.
+
 - Optimize arrival directions for fixed-order itineraries up to 128 waypoints, with guarded directional runtime execution and repeat closure.
 
 - Export bounded read-only Population Batch evidence JSON and compare captured observations offline, including complete accepted-index sets.

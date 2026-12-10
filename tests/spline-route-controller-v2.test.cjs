@@ -255,6 +255,35 @@ try{
    assert.deepEqual(c.waypoints.map(x=>x.spline),[first,second]);assert.equal(f.commands.length,0);assert.equal(c.state,'idle');
   }
 
+  // Authored fixed-order comparison uses the hypothetical source, not
+  // the live anchor; no order token or optimized guide is produced.
+  {
+   const f=new SplineAnimate(),r=new SplineRouteController(),source=new SplineContainer(),first=new SplineContainer(),second=new SplineContainer();
+   f.spline=source;r.follower=f;r.gizmoPreviewProgress=.25;r.gizmoReverse=true;
+   first.arrivalDirection=-1;second.arrivalDirection=1;
+   const rows=Array.from({length:128},(_,i)=>w(i%2?second:first,.5,1));
+   r.waypoints=rows;r.repeat=true;
+   assert.throws(()=>r.compareAuthoredFixedOrderItinerary(),/Edit Mode/);
+   editor=true;
+   const p=r.compareAuthoredFixedOrderItinerary();
+   assert.equal(p.waypointCount,128);assert.equal(p.repeat,true);assert.equal(p.startDirection,-1);
+   assert.equal(p.greedy.status,'reachable');assert.equal(p.optimized.status,'reachable');
+   assert.equal(p.optimized.preview.legs.length,129);assert.equal(p.optimized.preview.dwellSeconds,128);
+   assert.equal(p.optimized.preservesAuthoredOrder,true);assert.equal(p.optimized.requiresCycleClosure,true);
+   assert(f.inspections.some(x=>x[0]===source&&x[1]===.25&&x[2]===-1));
+   assert.equal(r.waypoints,rows);assert.equal(f.commands.length,0);assert.equal(r.state,'idle');
+   assert.throws(()=>r.previewSelectedItineraryGuide(),/1–8/);
+   r.waypoints=rows.slice(0,2);const token=r.prepareAuthoredWaypointOrder().token;
+   r.compareAuthoredFixedOrderItinerary();assert.equal(r.applyAuthoredWaypointOrder(token).status,'rejected');
+   first.unreachable=true;const blocked=r.compareAuthoredFixedOrderItinerary();
+   assert.equal(blocked.greedy.status,'unreachable');assert.equal(blocked.greedy.legs[1].status,'unchecked');
+   assert.equal(blocked.optimized.status,'unreachable');assert.equal(blocked.optimized.preview,null);
+   first.unreachable=false;
+   const inspect=f.inspectRouteFrom.bind(f);
+   f.inspectRouteFrom=(...args)=>{r.gizmoPreviewProgress=.3;return inspect(...args);};
+   assert.throws(()=>r.compareAuthoredFixedOrderItinerary(),/configuration changed/);
+   editor=false;
+  }
   // Runtime recommendation is one-use, controller-local and revalidated.
   {
    const f=new SplineAnimate(),r=new SplineRouteController(),first=new SplineContainer(),second=new SplineContainer();

@@ -179,3 +179,34 @@ assert.match(comparisonText,/1\.000/);
 assert.throws(()=>routeInspector.formatComparison({...comparison,arrivals:[1,-1,-1]}),/arrival sequence/);
 assert.throws(()=>routeInspector.formatComparison({...comparison,requiresCycleClosure:false}),/comparison/);
 assert.match(routeInspector.formatComparison({...comparison,status:'unreachable',message:'No closed cycle',order:[]}),/No closed cycle/);
+
+assert(routeInspector.template.includes('Compare Fixed Order'));
+const fixedLeg=(i,start,arrival,cost,back=false)=>({waypointIndex:i,repeatReturn:back,status:'reachable',message:'OK',startDirection:start,arrivalDirection:arrival,cost,distance:cost,switchCount:0});
+const fixedPlan=(legs,dwell=2)=>({status:'reachable',message:'OK',cost:legs.reduce((n,l)=>n+(l.cost??0),0),distance:legs.reduce((n,l)=>n+(l.distance??0),0),switchCount:0,dwellSeconds:dwell,costSpace:'local',legs});
+const fixed={fixedOrder:true,waypointCount:2,repeat:true,startDirection:1,
+ greedy:fixedPlan([fixedLeg(0,1,1,1),fixedLeg(1,1,-1,1),fixedLeg(0,-1,-1,1,true)]),
+ optimized:{status:'reachable',message:'OK',order:[0,1],plannerQueries:10,visitedStates:4,requiresCycleClosure:true,preservesAuthoredOrder:true,
+ preview:fixedPlan([fixedLeg(0,1,-1,2),fixedLeg(1,-1,1,1),fixedLeg(0,1,-1,2,true)])}};
+assert.match(routeInspector.formatFixedComparison(fixed),/not closed/);
+assert.match(routeInspector.formatFixedComparison(fixed),/not comparable/);
+assert.match(routeInspector.formatFixedComparison(fixed),/Return to 1/);
+const comparable=JSON.parse(JSON.stringify(fixed));comparable.greedy.legs[2].arrivalDirection=1;
+assert.match(routeInspector.formatFixedComparison(comparable),/Cost difference \(optimized − greedy\): 2\.000/);
+const partial=JSON.parse(JSON.stringify(fixed));
+partial.greedy={...partial.greedy,status:'unreachable',cost:1,distance:1,dwellSeconds:1,legs:[partial.greedy.legs[0],
+ {...fixedLeg(1,1,null,null),status:'unreachable',switchCount:null},
+ {...fixedLeg(0,null,null,null,true),status:'unchecked',switchCount:null}]};
+assert.match(routeInspector.formatFixedComparison(partial),/prefix totals only/);
+assert.match(routeInspector.formatFixedComparison(partial),/not comparable/);
+const unreachable=JSON.parse(JSON.stringify(partial));Object.assign(unreachable.optimized,{status:'unreachable',order:[],preview:null});
+assert.match(routeInspector.formatFixedComparison(unreachable),/Optimized: unreachable/);
+for(const change of [
+ p=>p.waypointCount=129,p=>p.optimized.order=[1,0],p=>p.optimized.plannerQueries=999,
+ p=>p.optimized.preview.legs[2].arrivalDirection=1,p=>p.optimized.preview.legs[1].startDirection=1,
+ p=>p.greedy.cost=99,p=>p.greedy.legs[0].waypointIndex=1,p=>p.optimized.preservesAuthoredOrder=false,
+ p=>p.optimized.preview.legs[0].cost=NaN,p=>p.optimized.preview.costSpace='world'
+]){const bad=JSON.parse(JSON.stringify(fixed));change(bad);assert.throws(()=>routeInspector.formatFixedComparison(bad),/Invalid fixed-order/);}
+const longFixed=JSON.parse(JSON.stringify(fixed));longFixed.repeat=false;longFixed.waypointCount=128;
+longFixed.greedy=fixedPlan(Array.from({length:128},(_,i)=>fixedLeg(i,1,1,1)),128);
+longFixed.optimized={...longFixed.optimized,order:Array.from({length:128},(_,i)=>i),requiresCycleClosure:false,plannerQueries:510,visitedStates:256,preview:longFixed.greedy};
+assert.match(routeInspector.formatFixedComparison(longFixed),/128 \| Forward/);
