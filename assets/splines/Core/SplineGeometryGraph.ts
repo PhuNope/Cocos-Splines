@@ -173,7 +173,15 @@ interface RollFrameProvenance extends Omit<GeometryRollFrameProvenance,'distance
 interface GraphFrame extends RoadFrame {widthFactor:number;rollProvenance?:RollFrameProvenance}
 interface GraphPath {kind:'path';frames:GraphFrame[];closed:boolean;
     /** Internal branch provenance, never serialized or exposed as a frame property. */
-    varyingRoll?:'sampled'|'adaptive'}
+    varyingRoll?:'sampled'|'adaptive';
+    /** Shared immutable reference of the first effective reducer.
+     * A changed intermediate path invalidates comparability, not history. */
+    reductionHistory?:RollReductionHistory}
+interface RollReductionHistory {
+    readonly reference:ReadonlyArray<GraphFrame>;
+    readonly limits:Readonly<GeometryRollReductionErrors>;
+    readonly blocked:boolean;
+}
 interface GraphMesh {kind:'mesh';geometry:RoadGeometry}
 interface GraphMeshSource {kind:'meshSource';geometry:Readonly<MeshGeometry>}
 type GraphValue=GraphPath|GraphMesh|GraphMeshSource;
@@ -752,9 +760,13 @@ export interface GeometryRollReductionDiagnostic {
     id:string;requestedSegments:number;inputRings:number;outputRings:number;removedRings:number;
     /** First stopping reason per retained edge, not independent failure totals. */
     stops:Record<GeometryRollReductionStop,number>;
-    /** Maxima of final accepted merged spans only. Zero if no removal. */
+    /** Maxima against the first reduction's reference, for all omitted
+     * reference rings in final retained edges. Zero if none omitted. */
     maxAccepted:GeometryRollReductionErrors;
+    /** Strictest effective limits across comparable effective reductions. */
     limits:GeometryRollReductionErrors;
+    configuredLimits:GeometryRollReductionErrors;
+    referenceRings:number;referenceRemovedRings:number;
 }
 /** Validate even dormant settings, so switching modes cannot activate
  * an invalid value. Defaults reproduce the original mode-2 decisions. */
@@ -766,16 +778,35 @@ function rollReductionLimits(node:GeometryGraphNode):GeometryRollReductionErrors
         widthFactor:bound(node.resampleWidthTolerance===undefined?0.005:node.resampleWidthTolerance,0,0.05,'Resample Width Factor Error'),
     };
 }
+function intersectReductionLimits(a:GeometryRollReductionErrors,b:Readonly<GeometryRollReductionErrors>):GeometryRollReductionErrors{
+    return {travelDegrees:45,position:Math.min(a.position,b.position),
+        directionDegrees:Math.min(a.directionDegrees,b.directionDegrees),
+        magnitudeRelative:Math.min(a.magnitudeRelative,b.magnitudeRelative),
+        widthFactor:Math.min(a.widthFactor,b.widthFactor)};
+}
 const reductionErrors=():GeometryRollReductionErrors=>({travelDegrees:0,position:0,directionDegrees:0,magnitudeRelative:0,widthFactor:0});
 function reduceRollRings(source:GraphPath,node:GeometryGraphNode,linear?:ReadonlyArray<number>):{path:GraphPath;report:GeometryRollReductionDiagnostic}{
     if(source.varyingRoll!=='adaptive')
         throw Error('Geometry Graph Reduce Roll Rings requires a varying Adaptive Roll upstream.');
     const count=node.resampleSegments??32,frames=source.frames,last=frames.length-1;
-    const limits=rollReductionLimits(node);
+    const history=source.reductionHistory;
+    if(history?.blocked)
+        throw Error('Geometry Graph Reduce Roll Rings cannot compare the original rings after an intervening path change; place consecutive reducers before that operation.');
+    const reference=history?.reference??frames;
+    const configuredLimits=rollReductionLimits(node);
+    const limits=history?intersectReductionLimits(configuredLimits,history.limits):configuredLimits;
     const report:GeometryRollReductionDiagnostic={id:node.id,requestedSegments:count,inputRings:frames.length,
         outputRings:frames.length,removedRings:0,stops:{end:0,keyOrCoincident:0,spacing:0,target:0,travel:0,position:0,width:0,direction:0,magnitude:0,invalid:0},
-        maxAccepted:reductionErrors(),limits};
-    if(last<=count){report.stops.target=last;return {path:source,report};}
+        maxAccepted:reductionErrors(),limits,configuredLimits,referenceRings:reference.length,referenceRemovedRings:reference.length-frames.length};
+    // First no-op does not establish a reduction history or constrain a
+    // later effective reduction. A chained no-op must still revalidate.
+    if(last<=count&&!history){report.stops.target=last;return {path:source,report};}
+    const referenceIndex=new Map<GraphFrame,number>();
+    reference.forEach((f,i)=>referenceIndex.set(f,i));
+    const indices=frames.map(f=>referenceIndex.get(f)??-1);
+    if(indices[0]!==0||indices[last]!==reference.length-1||
+       indices.some((n,i)=>n<0||i>0&&n<=indices[i-1]))
+        throw Error('Geometry Graph Reduce Roll Rings lost its original ordered ring subset.');
     const {sample,chord,world}=sampledPathMetric(linear);
     const curve=frames[0].rollProvenance?.curve;
     if(!curve||frames.some(f=>f.rollProvenance?.curve!==curve))
@@ -783,13 +814,18 @@ function reduceRollRings(source:GraphPath,node:GeometryGraphNode,linear?:Readonl
     if(source.closed&&chord(frames[0].position,frames[last].position)>1e-4)
         throw Error('Geometry Graph Reduce Roll Rings requires coincident closed-loop endpoints.');
     const maxGap=Math.ceil(last/count);
-    const mandatory=frames.map((f,i)=>i===0||i===last||f.rollProvenance!.keyIndex>=0);
-    for(let i=1;i<=last;i++){
-        const a=frames[i-1],b=frames[i];
-        if(b.distance<=a.distance||chord(a.position,b.position)<=1e-9){
-            mandatory[i-1]=true;mandatory[i]=true;
+    function protectedRings(list:ReadonlyArray<GraphFrame>):boolean[]{
+        const mandatory=list.map((f,i)=>i===0||i===list.length-1||f.rollProvenance!.keyIndex>=0);
+        for(let i=1;i<list.length;i++){
+            const a=list[i-1],b=list[i];
+            if(b.distance<=a.distance||chord(a.position,b.position)<=1e-9)
+                mandatory[i-1]=mandatory[i]=true;
         }
+        return mandatory;
     }
+    const referenceMandatory=protectedRings(reference);
+    const mandatory=history?protectedRings(frames):referenceMandatory;
+    if(history)for(let i=0;i<frames.length;i++)mandatory[i]=mandatory[i]||referenceMandatory[indices[i]];
     // A direction and physical magnitude test for all three basis axes.
     // atan2(cross,dot) is stable at zero and handles reflected bases.
     const axisError=(a:FrameVec3,b:FrameVec3,errors:GeometryRollReductionErrors):GeometryRollReductionStop|undefined=>{
@@ -817,9 +853,11 @@ function reduceRollRings(source:GraphPath,node:GeometryGraphNode,linear?:Readonl
             // Reject a degenerate candidate interpolation even if the only
             // discarded ring happens not to lie at its midpoint.
             sample(pair,a.distance+(b.distance-a.distance)*.5);
-            for(let k=lo+1;k<hi;k++){
-                if(mandatory[k])return 'keyOrCoincident';
-                const f=frames[k],g=sample(pair,f.distance);
+            // Check every omitted original sample, including those
+            // removed by an earlier reducer, in the unchanged metric.
+            for(let k=indices[lo]+1;k<indices[hi];k++){
+                if(referenceMandatory[k])return 'keyOrCoincident';
+                const f=reference[k],g=sample(pair,f.distance);
                 const position=chord(f.position,g.position),width=Math.abs(f.widthFactor-g.widthFactor);
                 if(!finite(position)||!finite(width))return 'invalid';
                 if(position>limits.position)return 'position';
@@ -841,6 +879,7 @@ function reduceRollRings(source:GraphPath,node:GeometryGraphNode,linear?:Readonl
         while(true){
             // Same greedy order. Superseded and rejected trials do not
             // contribute to the maximum accepted errors.
+            if(last<=count){reason='target';break;}
             if(hi>=last){reason='end';break;}
             if(hi-lo>=maxGap){reason='spacing';break;}
             if(mandatory[hi]){reason='keyOrCoincident';break;}
@@ -850,6 +889,15 @@ function reduceRollRings(source:GraphPath,node:GeometryGraphNode,linear?:Readonl
             accepted=trial;hi++;
         }
         report.stops[reason]++;
+        // Even an unchanged current edge may omit original rings.
+        // A tighter downstream limit may invalidate a previous decision.
+        // Fail atomically rather than pretending that a no-op is exact.
+        if(!accepted&&indices[hi]-indices[lo]>1){
+            const check=inspect(lo,hi);
+            if(typeof check==='string')
+                throw Error('Geometry Graph Reduce Roll Rings cannot meet cumulative sampled limits ('+check+'); relax the downstream limit or reduce less upstream.');
+            accepted=check;
+        }
         if(accepted){
             const m=report.maxAccepted;
             m.travelDegrees=Math.max(m.travelDegrees,accepted.travelDegrees);
@@ -862,9 +910,14 @@ function reduceRollRings(source:GraphPath,node:GeometryGraphNode,linear?:Readonl
     }
     // Minimum target enforced while extending, not by unverified
     // post-hoc splits. It can be exceeded by protected rings and errors.
-    if(kept.length<count+1)throw Error('Geometry Graph Reduce Roll Rings target invariant failed.');
+    if(kept.length<Math.min(frames.length,count+1))throw Error('Geometry Graph Reduce Roll Rings target invariant failed.');
     report.outputRings=kept.length;report.removedRings=frames.length-kept.length;
-    return {path:kept.length===frames.length?source:{kind:'path',closed:source.closed,frames:kept},report};
+    report.referenceRemovedRings=reference.length-kept.length;
+    if(!history&&report.removedRings===0)return {path:source,report};
+    // Reference arrays and frames are internal, never mutated/exposed.
+    // One reference per chain, not a growing copy of prior reductions.
+    return {path:{...source,frames:report.removedRings===0?frames:kept,
+        reductionHistory:{reference,limits,blocked:false}},report};
 }
 function resamplePath(source:GraphPath,node:GeometryGraphNode,linear?:ReadonlyArray<number>):GraphPath{
     if(node.resampleMode===1)return preserveResampleRings(source,node.resampleSegments??32,linear);
@@ -1391,7 +1444,7 @@ export class GeometryGraphRunner {
     /** Per-node reports from last successful evaluation, including warm hits. */
     get rollReductionDiagnostics():GeometryRollReductionDiagnostic[]{
         return Array.from(this.cache.values()).flatMap(entry=>entry.rollReduction?
-            [{...entry.rollReduction,stops:{...entry.rollReduction.stops},maxAccepted:{...entry.rollReduction.maxAccepted},limits:{...entry.rollReduction.limits}}]:[]);
+            [{...entry.rollReduction,stops:{...entry.rollReduction.stops},maxAccepted:{...entry.rollReduction.maxAccepted},limits:{...entry.rollReduction.limits},configuredLimits:{...entry.rollReduction.configuredLimits}}]:[]);
     }
     /** Bounded detached snapshot of one cached protected path, or null.
      * Authored progress/travel refer to the originating Transform, not
@@ -1684,6 +1737,12 @@ export class GeometryGraphRunner {
                     const inherited=a==='adaptive'||b==='adaptive'?'adaptive':a??b;
                     const varyingRoll=node.type==='transform'&&hasVaryingRoll(node)?
                         (node.frameRollSampling===1?'adaptive':'sampled'):inherited;
+                    const history=source?.kind==='path'?source.reductionHistory:undefined;
+                    if(history&&!(node.type==='resample'&&node.resampleMode===2)){
+                        // Identity operations preserve the reference; any
+                        // changed path must not silently start a new budget.
+                        value={...value,reductionHistory:value===source?history:{...history,blocked:true}};
+                    }
                     if(varyingRoll!==undefined)value={...value,varyingRoll};
                     if(varyingRoll==='adaptive'){
                         const curve=value.frames[0].rollProvenance?.curve;

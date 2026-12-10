@@ -37,17 +37,18 @@ for(const originalSampledSegments of [0,33,null,1.5])
 const reductionTimings=[...rollTimings.slice(0,2),{id:'reduce',type:'resample',cached:false,durationMs:.25},...rollTimings.slice(2)];
 const reduction={...adaptive,cold:{totalMs:2.25,computed:5,reused:0,nodes:reductionTimings},
  warm:{totalMs:0,computed:0,reused:5,nodes:reductionTimings.map(n=>({...n,cached:true,durationMs:0}))},
- rollReduction:[{id:'reduce',requestedSegments:8,inputRings:65,outputRings:17,removedRings:48,
+ rollReduction:[{id:'reduce',requestedSegments:8,inputRings:65,outputRings:17,removedRings:48,referenceRings:65,referenceRemovedRings:48,
  stops:{end:1,keyOrCoincident:1,spacing:2,target:0,travel:10,position:2,width:0,direction:0,magnitude:0,invalid:0},
  limits:{travelDegrees:45,position:.01,directionDegrees:2,magnitudeRelative:.01,widthFactor:.005},
+ configuredLimits:{travelDegrees:45,position:.01,directionDegrees:2,magnitudeRelative:.01,widthFactor:.005},
  maxAccepted:{travelDegrees:44.5,position:.009,directionDegrees:1.9,magnitudeRelative:.009,widthFactor:.004}}]};
 const rt=formatGeometryGraphProfile(reduction);
 assert.match(rt,/65 → 17 rings/);assert.match(rt,/removed 48/);assert.match(rt,/travel 10/);
-assert.match(rt,/No continuous surface or cumulative error certificate/);
+assert.match(rt,/No continuous surface error certificate/);assert.match(rt,/Original reference: 65 rings/);assert.match(rt,/Effective chain limits/);
 assert.match(rt,/Configured limits: travel 45°/);
-const relaxed={...reduction.rollReduction[0],limits:{...reduction.rollReduction[0].limits,position:.1},maxAccepted:{...reduction.rollReduction[0].maxAccepted,position:.09}};
+const relaxed={...reduction.rollReduction[0],limits:{...reduction.rollReduction[0].limits,position:.1},configuredLimits:{...reduction.rollReduction[0].configuredLimits,position:.1},maxAccepted:{...reduction.rollReduction[0].maxAccepted,position:.09}};
 assert.match(formatGeometryGraphProfile({...reduction,rollReduction:[relaxed]}),/position 0.1/);
-for(const change of [{id:'road'},{removedRings:49},{requestedSegments:17},{outputRings:1026},
+for(const change of [{id:'road'},{removedRings:49},{requestedSegments:17},{outputRings:1026},{referenceRings:64},{referenceRemovedRings:47},{configuredLimits:null},{configuredLimits:{...reduction.rollReduction[0].configuredLimits,position:.001}},
  {stops:{...reduction.rollReduction[0].stops,travel:11}},{stops:{...reduction.rollReduction[0].stops,evil:0}},
  {limits:null},{limits:{...reduction.rollReduction[0].limits,travelDegrees:46}},
  {limits:{...reduction.rollReduction[0].limits,position:.101}},{limits:{...reduction.rollReduction[0].limits,position:0}},
@@ -56,6 +57,12 @@ for(const change of [{id:'road'},{removedRings:49},{requestedSegments:17},{outpu
  assert.throws(()=>formatGeometryGraphProfile({...reduction,rollReduction:[{...reduction.rollReduction[0],...change}]}),/Invalid/);
 }
 assert.throws(()=>formatGeometryGraphProfile({...reduction,rollReduction:[...reduction.rollReduction,...reduction.rollReduction]}),/Invalid/);
+// Valid chained no-op with prior omitted samples: nonzero maxima are
+// measured against the original reference, not this node's removals.
+const noOp={...reduction.rollReduction[0],requestedSegments:1024,inputRings:17,outputRings:17,removedRings:0,
+ stops:{end:0,keyOrCoincident:0,spacing:0,target:16,travel:0,position:0,width:0,direction:0,magnitude:0,invalid:0}};
+assert.match(formatGeometryGraphProfile({...reduction,rollReduction:[noOp]}),/cumulatively removed 48/);
+assert.throws(()=>formatGeometryGraphProfile({...reduction,rollReduction:[{...noOp,referenceRings:17,referenceRemovedRings:0}]}),/Invalid/);
 const original=JSON.stringify(success);
 formatGeometryGraphProfile(success);
 assert.equal(JSON.stringify(success),original,'Formatting does not modify supplied data');

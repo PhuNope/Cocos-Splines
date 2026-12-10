@@ -32,14 +32,18 @@ const intRange=(v,lo,hi)=>Number.isInteger(v)&&v>=lo&&v<=hi;
 function validReduction(r,ids){
  if(!r||!ids.has(r.id)||!intRange(r.requestedSegments,3,1024)||!intRange(r.inputRings,2,1025)||
     !intRange(r.outputRings,Math.min(r.inputRings,r.requestedSegments+1),r.inputRings)||
-    r.removedRings!==r.inputRings-r.outputRings||!r.stops||!r.maxAccepted||!r.limits||r.limits.travelDegrees!==45)return false;
+    r.removedRings!==r.inputRings-r.outputRings||!intRange(r.referenceRings,r.inputRings,1025)||
+    r.referenceRemovedRings!==r.referenceRings-r.outputRings||!r.stops||!r.maxAccepted||!r.limits||!r.configuredLimits||
+    r.limits.travelDegrees!==45||r.configuredLimits.travelDegrees!==45)return false;
  return Object.keys(r.stops).length===reductionStops.length&&reductionStops.every(k=>intRange(r.stops[k],0,1024))&&
     reductionStops.reduce((n,k)=>n+r.stops[k],0)===r.outputRings-1&&
+    Object.keys(r.configuredLimits).length===Object.keys(reductionMax).length&&
     Object.keys(r.limits).length===Object.keys(reductionMax).length&&
     Object.keys(r.maxAccepted).length===Object.keys(reductionMax).length&&
-    Object.entries(reductionMax).every(([k,max])=>Number.isFinite(r.limits[k])&&r.limits[k]>=0&&r.limits[k]<=max&&
+    Object.entries(reductionMax).every(([k,max])=>Number.isFinite(r.configuredLimits[k])&&r.configuredLimits[k]>=0&&r.configuredLimits[k]<=max&&
+      Number.isFinite(r.limits[k])&&r.limits[k]>=0&&r.limits[k]<=r.configuredLimits[k]&&
       Number.isFinite(r.maxAccepted[k])&&r.maxAccepted[k]>=0&&r.maxAccepted[k]<=r.limits[k]+reductionSlack[k]&&
-      (r.removedRings!==0||r.maxAccepted[k]===0));
+      (r.referenceRemovedRings!==0||r.maxAccepted[k]===0));
 }
 function formatGeometryGraphProfile(input){
   if(!input||typeof input!=='object'||![1,2].includes(input.graphVersion)||
@@ -106,16 +110,19 @@ function formatGeometryGraphProfile(input){
     if(reports.length){
       lines.push('Roll reduction · sampled per-node diagnostics');
       for(const r of reports){
-        const e=r.maxAccepted,s=r.stops,l=r.limits;
+        const e=r.maxAccepted,s=r.stops,l=r.limits,c=r.configuredLimits;
         lines.push(r.id+' | '+r.inputRings+' → '+r.outputRings+' rings | removed '+r.removedRings+
           ' ('+(100*r.removedRings/r.inputRings).toFixed(1)+'%) | target '+r.requestedSegments+' segments');
-        lines.push('  Accepted merged spans: travel '+e.travelDegrees.toFixed(3)+'° | position '+e.position.toFixed(6)+
+        lines.push('  Original reference: '+r.referenceRings+' rings | cumulatively removed '+r.referenceRemovedRings);
+        lines.push('  Accepted merged spans vs original reference: travel '+e.travelDegrees.toFixed(3)+'° | position '+e.position.toFixed(6)+
           ' | direction '+e.directionDegrees.toFixed(3)+'° | magnitude '+(100*e.magnitudeRelative).toFixed(3)+'% | width '+e.widthFactor.toFixed(6));
-        lines.push('  Configured limits: travel '+l.travelDegrees+'° | position '+l.position+
+        lines.push('  Configured limits: travel '+c.travelDegrees+'° | position '+c.position+
+          ' | direction '+c.directionDegrees+'° | magnitude '+(100*c.magnitudeRelative)+'% | width '+c.widthFactor);
+        lines.push('  Effective chain limits: travel '+l.travelDegrees+'° | position '+l.position+
           ' | direction '+l.directionDegrees+'° | magnitude '+(100*l.magnitudeRelative)+'% | width '+l.widthFactor);
         lines.push('  Retained-edge stops: '+reductionStops.filter(k=>s[k]>0).map(k=>k+' '+s[k]).join(', '));
       }
-      lines.push('Sampled input only; maxima exclude rejected trials and unmerged edges. Stop counts are first reasons in greedy order, not all possible blockers. No continuous surface or cumulative error certificate.');
+      lines.push('Original sampled reference across consecutive reductions; maxima exclude rejected trials and edges omitting no original rings. Stop counts are first reasons in greedy order. No continuous surface error certificate; intervening path changes are not covered.');
     }
   }
   lines.push('CPU node evaluation only; excludes frame sampling, JSON validation, Mesh upload and gizmos. Timings are diagnostic, not frame-rate benchmarks.');

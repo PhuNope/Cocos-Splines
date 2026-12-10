@@ -575,7 +575,8 @@ try{
   assert(d.maxAccepted.magnitudeRelative<=.01+1e-12&&d.maxAccepted.widthFactor<=.005);
   assert(d.maxAccepted.travelDegrees>0);
   assert.deepEqual(d.limits,{travelDegrees:45,position:.01,directionDegrees:2,magnitudeRelative:.01,widthFactor:.005});
-  const detached=r.rollReductionDiagnostics;detached[0].stops.travel=999;detached[0].maxAccepted.position=999;detached[0].limits.position=999;
+  assert.deepEqual(d.configuredLimits,d.limits);assert.equal(d.referenceRings,d.inputRings);assert.equal(d.referenceRemovedRings,d.removedRings);
+  const detached=r.rollReductionDiagnostics;detached[0].stops.travel=999;detached[0].maxAccepted.position=999;detached[0].limits.position=999;detached[0].configuredLimits.position=999;
   assert.deepEqual(r.rollReductionDiagnostics,reports);
   assert.deepEqual(p.frames.filter(f=>f.keyIndex>=0),original.frames.filter(f=>f.keyIndex>=0));
   assert.equal(p.frames.at(-1).travelDegrees,720);
@@ -690,6 +691,69 @@ try{
   const invalid=raw(slow,2,3);invalid.nodes.find(n=>n.id==='reduce').resamplePositionTolerance=.101;
   assert.throws(()=>r.evaluate(invalid,smallZig),/Resample/);
   assert.deepEqual(r.rollReductionDiagnostics[0],relaxedReport);
+  // Direct chains share the original reference and cannot relax an
+  // earlier effective budget. Independently reconstruct original centers.
+  const chained=(first,second,between)=>{
+   const data=JSON.parse(JSON.stringify(first));
+   const i=data.nodes.findIndex(n=>n.id==='geometry');
+   if(between)data.nodes.splice(i,0,{...between,input:'reduce'});
+   const j=data.nodes.findIndex(n=>n.id==='geometry');
+   data.nodes.splice(j,0,{id:'second',type:'resample',resampleMode:2,input:between?between.id:'reduce',...second});
+   data.nodes.find(n=>n.id==='geometry').input='second';return data;
+  };
+  const waveCtx=context(line(257).map(f=>({...f,position:{...f.position,x:.02*Math.sin(f.distance*1.2)}})),false,'cumulative-wave');
+  const first=raw(slow,2,32);
+  const waveBase=r.evaluate(compileGeometryGraph(raw(slow,null)),waveCtx),waveRef=r.getRollPathProvenance('transform');
+  const firstMesh=r.evaluate(compileGeometryGraph(first),waveCtx);
+  assert(firstMesh.ringCount<waveBase.ringCount);
+  const two=chained(first,{resampleSegments:3,resamplePositionTolerance:.1,resampleDirectionTolerance:10});
+  const twoPlan=compileGeometryGraph(two),twoMesh=r.evaluate(twoPlan,waveCtx),twoReports=r.rollReductionDiagnostics;
+  const second=twoReports.find(d=>d.id==='second'),after=r.getRollPathProvenance('second');
+  assert(twoMesh.ringCount<=firstMesh.ringCount);
+  assert.equal(second.referenceRings,waveBase.ringCount);
+  assert.equal(second.inputRings,firstMesh.ringCount);
+  assert.equal(second.referenceRemovedRings,waveBase.ringCount-twoMesh.ringCount);
+  assert.equal(second.configuredLimits.position,.1);assert.equal(second.limits.position,.01);
+  assert.equal(second.configuredLimits.directionDegrees,10);assert.equal(second.limits.directionDegrees,2);
+  let maxError=0;
+  const mapping=after.frames.map(f=>waveRef.frames.findIndex(q=>q.distance===f.distance));
+  for(let j=1;j<mapping.length;j++){
+   const lo=mapping[j-1],hi=mapping[j];
+   assert(lo>=0&&hi>lo);
+   for(let k=lo+1;k<hi;k++){
+    const t=(waveRef.frames[k].distance-waveRef.frames[lo].distance)/(waveRef.frames[hi].distance-waveRef.frames[lo].distance);
+    const a=center(waveBase,lo),b=center(waveBase,hi),expected=a.map((x,l)=>x+(b[l]-x)*t);
+    maxError=Math.max(maxError,Math.hypot(...sub(center(waveBase,k),expected)));
+   }
+  }
+  assert(maxError<=.01+1e-8);
+  assert(Math.abs(second.maxAccepted.position-maxError)<1e-8);
+  assert.deepEqual(r.evaluate(twoPlan,waveCtx),twoMesh);assert.deepEqual(r.rollReductionDiagnostics,twoReports);
+  // A chained no-op still reports prior omissions and rechecks them.
+  const noOp=chained(first,{resampleSegments:1024});
+  assert.deepEqual(r.evaluate(compileGeometryGraph(noOp),waveCtx),firstMesh);
+  const noOpReport=r.rollReductionDiagnostics.find(d=>d.id==='second');
+  assert.equal(noOpReport.removedRings,0);assert(noOpReport.referenceRemovedRings>0);
+  assert.deepEqual(noOpReport.maxAccepted,r.rollReductionDiagnostics.find(d=>d.id==='reduce').maxAccepted);
+  // Zero tolerance after nonzero earlier error must fail even with no
+  // additional removals; keep last successful cache and report.
+  const tighter=chained(relaxed,{resampleSegments:1024,resamplePositionTolerance:0});
+  r.evaluate(compileGeometryGraph(relaxed),smallZig);const saved=r.rollReductionDiagnostics;
+  assert.throws(()=>r.evaluate(compileGeometryGraph(tighter),smallZig),/cumulative sampled limits/);
+  assert.deepEqual(r.rollReductionDiagnostics,saved);
+  // Changed intermediate paths block re-reduction; identity Clip and
+  // a first no-op do not erase or manufacture cumulative history.
+  for(const between of [{id:'mid',type:'width',multiplier:2},
+   {id:'mid',type:'reverse'},{id:'mid',type:'clip',clipStart:.1,clipEnd:.9}]){
+   assert.throws(()=>r.evaluate(compileGeometryGraph(chained(first,{resampleSegments:3},between)),waveCtx),/intervening path change/);
+   assert.deepEqual(r.rollReductionDiagnostics,saved);
+  }
+  const identity=chained(first,{resampleSegments:3,resamplePositionTolerance:.1,resampleDirectionTolerance:10},{id:'mid',type:'clip',clipStart:0,clipEnd:1});
+  assert.deepEqual(run(identity,waveCtx),twoMesh);
+  const initialNoop=raw(slow,2,1024);initialNoop.nodes.find(n=>n.id==='reduce').resamplePositionTolerance=0;
+  const afterNoop=chained(initialNoop,{resampleSegments:3,resamplePositionTolerance:.1},{id:'mid',type:'width',multiplier:2});
+  r.evaluate(compileGeometryGraph(afterNoop),smallZig);
+  assert.equal(r.rollReductionDiagnostics.find(d=>d.id==='second').limits.position,.1);
  }
  // Native QA presets: real Core stream checks on straight and closed
  // synthetic frames; the Gallery test separately covers scene wiring.
