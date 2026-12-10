@@ -705,3 +705,7 @@ Set PASS/FAIL only with notes and independent log/text/image evidence; BLOCKED n
 ## Roll LOD compatibility matrix (RC01–RC12, NOT RUN)
 
 See [Roll LOD compatibility QA](ROLL_LOD_COMPATIBILITY_QA.md). The Core regression suite emits a deterministic 44-case synthetic matrix (42 preset/density/metric combinations + two UV fallback cases), including glTF stream and material group checks. RC01–RC12 are separate manual native cases; do not treat synthetic success as native evidence or replace the RL01–RL10 probe review.
+
+## Route Optimization acceptance
+
+See [ROUTE_OPTIMIZATION_ACCEPTANCE.md](ROUTE_OPTIMIZATION_ACCEPTANCE.md) for RO01–RO10. Native NOT RUN; headless graph tests do not certify Creator.

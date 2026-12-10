@@ -1,0 +1,57 @@
+# Route Optimization native acceptance — Creator 3.8.8
+
+Status: **NOT RUN**. The headless network regression combines the real pure
+NetworkGraph planner and itinerary optimizer; it does not instantiate native
+Scene components, validate physics, or certify a release.
+
+## Setup and evidence
+
+Install the preview into extensions/cocos-splines and its matching Cocos-Gizmos
+dependency. Record PREVIEW_BUILD.txt SHA, Creator version, Gizmos version, OS,
+scene UUID, authored waypoint order, source/destination spline transforms and
+console logs. Use a fresh scene and save a copy before each edit. In Edit Mode
+attach SplineAnimate and SplineRouteController, set the guide source/progress
+and direction, and assign waypoints. Disable traffic initially; do not infer
+live traffic guarantees from a static graph. In Play Mode use an explicit
+prepared directional itinerary, not the Inspector comparison, to test movement.
+
+## Fixtures and checklist
+
+For the directional trap, create two open splines X/Y with local lengths 10,
+Junction Early at X .3 / Y .1 (Y exit Forward), Junction Late at X .6 / Y .8
+(Y exit Backward). Start X .2 Forward; authored Y .5 then Y .25. With both
+directions accessible, the forward first arrival is shorter in isolation
+(5 local units) than the backward first arrival (7). The backward first arrival
+allows the next leg directly (2.5). The headless fixture additionally excludes
+Late's X exit to make the greedy suffix unreachable; do not expect identical
+native results unless the equivalent route exclusion policy is enabled. If
+native max-world-gap checking is enabled, align corresponding markers in
+world space. Do not enable teleport to force the expected result.
+
+| ID | Action | Expected evidence | Status |
+| --- | --- | --- | --- |
+| RO01 | Compare Fixed Order with the directional trap, Local metric | Both reports, each leg's start/arrival direction, chosen cost and unchanged authored order | NOT RUN |
+| RO02 | Change X world scale to 2 along its path and compare World metric | Fresh costs follow world arc, not local units; no movement or authoring writes | NOT RUN |
+| RO03 | Remove a required exit or change its direction, then compare again | Unreachable/invalid reported where appropriate; no stale guide presented as a new plan | NOT RUN |
+| RO04 | Closed ring, reverse direction, repeated waypoint, repeat enabled | Seam traversal, no duplicate dwell for return, matching first/return arrival direction for prepared cycle | NOT RUN |
+| RO05 | 128 authored waypoints on a ring, compare and browse guide pages | 8 legs per page, exact range including return, last partial page; selection changes invalidate stale token | NOT RUN |
+| RO06 | Change a visible leg's geometry or Junction after selecting a page | Page revalidation shows current valid route or rejects; previous page retained on rejected selection | NOT RUN |
+| RO07 | Save/reopen, Undo/Redo authored edits around comparisons | Serialized waypoint order and follower pose unchanged by comparison/page selection; no comparison history operation | NOT RUN |
+| RO08 | Play a prepared fixed-order directional route, including dwell and pause/resume | Authored index order, arrival direction, exact progress, dwell counted once; stop releases ownership | NOT RUN |
+| RO09 | Change route topology between preparation and start, then reprepare | Stale plan rejected without movement; new reachable plan may start explicitly | NOT RUN |
+| RO10 | Repeat with manual signal/traffic waiting on a supported setup | No FIFO reset during wait; static plan is not a live congestion or perpetual loop guarantee | NOT RUN |
+
+Attach comparison screenshots, selected-page screenshots, runtime console
+and before/after serialized scene evidence. Record every failure and exact
+reproduction. Do not change NOT RUN to PASS based solely on CI.
+
+## Headless regression
+
+`node -r ./tests/setup-gizmos.cjs tests/spline-network-graph-v2.test.cjs`
+
+The suite compares the optimizer with an exhaustive enumeration of waypoint
+orders and arrival directions using the same actual single-leg network
+planner; this independently checks itinerary composition, not Dijkstra itself.
+It also checks known analytic costs, exclusions, determinism under reordered
+graph arrays, local/world metrics, transfer penalties, fixed/reordered suffixes,
+repeat closure, closed seams, empty routes and the 128-waypoint boundary.

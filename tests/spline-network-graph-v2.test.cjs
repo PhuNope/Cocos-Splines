@@ -93,5 +93,114 @@ try{
  assert.equal(findNetworkRoute(only,directional,anchor('Y',.5),anchor('Y',.5),{startDirection:1,goalDirection:-1}),null);
  assert.deepEqual(findNetworkRoute(only,directional,anchor('Y',.5),anchor('Y',.5),{startDirection:1,goalDirection:1}).steps,[]);
  assert.throws(()=>findNetworkRoute(only,directional,anchor('X',.2),anchor('Y',.5),{goalDirection:0}),/options/);
+
+ // Exercise the real graph solver together with itinerary DP, not a mock
+ // diagnosis table. Compare with exhaustive order/direction enumeration.
+ {
+  const {previewSplineItinerary:greedy,previewOptimizedSplineItinerary:opt}=
+    require(path.join(tmp,'Core/SplineRouteItineraryMath.js'));
+  const waypoint=(spline,progress,dwellSeconds=0)=>({spline,progress,dwellSeconds});
+  const origin=waypoint('X',.2);
+  const network=[{...only[0],worldArc:[{progress:0,distance:0},{progress:1,distance:20}]},
+   {...only[1],worldArc:[{progress:0,distance:0},{progress:1,distance:10}]}];
+  const blocked=[{junctionId:'late',exitIndex:0}];
+  function planner(splines,junctions,options){
+   return (from,dir,to,arrival)=>{
+    const route=findNetworkRoute(splines,junctions,anchor(from.spline,from.progress),
+      anchor(to.spline,to.progress),{...options,startDirection:dir,goalDirection:arrival});
+    return {status:route?'reachable':'unreachable',message:route?'OK':'No route',route};
+   };
+  }
+  const permute=xs=>xs.length?xs.flatMap((x,i)=>permute(xs.filter((_,j)=>j!==i)).map(t=>[x,...t])):[[]];
+  function exhaustive(inspect,start,dir,points,startIndex,repeat,fixed){
+   const ids=points.map((_,i)=>i).slice(startIndex);
+   const orders=fixed?[ids]:repeat?permute(ids.slice(1)).map(t=>[ids[0],...t]):permute(ids);
+   let best=null;
+   for(const order of orders){
+    const visits=repeat?[...order,order[0]]:order;
+    function walk(i,from,d,first,cost,switches,distance){
+     if(i===visits.length){
+      if(!best||cost<best.cost||(cost===best.cost&&switches<best.switches)||
+       (cost===best.cost&&switches===best.switches&&distance<best.distance))
+       best={cost,switches,distance};
+      return;
+     }
+     for(const arrival of [1,-1]){
+      if(repeat&&i===visits.length-1&&arrival!==first)continue;
+      const to=points[visits[i]],result=inspect(from,d,to,arrival);
+      if(!result.route)continue;
+      const r=result.route;
+      walk(i+1,to,arrival,i===0?arrival:first,cost+r.cost,switches+r.switchCount,distance+r.distance);
+     }
+    }
+    walk(0,start,dir,null,0,0,0);
+   }
+   return best;
+  }
+  function check(inspect,start,dir,points,startIndex,repeat,space,fixed){
+   const expected=exhaustive(inspect,start,dir,points,startIndex,repeat,fixed);
+   const p=opt(start,dir,points,startIndex,repeat,space,inspect,inspect,repeat,fixed);
+   assert.equal(p.status,expected?'reachable':'unreachable');
+   if(!expected)return p;
+   near(p.preview.cost,expected.cost);near(p.preview.distance,expected.distance);
+   assert.equal(p.preview.switchCount,expected.switches);
+   assert.equal(p.preview.legs.length,points.length-startIndex+Number(repeat));
+   assert.equal(p.preview.dwellSeconds,points.slice(startIndex).reduce((n,w)=>n+w.dwellSeconds,0));
+   if(fixed)assert.deepEqual(p.order,points.map((_,i)=>i).slice(startIndex));
+   if(repeat)assert.equal(p.preview.legs.at(-1).arrivalDirection,p.preview.legs[0].arrivalDirection);
+   let from=start,d=dir;
+   for(const leg of p.preview.legs){
+    assert.deepEqual(leg.from,{spline:from.spline,progress:from.progress});
+    assert.equal(leg.startDirection,d);
+    const actual=inspect(from,d,leg.to,leg.arrivalDirection);
+    assert.deepEqual(leg.route,actual.route);
+    from=leg.to;d=leg.arrivalDirection;
+   }
+   return p;
+  }
+  const trap=[waypoint('Y',.5,2),waypoint('Y',.25,3)];
+  for(const space of ['local','world']){
+   const options={costSpace:space,excludedExits:blocked,transferPenalty:0};
+   const inspect=planner(network,directional,options);
+   const g=greedy(origin,1,trap,0,false,space,inspect);
+   assert.equal(g.status,'unreachable');assert.equal(g.legs[0].arrivalDirection,1);
+   const p=check(inspect,origin,1,trap,0,false,space,true);
+   assert.equal(p.status,'reachable');assert.deepEqual(p.preview.legs.map(l=>l.arrivalDirection),[-1,-1]);
+   near(p.preview.cost,space==='local'?9.5:13.5);
+   assert.equal(p.preview.switchCount,1);
+   const denied=planner(network,directional,{...options,excludedExits:[...blocked,{junctionId:'late',exitIndex:1}]});
+   assert.equal(check(denied,origin,1,trap,0,false,space,true).status,'unreachable');
+   const reversed=planner([...network].reverse(),[...directional].reverse().map(j=>({...j,links:[...j.links].reverse()})),options);
+   assert.deepEqual(opt(origin,1,trap,0,false,space,reversed,reversed,false,true),p);
+   for(const penalty of [0,2]){
+    const query=planner(network,directional,{costSpace:space,transferPenalty:penalty});
+    for(const dir of [1,-1])for(const fixed of [true,false]){
+     const points=[waypoint('Y',.5,1),waypoint('X',.45,2),waypoint('Y',.25,3)];
+     check(query,origin,dir,points,0,false,space,fixed);
+     check(query,origin,dir,points,1,false,space,fixed);
+     check(query,origin,dir,points,0,true,space,fixed);
+    }
+   }
+  }
+  // Closed seam and empty final return leg must preserve arrival direction;
+  // repeat dwell is counted once. Exercise both directions and metric spaces.
+  const ring=[{id:'ring',length:10,closed:true,worldArc:[{progress:0,distance:0},{progress:1,distance:30}]}];
+  const ringStart=waypoint('ring',.9),ringPoints=[waypoint('ring',.1,2),waypoint('ring',.7,4),waypoint('ring',.1,8)];
+  for(const space of ['local','world'])for(const dir of [1,-1]){
+   const inspect=planner(ring,[],{costSpace:space});
+   const p=check(inspect,ringStart,dir,ringPoints,0,true,space,true);
+   assert.equal(p.status,'reachable');assert.deepEqual(p.preview.legs.at(-1).route.steps,[]);
+   assert(p.preview.legs.some(l=>l.route.steps.some(s=>s.kind==='travel'&&s.distance===0&&s.fromProgress!==s.toProgress)));
+   assert.equal(p.preview.dwellSeconds,14);
+  }
+  // Exercise the maximum authored length with the actual network solver,
+  // including empty legs and a nonempty closed-seam return.
+  const long=Array.from({length:128},(_,i)=>waypoint('ring',i%2?.75:.25,1));
+  const query=planner(ring,[],{costSpace:'world'});
+  const p=opt(ringStart,1,long,0,true,'world',query,query,true,true);
+  assert.equal(p.status,'reachable');assert.equal(p.preview.legs.length,129);
+  assert.equal(p.preview.dwellSeconds,128);assert(p.plannerQueries<=4*129);
+  assert.deepEqual(p.order,long.map((_,i)=>i));
+ }
  console.log('NETWORK GRAPH PASS: shortest paths, direction, closed seam, deterministic ties, gap filtering and validation.');
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}
