@@ -43,6 +43,8 @@
     "../examples/installable/Performance/NativePopulationProbe.ts",
     "../examples/installable/Performance/NativeProfilingSetup.ts",
     "../examples/installable/GeometryGraph/NativeLodProbeMath.ts",
-    "../examples/installable/GeometryGraph/NativeLodCameraProbe.ts"
+    "../examples/installable/GeometryGraph/NativeLodCameraProbe.ts",
+    "../examples/installable/GeometryGraph/RollLOD/NativeRollLodProbeMath.ts",
+    "../examples/installable/GeometryGraph/RollLOD/NativeRollLodProbe.ts"
   ]
 }

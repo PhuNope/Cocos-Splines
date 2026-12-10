@@ -25,8 +25,9 @@ function streams(mesh:Mesh|null):ProbeMesh{
     probeCounts(result);return result;
 }
 function colliderCounts(mesh:Mesh|null):ProbeCounts{
-    if(!mesh||mesh.struct.primitives.length!==1||mesh.struct.vertexBundles.length!==1)throw Error('Missing collider mesh metadata.');
-    const vertices=mesh.struct.vertexBundles[0].view.count,indices=mesh.struct.primitives[0].indexView?.count;
+    const bundles=mesh?.struct.vertexBundles;
+    if(!mesh||mesh.struct.primitives.length!==1||!bundles||bundles.length!==1)throw Error('Missing collider mesh metadata.');
+    const vertices=bundles[0].view.count,indices=mesh.struct.primitives[0].indexView?.count;
     if(!Number.isSafeInteger(vertices)||vertices<3||!Number.isSafeInteger(indices)||indices!<3||indices!%3!==0)
         throw Error('Invalid collider metadata.');
     return {vertices,indices:indices!,triangles:indices!/3};

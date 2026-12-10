@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add bounded Native Roll LOD evidence reviewer and RL01–RL10 manifest; include dedicated probe in offline example typecheck.
+
 - Add native Roll LOD transition/hysteresis probe for open and closed geometry, CPU mesh readback, full bake/collider retention and cleanup evidence.
 
 - Add three Roll-aware LOD Gallery comparison modes with fixed runtime observer levels, installed presets, CPU count logs and safe Gallery upgrade.
