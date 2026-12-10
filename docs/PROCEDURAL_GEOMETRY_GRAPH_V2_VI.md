@@ -579,3 +579,7 @@ Existing Runtime LOD opt-in and near/far hysteresis now support a narrow adaptiv
 ### Roll LOD geometry statistics (4.5c4b3)
 
 Analyze Roll LOD now evaluates Full, LOD1 and LOD2 with the same isolated runner and shows actual CPU mesh stream lengths (vertices / indices / triangles), per generator and selected output(s), with signed triangle reduction versus Full. Output total sums only selected output instances in Renderer order; two outputs using the same generator count as two distinct instances. Generator rows are not added to this total. Counts are before GPU upload, chunking and export optimization, not actual draw calls, GPU memory or performance. Negative reduction indicates growth. No serialized change; native NOT RUN.
+
+### Phase 4.5c5a — full-path compatibility expansion
+
+Roll-aware LOD now accepts Clip (before or after adaptive Roll), Resample mode 1 Preserve Rings, and nonvarying Transform (including constant roll curves, uniform scale, translation and rotation). All execute on the full source before implicit generator-boundary reduction. The sampled reference is the final authored generator input, including clipped endpoints and inserted rings; this is not a guarantee against the original unclipped spline or a continuous surface certificate. Exactly one varying Adaptive Roll per generator remains mandatory. Uniform Resample, authored Reduce Roll Rings, sampled-only or multiple varying Transforms, Noise/Conform/Merge Path/Mesh Deform and profile morph remain excluded in this slice. Existing source LOD unchanged. Native NOT RUN.

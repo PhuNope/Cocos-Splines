@@ -818,6 +818,64 @@ try{
   assert.equal(supportsRollAwareGraphLod(legacy.nodes),false);
   assert.throws(()=>r.evaluate(compileGeometryGraph(legacy),{...ctx,rollLodLevel:1}),/Roll LOD/);
   assert.equal(supportsRollAwareGraphLod(explicit.nodes),false);
+   // All newly admitted operations run at full resolution before reduction.
+   {
+   const chained=(before,after,generator=g)=>{
+    const d=raw(generator),link=(nodes,input)=>nodes.map(n=>{const result={...n,input};input=n.id;return result;});
+    const upstream=link(before,'source'),roll={...d.nodes[1],input:upstream.length?upstream[upstream.length-1].id:'source'};
+    const downstream=link(after,'transform');
+    d.nodes=[d.nodes[0],...upstream,roll,...downstream,{...d.nodes[2],input:downstream.length?downstream[downstream.length-1].id:'transform'},d.nodes[3]];
+    return d;
+   };
+   const cases=[
+    [[{id:'pre',type:'clip',clipStart:.1,clipEnd:.9}],[]],
+    [[],[{id:'post',type:'clip',clipStart:.13,clipEnd:.83}]],
+    [[{id:'pre',type:'resample',resampleMode:1,resampleSegments:31}],[]],
+    [[],[{id:'post',type:'resample',resampleMode:1,resampleSegments:31}]],
+    [[{id:'pre',type:'transform',pathScale:1.2,translateX:2}],[]],
+    [[],[{id:'post',type:'transform',frameRoll:35,pathScale:1.3,rotateZ:15}]],
+    [[],[{id:'constant',type:'transform',frameRollKeys:[{progress:0,degrees:20},{progress:1,degrees:20}]},
+      {id:'reverse',type:'reverse'},{id:'clip',type:'clip',clipStart:.15,clipEnd:.85},
+      {id:'refine',type:'resample',resampleMode:1,resampleSegments:37}]],
+   ];
+   for(const [before,after] of cases){
+    const d=chained(before,after),p=compileGeometryGraph(d),rr=new GeometryGraphRunner();
+    assert(supportsRollAwareGraphLod(p.nodes));assert(!supportsGraphLod(p.nodes));
+    const a=rr.evaluate(p,ctx),input=d.nodes.find(n=>n.id==='geometry').input;
+    const prov=rr.getRollPathProvenance(input),n=prov.frames.length-1;
+    const b=rr.evaluate(p,{...ctx,rollLodLevel:1}),md=rr.rollLodDiagnostics[0];
+    const f=rr.evaluate(p,{...ctx,rollLodLevel:2}),fd=rr.rollLodDiagnostics[0];
+    assert.equal(a.ringCount,n+1);assert(b.ringCount<=a.ringCount&&f.ringCount<=b.ringCount);
+    assert.equal(fd.stages[1].referenceRings,a.ringCount);assert.deepEqual(fd.stages[0],md.stages[0]);
+    assert.deepEqual(rr.getRollPathProvenance(input),prov);
+    const explicit=JSON.parse(JSON.stringify(d)),at=explicit.nodes.findIndex(n=>n.id==='geometry');
+    explicit.nodes.splice(at,0,{id:'medLod',type:'resample',input,resampleMode:2,resampleSegments:Math.max(3,Math.ceil(n/2))},
+     {id:'farLod',type:'resample',input:'medLod',resampleMode:2,resampleSegments:Math.max(3,Math.ceil(n/4))});
+    explicit.nodes.find(n=>n.id==='geometry').input='farLod';
+    assert.deepEqual(rr.evaluate(compileGeometryGraph(explicit),ctx),f);
+    const tuples=m=>Array.from({length:m.positions.length/3},(_,i)=>JSON.stringify([...m.positions.slice(i*3,i*3+3),...m.uvs.slice(i*2,i*2+2)]));
+    const all=new Set(tuples(a)),mid=new Set(tuples(b));
+    assert(tuples(b).every(x=>all.has(x)));assert(tuples(f).every(x=>mid.has(x)));
+    assert.deepEqual(rr.evaluate(p,ctx),a);
+   }
+   for(const generator of generators){
+    const d=chained([],[{id:'constant',type:'transform',frameRoll:30},
+     {id:'refine',type:'resample',resampleMode:1,resampleSegments:29},
+     {id:'clip',type:'clip',clipStart:0,clipEnd:1}],generator);
+    const p=compileGeometryGraph(d),rr=new GeometryGraphRunner(),c=context(loop(257).map(reflectFrame),true,'expanded-closed');
+    assert(supportsRollAwareGraphLod(p.nodes));
+    const a=rr.evaluate(p,c),b=rr.evaluate(p,{...c,rollLodLevel:1}),f=rr.evaluate(p,{...c,rollLodLevel:2});
+    assert(f.ringCount<=b.ringCount&&b.ringCount<=a.ringCount);seamAudit(f,generator.type);
+   }
+   for(const op of [{id:'bad',type:'resample',resampleMode:0},{id:'bad',type:'resample',resampleMode:2},
+     {id:'bad',type:'transform',frameTwist:90,frameRollSampling:1},{id:'bad',type:'transform',frameTwist:90},
+     {id:'bad',type:'noise'},{id:'bad',type:'conform'}]){
+    for(const [before,after] of [[[op],[]],[[],[op]]]){
+     const d=chained(before,after);assert(!supportsRollAwareGraphLod(d.nodes));
+    }
+   }
+   }
+
   for(const generator of generators)for(const mirror of [false,true]){
    const c=context(loop(257).map(f=>mirror?reflectFrame(f):f),true,'roll-lod-'+mirror);
    const p=compileGeometryGraph(raw(generator)),a=r.evaluate(p,c),b=r.evaluate(p,{...c,rollLodLevel:1}),d=r.evaluate(p,{...c,rollLodLevel:2});

@@ -1263,6 +1263,22 @@ async function run(){
      assert.equal(c.mesh,collider);assert.equal(frameBuilds,builds);
      assert.deepEqual(g.snapshotGeometryForBake(),full);
     }
+    // Newly supported path operations use full source for runtime/export.
+    const extended=JSON.parse(JSON.stringify(graph));
+    extended.nodes.splice(2,0,{id:'crop',type:'clip',input:'roll',clipStart:.1,clipEnd:.9},
+      {id:'refine',type:'resample',input:'crop',resampleMode:1,resampleSegments:29},
+      {id:'constant',type:'transform',input:'refine',frameRoll:20});
+    extended.nodes.find(n=>n.id==='road').input='constant';
+    g.graphJson=JSON.stringify(extended);g.rebuild();
+    const expandedFull=g.snapshotGeometryForBake(),expandedCollider=c.mesh;
+    observer.worldPosition=new Vec3(0,100,5);g.update();assert.equal(g.getRenderedLodLevel(),2);
+    assert.equal(c.mesh,expandedCollider);
+    const expandedFar=g.snapshotGeometryAtLod(2).outputs[0].geometry;
+    assert.deepEqual(out.mesh.data.indices,expandedFar.indices);
+    assert.deepEqual(g.snapshotGeometryForBake(),expandedFull);
+    assert.match(require(root+'/src/SplineGeometryGraphProfileReport').formatRollLodProfile(g.profileRollLod()),/Output total/);
+    observer.worldPosition=new Vec3(0,0,5);g.update();assert.equal(g.getRenderedLodLevel(),0);
+    g.graphJson=JSON.stringify(graph);g.rebuild();
     const multi={...graph,version:2,nodes:[...graph.nodes,
      {id:'pipe',type:'tube',input:'roll',radius:.5},{id:'outB',type:'output',input:'pipe'},
      {id:'outC',type:'output',input:'road'}]};

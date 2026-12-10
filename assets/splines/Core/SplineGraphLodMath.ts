@@ -56,16 +56,21 @@ export function supportsGraphLod(nodes:ReadonlyArray<{type:string}>):boolean{
 /** Separate conservative strategy. Unlike source LOD, roll-aware LOD must
  * evaluate the full-resolution path first and reduce at the mesh boundary.
  * Only graphs in which every generator is reached through exactly one
- * varying adaptive Transform are eligible. No resampling, changing profile
- * topology, external geometry, or unsupported path rebuilds in this slice.
+ * varying adaptive Transform are eligible. Full-path Clip, Preserve Rings
+ * and nonvarying Transform can run before or after it. Authored reductions,
+ * uniform resampling, changing profile topology and external geometry
+ * remain excluded; the sampled LOD reference begins at each generator.
  * Accept compiled nodes; dependency lookup does not depend on array order. */
 export function supportsRollAwareGraphLod(nodes:ReadonlyArray<GeometryGraphNode>):boolean{
     const pathOps=new Set(['offset','width','reverse']);
     const generators=new Set(['ribbon','tube','extrude']);
     const map=new Map(nodes.map(n=>[n.id,n]));
-    const adaptive=(n:GeometryGraphNode)=>n.type==='transform'&&n.frameRollSampling===1&&
+    const varying=(n:GeometryGraphNode)=>n.type==='transform'&&
         (n.frameRollKeys?n.frameRollKeys.some(k=>k.degrees!==n.frameRollKeys![0].degrees):(n.frameTwist??0)!==0);
-    if(map.size!==nodes.length||!nodes.every(n=>n.type==='spline'||pathOps.has(n.type)||adaptive(n)||
+    const adaptive=(n:GeometryGraphNode)=>varying(n)&&n.frameRollSampling===1;
+    const safePath=(n:GeometryGraphNode)=>pathOps.has(n.type)||n.type==='clip'||
+        n.type==='resample'&&n.resampleMode===1||n.type==='transform'&&!varying(n);
+    if(map.size!==nodes.length||!nodes.every(n=>n.type==='spline'||safePath(n)||adaptive(n)||
         generators.has(n.type)||n.type==='mergeMesh'||n.type==='output'))return false;
     const meshes=nodes.filter(n=>generators.has(n.type));
     if(!meshes.length)return false;
@@ -79,7 +84,7 @@ export function supportsRollAwareGraphLod(nodes:ReadonlyArray<GeometryGraphNode>
             const p=map.get(input);if(!p)return false;
             if(p.type==='spline')return rolls===1;
             if(adaptive(p)){if(++rolls>1)return false;}
-            else if(!pathOps.has(p.type))return false;
+            else if(!safePath(p))return false;
             input=p.input;
         }
         return false;

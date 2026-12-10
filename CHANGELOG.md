@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Extend Roll-aware LOD to full-path Clip, Preserve Rings and nonvarying Transform while retaining the generator-local sampled reduction reference.
+
 - Add bounded Native Roll LOD evidence reviewer and RL01–RL10 manifest; include dedicated probe in offline example typecheck.
 
 - Add native Roll LOD transition/hysteresis probe for open and closed geometry, CPU mesh readback, full bake/collider retention and cleanup evidence.
