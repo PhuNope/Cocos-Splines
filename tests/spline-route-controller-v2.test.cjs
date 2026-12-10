@@ -179,6 +179,49 @@ try{
    assert.equal(opt(anchor(99),1,closurePoints,0,true,'local',greedy,noClosure,true).status,'unreachable');
    assert.throws(()=>opt(anchor(99),1,closurePoints,0,false,'local',greedy,cycleLeg,true),/Cycle closure/);
    assert.throws(()=>opt(anchor(99),1,closurePoints,0,true,'local',greedy,undefined,true),/Cycle closure/);
+   // Fixed-order direction DP must match a separate exhaustive oracle;
+   // a cheaper reorder is never selected and closure uses the first direction.
+   for(const repeat of [false,true])for(const startIndex of repeat?[0]:[0,2,4])for(const initial of [1,-1]){
+    const order=waypoints.map((_,i)=>i).slice(startIndex),sequence=repeat?[...order,0]:order,valid=[];
+    for(let mask=0;mask<1<<sequence.length;mask++){
+     const arrivals=sequence.map((_,i)=>mask&(1<<i)?-1:1);
+     if(repeat&&arrivals[0]!==arrivals.at(-1))continue;
+     let from=anchor(99),dir=initial,cost=0,ok=true;
+     for(const [j,i] of sequence.entries()){
+      const to=waypoints[i],d=both(from,dir,to,arrivals[j]);
+      if(d.status!=='reachable'){ok=false;break;}
+      cost+=d.route.cost;dir=arrivals[j];from=to;
+     }
+     if(ok)valid.push({cost,arrivals});
+    }
+    valid.sort((a,b)=>a.cost-b.cost||a.arrivals.reduce((v,x,i)=>v||b.arrivals[i]-x,0));
+    const actual=opt(anchor(99),initial,waypoints,startIndex,repeat,'world',greedy,both,repeat,true);
+    assert.equal(actual.status,valid.length?'reachable':'unreachable');assert.equal(actual.preservesAuthoredOrder,true);
+    if(valid.length){
+     assert.deepEqual(actual.order,order);assert.equal(actual.preview.cost,valid[0].cost);
+     assert.deepEqual(actual.preview.legs.map(l=>l.arrivalDirection),valid[0].arrivals);
+     assert.equal(actual.preview.dwellSeconds,order.reduce((n,i)=>n+waypoints[i].dwellSeconds,0));
+    }
+    assert(actual.plannerQueries<=2+4*sequence.length);assert(actual.visitedStates<=4*order.length);
+   }
+   // 128 entries, including indices beyond the 32-bit subset mask width.
+   const many=Array.from({length:128},(_,i)=>({...anchor(i+1),dwellSeconds:1}));
+   for(const repeat of [false,true]){
+    const max=opt(anchor(999),-1,many,0,repeat,'local',greedy,(from,dir,to,arrival)=>route(1,arrival),repeat,true);
+    assert.equal(max.status,'reachable');assert.deepEqual(max.order,many.map((_,i)=>i));
+    assert.equal(max.preview.cost,128+Number(repeat));assert.equal(max.preview.dwellSeconds,128);
+    assert(max.preview.legs.every(l=>l.arrivalDirection===1));
+    assert(max.plannerQueries<=514);assert(max.visitedStates<=512);
+   }
+   const fixed=opt(anchor(99),1,pair,0,false,'local',greedy,constrained,false,true);
+   assert.equal(fixed.status,'reachable');assert.equal(fixed.preview.cost,5);
+   assert.deepEqual(fixed.preview.legs.map(l=>l.arrivalDirection),[-1,-1]);
+   const fixedCycle=opt(anchor(99),1,closurePoints,0,true,'local',greedy,cycleLeg,true,true);
+   assert.equal(fixedCycle.preview.cost,9);assert.deepEqual(fixedCycle.preview.legs.map(l=>l.arrivalDirection),[-1,1,-1]);
+   assert.throws(()=>opt(anchor(99),1,pair,0,false,'local',greedy,undefined,false,true),/directional leg queries/);
+   const emptyDirectional=(from,dir,to,arrival)=>dir===arrival?empty(from,dir,to):noRoute;
+   const emptyFixed=opt(anchor(99),-1,pair,0,true,'local',empty,emptyDirectional,true,true);
+   assert(emptyFixed.preview.legs.every(l=>l.arrivalDirection===-1));assert.equal(emptyFixed.preview.cost,0);
    // Independent exhaustive cycle oracle: optimize order AND all arrival
    // directions, with the return direction forced to match the first.
    const cycles=[];
@@ -310,6 +353,41 @@ try{
    assert(r.startRoute(1));assert.equal(r.waypointIndex,1);assert.equal(r.waypointArrivalDirection,null);r.stopRoute();
   }
 
+  // Fixed-order preparation shares the exclusive lease and validation
+  // contract. A reorder would succeed in this fixture, fixed order must fail.
+  {
+   const f=new SplineAnimate(),r=new SplineRouteController(),first=new SplineContainer(),second=new SplineContainer();
+   r.follower=f;first.requiredDirection=-1;second.arrivalDirection=-1;
+   r.waypoints=[w(first),w(second)];
+   assert.equal(r.previewOptimizedItinerary(0,true).status,'reachable');
+   assert.equal(r.previewFixedOrderItinerary().status,'unreachable');assert.equal(f.commands.length,0);
+   const impossible=r.prepareFixedOrderDirectionalItinerary();assert.equal(r.startPreparedDirectionalItinerary(impossible).status,'rejected');
+   first.requiredDirection=undefined;
+   const original=Array.from({length:12},(_,i)=>w(i%2?second:first,.5,0));
+   r.waypoints=original;
+   const preview=r.previewFixedOrderItinerary();assert.equal(preview.status,'reachable');assert.equal(preview.preservesAuthoredOrder,true);
+   assert.deepEqual(preview.order,original.map((_,i)=>i));assert.equal(f.commands.length,0);
+   const tampered=r.prepareFixedOrderDirectionalItinerary();delete tampered.preservesAuthoredOrder;
+   assert.equal(r.startPreparedDirectionalItinerary(tampered).status,'rejected');assert.equal(f.commands.length,0);
+   const stale=r.prepareFixedOrderDirectionalItinerary();second.unreachable=true;
+   assert.equal(r.startPreparedDirectionalItinerary(stale).status,'rejected');second.unreachable=false;
+   const suffix=r.prepareFixedOrderDirectionalItinerary(2);
+   assert.deepEqual(suffix.order,original.map((_,i)=>i).slice(2));
+   assert.equal(r.startPreparedDirectionalItinerary(suffix).status,'started');
+   assert.equal(r.waypointIndex,2);assert.equal(r.waypoints,original);
+   for(let i=2;i<12;i++){
+    assert.equal(r.waypointIndex,i);assert.equal(f.routeDestination,original[i].spline);
+    f.arrive();r.lateUpdate(0);r.lateUpdate(0);
+   }
+   assert.equal(r.state,'completed');assert.equal(r.completedWaypoints,10);assert.equal(r.waypoints,original);
+   r.stopRoute();
+   r.repeat=true;first.arrivalDirection=1;second.arrivalDirection=-1;
+   const cycle=r.prepareFixedOrderDirectionalItinerary();
+   assert.equal(cycle.status,'reachable');assert.equal(cycle.preview.legs.at(-1).arrivalDirection,cycle.preview.legs[0].arrivalDirection);
+   assert.equal(r.startPreparedDirectionalItinerary(cycle).status,'started');
+   for(let i=0;i<13;i++){assert.equal(r.waypointIndex,i%12);f.arrive();r.lateUpdate(0);r.lateUpdate(0);}
+   assert.equal(r.completedDirectionalCycles,1);r.stopRoute();assert.equal(f.routeArrivalDirection,null);
+  }
   // Repeat pins the first authored row and reuses its committed arrival
   // direction on every return. No row mutation or automatic teleport.
   {

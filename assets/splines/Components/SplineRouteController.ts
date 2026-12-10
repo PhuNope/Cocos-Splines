@@ -36,7 +36,7 @@ interface OrderRecommendation{
  * Component/Node graphs or maps attached by the runtime route adapter. */
 function orderSignature(report:OrderPreview):string{
     const p=report.preview;
-    return JSON.stringify([report.status,report.alternativeArrivalDirections,report.fixedFirst,report.requiresCycleClosure,report.order,
+    return JSON.stringify([report.status,report.alternativeArrivalDirections,report.fixedFirst,report.requiresCycleClosure,report.preservesAuthoredOrder??false,report.order,
         p&&[p.status,p.costSpace,p.cost,p.distance,p.switchCount,p.dwellSeconds,p.legs.map(l=>[
             l.waypointIndex,l.repeatReturn,l.startDirection,l.arrivalDirection,l.status,
             l.from?.progress,l.to.progress,l.route&&[l.route.cost,l.route.distance,l.route.switchCount,l.route.steps]
@@ -222,13 +222,18 @@ export class SplineRouteController extends Component {
     /** Read-only order recommendation for at most eight remaining waypoints.
      * Does not reorder serialized rows, acquire a lease or start movement.
      * Repeat mode pins first waypoint and evaluates one return leg. */
-    public previewOptimizedItinerary(startIndex=0,considerArrivalDirections=false,requireCycleClosure=false):OptimizedItineraryPreview<SplineContainer>{
+    public previewOptimizedItinerary(startIndex=0,considerArrivalDirections=false,requireCycleClosure=false,preserveAuthoredOrder=false):OptimizedItineraryPreview<SplineContainer>{
         const f=this.follower;if(!this.live(f)||!active(f.currentSpline))throw Error('Route preview requires an active follower source.');
         const itinerary=Array.from(this.waypoints,w=>this.readWaypoint(w));
         return previewOptimizedSplineItinerary({spline:f.currentSpline!,progress:f.currentProgress},f.travelDirection,
             itinerary,startIndex,this.repeat,f.routeCostSpace===RouteCostSpace.World?'world':'local',
             (from,dir,to)=>f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress),
-            considerArrivalDirections?(from,dir,to,arrival)=>f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress,arrival):undefined,requireCycleClosure);
+            considerArrivalDirections?(from,dir,to,arrival)=>f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress,arrival):undefined,requireCycleClosure,preserveAuthoredOrder);
+    }
+    /** Optimize arrival directions across the authored suffix, without
+     * changing order. Up to 128 waypoints, direction-closed repeat by default. */
+    public previewFixedOrderItinerary(startIndex=0):OrderPreview{
+        return this.previewOptimizedItinerary(startIndex,true,this.repeat,true);
     }
     private orderSnapshot():OrderSnapshot{
         const f=this.follower;
@@ -288,14 +293,18 @@ export class SplineRouteController extends Component {
     }
     /** Prepare an explicit, one-use recommendation with constrained arrivals.
      * Repeat requires a return to the initial waypoint with matching direction. */
-    public prepareDirectionalItinerary(startIndex=0):OrderPreview{
+    public prepareDirectionalItinerary(startIndex=0,preserveAuthoredOrder=false):OrderPreview{
         this.orderRecommendation=null;
         const before=this.orderSnapshot();
-        const report=this.previewOptimizedItinerary(startIndex,true,before.repeat);
+        const report=this.previewOptimizedItinerary(startIndex,true,before.repeat,preserveAuthoredOrder);
         if(!equalOrderSnapshot(before,this.orderSnapshot()))throw Error('Waypoint configuration changed during recommendation.');
         if(report.status==='reachable'&&report.preview)
             this.orderRecommendation={report,signature:orderSignature(report),snapshot:before,startIndex,order:[...report.order]};
         return report;
+    }
+    /** Prepare a fixed-order directional execution using the same one-use guard. */
+    public prepareFixedOrderDirectionalItinerary(startIndex=0):OrderPreview{
+        return this.prepareDirectionalItinerary(startIndex,true);
     }
     /** Start the latest prepared directional plan, without changing authored rows.
      * Validate again before taking a lease. No automatic fallback to unconstrained
@@ -310,12 +319,13 @@ export class SplineRouteController extends Component {
                 return rejected('Expected an unmodified directional recommendation.');
             const before=this.orderSnapshot();
             if(!equalOrderSnapshot(saved.snapshot,before))return rejected('Waypoint or follower configuration changed.');
-            const fresh=this.previewOptimizedItinerary(saved.startIndex,true,before.repeat);
+            const fresh=this.previewOptimizedItinerary(saved.startIndex,true,before.repeat,report.preservesAuthoredOrder===true);
             if(fresh.status!=='reachable'||!fresh.preview||orderSignature(fresh)!==saved.signature)
                 return rejected('Route topology or recommendation changed; prepare again.');
             const order=fresh.order,legs=fresh.preview.legs,start=saved.startIndex,rows=this.waypoints;
             if(order.length!==rows.length-start||new Set(order).size!==order.length||
-               order.some(i=>!Number.isInteger(i)||i<start||i>=rows.length)||legs.length!==order.length+(before.repeat?1:0)||
+               order.some(i=>!Number.isInteger(i)||i<start||i>=rows.length)||
+               (fresh.preservesAuthoredOrder&&order.some((i,j)=>i!==start+j))||legs.length!==order.length+(before.repeat?1:0)||
                legs.slice(0,order.length).some((l,i)=>l.waypointIndex!==order[i]||l.repeatReturn||l.status!=='reachable'||
                    (l.arrivalDirection!==1&&l.arrivalDirection!==-1)))
                 return rejected('Invalid directional itinerary plan.');

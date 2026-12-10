@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Optimize arrival directions for fixed-order itineraries up to 128 waypoints, with guarded directional runtime execution and repeat closure.
+
 - Export bounded read-only Population Batch evidence JSON and compare captured observations offline, including complete accepted-index sets.
 
 - Show per-member Prefab variant counts and Population Graph stage diagnostics in Analyze Batch without re-planning or mutating the Scene.

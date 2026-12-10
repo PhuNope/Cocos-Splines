@@ -20,6 +20,11 @@ export class CocosSplinesRouteControllerExampleV2 extends Component{
         this.directionalRecommendation=null;
         return this.directionalRecommendation=this.route?.prepareDirectionalItinerary()??null;
     }
+    public previewFixedOrderItinerary(){return this.route?.previewFixedOrderItinerary()??null;}
+    public prepareFixedOrderDirectionalItinerary(){
+        this.directionalRecommendation=null;
+        return this.directionalRecommendation=this.route?.prepareFixedOrderDirectionalItinerary()??null;
+    }
     public startDirectionalItinerary(){
         const recommendation=this.directionalRecommendation;this.directionalRecommendation=null;
         return recommendation&&this.route?this.route.startPreparedDirectionalItinerary(recommendation):null;
