@@ -25,6 +25,19 @@ function validRun(run){
     new Set(run.nodes.map(n=>n.id)).size===run.nodes.length;
 }
 const ms=value=>value.toFixed(3)+' ms';
+const reductionStops=['end','keyOrCoincident','spacing','target','travel','position','width','direction','magnitude','invalid'];
+const reductionMax={travelDegrees:45+1e-8,position:.01,directionDegrees:2+1e-9,magnitudeRelative:.01+1e-12,widthFactor:.005};
+const intRange=(v,lo,hi)=>Number.isInteger(v)&&v>=lo&&v<=hi;
+function validReduction(r,ids){
+ if(!r||!ids.has(r.id)||!intRange(r.requestedSegments,3,1024)||!intRange(r.inputRings,2,1025)||
+    !intRange(r.outputRings,Math.min(r.inputRings,r.requestedSegments+1),r.inputRings)||
+    r.removedRings!==r.inputRings-r.outputRings||!r.stops||!r.maxAccepted)return false;
+ return Object.keys(r.stops).length===reductionStops.length&&reductionStops.every(k=>intRange(r.stops[k],0,1024))&&
+    reductionStops.reduce((n,k)=>n+r.stops[k],0)===r.outputRings-1&&
+    Object.keys(r.maxAccepted).length===Object.keys(reductionMax).length&&
+    Object.entries(reductionMax).every(([k,max])=>Number.isFinite(r.maxAccepted[k])&&r.maxAccepted[k]>=0&&
+      r.maxAccepted[k]<=max&&(r.removedRings!==0||r.maxAccepted[k]===0));
+}
 function formatGeometryGraphProfile(input){
   if(!input||typeof input!=='object'||![1,2].includes(input.graphVersion)||
      typeof input.outputId!=='string'||!idPattern.test(input.outputId)||!Number.isInteger(input.sampledFrames)||
@@ -81,6 +94,23 @@ function formatGeometryGraphProfile(input){
            r.overBudgetSegments?' (increase Samples Per Curve or resample before Transform)':'')+'.');
       }
       lines.push('Advisory only: uses authored unwrapped angle travel at each Transform before roll (after optional refinement); downstream sampling, curvature and surface quality are not certified.');
+    }
+  }
+  if(input.rollReduction!==undefined){
+    const reports=input.rollReduction,ids=new Set(cold.nodes.filter(n=>n.type==='resample').map(n=>n.id));
+    if(!Array.isArray(reports)||reports.length>32||new Set(reports.map(r=>r?.id)).size!==reports.length||
+       !reports.every(r=>validReduction(r,ids)))throw Error('Invalid Geometry Graph roll reduction report.');
+    if(reports.length){
+      lines.push('Roll reduction · sampled per-node diagnostics');
+      for(const r of reports){
+        const e=r.maxAccepted,s=r.stops;
+        lines.push(r.id+' | '+r.inputRings+' → '+r.outputRings+' rings | removed '+r.removedRings+
+          ' ('+(100*r.removedRings/r.inputRings).toFixed(1)+'%) | target '+r.requestedSegments+' segments');
+        lines.push('  Accepted merged spans: travel '+e.travelDegrees.toFixed(3)+'° | position '+e.position.toFixed(6)+
+          ' | direction '+e.directionDegrees.toFixed(3)+'° | magnitude '+(100*e.magnitudeRelative).toFixed(3)+'% | width '+e.widthFactor.toFixed(6));
+        lines.push('  Retained-edge stops: '+reductionStops.filter(k=>s[k]>0).map(k=>k+' '+s[k]).join(', '));
+      }
+      lines.push('Sampled input only; maxima exclude rejected trials and unmerged edges. Stop counts are first reasons in greedy order, not all possible blockers. No continuous surface or cumulative error certificate.');
     }
   }
   lines.push('CPU node evaluation only; excludes frame sampling, JSON validation, Mesh upload and gizmos. Timings are diagnostic, not frame-rate benchmarks.');

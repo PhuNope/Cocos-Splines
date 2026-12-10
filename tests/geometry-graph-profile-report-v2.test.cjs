@@ -34,6 +34,22 @@ assert.match(formatGeometryGraphProfile(adaptive),/Adaptive: 1 → 32 intervals/
 assert.match(formatGeometryGraphProfile(adaptive),/adaptive fits/);
 for(const originalSampledSegments of [0,33,null,1.5])
  assert.throws(()=>formatGeometryGraphProfile({...adaptive,rollSampling:[{...adaptive.rollSampling[0],originalSampledSegments}]}),/Invalid/);
+const reductionTimings=[...rollTimings.slice(0,2),{id:'reduce',type:'resample',cached:false,durationMs:.25},...rollTimings.slice(2)];
+const reduction={...adaptive,cold:{totalMs:2.25,computed:5,reused:0,nodes:reductionTimings},
+ warm:{totalMs:0,computed:0,reused:5,nodes:reductionTimings.map(n=>({...n,cached:true,durationMs:0}))},
+ rollReduction:[{id:'reduce',requestedSegments:8,inputRings:65,outputRings:17,removedRings:48,
+ stops:{end:1,keyOrCoincident:1,spacing:2,target:0,travel:10,position:2,width:0,direction:0,magnitude:0,invalid:0},
+ maxAccepted:{travelDegrees:44.5,position:.009,directionDegrees:1.9,magnitudeRelative:.009,widthFactor:.004}}]};
+const rt=formatGeometryGraphProfile(reduction);
+assert.match(rt,/65 → 17 rings/);assert.match(rt,/removed 48/);assert.match(rt,/travel 10/);
+assert.match(rt,/No continuous surface or cumulative error certificate/);
+for(const change of [{id:'road'},{removedRings:49},{requestedSegments:17},{outputRings:1026},
+ {stops:{...reduction.rollReduction[0].stops,travel:11}},{stops:{...reduction.rollReduction[0].stops,evil:0}},
+ {maxAccepted:{...reduction.rollReduction[0].maxAccepted,position:.02}},
+ {maxAccepted:{...reduction.rollReduction[0].maxAccepted,directionDegrees:NaN}}]){
+ assert.throws(()=>formatGeometryGraphProfile({...reduction,rollReduction:[{...reduction.rollReduction[0],...change}]}),/Invalid/);
+}
+assert.throws(()=>formatGeometryGraphProfile({...reduction,rollReduction:[...reduction.rollReduction,...reduction.rollReduction]}),/Invalid/);
 const original=JSON.stringify(success);
 formatGeometryGraphProfile(success);
 assert.equal(JSON.stringify(success),original,'Formatting does not modify supplied data');

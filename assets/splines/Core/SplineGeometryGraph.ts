@@ -172,7 +172,7 @@ interface GraphPath {kind:'path';frames:GraphFrame[];closed:boolean;
 interface GraphMesh {kind:'mesh';geometry:RoadGeometry}
 interface GraphMeshSource {kind:'meshSource';geometry:Readonly<MeshGeometry>}
 type GraphValue=GraphPath|GraphMesh|GraphMeshSource;
-interface CacheEntry {key:string;version:number;value:GraphValue;rollSampling?:GeometryRollSamplingDiagnostic}
+interface CacheEntry {key:string;version:number;value:GraphValue;rollSampling?:GeometryRollSamplingDiagnostic;rollReduction?:GeometryRollReductionDiagnostic}
 const finite=(x:unknown):x is number=>typeof x==='number'&&Number.isFinite(x);
 const bound=(x:unknown,min:number,max:number,name:string):number=>{
     if(!finite(x)||x<min||x>max)throw Error('Geometry Graph '+name+' must be between '+min+' and '+max+'.');
@@ -739,11 +739,26 @@ function preserveResampleRings(source:GraphPath,count:number,linear?:ReadonlyArr
  * certificate. No accumulation guarantee for chained reduction nodes.
  * Maximum source size is 1025; each candidate extends at most ceil(n/count)
  * edges, and every failed extension terminates the current greedy span. */
-function reduceRollRings(source:GraphPath,count:number,linear?:ReadonlyArray<number>):GraphPath{
+export type GeometryRollReductionStop='end'|'keyOrCoincident'|'spacing'|'target'|'travel'|'position'|'width'|'direction'|'magnitude'|'invalid';
+export interface GeometryRollReductionErrors {
+    travelDegrees:number;position:number;directionDegrees:number;magnitudeRelative:number;widthFactor:number;
+}
+export interface GeometryRollReductionDiagnostic {
+    id:string;requestedSegments:number;inputRings:number;outputRings:number;removedRings:number;
+    /** First stopping reason per retained edge, not independent failure totals. */
+    stops:Record<GeometryRollReductionStop,number>;
+    /** Maxima of final accepted merged spans only. Zero if no removal. */
+    maxAccepted:GeometryRollReductionErrors;
+}
+const reductionErrors=():GeometryRollReductionErrors=>({travelDegrees:0,position:0,directionDegrees:0,magnitudeRelative:0,widthFactor:0});
+function reduceRollRings(source:GraphPath,node:GeometryGraphNode,linear?:ReadonlyArray<number>):{path:GraphPath;report:GeometryRollReductionDiagnostic}{
     if(source.varyingRoll!=='adaptive')
         throw Error('Geometry Graph Reduce Roll Rings requires a varying Adaptive Roll upstream.');
-    const frames=source.frames,last=frames.length-1;
-    if(last<=count)return source;
+    const count=node.resampleSegments??32,frames=source.frames,last=frames.length-1;
+    const report:GeometryRollReductionDiagnostic={id:node.id,requestedSegments:count,inputRings:frames.length,
+        outputRings:frames.length,removedRings:0,stops:{end:0,keyOrCoincident:0,spacing:0,target:0,travel:0,position:0,width:0,direction:0,magnitude:0,invalid:0},
+        maxAccepted:reductionErrors()};
+    if(last<=count){report.stops.target=last;return {path:source,report};}
     const {sample,chord,world}=sampledPathMetric(linear);
     const curve=frames[0].rollProvenance?.curve;
     if(!curve||frames.some(f=>f.rollProvenance?.curve!==curve))
@@ -760,51 +775,81 @@ function reduceRollRings(source:GraphPath,count:number,linear?:ReadonlyArray<num
     }
     // A direction and physical magnitude test for all three basis axes.
     // atan2(cross,dot) is stable at zero and handles reflected bases.
-    const axisWithin=(a:FrameVec3,b:FrameVec3):boolean=>{
+    const axisError=(a:FrameVec3,b:FrameVec3,errors:GeometryRollReductionErrors):GeometryRollReductionStop|undefined=>{
         const x=world(a),y=world(b),u=Math.hypot(x.x,x.y,x.z),v=Math.hypot(y.x,y.y,y.z);
-        if(!finite(u)||!finite(v)||u<=1e-9||v<=1e-9||Math.abs(u-v)>u*.01)return false;
+        if(!finite(u)||!finite(v)||u<=1e-9||v<=1e-9)return 'invalid';
+        if(Math.abs(u-v)>u*.01)return 'magnitude';
+        errors.magnitudeRelative=Math.max(errors.magnitudeRelative,Math.abs(u-v)/u);
         const p={x:x.x/u,y:x.y/u,z:x.z/u},q={x:y.x/v,y:y.y/v,z:y.z/v};
         const cross=Math.hypot(p.y*q.z-p.z*q.y,p.z*q.x-p.x*q.z,p.x*q.y-p.y*q.x);
         const dot=p.x*q.x+p.y*q.y+p.z*q.z;
-        return Math.atan2(cross,dot)<=2*Math.PI/180;
+        const angle=Math.atan2(cross,dot);
+        if(!finite(angle))return 'invalid';
+        if(angle>2*Math.PI/180)return 'direction';
+        errors.directionDegrees=Math.max(errors.directionDegrees,angle*180/Math.PI);
+        return undefined;
     };
-    function canSkip(lo:number,hi:number):boolean{
+    function inspect(lo:number,hi:number):GeometryRollReductionErrors|GeometryRollReductionStop{
         const a=frames[lo],b=frames[hi],x=a.rollProvenance!,y=b.rollProvenance!;
-        if(b.distance<=a.distance||chord(a.position,b.position)<=1e-9||
-           Math.abs(y.travelDegrees-x.travelDegrees)>45+1e-8)return false;
+        if(b.distance<=a.distance||chord(a.position,b.position)<=1e-9)return 'invalid';
+        const errors=reductionErrors();
+        errors.travelDegrees=Math.abs(y.travelDegrees-x.travelDegrees);
+        if(errors.travelDegrees>45+1e-8)return 'travel';
         const pair=[a,b];
         try{
             // Reject a degenerate candidate interpolation even if the only
             // discarded ring happens not to lie at its midpoint.
             sample(pair,a.distance+(b.distance-a.distance)*.5);
             for(let k=lo+1;k<hi;k++){
-                if(mandatory[k])return false;
+                if(mandatory[k])return 'keyOrCoincident';
                 const f=frames[k],g=sample(pair,f.distance);
-                if(chord(f.position,g.position)>.01||
-                   Math.abs(f.widthFactor-g.widthFactor)>.005||
-                   !axisWithin(f.forward,g.forward)||!axisWithin(f.right,g.right)||!axisWithin(f.up,g.up))return false;
+                const position=chord(f.position,g.position),width=Math.abs(f.widthFactor-g.widthFactor);
+                if(!finite(position)||!finite(width))return 'invalid';
+                if(position>.01)return 'position';
+                if(width>.005)return 'width';
+                errors.position=Math.max(errors.position,position);errors.widthFactor=Math.max(errors.widthFactor,width);
+                const failure=axisError(f.forward,g.forward,errors)||axisError(f.right,g.right,errors)||axisError(f.up,g.up,errors);
+                if(failure)return failure;
             }
         }catch{
             // Candidate interpolation can be singular. Keep source rings;
             // do not relax tolerance or replace the last good mesh.
-            return false;
+            return 'invalid';
         }
-        return true;
+        return errors;
     }
     const kept:GraphFrame[]=[frames[0]];
     for(let lo=0;lo<last;){
-        let hi=lo+1;
-        while(hi<last&&hi-lo<maxGap&&!mandatory[hi]&&
-            kept.length+last-hi>=count+1&&canSkip(lo,hi+1))hi++;
+        let hi=lo+1,accepted:GeometryRollReductionErrors|undefined,reason:GeometryRollReductionStop;
+        while(true){
+            // Same greedy order. Superseded and rejected trials do not
+            // contribute to the maximum accepted errors.
+            if(hi>=last){reason='end';break;}
+            if(hi-lo>=maxGap){reason='spacing';break;}
+            if(mandatory[hi]){reason='keyOrCoincident';break;}
+            if(kept.length+last-hi<count+1){reason='target';break;}
+            const trial=inspect(lo,hi+1);
+            if(typeof trial==='string'){reason=trial;break;}
+            accepted=trial;hi++;
+        }
+        report.stops[reason]++;
+        if(accepted){
+            const m=report.maxAccepted;
+            m.travelDegrees=Math.max(m.travelDegrees,accepted.travelDegrees);
+            m.position=Math.max(m.position,accepted.position);
+            m.directionDegrees=Math.max(m.directionDegrees,accepted.directionDegrees);
+            m.magnitudeRelative=Math.max(m.magnitudeRelative,accepted.magnitudeRelative);
+            m.widthFactor=Math.max(m.widthFactor,accepted.widthFactor);
+        }
         kept.push(frames[hi]);lo=hi;
     }
     // Minimum target enforced while extending, not by unverified
     // post-hoc splits. It can be exceeded by protected rings and errors.
     if(kept.length<count+1)throw Error('Geometry Graph Reduce Roll Rings target invariant failed.');
-    return kept.length===frames.length?source:{kind:'path',closed:source.closed,frames:kept};
+    report.outputRings=kept.length;report.removedRings=frames.length-kept.length;
+    return {path:kept.length===frames.length?source:{kind:'path',closed:source.closed,frames:kept},report};
 }
 function resamplePath(source:GraphPath,node:GeometryGraphNode,linear?:ReadonlyArray<number>):GraphPath{
-    if(node.resampleMode===2)return reduceRollRings(source,node.resampleSegments??32,linear);
     if(node.resampleMode===1)return preserveResampleRings(source,node.resampleSegments??32,linear);
     const frames=source.frames,count=node.resampleSegments??32;
     const first=frames[0].distance,last=frames[frames.length-1],span=last.distance-first;
@@ -1325,6 +1370,11 @@ export class GeometryGraphRunner {
     get rollSamplingDiagnostics():GeometryRollSamplingDiagnostic[]{
         return Array.from(this.cache.values()).flatMap(entry=>entry.rollSampling?[{...entry.rollSampling}]:[]);
     }
+    /** Per-node reports from last successful evaluation, including warm hits. */
+    get rollReductionDiagnostics():GeometryRollReductionDiagnostic[]{
+        return Array.from(this.cache.values()).flatMap(entry=>entry.rollReduction?
+            [{...entry.rollReduction,stops:{...entry.rollReduction.stops},maxAccepted:{...entry.rollReduction.maxAccepted}}]:[]);
+    }
     /** Bounded detached snapshot of one cached protected path, or null.
      * Authored progress/travel refer to the originating Transform, not
      * current arc-length-normalized progress or measured basis rotation.
@@ -1415,6 +1465,7 @@ export class GeometryGraphRunner {
                 assertRollDownstreamSafe(node,source,secondaryPath);
                 let value:GraphValue;
                 let rollSampling:GeometryRollSamplingDiagnostic|undefined;
+                let rollReduction:GeometryRollReductionDiagnostic|undefined;
                 if(node.type==='spline'){
                     value={kind:'path',frames:deepCopyFrames(splineSource!.frames),closed:splineSource!.closed};
                 }else if(node.type==='meshAsset'){
@@ -1463,7 +1514,10 @@ export class GeometryGraphRunner {
                     value=clipPath(source,node,context.worldUvLinear);
                 }else if(node.type==='resample'){
                     if(source?.kind!=='path')throw Error('Geometry Graph Resample input is not a path.');
-                    value=resamplePath(source,node,context.worldUvLinear);
+                    if(node.resampleMode===2){
+                        const result=reduceRollRings(source,node,context.worldUvLinear);
+                        value=result.path;rollReduction=result.report;
+                    }else value=resamplePath(source,node,context.worldUvLinear);
                 }else if(node.type==='conform'){
                     if(source?.kind!=='path')throw Error('Geometry Graph Conform input is not a path.');
                     value=conformPath(source,node,context);
@@ -1621,7 +1675,7 @@ export class GeometryGraphRunner {
                 }
                 // The internal values are not exposed to callers; only a clone
                 // is returned from the selected output.
-                next.set(node.id,{key,version:++this.sequence,value,rollSampling});
+                next.set(node.id,{key,version:++this.sequence,value,rollSampling,rollReduction});
                 computed++;
                 if(timings){
                     const durationMs=elapsedMs(start,this.profileClock());

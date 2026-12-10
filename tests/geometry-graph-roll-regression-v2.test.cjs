@@ -199,7 +199,7 @@ try{
    const json=editor.applyGraphEdit(JSON.stringify(raw),'param',{id:'geometry',key:'surfaceNormalMode',value:1});
    assert.equal(editor.parseGraph(json).map.get('geometry').surfaceNormalMode,1);
    assert.match(editor.renderNodeParameters(json,'geometry'),/Differential/);
-   for(const bad of [null,true,'1',.5,3]){
+   for(const bad of [null,true,'1',.5,2,3]){
     const invalid=graph({...generator,surfaceNormalMode:bad},twist);
     assert.throws(()=>compileGeometryGraph(invalid));assert.throws(()=>editor.parseGraph(JSON.stringify(invalid)));
    }
@@ -482,7 +482,7 @@ try{
   const edited=editor.applyGraphEdit(JSON.stringify(data),'param',{id:'resample',key:'resampleMode',value:1});
   assert.equal(editor.parseGraph(edited).map.get('resample').resampleMode,1);
   assert.match(editor.renderNodeParameters(edited,'resample'),/Preserve Rings \(add only\)/);
-  for(const bad of [null,true,'1',.5,2]){
+  for(const bad of [null,true,'1',.5,3]){
    const invalid=raw(g,spike,bad===null?1:bad);invalid.nodes[2].resampleMode=bad;
    assert.throws(()=>compileGeometryGraph(invalid),/Resample mode/);
    assert.throws(()=>editor.parseGraph(JSON.stringify(invalid)));
@@ -566,6 +566,16 @@ try{
   const plan=compileGeometryGraph(raw(key));
   const reduced=r.evaluate(plan,ctx),p=r.getRollPathProvenance('reduce');
   assert(reduced.ringCount<base.ringCount&&reduced.ringCount>=9);
+  const reports=r.rollReductionDiagnostics,d=reports[0];
+  assert.equal(reports.length,1);assert.equal(d.id,'reduce');
+  assert.equal(d.requestedSegments,8);assert.equal(d.inputRings,base.ringCount);
+  assert.equal(d.outputRings,reduced.ringCount);assert.equal(d.removedRings,base.ringCount-reduced.ringCount);
+  assert.equal(Object.values(d.stops).reduce((a,b)=>a+b,0),d.outputRings-1);
+  assert(d.maxAccepted.travelDegrees<=45+1e-8&&d.maxAccepted.position<=.01&&d.maxAccepted.directionDegrees<=2+1e-9);
+  assert(d.maxAccepted.magnitudeRelative<=.01+1e-12&&d.maxAccepted.widthFactor<=.005);
+  assert(d.maxAccepted.travelDegrees>0);
+  const detached=r.rollReductionDiagnostics;detached[0].stops.travel=999;detached[0].maxAccepted.position=999;
+  assert.deepEqual(r.rollReductionDiagnostics,reports);
   assert.deepEqual(p.frames.filter(f=>f.keyIndex>=0),original.frames.filter(f=>f.keyIndex>=0));
   assert.equal(p.frames.at(-1).travelDegrees,720);
   assert(p.frames.every((f,i)=>!i||Math.abs(f.travelDegrees-p.frames[i-1].travelDegrees)<=45+1e-8));
@@ -593,9 +603,11 @@ try{
   }
   assert.deepEqual(r.evaluate(plan,ctx),reduced);assert.equal(r.metrics.reused,5);
   assert.deepEqual(r.getRollPathProvenance('reduce'),p);
+  assert.deepEqual(r.rollReductionDiagnostics,reports);
   const plain=raw(key);plain.nodes[1].frameRollSampling=0;
   assert.throws(()=>r.evaluate(compileGeometryGraph(plain),ctx),/requires a varying Adaptive Roll/);
   assert.deepEqual(r.getRollPathProvenance('reduce'),p);
+  assert.deepEqual(r.rollReductionDiagnostics,reports);
   // Nonuniform source, negative turns and reversals. Key anchors survive
   // even when the net signed angle hides a large cumulative travel.
   const spike=[{progress:0,degrees:0},{progress:.01,degrees:360},{progress:.55,degrees:-360},{progress:1,degrees:0}];
@@ -616,12 +628,17 @@ try{
   const zig=line(65).map((f,i)=>({...f,position:{...f.position,x:i%2?.2:0}}));
   const slow=[{progress:0,degrees:0},{progress:1,degrees:10}];
   const zigCtx=context(zig,false,'reduce-zig');
-  assert.equal(run(raw(slow,2,3),zigCtx).ringCount,65);
+  assert.equal(r.evaluate(compileGeometryGraph(raw(slow,2,3)),zigCtx).ringCount,65);
+  const zigReport=r.rollReductionDiagnostics[0];assert.equal(zigReport.removedRings,0);
+  assert(zigReport.stops.position>0);assert(Object.values(zigReport.maxAccepted).every(x=>x===0));
   const width=[{id:'width',type:'width',widthKeys:[{progress:0,multiplier:1},{progress:.5,multiplier:3},{progress:1,multiplier:1}]}];
   const withWidth=run(raw(slow,2,8,width,1),ctx);
   assert(withWidth.ringCount>=9&&withWidth.ringCount<=257);
   // More requested segments than source is an exact no-op; no insertion.
-  assert.deepEqual(run(raw(key,2,1024),ctx),base);
+  assert.deepEqual(r.evaluate(compileGeometryGraph(raw(key,2,1024)),ctx),base);
+  assert.equal(r.rollReductionDiagnostics[0].stops.target,base.ringCount-1);
+  assert.equal(r.rollReductionDiagnostics[0].removedRings,0);
+  r.clear();assert.deepEqual(r.rollReductionDiagnostics,[]);
   const chain=raw(key);chain.nodes.splice(3,0,{id:'second',type:'resample',resampleMode:2,resampleSegments:3,input:'reduce'});
   chain.nodes[4].input='second';assert(run(chain,ctx).ringCount<=reduced.ringCount);
   chain.nodes[3].resampleMode=0;assert.throws(()=>run(chain,ctx),/adaptive Roll/);

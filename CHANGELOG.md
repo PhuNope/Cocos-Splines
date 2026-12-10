@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add sampled Roll reduction diagnostics to CPU profiling and repair stale Resample mode validation regression.
+
 - Add opt-in sampled Reduce Roll Rings mode with authored key/travel and sampled world position/basis/width guards.
 
 - Track unwrapped authored Roll angle/travel and key provenance through protected path operations; expose detached Core snapshots for future ring reduction.
