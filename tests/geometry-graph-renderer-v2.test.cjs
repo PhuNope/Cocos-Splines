@@ -1242,9 +1242,34 @@ async function run(){
     assert.deepEqual(profile.levels.map(l=>l.generators[0].id),['road','road']);
     assert.equal(profile.levels[0].generators[0].outputRings,g.snapshotGeometryAtLod(1).outputs[0].geometry.ringCount);
     assert.equal(profile.levels[1].generators[0].outputRings,explicit.outputs[0].geometry.ringCount);
+    const count=(id,geometry)=>({id,vertices:geometry.positions.length/3,indices:geometry.indices.length,triangles:geometry.indices.length/3});
+    assert.deepEqual(profile.geometry.map(l=>l.level),[0,1,2]);
+    for(const l of profile.geometry){
+     const mesh=g.snapshotGeometryAtLod(l.level).outputs[0].geometry;
+     assert.deepEqual(l.generators,[count('road',mesh)]);
+     assert.deepEqual(l.outputs,[count('out',mesh)]);
+    }
+    assert.match(require(root+'/src/SplineGeometryGraphProfileReport').formatRollLodProfile(profile),/Output total/);
     assert.equal(out.mesh,live);assert.equal(c.mesh,collider);assert.equal(g.getRenderedLodLevel(),2);
     assert.deepEqual(g.snapshotGeometryForBake(),full);
     observer.worldPosition=new Vec3(0,0,5);g.update();assert.equal(g.getRenderedLodLevel(),0);
+    const multi={...graph,version:2,nodes:[...graph.nodes,
+     {id:'pipe',type:'tube',input:'roll',radius:.5},{id:'outB',type:'output',input:'pipe'},
+     {id:'outC',type:'output',input:'road'}]};
+    g.graphJson=JSON.stringify(multi);g.renderAllOutputs=true;g.outputOrder='outC,outB,out';
+    const all=g.profileRollLod();
+    for(const l of all.geometry){
+     assert.deepEqual(l.outputs.map(x=>x.id),['outC','outB','out']);
+     assert.deepEqual(l.generators.map(x=>x.id).sort(),['pipe','road']);
+     const snapshot=g.snapshotGeometryAtLod(l.level).outputs;
+     assert.deepEqual(l.outputs,snapshot.map(x=>count(x.outputId,x.geometry)));
+     assert.deepEqual({...l.outputs[0],id:'out'},l.outputs[2]);
+    }
+    assert.match(require(root+'/src/SplineGeometryGraphProfileReport').formatRollLodProfile(all),/Output total/);
+    g.renderAllOutputs=false;g.outputId='outB';
+    const selected=g.profileRollLod();
+    assert(selected.geometry.every(l=>l.outputs.length===1&&l.outputs[0].id==='outB'&&l.generators.length===2));
+    g.outputId='';g.outputOrder='';
     graph.nodes[1].frameRollSampling=0;g.graphJson=JSON.stringify(graph);
     observer.worldPosition=new Vec3(0,100,5);g.rebuild();assert.equal(g.getRenderedLodLevel(),0);
     assert.throws(()=>g.snapshotGeometryAtLod(2),/unsupported by LOD export/);

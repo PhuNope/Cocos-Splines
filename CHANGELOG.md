@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Report actual Full/LOD1/LOD2 CPU vertex, index and triangle counts per generator and selected output, including signed triangle reduction and output totals.
+
 - Add Analyze Roll LOD Inspector action with selection-guarded IPC and validated paired per-generator sampled diagnostics, without Scene writes.
 
 - Expose detached per-generator Roll-aware LOD reduction stage diagnostics and an isolated paired renderer profile API; retain sampled limits and visual/collision state.

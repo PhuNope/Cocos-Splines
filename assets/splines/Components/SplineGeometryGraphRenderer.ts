@@ -13,7 +13,7 @@ import type {GraphMultiMeshChunk} from '../Core/SplineGeometryGraphMultiMesh';
 import type {CollisionGeometry} from '../Core/SplineGraphCollisionMath';
 import {createWorldFrameField} from '../Core/SplineWorldFrames';
 import {buildMeshGizmoLines,MeshGizmoLines} from '../Core/SplineMeshGizmos';
-import {DEFAULT_GEOMETRY_GRAPH,GeometryGraphRunner,parseGeometryGraph,GeometryGraphProfile,GeometryGraphPlan,GeometryGraphContext,GeometryGraphSplineSource,GeometryRollSamplingDiagnostic,GeometryRollReductionDiagnostic,GeometryRollLodDiagnostic,graphProfileSlots,compileGraphNoiseField}
+import {DEFAULT_GEOMETRY_GRAPH,GeometryGraphRunner,parseGeometryGraph,GeometryGraphProfile,GeometryGraphPlan,GeometryGraphContext,GeometryGraphSplineSource,GeometryRollSamplingDiagnostic,GeometryRollReductionDiagnostic,GeometryRollLodDiagnostic,GeometryGraphMeshStatistics,graphProfileSlots,compileGraphNoiseField}
     from '../Core/SplineGeometryGraph';
 import {parseGraphProfileAsset} from '../Core/SplineProfileExtrudeMath';
 import {readGraphSourceMeshAsset,graphMeshDataFingerprint}
@@ -296,18 +296,36 @@ export class SplineGeometryGraphRenderer extends Component {
     /** Explicit paired LOD diagnostics on current inputs, isolated from
      * generated meshes and live LOD state. Uses the same Core generator
      * boundary policy as rendering/export. Not a GPU or continuous error test. */
-    public profileRollLod():{levels:Array<{level:1|2;generators:GeometryRollLodDiagnostic[]}>}{
+    public profileRollLod():{
+        levels:Array<{level:1|2;generators:GeometryRollLodDiagnostic[]}>;
+        geometry:Array<{level:GraphLodLevel;generators:GeometryGraphMeshStatistics[];outputs:GeometryGraphMeshStatistics[]}>;
+    }{
         const plan=this.planFor(this.activeGraphJson());
         if(!supportsRollAwareGraphLod(plan.nodes))throw Error('Graph is not eligible for Roll-aware LOD.');
         const frames=this.prepareSplineFrames(plan);
         const context={...this.splineFrameContext(plan,frames),worldUvLinear:this.worldUvLinear(),
             ...this.graphMeshContext(plan),...this.graphProfileContext(plan),...this.graphConformContext(plan),...this.graphNoiseContext(plan)};
         const selected=this.renderAllOutputs?'':this.outputId.trim();
+        if(this.renderAllOutputs&&(plan.version!==2||!plan.outputs))
+            throw Error('Roll LOD All Outputs requires a V2 graph.');
+        const outputIds=this.renderAllOutputs?resolveGraphOutputOrder(plan.outputs!,this.outputOrder):[selected||plan.output];
+        const generatorIds=plan.nodes.filter(n=>['ribbon','tube','extrude'].includes(n.type)).map(n=>n.id);
         const runner=new GeometryGraphRunner();
-        return {levels:([1,2] as const).map(level=>{
-            runner.evaluate(plan,{...context,rollLodLevel:level},selected||undefined);
+        const geometry:Array<{level:GraphLodLevel;generators:GeometryGraphMeshStatistics[];outputs:GeometryGraphMeshStatistics[]}>=[];
+        const capture=(level:GraphLodLevel)=>{
+            const read=(id:string)=>{
+                const stats=runner.getMeshStatistics(id);
+                if(!stats)throw Error('Roll LOD missing generated mesh: '+id);
+                return stats;
+            };
+            geometry.push({level,generators:generatorIds.map(read),outputs:outputIds.map(read)});
+        };
+        runner.evaluate(plan,context,selected||undefined);capture(0);
+        const levels=([1,2] as const).map(level=>{
+            runner.evaluate(plan,{...context,rollLodLevel:level},selected||undefined);capture(level);
             return {level,generators:runner.rollLodDiagnostics};
-        })};
+        });
+        return {levels,geometry};
     }
     /** Explicit bake evaluates current inputs using an isolated runner.
      * No live cache, generated Mesh, scene property or source asset is changed. */

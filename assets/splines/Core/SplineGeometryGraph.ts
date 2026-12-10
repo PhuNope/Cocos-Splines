@@ -774,6 +774,9 @@ export interface GeometryRollReductionDiagnostic {
 /** Per-generator visual LOD evidence. The stages use the exact same
  * reducer as authored Resample nodes; stage 2 compares against the original
  * generator input when stage 1 removed rings. Not a surface certificate. */
+export interface GeometryGraphMeshStatistics {
+    id:string;vertices:number;indices:number;triangles:number;
+}
 export interface GeometryRollLodDiagnostic {
     id:string;level:1|2;inputRings:number;outputRings:number;
     stages:GeometryRollReductionDiagnostic[];
@@ -1477,6 +1480,14 @@ export class GeometryGraphRunner {
     get rollLodDiagnostics():GeometryRollLodDiagnostic[]{
         return Array.from(this.cache.values()).flatMap(entry=>entry.rollLod?
             [{...entry.rollLod,stages:entry.rollLod.stages.map(copyRollReduction)}]:[]);
+    }
+    /** Scalar counts of an evaluated generated mesh (including output aliases).
+     * No vertex array copy and no reference to mutable cached geometry. */
+    getMeshStatistics(nodeId:string):GeometryGraphMeshStatistics|null{
+        const value=this.cache.get(nodeId)?.value;
+        if(value?.kind!=='mesh')return null;
+        const {positions,indices}=value.geometry;
+        return {id:nodeId,vertices:positions.length/3,indices:indices.length,triangles:indices.length/3};
     }
     /** Bounded detached snapshot of one cached protected path, or null.
      * Authored progress/travel refer to the originating Transform, not

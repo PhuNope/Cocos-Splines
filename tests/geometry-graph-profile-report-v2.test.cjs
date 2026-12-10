@@ -69,10 +69,21 @@ const stage=(target,input,output)=>({...baseStage,id:'road',requestedSegments:ta
  stops:{end:1,keyOrCoincident:0,spacing:output-2,target:0,travel:0,position:0,width:0,direction:0,magnitude:0,invalid:0}});
 const med=stage(32,65,33),far=stage(16,33,17);
 const lod={levels:[{level:1,generators:[{id:'road',level:1,inputRings:65,outputRings:33,stages:[med]}]},
- {level:2,generators:[{id:'road',level:2,inputRings:65,outputRings:17,stages:[med,far]}]}]};
+ {level:2,generators:[{id:'road',level:2,inputRings:65,outputRings:17,stages:[med,far]}]}],
+ geometry:[65,33,17].map((rings,level)=>{
+  const counts={vertices:rings*2,indices:(rings-1)*6,triangles:(rings-1)*2};
+  return {level,generators:[{id:'road',...counts}],outputs:[{id:'out',...counts}]};
+ })};
 assert.match(formatRollLodProfile(lod),/road \| 65 \| 33 \| 17/);
 assert.match(formatRollLodProfile(lod),/LOD2: target 16 segments/);
 assert.match(formatRollLodProfile(lod),/No continuous surface error certificate/i);
+assert.match(formatRollLodProfile(lod),/Output total \| 130 \/ 384 \/ 128 \| 66 \/ 192 \/ 64 \| 34 \/ 96 \/ 32 \| triangles reduced 50.0% \/ 75.0%/);
+const sharedOutputs=JSON.parse(JSON.stringify(lod));
+for(const level of sharedOutputs.geometry)level.outputs.push({...level.outputs[0],id:'outB'});
+assert.match(formatRollLodProfile(sharedOutputs),/Output total \| 260 \/ 768 \/ 256/);
+const growth=JSON.parse(JSON.stringify(lod));
+growth.geometry[2].outputs[0]={id:'out',vertices:200,indices:768,triangles:256};
+assert.match(formatRollLodProfile(growth),/50.0% \/ -100.0%/);
 const lodBefore=JSON.stringify(lod);
 for(const edit of [
  p=>p.levels.reverse(),p=>p.levels[0].generators.push(p.levels[0].generators[0]),
@@ -81,7 +92,11 @@ for(const edit of [
  p=>p.levels[1].generators[0].stages[1].requestedSegments=3,
  p=>p.levels[1].generators[0].stages[1].limits.position=.1,
  p=>p.levels[0].generators[0].id='<script>',p=>p.levels[1].generators[0].outputRings=34,
- p=>p.levels[1].generators[0].stages[1].stops.spacing=999]){
+ p=>p.levels[1].generators[0].stages[1].stops.spacing=999,
+ p=>delete p.geometry,p=>p.geometry.pop(),p=>p.geometry.reverse(),
+ p=>p.geometry[1].outputs[0].indices=7,p=>p.geometry[2].outputs[0].vertices=65537,
+ p=>p.geometry[0].outputs[0].triangles=NaN,p=>p.geometry[1].outputs[0].id='another',
+ p=>p.geometry[1].generators[0].id='out',p=>p.geometry[0].outputs.push(p.geometry[0].outputs[0])]){
  const bad=JSON.parse(lodBefore);edit(bad);assert.throws(()=>formatRollLodProfile(bad),/Invalid/);
 }
 assert.equal(JSON.stringify(lod),lodBefore);

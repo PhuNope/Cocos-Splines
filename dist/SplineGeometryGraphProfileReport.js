@@ -173,6 +173,41 @@ function formatRollLodProfile(input){
    lines.push('  Retained-edge stops: '+reductionStops.filter(k=>r.stops[k]>0).map(k=>k+' '+r.stops[k]).join(', '));
   }
  }
+ // Actual generated CPU stream counts, not estimates from ring counts.
+ if(!Array.isArray(input.geometry)||input.geometry.length!==3)bad();
+ const validCounts=r=>r&&typeof r.id==='string'&&idPattern.test(r.id)&&
+   intRange(r.vertices,4,65536)&&intRange(r.indices,3,393216)&&
+   intRange(r.triangles,1,131072)&&r.indices===r.triangles*3;
+ const genIds=new Set(medium.generators.map(g=>g.id));
+ let outputIds;
+ for(const [i,level] of input.geometry.entries()){
+  if(!level||level.level!==i||!Array.isArray(level.generators)||
+     level.generators.length!==genIds.size||!Array.isArray(level.outputs)||
+     !intRange(level.outputs.length,1,4)||!level.generators.every(validCounts)||!level.outputs.every(validCounts)||
+     new Set(level.generators.map(r=>r.id)).size!==genIds.size||
+     !level.generators.every(r=>genIds.has(r.id))||
+     new Set(level.outputs.map(r=>r.id)).size!==level.outputs.length||
+     level.outputs.some(r=>genIds.has(r.id)))bad();
+  const ids=level.outputs.map(r=>r.id);
+  if(i===0)outputIds=ids;
+  else if(ids.length!==outputIds.length||ids.some((id,j)=>id!==outputIds[j]))bad();
+ }
+ const counts=r=>r.vertices+' / '+r.indices+' / '+r.triangles;
+ const reduction=(full,actual)=>((full-actual)*100/full).toFixed(1)+'%';
+ const row=(id,a,b,c)=>id+' | '+counts(a)+' | '+counts(b)+' | '+counts(c)+
+   ' | triangles reduced '+reduction(a.triangles,b.triangles)+' / '+reduction(a.triangles,c.triangles);
+ lines.push('Actual CPU mesh counts · vertices / indices / triangles (signed triangle reduction vs Full)');
+ lines.push('Generator | Full | LOD1 | LOD2 | Reduction LOD1 / LOD2');
+ const [full,midGeometry,farGeometry]=input.geometry;
+ for(const a of full.generators){
+  lines.push(row(a.id,a,midGeometry.generators.find(r=>r.id===a.id),farGeometry.generators.find(r=>r.id===a.id)));
+ }
+ lines.push('Selected output(s) · counts before upload/chunking/optimization');
+ for(const [i,a] of full.outputs.entries())lines.push(row(a.id,a,midGeometry.outputs[i],farGeometry.outputs[i]));
+ const total=level=>level.outputs.reduce((a,r)=>({vertices:a.vertices+r.vertices,indices:a.indices+r.indices,triangles:a.triangles+r.triangles}),
+   {vertices:0,indices:0,triangles:0});
+ lines.push(row('Output total',total(full),total(midGeometry),total(farGeometry)));
+ lines.push('Each selected output is counted once, including separate output instances sharing a generator. Generator totals are not added to output totals. Negative reduction means an increase.');
  lines.push('Fixed limits: travel 45° | World position 0.01 | direction 2° | magnitude 1% | width factor 0.005.');
  lines.push('Targets are not guaranteed ring counts. Original sampled reference; no continuous surface error certificate, GPU or collider benchmark. Refresh after input changes.');
  return lines.join('\n');

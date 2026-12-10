@@ -806,6 +806,13 @@ try{
   assert.deepEqual(r.rollLodDiagnostics,farReports);
   for(const level of [null,0,3,true,'1'])assert.throws(()=>r.evaluate(plan,{...ctx,rollLodLevel:level}),/Roll LOD/);
   assert.deepEqual(r.rollLodDiagnostics,farReports);
+  const stats={id:'geometry',vertices:far.positions.length/3,indices:far.indices.length,triangles:far.indices.length/3};
+  assert.deepEqual(r.getMeshStatistics('geometry'),stats);
+  assert.deepEqual(r.getMeshStatistics('output'),{...stats,id:'output'});
+  assert.equal(r.getMeshStatistics('transform'),null);
+  assert.equal(r.getMeshStatistics('missing'),null);
+  r.getMeshStatistics('geometry').vertices=-1;
+  assert.deepEqual(r.getMeshStatistics('geometry'),stats);
   assert.deepEqual(r.evaluate(plan,ctx),full);assert.deepEqual(r.rollLodDiagnostics,[]);
   const legacy=raw(g);legacy.nodes[1].frameRollSampling=0;
   assert.equal(supportsRollAwareGraphLod(legacy.nodes),false);
@@ -823,7 +830,7 @@ try{
   for(const id of Object.keys(a))assert(b[id].ringCount<=a[id].ringCount);
   assert.deepEqual(r.rollLodDiagnostics.map(d=>d.id).sort(),['geometry','tube']);
   for(const d of r.rollLodDiagnostics)assert.equal(d.stages.length,2);
-  r.clear();assert.deepEqual(r.rollLodDiagnostics,[]);
+  r.clear();assert.deepEqual(r.rollLodDiagnostics,[]);assert.equal(r.getMeshStatistics('geometry'),null);
   multi.nodes.find(n=>n.id==='tube').input='source';assert.equal(supportsRollAwareGraphLod(multi.nodes),false);
   const prof=raw({...generators[2],profileKeys:[{progress:0,slot:0},{progress:1,slot:1}]});
   assert.equal(supportsRollAwareGraphLod(prof.nodes),false);

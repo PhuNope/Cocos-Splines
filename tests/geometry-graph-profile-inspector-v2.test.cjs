@@ -38,7 +38,11 @@ const lodStage=(target,input,output)=>({id:'ribbon',requestedSegments:target,inp
  configuredLimits:{travelDegrees:45,position:.01,directionDegrees:2,magnitudeRelative:.01,widthFactor:.005},
  maxAccepted:{travelDegrees:10,position:.001,directionDegrees:.1,magnitudeRelative:.001,widthFactor:.001}});
 const lodProfile=()=>({levels:[1,2].map(level=>({level,generators:[{id:'ribbon',level,inputRings:65,
- outputRings:level===1?33:17,stages:level===1?[lodStage(32,65,33)]:[lodStage(32,65,33),lodStage(16,33,17)]}]}))});
+ outputRings:level===1?33:17,stages:level===1?[lodStage(32,65,33)]:[lodStage(32,65,33),lodStage(16,33,17)]}]})),
+ geometry:[65,33,17].map((rings,level)=>{
+  const counts={vertices:rings*2,indices:(rings-1)*6,triangles:(rings-1)*2};
+  return {level,generators:[{id:'ribbon',...counts}],outputs:[{id:'output',...counts}]};
+ })});
 globalThis.Editor={Selection:{getSelected:()=>selection},Message:{request:async (_ext,message,uuid)=>{
  calls.push(message);
  if(message==='profile-geometry-graph-roll-lod'){
@@ -75,6 +79,7 @@ async function run(){
   assert.equal(ui.$.vgRollLodProfile.disabled,false);
   ui.$.vgRollLodProfile.events.click();await tick();
   assert.match(ui.$.vgProfileReport.textContent,/ribbon \| 65 \| 33 \| 17/);
+  assert.match(ui.$.vgProfileReport.textContent,/Output total \| 130 \/ 384 \/ 128/);
   assert.equal(writes.length,0);
   lodInvalid=true;ui.$.vgRollLodProfile.events.click();await tick();
   assert.match(ui.$.vgStatus.textContent,/Invalid Geometry Graph Roll LOD/);
