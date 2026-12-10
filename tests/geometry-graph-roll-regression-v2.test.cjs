@@ -889,7 +889,26 @@ try{
   assert.deepEqual(r.rollLodDiagnostics.map(d=>d.id).sort(),['geometry','tube']);
   for(const d of r.rollLodDiagnostics)assert.equal(d.stages.length,2);
   r.clear();assert.deepEqual(r.rollLodDiagnostics,[]);assert.equal(r.getMeshStatistics('geometry'),null);
-  multi.nodes.find(n=>n.id==='tube').input='source';assert.equal(supportsRollAwareGraphLod(multi.nodes),false);
+  multi.nodes.find(n=>n.id==='tube').input='source';
+   const mixed=compileGeometryGraph(multi);assert(supportsRollAwareGraphLod(mixed.nodes));
+   const mr=new GeometryGraphRunner(),mf=mr.evaluateOutputs(mixed,ctx);
+   const mm=mr.evaluateOutputs(mixed,{...ctx,rollLodLevel:1}),mdx=mr.ordinaryLodDiagnostics;
+   const ml=mr.evaluateOutputs(mixed,{...ctx,rollLodLevel:2}),fdx=mr.ordinaryLodDiagnostics;
+   assert.deepEqual(mr.rollLodDiagnostics.map(d=>d.id),['geometry']);
+   assert.deepEqual(mdx,[{id:'tube',level:1,inputRings:257,outputRings:129,closed:false}]);
+   assert.deepEqual(fdx,[{id:'tube',level:2,inputRings:257,outputRings:65,closed:false}]);
+   assert.deepEqual(ml.output,far);assert.deepEqual(mm.output,medium);
+   assert.equal(mf.outB.ringCount,257);assert.equal(mm.outB.ringCount,129);assert.equal(ml.outB.ringCount,65);
+   const tuples=m=>new Set(Array.from({length:m.positions.length/3},(_,i)=>JSON.stringify([...m.positions.slice(3*i,3*i+3),...m.uvs.slice(2*i,2*i+2)])));
+   const ft=tuples(mf.outB),mt=tuples(mm.outB);assert([...mt].every(x=>ft.has(x)));assert([...tuples(ml.outB)].every(x=>mt.has(x)));
+   mr.ordinaryLodDiagnostics[0].outputRings=0;assert.deepEqual(mr.ordinaryLodDiagnostics,fdx);
+   assert.deepEqual(mr.evaluateOutputs(mixed,{...ctx,rollLodLevel:2}),ml);assert.deepEqual(mr.ordinaryLodDiagnostics,fdx);
+   assert.deepEqual(mr.evaluateOutputs(mixed,ctx),mf);assert.deepEqual(mr.ordinaryLodDiagnostics,[]);
+   mr.clear();assert.deepEqual(mr.ordinaryLodDiagnostics,[]);
+   const unsafe=JSON.parse(JSON.stringify(multi));unsafe.nodes.splice(2,0,{id:'ordinaryClip',type:'clip',input:'source',clipStart:.1,clipEnd:.9});
+   unsafe.nodes.find(n=>n.id==='tube').input='ordinaryClip';assert(!supportsRollAwareGraphLod(unsafe.nodes));
+   const plain=JSON.parse(JSON.stringify(multi));plain.nodes=plain.nodes.filter(n=>n.id!=='transform');plain.nodes.find(n=>n.id==='geometry').input='source';
+   assert(!supportsRollAwareGraphLod(plain.nodes));assert(supportsGraphLod(plain.nodes));
   const prof=raw({...generators[2],profileKeys:[{progress:0,slot:0},{progress:1,slot:1}]});
   assert.equal(supportsRollAwareGraphLod(prof.nodes),false);
  }

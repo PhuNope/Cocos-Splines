@@ -1296,6 +1296,18 @@ async function run(){
     const selected=g.profileRollLod();
     assert(selected.geometry.every(l=>l.outputs.length===1&&l.outputs[0].id==='outB'&&l.generators.length===2));
     g.outputId='';g.outputOrder='';
+    multi.nodes.find(n=>n.id==='pipe').input='src';
+    g.graphJson=JSON.stringify(multi);g.renderAllOutputs=true;g.rebuild();
+    const mixedFull=g.snapshotGeometryForBake(),mixedCollider=c.mesh;
+    observer.worldPosition=new Vec3(0,100,5);g.update();assert.equal(g.getRenderedLodLevel(),2);
+    assert.equal(c.mesh,mixedCollider);
+    const mixedProfile=g.profileRollLod();
+    assert(mixedProfile.levels.every(l=>l.generators.length===1&&l.generators[0].id==='road'&&
+      l.ordinaryGenerators.length===1&&l.ordinaryGenerators[0].id==='pipe'));
+    assert.match(require(root+'/src/SplineGeometryGraphProfileReport').formatRollLodProfile(mixedProfile),/ordinary nested subset/);
+    assert.deepEqual(g.snapshotGeometryForBake(),mixedFull);
+    observer.worldPosition=new Vec3(0,0,5);g.update();assert.equal(g.getRenderedLodLevel(),0);
+    g.renderAllOutputs=false;
     graph.nodes[1].frameRollSampling=0;g.graphJson=JSON.stringify(graph);
     observer.worldPosition=new Vec3(0,100,5);g.rebuild();assert.equal(g.getRenderedLodLevel(),0);
     assert.throws(()=>g.snapshotGeometryAtLod(2),/unsupported by LOD export/);

@@ -84,6 +84,15 @@ assert.match(formatRollLodProfile(sharedOutputs),/Output total \| 260 \/ 768 \/ 
 const growth=JSON.parse(JSON.stringify(lod));
 growth.geometry[2].outputs[0]={id:'out',vertices:200,indices:768,triangles:256};
 assert.match(formatRollLodProfile(growth),/50.0% \/ -100.0%/);
+const mixed=JSON.parse(JSON.stringify(lod));
+for(const l of mixed.levels)l.ordinaryGenerators=[{id:'pipe',level:l.level,inputRings:65,outputRings:l.level===1?33:17,closed:false}];
+for(const l of mixed.geometry)l.generators.push({...l.generators[0],id:'pipe'});
+assert.match(formatRollLodProfile(mixed),/pipe \| 65 \| 33 \| 17 \| ordinary nested subset/);
+for(const change of [
+ p=>delete p.levels[1].ordinaryGenerators,p=>p.levels[0].ordinaryGenerators[0].id='road',
+ p=>p.levels[1].ordinaryGenerators[0].outputRings=18,p=>p.levels[1].ordinaryGenerators[0].closed=true,
+ p=>p.geometry[0].generators.pop(),p=>p.levels[0].ordinaryGenerators.push(p.levels[0].ordinaryGenerators[0])
+]){const bad=JSON.parse(JSON.stringify(mixed));change(bad);assert.throws(()=>formatRollLodProfile(bad),/Invalid/);}
 const lodBefore=JSON.stringify(lod);
 for(const edit of [
  p=>p.levels.reverse(),p=>p.levels[0].generators.push(p.levels[0].generators[0]),

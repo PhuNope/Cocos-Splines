@@ -55,8 +55,9 @@ export function supportsGraphLod(nodes:ReadonlyArray<{type:string}>):boolean{
 
 /** Separate conservative strategy. Unlike source LOD, roll-aware LOD must
  * evaluate the full-resolution path first and reduce at the mesh boundary.
- * Only graphs in which every generator is reached through exactly one
- * varying adaptive Transform are eligible. Full-path Clip, Preserve Rings
+ * At least one generator must have exactly one varying adaptive Transform.
+ * Ordinary branches may use the legacy simple path operations, but their
+ * subset is selected at the generator boundary, never on a shared source. Full-path Clip, Preserve Rings
  * and nonvarying Transform can run before or after it. Authored reductions,
  * uniform resampling, changing profile topology and external geometry
  * remain excluded; the sampled LOD reference begins at each generator.
@@ -74,19 +75,25 @@ export function supportsRollAwareGraphLod(nodes:ReadonlyArray<GeometryGraphNode>
         generators.has(n.type)||n.type==='mergeMesh'||n.type==='output'))return false;
     const meshes=nodes.filter(n=>generators.has(n.type));
     if(!meshes.length)return false;
-    return meshes.every(n=>{
+    let protectedGenerators=0;
+    const eligible=meshes.every(n=>{
         if(n.type==='extrude'&&(n.profileKeys!==undefined||(n.profileInterpolation??0)!==0))return false;
-        let input=n.input,rolls=0;
+        let input=n.input,rolls=0,ordinary=true;
         const visited=new Set<string>();
         while(input!==undefined){
             if(visited.has(input))return false;
             visited.add(input);
             const p=map.get(input);if(!p)return false;
-            if(p.type==='spline')return rolls===1;
+            if(p.type==='spline'){
+                if(rolls===1){protectedGenerators++;return true;}
+                return ordinary;
+            }
             if(adaptive(p)){if(++rolls>1)return false;}
             else if(!safePath(p))return false;
+            else if(!pathOps.has(p.type))ordinary=false;
             input=p.input;
         }
         return false;
     });
+    return eligible&&protectedGenerators>0;
 }

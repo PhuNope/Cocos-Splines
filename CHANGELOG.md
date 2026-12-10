@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Support mixed adaptive Roll and simple ordinary generator branches with independent nested LOD subsets, full shared sources and separate diagnostics.
+
 - Extend Roll-aware LOD to full-path Clip, Preserve Rings and nonvarying Transform while retaining the generator-local sampled reduction reference.
 
 - Add bounded Native Roll LOD evidence reviewer and RL01–RL10 manifest; include dedicated probe in offline example typecheck.

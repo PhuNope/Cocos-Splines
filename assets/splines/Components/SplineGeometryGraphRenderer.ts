@@ -13,7 +13,7 @@ import type {GraphMultiMeshChunk} from '../Core/SplineGeometryGraphMultiMesh';
 import type {CollisionGeometry} from '../Core/SplineGraphCollisionMath';
 import {createWorldFrameField} from '../Core/SplineWorldFrames';
 import {buildMeshGizmoLines,MeshGizmoLines} from '../Core/SplineMeshGizmos';
-import {DEFAULT_GEOMETRY_GRAPH,GeometryGraphRunner,parseGeometryGraph,GeometryGraphProfile,GeometryGraphPlan,GeometryGraphContext,GeometryGraphSplineSource,GeometryRollSamplingDiagnostic,GeometryRollReductionDiagnostic,GeometryRollLodDiagnostic,GeometryGraphMeshStatistics,graphProfileSlots,compileGraphNoiseField}
+import {DEFAULT_GEOMETRY_GRAPH,GeometryGraphRunner,parseGeometryGraph,GeometryGraphProfile,GeometryGraphPlan,GeometryGraphContext,GeometryGraphSplineSource,GeometryRollSamplingDiagnostic,GeometryRollReductionDiagnostic,GeometryRollLodDiagnostic,GeometryOrdinaryLodDiagnostic,GeometryGraphMeshStatistics,graphProfileSlots,compileGraphNoiseField}
     from '../Core/SplineGeometryGraph';
 import {parseGraphProfileAsset} from '../Core/SplineProfileExtrudeMath';
 import {readGraphSourceMeshAsset,graphMeshDataFingerprint}
@@ -297,7 +297,7 @@ export class SplineGeometryGraphRenderer extends Component {
      * generated meshes and live LOD state. Uses the same Core generator
      * boundary policy as rendering/export. Not a GPU or continuous error test. */
     public profileRollLod():{
-        levels:Array<{level:1|2;generators:GeometryRollLodDiagnostic[]}>;
+        levels:Array<{level:1|2;generators:GeometryRollLodDiagnostic[];ordinaryGenerators:GeometryOrdinaryLodDiagnostic[]}>;
         geometry:Array<{level:GraphLodLevel;generators:GeometryGraphMeshStatistics[];outputs:GeometryGraphMeshStatistics[]}>;
     }{
         const plan=this.planFor(this.activeGraphJson());
@@ -323,7 +323,7 @@ export class SplineGeometryGraphRenderer extends Component {
         runner.evaluate(plan,context,selected||undefined);capture(0);
         const levels=([1,2] as const).map(level=>{
             runner.evaluate(plan,{...context,rollLodLevel:level},selected||undefined);capture(level);
-            return {level,generators:runner.rollLodDiagnostics};
+            return {level,generators:runner.rollLodDiagnostics,ordinaryGenerators:runner.ordinaryLodDiagnostics};
         });
         return {levels,geometry};
     }

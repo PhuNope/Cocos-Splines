@@ -179,6 +179,29 @@ function formatRollLodProfile(input){
    intRange(r.vertices,4,65536)&&intRange(r.indices,3,393216)&&
    intRange(r.triangles,1,131072)&&r.indices===r.triangles*3;
  const genIds=new Set(medium.generators.map(g=>g.id));
+ // Legacy all-protected payloads can omit this field.
+ const ordinary=(level)=>{
+  const entries=level.ordinaryGenerators===undefined?[]:level.ordinaryGenerators;
+  if(!Array.isArray(entries)||entries.length>32)bad();
+  const ids=new Set();
+  for(const g of entries){
+   if(!g||typeof g.id!=='string'||!idPattern.test(g.id)||genIds.has(g.id)||ids.has(g.id)||
+      g.level!==level.level||typeof g.closed!=='boolean'||!intRange(g.inputRings,2,1025)||
+      !intRange(g.outputRings,2,g.inputRings)||
+      g.outputRings!==1+Math.min(g.inputRings-1,Math.max(g.closed?4:2,Math.ceil((g.inputRings-1)/(g.level===1?2:4)))))bad();
+   ids.add(g.id);
+  }
+  return entries;
+ };
+ const om=ordinary(medium),of=ordinary(far);
+ if(om.length!==of.length||genIds.size+om.length>32)bad();
+ if(om.length)lines.push('Ordinary generator subsets (no Roll sampled error limits)');
+ for(const m of om){
+  const f=of.find(g=>g.id===m.id);
+  if(!f||f.inputRings!==m.inputRings||f.closed!==m.closed||f.outputRings>m.outputRings)bad();
+  genIds.add(m.id);
+  lines.push(m.id+' | '+m.inputRings+' | '+m.outputRings+' | '+f.outputRings+' | ordinary nested subset');
+ }
  let outputIds;
  for(const [i,level] of input.geometry.entries()){
   if(!level||level.level!==i||!Array.isArray(level.generators)||

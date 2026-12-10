@@ -188,7 +188,7 @@ interface RollReductionHistory {
 interface GraphMesh {kind:'mesh';geometry:RoadGeometry}
 interface GraphMeshSource {kind:'meshSource';geometry:Readonly<MeshGeometry>}
 type GraphValue=GraphPath|GraphMesh|GraphMeshSource;
-interface CacheEntry {key:string;version:number;value:GraphValue;rollSampling?:GeometryRollSamplingDiagnostic;rollReduction?:GeometryRollReductionDiagnostic;rollLod?:GeometryRollLodDiagnostic}
+interface CacheEntry {key:string;version:number;value:GraphValue;rollSampling?:GeometryRollSamplingDiagnostic;rollReduction?:GeometryRollReductionDiagnostic;rollLod?:GeometryRollLodDiagnostic;ordinaryLod?:GeometryOrdinaryLodDiagnostic}
 const finite=(x:unknown):x is number=>typeof x==='number'&&Number.isFinite(x);
 const bound=(x:unknown,min:number,max:number,name:string):number=>{
     if(!finite(x)||x<min||x>max)throw Error('Geometry Graph '+name+' must be between '+min+' and '+max+'.');
@@ -777,6 +777,10 @@ export interface GeometryRollReductionDiagnostic {
 export interface GeometryGraphMeshStatistics {
     id:string;vertices:number;indices:number;triangles:number;
 }
+/** Ordinary mixed-graph subset evidence, not a sampled-error certificate. */
+export interface GeometryOrdinaryLodDiagnostic {
+    id:string;level:1|2;inputRings:number;outputRings:number;closed:boolean;
+}
 export interface GeometryRollLodDiagnostic {
     id:string;level:1|2;inputRings:number;outputRings:number;
     stages:GeometryRollReductionDiagnostic[];
@@ -939,6 +943,16 @@ function reduceRollRings(source:GraphPath,node:GeometryGraphNode,linear?:Readonl
 /** Fixed default sampled tolerances for both levels. Derive far LOD
  * from medium so its retained ring set is nested and original omissions
  * are revalidated. Never reduce the spline before Adaptive Roll. */
+/** Mixed graphs keep all upstream paths full resolution; ordinary
+ * generators select a nested subset here, preserving frame distances. */
+function reduceOrdinaryMixedLodPath(source:GraphPath,id:string,level:1|2):{path:GraphPath;report:GeometryOrdinaryLodDiagnostic}{
+    const segments=source.frames.length-1,minimum=source.closed?4:2;
+    const target=(divisor:number)=>Math.min(segments,Math.max(minimum,Math.ceil(segments/divisor)));
+    const subset=(frames:GraphFrame[],count:number)=>count===frames.length-1?frames:
+        Array.from({length:count+1},(_,i)=>frames[Math.round(i*(frames.length-1)/count)]);
+    const medium=subset(source.frames,target(2)),frames=level===1?medium:subset(medium,target(4));
+    return {path:{...source,frames},report:{id,level,inputRings:source.frames.length,outputRings:frames.length,closed:source.closed}};
+}
 function reduceRollLodPath(source:GraphPath,id:string,level:1|2,linear?:ReadonlyArray<number>):{path:GraphPath;report:GeometryRollLodDiagnostic}{
     const segments=source.frames.length-1,minimum=source.closed?4:3;
     const target=(divisor:number)=>Math.min(1024,Math.max(minimum,Math.ceil(segments/divisor)));
@@ -1481,6 +1495,10 @@ export class GeometryGraphRunner {
         return Array.from(this.cache.values()).flatMap(entry=>entry.rollLod?
             [{...entry.rollLod,stages:entry.rollLod.stages.map(copyRollReduction)}]:[]);
     }
+    /** Detached ordinary mixed-graph reports from the last successful evaluation. */
+    get ordinaryLodDiagnostics():GeometryOrdinaryLodDiagnostic[]{
+        return Array.from(this.cache.values()).flatMap(entry=>entry.ordinaryLod?[{...entry.ordinaryLod}]:[]);
+    }
     /** Scalar counts of an evaluated generated mesh (including output aliases).
      * No vertex array copy and no reference to mutable cached geometry. */
     getMeshStatistics(nodeId:string):GeometryGraphMeshStatistics|null{
@@ -1583,10 +1601,16 @@ export class GeometryGraphRunner {
                 const secondaryPath=inputs.get('pathInputB')?.value;
                 assertRollDownstreamSafe(node,source,secondaryPath);
                 let rollLodReport:GeometryRollLodDiagnostic|undefined;
+                let ordinaryLodReport:GeometryOrdinaryLodDiagnostic|undefined;
                 if(rollLodGenerator){
-                    if(source?.kind!=='path'||source.varyingRoll!=='adaptive')throw Error('Geometry Graph Roll LOD lost protected input.');
-                    const result=reduceRollLodPath(source,node.id,rollLod!,context.worldUvLinear);
-                    source=result.path;rollLodReport=result.report;
+                    if(source?.kind!=='path')throw Error('Geometry Graph Roll LOD lost path input.');
+                    if(source.varyingRoll==='adaptive'){
+                        const result=reduceRollLodPath(source,node.id,rollLod!,context.worldUvLinear);
+                        source=result.path;rollLodReport=result.report;
+                    }else if(source.varyingRoll===undefined){
+                        const result=reduceOrdinaryMixedLodPath(source,node.id,rollLod!);
+                        source=result.path;ordinaryLodReport=result.report;
+                    }else throw Error('Geometry Graph Roll LOD cannot reduce sampled-only roll.');
                 }
                 let value:GraphValue;
                 let rollSampling:GeometryRollSamplingDiagnostic|undefined;
@@ -1806,7 +1830,7 @@ export class GeometryGraphRunner {
                 }
                 // The internal values are not exposed to callers; only a clone
                 // is returned from the selected output.
-                next.set(node.id,{key,version:++this.sequence,value,rollSampling,rollReduction,rollLod:rollLodReport});
+                next.set(node.id,{key,version:++this.sequence,value,rollSampling,rollReduction,rollLod:rollLodReport,ordinaryLod:ordinaryLodReport});
                 computed++;
                 if(timings){
                     const durationMs=elapsedMs(start,this.profileClock());
