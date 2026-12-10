@@ -93,6 +93,19 @@ for(const change of [
  p=>p.levels[1].ordinaryGenerators[0].outputRings=18,p=>p.levels[1].ordinaryGenerators[0].closed=true,
  p=>p.geometry[0].generators.pop(),p=>p.levels[0].ordinaryGenerators.push(p.levels[0].ordinaryGenerators[0])
 ]){const bad=JSON.parse(JSON.stringify(mixed));change(bad);assert.throws(()=>formatRollLodProfile(bad),/Invalid/);}
+const authored=JSON.parse(JSON.stringify(lod));
+for(const l of authored.levels)for(const s of l.generators[0].stages){
+ s.referenceRings=129;s.referenceRemovedRings=129-s.outputRings;
+ s.limits.position=.005;s.maxAccepted.position=.004;
+}
+assert.match(formatRollLodProfile(authored),/Authored reduction reference: 129 rings/);
+assert.match(formatRollLodProfile(authored),/Effective cumulative limits/);
+for(const change of [
+ p=>p.levels[1].generators[0].stages[1].referenceRings=130,
+ p=>p.levels[1].generators[0].stages[1].limits.position=.006,
+ p=>p.levels[0].generators[0].stages[0].limits.position=.02,
+ p=>p.levels[1].generators[0].stages[0].configuredLimits.position=.005
+]){const bad=JSON.parse(JSON.stringify(authored));change(bad);assert.throws(()=>formatRollLodProfile(bad),/Invalid/);}
 const lodBefore=JSON.stringify(lod);
 for(const edit of [
  p=>p.levels.reverse(),p=>p.levels[0].generators.push(p.levels[0].generators[0]),

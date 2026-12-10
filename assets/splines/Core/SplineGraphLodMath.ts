@@ -58,9 +58,10 @@ export function supportsGraphLod(nodes:ReadonlyArray<{type:string}>):boolean{
  * At least one generator must have exactly one varying adaptive Transform.
  * Ordinary branches may use the legacy simple path operations, but their
  * subset is selected at the generator boundary, never on a shared source. Full-path Clip, Preserve Rings
- * and nonvarying Transform can run before or after it. Authored reductions,
- * uniform resampling, changing profile topology and external geometry
- * remain excluded; the sampled LOD reference begins at each generator.
+ * and nonvarying Transform can run before or after it. A terminal chain
+ * of authored Reduce Roll Rings is allowed only with limits no looser than
+ * implicit defaults. Other path changes after a reducer, uniform
+ * resampling, changing profiles and external geometry remain excluded.
  * Accept compiled nodes; dependency lookup does not depend on array order. */
 export function supportsRollAwareGraphLod(nodes:ReadonlyArray<GeometryGraphNode>):boolean{
     const pathOps=new Set(['offset','width','reverse']);
@@ -69,16 +70,20 @@ export function supportsRollAwareGraphLod(nodes:ReadonlyArray<GeometryGraphNode>
     const varying=(n:GeometryGraphNode)=>n.type==='transform'&&
         (n.frameRollKeys?n.frameRollKeys.some(k=>k.degrees!==n.frameRollKeys![0].degrees):(n.frameTwist??0)!==0);
     const adaptive=(n:GeometryGraphNode)=>varying(n)&&n.frameRollSampling===1;
+    const within=(v:number|undefined,max:number)=>v===undefined||Number.isFinite(v)&&v>=0&&v<=max;
+    const authoredReducer=(n:GeometryGraphNode)=>n.type==='resample'&&n.resampleMode===2&&
+        within(n.resamplePositionTolerance,.01)&&within(n.resampleDirectionTolerance,2)&&
+        within(n.resampleMagnitudeTolerance,.01)&&within(n.resampleWidthTolerance,.005);
     const safePath=(n:GeometryGraphNode)=>pathOps.has(n.type)||n.type==='clip'||
         n.type==='resample'&&n.resampleMode===1||n.type==='transform'&&!varying(n);
-    if(map.size!==nodes.length||!nodes.every(n=>n.type==='spline'||safePath(n)||adaptive(n)||
+    if(map.size!==nodes.length||!nodes.every(n=>n.type==='spline'||safePath(n)||adaptive(n)||authoredReducer(n)||
         generators.has(n.type)||n.type==='mergeMesh'||n.type==='output'))return false;
     const meshes=nodes.filter(n=>generators.has(n.type));
     if(!meshes.length)return false;
     let protectedGenerators=0;
     const eligible=meshes.every(n=>{
         if(n.type==='extrude'&&(n.profileKeys!==undefined||(n.profileInterpolation??0)!==0))return false;
-        let input=n.input,rolls=0,ordinary=true;
+        let input=n.input,rolls=0,ordinary=true,terminal=true;
         const visited=new Set<string>();
         while(input!==undefined){
             if(visited.has(input))return false;
@@ -88,9 +93,17 @@ export function supportsRollAwareGraphLod(nodes:ReadonlyArray<GeometryGraphNode>
                 if(rolls===1){protectedGenerators++;return true;}
                 return ordinary;
             }
-            if(adaptive(p)){if(++rolls>1)return false;}
-            else if(!safePath(p))return false;
-            else if(!pathOps.has(p.type))ordinary=false;
+            if(authoredReducer(p)){
+                // Walking backwards: only a contiguous suffix directly
+                // upstream of the generator may have authored reductions.
+                if(!terminal||rolls!==0)return false;
+                ordinary=false;
+            }else{
+                terminal=false;
+                if(adaptive(p)){if(++rolls>1)return false;}
+                else if(!safePath(p))return false;
+                else if(!pathOps.has(p.type))ordinary=false;
+            }
             input=p.input;
         }
         return false;

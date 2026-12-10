@@ -1279,6 +1279,19 @@ async function run(){
     assert.match(require(root+'/src/SplineGeometryGraphProfileReport').formatRollLodProfile(g.profileRollLod()),/Output total/);
     observer.worldPosition=new Vec3(0,0,5);g.update();assert.equal(g.getRenderedLodLevel(),0);
     g.graphJson=JSON.stringify(graph);g.rebuild();
+    const authored=JSON.parse(JSON.stringify(graph));
+    authored.nodes.splice(2,0,{id:'reduce',type:'resample',input:'roll',resampleMode:2,resampleSegments:32,
+      resamplePositionTolerance:.005});
+    authored.nodes.find(n=>n.id==='road').input='reduce';
+    g.graphJson=JSON.stringify(authored);g.rebuild();
+    const authoredFull=g.snapshotGeometryForBake(),authoredCollider=c.mesh;
+    observer.worldPosition=new Vec3(0,100,5);g.update();assert.equal(g.getRenderedLodLevel(),2);
+    assert.equal(c.mesh,authoredCollider);
+    assert.deepEqual(out.mesh.data.indices,g.snapshotGeometryAtLod(2).outputs[0].geometry.indices);
+    assert.deepEqual(g.snapshotGeometryForBake(),authoredFull);
+    assert.match(require(root+'/src/SplineGeometryGraphProfileReport').formatRollLodProfile(g.profileRollLod()),/Output total/);
+    observer.worldPosition=new Vec3(0,0,5);g.update();assert.equal(g.getRenderedLodLevel(),0);
+    g.graphJson=JSON.stringify(graph);g.rebuild();
     const multi={...graph,version:2,nodes:[...graph.nodes,
      {id:'pipe',type:'tube',input:'roll',radius:.5},{id:'outB',type:'output',input:'pipe'},
      {id:'outC',type:'output',input:'road'}]};

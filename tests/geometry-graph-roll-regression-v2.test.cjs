@@ -817,7 +817,50 @@ try{
   const legacy=raw(g);legacy.nodes[1].frameRollSampling=0;
   assert.equal(supportsRollAwareGraphLod(legacy.nodes),false);
   assert.throws(()=>r.evaluate(compileGeometryGraph(legacy),{...ctx,rollLodLevel:1}),/Roll LOD/);
-  assert.equal(supportsRollAwareGraphLod(explicit.nodes),false);
+  assert.equal(supportsRollAwareGraphLod(explicit.nodes),true);
+   // Authored LOD0 reductions keep the first effective reference through
+   // both implicit stages. Compare against an explicit extended chain.
+   {
+    const data=raw(g,[{progress:0,degrees:0},{progress:1,degrees:90}]);
+    data.nodes.splice(2,0,{id:'authored',type:'resample',input:'transform',resampleMode:2,resampleSegments:128,
+      resamplePositionTolerance:.005,resampleDirectionTolerance:1});
+    data.nodes.find(n=>n.id==='geometry').input='authored';
+    const p=compileGeometryGraph(data),rr=new GeometryGraphRunner();
+    assert(supportsRollAwareGraphLod(p.nodes));
+    const a=rr.evaluate(p,ctx),auth=rr.rollReductionDiagnostics[0];
+    assert(auth.referenceRings>a.ringCount);
+    const mid=rr.evaluate(p,{...ctx,rollLodLevel:1}),md=rr.rollLodDiagnostics[0];
+    const far=rr.evaluate(p,{...ctx,rollLodLevel:2}),fd=rr.rollLodDiagnostics[0];
+    assert(far.ringCount<=mid.ringCount&&mid.ringCount<=a.ringCount);
+    assert.deepEqual(rr.rollReductionDiagnostics,[auth]);
+    assert.deepEqual(fd.stages[0],md.stages[0]);
+    for(const s of fd.stages){
+     assert.equal(s.referenceRings,auth.referenceRings);
+     assert.equal(s.referenceRemovedRings,auth.referenceRings-s.outputRings);
+     assert.equal(s.limits.position,.005);assert.equal(s.limits.directionDegrees,1);
+     assert.equal(s.configuredLimits.position,.01);assert.equal(s.configuredLimits.directionDegrees,2);
+    }
+    const chain=JSON.parse(JSON.stringify(data)),at=chain.nodes.findIndex(n=>n.id==='geometry'),n=a.ringCount-1;
+    chain.nodes.splice(at,0,{id:'medLod',type:'resample',input:'authored',resampleMode:2,resampleSegments:Math.max(3,Math.ceil(n/2))},
+     {id:'farLod',type:'resample',input:'medLod',resampleMode:2,resampleSegments:Math.max(3,Math.ceil(n/4))});
+    chain.nodes.find(n=>n.id==='geometry').input='farLod';
+    const explicitRunner=new GeometryGraphRunner();
+    assert.deepEqual(explicitRunner.evaluate(compileGeometryGraph(chain),ctx),far);
+    assert.deepEqual(fd.stages,explicitRunner.rollReductionDiagnostics.slice(1).map(s=>({...s,id:'geometry'})));
+    assert.deepEqual(rr.evaluate(p,{...ctx,rollLodLevel:2}),far);
+    assert.deepEqual(rr.rollLodDiagnostics,[fd]);
+    const loose=JSON.parse(JSON.stringify(data));loose.nodes.find(n=>n.id==='authored').resamplePositionTolerance=.02;
+    assert(!supportsRollAwareGraphLod(loose.nodes));
+    assert.throws(()=>rr.evaluate(compileGeometryGraph(loose),{...ctx,rollLodLevel:2}),/Roll LOD/);
+    assert.deepEqual(rr.rollLodDiagnostics,[fd]);
+    const barrier=JSON.parse(JSON.stringify(data));barrier.nodes.splice(at,0,{id:'change',type:'width',input:'authored',multiplier:2});
+    barrier.nodes.find(n=>n.id==='geometry').input='change';assert(!supportsRollAwareGraphLod(barrier.nodes));
+    const noop=JSON.parse(JSON.stringify(data));noop.nodes.find(n=>n.id==='authored').resampleSegments=1024;
+    const np=compileGeometryGraph(noop);assert(supportsRollAwareGraphLod(np.nodes));
+    rr.evaluate(np,{...ctx,rollLodLevel:2});
+    assert.equal(rr.rollLodDiagnostics[0].stages[0].limits.position,.01);
+    assert.deepEqual(rr.evaluate(p,ctx),a);assert.deepEqual(rr.rollLodDiagnostics,[]);
+   }
    // All newly admitted operations run at full resolution before reduction.
    {
    const chained=(before,after,generator=g)=>{
@@ -867,7 +910,7 @@ try{
     const a=rr.evaluate(p,c),b=rr.evaluate(p,{...c,rollLodLevel:1}),f=rr.evaluate(p,{...c,rollLodLevel:2});
     assert(f.ringCount<=b.ringCount&&b.ringCount<=a.ringCount);seamAudit(f,generator.type);
    }
-   for(const op of [{id:'bad',type:'resample',resampleMode:0},{id:'bad',type:'resample',resampleMode:2},
+   for(const op of [{id:'bad',type:'resample',resampleMode:0},{id:'bad',type:'resample',resampleMode:2,resamplePositionTolerance:.02},
      {id:'bad',type:'transform',frameTwist:90,frameRollSampling:1},{id:'bad',type:'transform',frameTwist:90},
      {id:'bad',type:'noise'},{id:'bad',type:'conform'}]){
     for(const [before,after] of [[[op],[]],[[],[op]]]){

@@ -772,8 +772,9 @@ export interface GeometryRollReductionDiagnostic {
     referenceRings:number;referenceRemovedRings:number;
 }
 /** Per-generator visual LOD evidence. The stages use the exact same
- * reducer as authored Resample nodes; stage 2 compares against the original
- * generator input when stage 1 removed rings. Not a surface certificate. */
+ * reducer as authored Resample nodes. A terminal authored reduction chain
+ * supplies its original reference and stricter limits to both LOD stages.
+ * Otherwise the generator input is the reference. Not a surface certificate. */
 export interface GeometryGraphMeshStatistics {
     id:string;vertices:number;indices:number;triangles:number;
 }
@@ -954,6 +955,9 @@ function reduceOrdinaryMixedLodPath(source:GraphPath,id:string,level:1|2):{path:
     return {path:{...source,frames},report:{id,level,inputRings:source.frames.length,outputRings:frames.length,closed:source.closed}};
 }
 function reduceRollLodPath(source:GraphPath,id:string,level:1|2,linear?:ReadonlyArray<number>):{path:GraphPath;report:GeometryRollLodDiagnostic}{
+    // Targets are relative to the authored LOD0 path; the reducer inherits
+    // the original reference and stricter limits, never a fresh budget.
+    if(source.reductionHistory?.blocked)throw Error('Geometry Graph Roll LOD cannot use blocked reduction history.');
     const segments=source.frames.length-1,minimum=source.closed?4:3;
     const target=(divisor:number)=>Math.min(1024,Math.max(minimum,Math.ceil(segments/divisor)));
     const medium=reduceRollRings(source,{id,type:'resample',resampleMode:2,resampleSegments:target(2)},linear);

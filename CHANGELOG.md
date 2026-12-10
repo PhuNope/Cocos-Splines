@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Support conservative terminal authored Reduce Roll Rings chains in visual/export LOD with cumulative sampled references and inherited stricter limits.
+
 - Support mixed adaptive Roll and simple ordinary generator branches with independent nested LOD subsets, full shared sources and separate diagnostics.
 
 - Extend Roll-aware LOD to full-path Clip, Preserve Rings and nonvarying Transform while retaining the generator-local sampled reduction reference.

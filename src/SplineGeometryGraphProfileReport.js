@@ -146,9 +146,11 @@ function formatRollLodProfile(input){
    for(const [i,r] of g.stages.entries()){
     const previous=g.stages[i-1];
     if(!validReduction(r,new Set([g.id]))||
-       r.inputRings!==(previous?previous.outputRings:g.inputRings)||r.referenceRings!==g.inputRings||
+       r.inputRings!==(previous?previous.outputRings:g.inputRings)||!intRange(r.referenceRings,g.inputRings,1025)||(previous&&r.referenceRings!==previous.referenceRings)||
        ![3,4].some(min=>r.requestedSegments===Math.max(min,Math.ceil((g.inputRings-1)/(i===0?2:4))))||
-       !errorKeys.every(k=>r.limits[k]===defaults[k]&&r.configuredLimits[k]===defaults[k]))bad();
+       !errorKeys.every(k=>r.configuredLimits[k]===defaults[k]&&
+         (r.referenceRings===g.inputRings?r.limits[k]===defaults[k]:r.limits[k]<=defaults[k])&&
+         (!previous||r.limits[k]===previous.limits[k])))bad();
    }
    if(g.stages[g.stages.length-1].outputRings!==g.outputRings)bad();
   }
@@ -164,6 +166,11 @@ function formatRollLodProfile(input){
   const f=byId.get(m.id);
   if(!f||m.inputRings!==f.inputRings||f.outputRings>m.outputRings||!sameStage(m.stages[0],f.stages[0]))bad();
   lines.push(m.id+' | '+m.inputRings+' | '+m.outputRings+' | '+f.outputRings);
+  if(m.stages[0].referenceRings>m.inputRings){
+   const l=m.stages[0].limits;
+   lines.push('  Authored reduction reference: '+m.stages[0].referenceRings+' rings | already removed '+(m.stages[0].referenceRings-m.inputRings)+' before LOD0');
+   lines.push('  Effective cumulative limits: travel '+l.travelDegrees+'° | position '+l.position+' | direction '+l.directionDegrees+'° | magnitude '+(100*l.magnitudeRelative)+'% | width '+l.widthFactor);
+  }
   for(const [i,r] of f.stages.entries()){
    const e=r.maxAccepted;
    lines.push('  LOD'+(i+1)+': target '+r.requestedSegments+' segments · '+r.referenceRemovedRings+' cumulatively removed'+
@@ -231,7 +238,7 @@ function formatRollLodProfile(input){
    {vertices:0,indices:0,triangles:0});
  lines.push(row('Output total',total(full),total(midGeometry),total(farGeometry)));
  lines.push('Each selected output is counted once, including separate output instances sharing a generator. Generator totals are not added to output totals. Negative reduction means an increase.');
- lines.push('Fixed limits: travel 45° | World position 0.01 | direction 2° | magnitude 1% | width factor 0.005.');
+ lines.push('Implicit configured limits: travel 45° | World position 0.01 | direction 2° | magnitude 1% | width factor 0.005. Stricter effective authored limits are retained.');
  lines.push('Targets are not guaranteed ring counts. Original sampled reference; no continuous surface error certificate, GPU or collider benchmark. Refresh after input changes.');
  return lines.join('\n');
 }
