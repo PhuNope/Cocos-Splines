@@ -1253,6 +1253,16 @@ async function run(){
     assert.equal(out.mesh,live);assert.equal(c.mesh,collider);assert.equal(g.getRenderedLodLevel(),2);
     assert.deepEqual(g.snapshotGeometryForBake(),full);
     observer.worldPosition=new Vec3(0,0,5);g.update();assert.equal(g.getRenderedLodLevel(),0);
+    // Hysteresis bands: no replacement while holding; same full collider
+    // during each true visual transition, including direct near/far jumps.
+    for(const [distance,level] of [[21,0],[23,1],[19,1],[17,0],[35,1],[63,1],[67,2],[57,2],[53,1],[17,0],[100,2],[0,0]]){
+     const previousLevel=g.getRenderedLodLevel(),previousMesh=out.mesh;
+     observer.worldPosition=new Vec3(0,distance,5);g.update();
+     assert.equal(g.getRenderedLodLevel(),level);
+     assert.equal(out.mesh===previousMesh,level===previousLevel);
+     assert.equal(c.mesh,collider);assert.equal(frameBuilds,builds);
+     assert.deepEqual(g.snapshotGeometryForBake(),full);
+    }
     const multi={...graph,version:2,nodes:[...graph.nodes,
      {id:'pipe',type:'tube',input:'roll',radius:.5},{id:'outB',type:'output',input:'pipe'},
      {id:'outC',type:'output',input:'road'}]};

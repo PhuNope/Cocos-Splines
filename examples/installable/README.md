@@ -283,3 +283,5 @@ For actual sampled transform readback, attach CocosSplinesNativeFrozenFrameReadb
 For unsupported transform rejection checks, attach CocosSplinesNativeFrozenFrameRejection alone in an empty scene. It first verifies a rigid baseline, then mutates only owned nodes. See FROZEN_FRAME_ACCEPTANCE.md.
 
 **Roll-aware LOD Gallery:** Select one of the three new LOD modes and Play in an identity-transform Gallery Node. Three independent splines use identical adaptive graphs and fixed observer targets, not the viewing camera. See GeometryGraph/RollLOD/RollLodSetup.md for presets, log interpretation and manual checks. No exact reduction ratio is promised; native NOT RUN.
+
+**Native Roll LOD QA:** Install Examples → GeometryGraph/RollLOD/NativeRollLodProbe.ts. Add CocosSplinesNativeRollLodProbe to an empty identity-transform Node; run separately with Closed Loop off/on. See NativeRollLodQA.md. Native NOT RUN.

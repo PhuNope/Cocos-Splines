@@ -9,3 +9,5 @@ The console prefix [Cocos Splines Roll LOD Gallery] reports actual selected runt
 For persistent Edit Mode testing, use the corresponding RollLodBankingRoad.json, RollLodTwistedExtrude.json, RollLodClosedLoop.json as Graph Asset on your own renderer (closed spline for Closed Loop). Set Samples Per Curve = 64 and run Analyze Roll LOD. Assign an observer and enable Runtime LOD and Rebuild On Change for live switching in Play. Ordinary Bake Mesh and collision stay full resolution.
 
 Manual checks (Creator 3.8.8, all NOT RUN): verify levels in console and hierarchy; compare banking direction, strong twist, UV continuity, caps and closed seam; verify camera movement does not change fixed levels; stop Play and confirm temporary nodes disappear. For live switching use the persistent renderer workflow above. Record commit/build, screenshots and logs; no native acceptance inferred from headless tests.
+
+For the dedicated dynamic hysteresis and collider QA fixture, see NativeRollLodQA.md. It runs separately from the fixed comparison Gallery.

@@ -155,6 +155,11 @@ try {
    assert.equal(parseGraph(data).map.get('transform').frameRollSampling,1);
   }
   assert(fs.existsSync(path.join(first.folder,'GeometryGraph/RollLOD/RollLodSetup.md')));
+  for(const f of ['NativeRollLodProbe.ts','NativeRollLodProbeMath.ts','NativeRollLodQA.md']){
+   const rel='GeometryGraph/RollLOD/'+f;
+   assert(EXAMPLE_FILES.some(([target])=>target===rel));
+   assert.equal(fs.readFileSync(path.join(first.folder,rel),'utf8'),fs.readFileSync(path.join(root,'examples/installable',rel),'utf8'));
+  }
  const demo=JSON.parse(fs.readFileSync(
    path.join(first.folder,'GeometryGraph/BasicRibbonGraph.json'),'utf8'));
  assert.equal(demo.version,1);
