@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add seven Roll LOD compatibility Gallery modes, reusable graph/profile presets and safe 27-mode Gallery upgrade.
+
 - Explain keyed Profile LOD fallback policy, mandatory rings, key-interval reduction and sampled vertex-error first stops in Inspector diagnostics.
 
 - Allow sampled world vertex-error-aware reduction in simple continuous keyed profile morphs while protecting keys and complex UV/profile layouts.

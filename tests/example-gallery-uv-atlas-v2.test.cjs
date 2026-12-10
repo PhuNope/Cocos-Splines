@@ -28,7 +28,15 @@ class SplineKnot extends Component {}
 class SplineGeometryGraphRenderer extends Component {
  // Deliberate CPU stubs: test wiring and report routing, not geometry.
  getRenderedLodLevel(){const d=this.lodTarget.position.y-this.spline.node.children[0].position.y;return d>=44?2:d>=11?1:0;}
- profileRollLod(){return {geometry:[0,1,2].map(level=>({level,outputs:[{vertices:100-level*20,indices:300-level*60,triangles:100-level*20}]}))};}
+ profileRollLod(){
+  const data=JSON.parse(this.graphJson),node=data.nodes.find(n=>n.profileKeys),uv=this.profileAssetA?.json?.uv;
+  const policy=uv?.sideIslandMode===2?'uv-layout':node?.profileInterpolation===0?'step':
+   this.profileAssetA?.json?.points?.length===5?'nonconvex':'vertex-error';
+  const mixed=data.nodes.some(n=>n.type==='mergeMesh'),authored=data.nodes.some(n=>n.resampleMode===2);
+  return {geometry:[0,1,2].map(level=>({level,outputs:[{vertices:100-level*20,indices:300-level*60,triangles:100-level*20}]})),
+   levels:[1,2].map(level=>({level,generators:[{id:'mock',stages:[{limits:{position:authored ? .005 : .01,directionDegrees:authored?1:2}}],...(node?{profile:{policy}}:{})}],
+   ordinaryGenerators:mixed?[{id:'tube'}]:[]}))};
+ }
  profileGraph(){
   const node=JSON.parse(this.graphJson).nodes.find(n=>n.type==='transform');
   return {rollSampling:[{id:'transform',sampledSegments:node.frameRollSampling?16:2,overBudgetSegments:node.frameRollSampling?0:2}]};
@@ -39,7 +47,7 @@ class SplineGeometryGraphRenderer extends Component {
  }
  rebuild(){
   const data=this.profileAssetA?.json;
-  if(!data){
+  if(!data||this.node.name.startsWith('Roll LOD')){
    const graph=JSON.parse(this.graphJson);
    assert(graph.nodes.some(n=>n.type==='transform'));
    assert(this.node.name.startsWith('RR')?[2,8].includes(this.samplesPerCurve):this.node.name.startsWith('Roll LOD')?this.samplesPerCurve===64:this.samplesPerCurve===32);assert.equal(this.spline?.refreshed,true);
@@ -247,6 +255,28 @@ for(const [kind,file,closed,id] of [["GeometryGraphLodBankingRoad","RollLodBanki
   assert.equal(g.lodTarget.parent,g.spline.node);
   assert.equal(g.lodTarget.position.y-g.spline.node.children[0].position.y,[0,25,70][i]);
  }
+}
+
+for(const c of [{"kind":"GeometryGraphLodMixed","file":"MixedBranch","id":27,"profile":null,"expected":"mixed"},{"kind":"GeometryGraphLodAuthored","file":"AuthoredReduction","id":28,"profile":null,"expected":"authored"},{"kind":"GeometryGraphLodLinear","file":"LinearProfile","id":29,"profile":"Convex","expected":"vertex-error"},{"kind":"GeometryGraphLodSmoothstep","file":"SmoothstepProfile","id":30,"profile":"Convex","expected":"vertex-error"},{"kind":"GeometryGraphLodStep","file":"StepProfile","id":31,"profile":"Convex","expected":"step"},{"kind":"GeometryGraphLodConcave","file":"ConcaveProfile","id":32,"profile":"Concave","expected":"nonconvex"},{"kind":"GeometryGraphLodQuadUv","file":"QuadUvProfile","id":33,"profile":"Quad","expected":"uv-layout"}]){
+ const demo=new CocosSplinesExampleGalleryV2();demo.node=new Node(c.kind);demo.example=SplineExampleKind[c.kind];assert.equal(demo.example,c.id);
+ const start=observed.length;let report;
+ try{console.log=msg=>{if(msg.startsWith('[Cocos Splines Roll LOD Gallery] '))report=JSON.parse(msg.slice('[Cocos Splines Roll LOD Gallery] '.length));};
+  demo.start();demo.start();
+ }finally{console.log=log;}
+ assert.equal(observed.length,start+3);assert.equal(report.passed,true);assert.equal(report.compatibility,c.expected);
+ assert.equal(report.visualAcceptance,'MANUAL');
+ assert.deepEqual(report.cases.map(c=>c.actualLevel),[0,1,2]);
+ const read=f=>JSON.parse(fs.readFileSync(path.join(root,'examples/installable/GeometryGraph/RollLOD/Compatibility/',f+'.json'),'utf8'));
+ const batch=observed.slice(start);
+ for(const [i,g] of batch.entries()){
+  assert.deepEqual(JSON.parse(g.graphJson),read(c.file));assert.equal(g.spline.closed,false);
+  assert.equal(g.runtimeLod,true);assert.equal(g.samplesPerCurve,64);
+  assert.equal(g.lodTarget.position.y-g.spline.node.children[0].position.y,[0,25,70][i]);
+  assert.equal(report.cases[i].diagnostics.length,2);
+  if(c.profile){assert.deepEqual(g.profileAssetA.json,read(c.profile+'A'));assert.deepEqual(g.profileAssetB.json,read(c.profile+'B'));}
+  else assert(!g.profileAssetA&&!g.profileAssetB);
+ }
+ if(c.profile){assert.equal(new Set(batch.map(g=>g.profileAssetA)).size,3);assert.equal(new Set(batch.map(g=>g.profileAssetB.json)).size,3);}
 }
 assert(require(root+'/package.json').scripts.test.includes('example-gallery-uv-atlas-v2.test.cjs'));
 console.log('EXAMPLE UV ATLAS GALLERY V2 PASS: Play creates two Geometry Graph renderers without asset drag/drop, preserves author assets, clones Profile JSON, and keeps original enum IDs.');

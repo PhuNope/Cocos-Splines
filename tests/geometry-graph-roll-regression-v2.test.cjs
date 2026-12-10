@@ -1078,6 +1078,39 @@ try{
    assert.equal(r.rollLodDiagnostics[0].stages.length,2);
   }
  }
+ // Compatibility Gallery presets exercise real Core, separate from mocks.
+ {
+  const {supportsRollAwareGraphLod}=require(tmp+'/Core/SplineGraphLodMath.js');
+  const read=f=>JSON.parse(fs.readFileSync(path.join(root,'examples/installable/GeometryGraph/RollLOD/Compatibility/',f+'.json'),'utf8'));
+  for(const row of [{"kind":"GeometryGraphLodMixed","file":"MixedBranch","id":27,"profile":null,"expected":"mixed"},{"kind":"GeometryGraphLodAuthored","file":"AuthoredReduction","id":28,"profile":null,"expected":"authored"},{"kind":"GeometryGraphLodLinear","file":"LinearProfile","id":29,"profile":"Convex","expected":"vertex-error"},{"kind":"GeometryGraphLodSmoothstep","file":"SmoothstepProfile","id":30,"profile":"Convex","expected":"vertex-error"},{"kind":"GeometryGraphLodStep","file":"StepProfile","id":31,"profile":"Convex","expected":"step"},{"kind":"GeometryGraphLodConcave","file":"ConcaveProfile","id":32,"profile":"Concave","expected":"nonconvex"},{"kind":"GeometryGraphLodQuadUv","file":"QuadUvProfile","id":33,"profile":"Quad","expected":"uv-layout"}]){
+   const p=compileGeometryGraph(read(row.file)),r=new GeometryGraphRunner();
+   const ctx=context(line(257),false,row.file);
+   if(row.profile){
+    const a=read(row.profile+'A'),b=read(row.profile+'B');
+    Object.assign(ctx,{profileSources:[a.points,b.points],profileUVs:[a.uv,b.uv],profileRevisions:[row.profile+'A',row.profile+'B']});
+   }
+   assert(supportsRollAwareGraphLod(p.nodes),row.file);
+   const full=r.evaluate(p,ctx),mid=r.evaluate(p,{...ctx,rollLodLevel:1}),md=r.rollLodDiagnostics;
+   const far=r.evaluate(p,{...ctx,rollLodLevel:2}),fd=r.rollLodDiagnostics;
+   for(const m of [full,mid,far]){
+    assert(m.positions.every(Number.isFinite)&&m.normals.every(Number.isFinite)&&m.uvs.every(Number.isFinite));
+    assert.equal(m.indices.length%3,0);assert(m.indices.every(i=>i>=0&&i<m.positions.length/3));
+   }
+   assert(far.indices.length<=mid.indices.length&&mid.indices.length<=full.indices.length,row.file);
+   assert.deepEqual(fd[0].stages[0],md[0].stages[0]);
+   if(row.expected==='mixed'){assert.equal(fd.length,1);assert.equal(r.ordinaryLodDiagnostics[0].id,'tube');}
+   else if(row.expected==='authored'){
+    const auth=r.rollReductionDiagnostics[0];
+    assert(auth);assert(fd[0].stages.every(s=>s.referenceRings===auth.referenceRings));
+    if(auth.removedRings>0)assert(fd[0].stages.every(s=>s.limits.position===.005&&s.limits.directionDegrees===1));
+   }else{
+    assert.equal(fd[0].profile.policy,row.expected);
+    assert(fd[0].profile.regions.every(r=>r.protectedRings<=r.outputRings&&r.outputRings<=r.inputRings));
+    if(row.expected==='uv-layout')assert.deepEqual(far,full);
+   }
+   assert.deepEqual(r.evaluate(p,ctx),full);assert.deepEqual(r.rollLodDiagnostics,[]);
+  }
+ }
  // Native QA presets: real Core stream checks on straight and closed
  // synthetic frames; the Gallery test separately covers scene wiring.
  {

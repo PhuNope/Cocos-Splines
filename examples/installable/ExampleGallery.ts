@@ -31,6 +31,7 @@ export enum SplineExampleKind {
     GeometryGraphBankingRoad=20, GeometryGraphTwistedExtrude=21, GeometryGraphClosedLoopTwist=22,
     GeometryGraphRollQa=23,
     GeometryGraphLodBankingRoad=24, GeometryGraphLodTwistedExtrude=25, GeometryGraphLodClosedLoop=26,
+    GeometryGraphLodMixed=27, GeometryGraphLodAuthored=28, GeometryGraphLodLinear=29, GeometryGraphLodSmoothstep=30, GeometryGraphLodStep=31, GeometryGraphLodConcave=32, GeometryGraphLodQuadUv=33,
 }
 Enum(SplineExampleKind);
 
@@ -79,6 +80,13 @@ export class CocosSplinesExampleGalleryV2 extends Component {
             case SplineExampleKind.GeometryGraphLodBankingRoad:this.showGeometryGraphLodBankingRoad();break;
             case SplineExampleKind.GeometryGraphLodTwistedExtrude:this.showGeometryGraphLodTwistedExtrude();break;
             case SplineExampleKind.GeometryGraphLodClosedLoop:this.showGeometryGraphLodClosedLoop();break;
+            case SplineExampleKind.GeometryGraphLodMixed:this.showGeometryGraphLodMixed();break;
+            case SplineExampleKind.GeometryGraphLodAuthored:this.showGeometryGraphLodAuthored();break;
+            case SplineExampleKind.GeometryGraphLodLinear:this.showGeometryGraphLodLinear();break;
+            case SplineExampleKind.GeometryGraphLodSmoothstep:this.showGeometryGraphLodSmoothstep();break;
+            case SplineExampleKind.GeometryGraphLodStep:this.showGeometryGraphLodStep();break;
+            case SplineExampleKind.GeometryGraphLodConcave:this.showGeometryGraphLodConcave();break;
+            case SplineExampleKind.GeometryGraphLodQuadUv:this.showGeometryGraphLodQuadUv();break;
         }
     }
     private child(parent:Node,name:string,at?:Vec3):Node {
@@ -666,9 +674,31 @@ export class CocosSplinesExampleGalleryV2 extends Component {
     private showGeometryGraphLodClosedLoop():void {
         this.showRollLodComparison('Closed Loop',true,{"version":1,"nodes":[{"id":"source","type":"spline"},{"id":"transform","type":"transform","input":"source","frameRollMode":1,"frameRollKeys":[{"progress":0,"degrees":0},{"progress":0.5,"degrees":180},{"progress":1,"degrees":360}],"frameRollSampling":1},{"id":"extrude","type":"extrude","input":"transform","width":1.6,"height":0.65,"profileShape":0,"capEnds":false,"uvMetersPerRepeat":2},{"id":"output","type":"output","input":"extrude"}],"output":"output"});
     }
+    private showGeometryGraphLodMixed():void {
+        this.showRollLodComparison("Mixed Roll and Ordinary",false,{"version":1,"nodes":[{"id":"source","type":"spline"},{"id":"transform","type":"transform","input":"source","frameTwist":90,"frameRollSampling":1},{"id":"ribbon","type":"ribbon","input":"transform","width":1.5,"thickness":0,"capEnds":false,"uvMetersPerRepeat":2},{"id":"side","type":"offset","input":"source","right":2.1},{"id":"tube","type":"tube","input":"side","radius":0.4,"radialSegments":8,"capEnds":false},{"id":"merged","type":"mergeMesh","input":"ribbon","meshInputB":"tube"},{"id":"output","type":"output","input":"merged"}],"output":"output"},"mixed");
+    }
+    private showGeometryGraphLodAuthored():void {
+        this.showRollLodComparison("Authored Reduction",false,{"version":1,"nodes":[{"id":"source","type":"spline"},{"id":"transform","type":"transform","input":"source","frameTwist":90,"frameRollSampling":1},{"id":"reduce","type":"resample","input":"transform","resampleMode":2,"resampleSegments":96,"resamplePositionTolerance":0.005,"resampleDirectionTolerance":1},{"id":"ribbon","type":"ribbon","input":"reduce","width":1.5,"thickness":0,"capEnds":false,"uvMetersPerRepeat":2},{"id":"output","type":"output","input":"ribbon"}],"output":"output"},"authored");
+    }
+    private showGeometryGraphLodLinear():void {
+        this.showRollLodComparison("Linear Morph",false,{"version":1,"nodes":[{"id":"source","type":"spline"},{"id":"transform","type":"transform","input":"source","frameTwist":90,"frameRollSampling":1},{"id":"extrude","type":"extrude","input":"transform","width":1.8,"height":0.75,"capEnds":false,"uvMetersPerRepeat":2,"profileKeys":[{"progress":0,"slot":0},{"progress":0.25,"slot":0},{"progress":0.75,"slot":1},{"progress":1,"slot":1}],"profileInterpolation":1},{"id":"output","type":"output","input":"extrude"}],"output":"output"},"vertex-error",[{"format":"cocos-splines/profile","version":1,"points":[{"x":-0.5,"y":-0.5},{"x":0.5,"y":-0.5},{"x":0.5,"y":0.5},{"x":-0.5,"y":0.5}]},{"format":"cocos-splines/profile","version":1,"points":[{"x":-0.75,"y":-0.35},{"x":0.75,"y":-0.35},{"x":0.75,"y":0.35},{"x":-0.75,"y":0.35}]}]);
+    }
+    private showGeometryGraphLodSmoothstep():void {
+        this.showRollLodComparison("Smoothstep Morph",false,{"version":1,"nodes":[{"id":"source","type":"spline"},{"id":"transform","type":"transform","input":"source","frameTwist":90,"frameRollSampling":1},{"id":"extrude","type":"extrude","input":"transform","width":1.8,"height":0.75,"capEnds":false,"uvMetersPerRepeat":2,"profileKeys":[{"progress":0,"slot":0},{"progress":0.25,"slot":0},{"progress":0.75,"slot":1},{"progress":1,"slot":1}],"profileInterpolation":2},{"id":"output","type":"output","input":"extrude"}],"output":"output"},"vertex-error",[{"format":"cocos-splines/profile","version":1,"points":[{"x":-0.5,"y":-0.5},{"x":0.5,"y":-0.5},{"x":0.5,"y":0.5},{"x":-0.5,"y":0.5}]},{"format":"cocos-splines/profile","version":1,"points":[{"x":-0.75,"y":-0.35},{"x":0.75,"y":-0.35},{"x":0.75,"y":0.35},{"x":-0.75,"y":0.35}]}]);
+    }
+    private showGeometryGraphLodStep():void {
+        this.showRollLodComparison("Step Profile",false,{"version":1,"nodes":[{"id":"source","type":"spline"},{"id":"transform","type":"transform","input":"source","frameTwist":90,"frameRollSampling":1},{"id":"extrude","type":"extrude","input":"transform","width":1.8,"height":0.75,"capEnds":false,"uvMetersPerRepeat":2,"profileKeys":[{"progress":0,"slot":0},{"progress":0.25,"slot":0},{"progress":0.75,"slot":1},{"progress":1,"slot":1}],"profileInterpolation":0},{"id":"output","type":"output","input":"extrude"}],"output":"output"},"step",[{"format":"cocos-splines/profile","version":1,"points":[{"x":-0.5,"y":-0.5},{"x":0.5,"y":-0.5},{"x":0.5,"y":0.5},{"x":-0.5,"y":0.5}]},{"format":"cocos-splines/profile","version":1,"points":[{"x":-0.75,"y":-0.35},{"x":0.75,"y":-0.35},{"x":0.75,"y":0.35},{"x":-0.75,"y":0.35}]}]);
+    }
+    private showGeometryGraphLodConcave():void {
+        this.showRollLodComparison("Concave Morph",false,{"version":1,"nodes":[{"id":"source","type":"spline"},{"id":"transform","type":"transform","input":"source","frameTwist":90,"frameRollSampling":1},{"id":"extrude","type":"extrude","input":"transform","width":1.8,"height":0.75,"capEnds":false,"uvMetersPerRepeat":2,"profileKeys":[{"progress":0,"slot":0},{"progress":0.25,"slot":0},{"progress":0.75,"slot":1},{"progress":1,"slot":1}],"profileInterpolation":1},{"id":"output","type":"output","input":"extrude"}],"output":"output"},"nonconvex",[{"format":"cocos-splines/profile","version":1,"points":[{"x":-0.5,"y":-0.5},{"x":0.5,"y":-0.5},{"x":0,"y":0},{"x":0.5,"y":0.5},{"x":-0.5,"y":0.5}]},{"format":"cocos-splines/profile","version":1,"points":[{"x":-0.75,"y":-0.35},{"x":0.75,"y":-0.35},{"x":0,"y":0},{"x":0.75,"y":0.35},{"x":-0.75,"y":0.35}]}]);
+    }
+    private showGeometryGraphLodQuadUv():void {
+        this.showRollLodComparison("Quad UV Fallback",false,{"version":1,"nodes":[{"id":"source","type":"spline"},{"id":"transform","type":"transform","input":"source","frameTwist":90,"frameRollSampling":1},{"id":"extrude","type":"extrude","input":"transform","width":1.8,"height":0.75,"capEnds":false,"uvMetersPerRepeat":2,"profileKeys":[{"progress":0,"slot":0},{"progress":0.25,"slot":0},{"progress":0.75,"slot":1},{"progress":1,"slot":1}],"profileInterpolation":2},{"id":"output","type":"output","input":"extrude"}],"output":"output"},"uv-layout",[{"format":"cocos-splines/profile","version":1,"points":[{"x":-0.5,"y":-0.5},{"x":0.5,"y":-0.5},{"x":0.5,"y":0.5},{"x":-0.5,"y":0.5}],"uv":{"sideIslandMode":2}},{"format":"cocos-splines/profile","version":1,"points":[{"x":-0.75,"y":-0.35},{"x":0.75,"y":-0.35},{"x":0.75,"y":0.35},{"x":-0.75,"y":0.35}],"uv":{"sideIslandMode":2}}]);
+    }
     /** Independent fixed observers exercise the actual runtime LOD policy. */
-    private showRollLodComparison(label:string,closed:boolean,graphData:{version:number;nodes:object[];output:string}):void {
-        const results:Array<{level:number;actualLevel?:number;ok:boolean;geometry?:{vertices:number;indices:number;triangles:number};error?:string}>=[];
+    private showRollLodComparison(label:string,closed:boolean,graphData:{version:number;nodes:object[];output:string},
+        compatibility?:string,profiles?:object[]):void {
+        const results:Array<{level:number;actualLevel?:number;ok:boolean;geometry?:{vertices:number;indices:number;triangles:number};diagnostics?:ReturnType<SplineGeometryGraphRenderer['profileRollLod']>['levels'];error?:string}>=[];
         for(const level of [0,1,2]){
             try{
                 const z=(level-1)*6;
@@ -680,6 +710,11 @@ export class CocosSplinesExampleGalleryV2 extends Component {
                 const renderer=node.addComponent(MeshRenderer);
                 const graph=node.addComponent(SplineGeometryGraphRenderer);
                 graph.spline=spline;graph.useGraphAsset=false;graph.graphJson=JSON.stringify(graphData);
+                if(profiles){
+                    const a=new JsonAsset(),b=new JsonAsset();
+                    a.json=JSON.parse(JSON.stringify(profiles[0]));b.json=JSON.parse(JSON.stringify(profiles[1]));
+                    graph.profileAssetA=a;graph.profileAssetB=b;
+                }
                 graph.samplesPerCurve=64;graph.rebuildOnChange=false;
                 graph.runtimeLod=true;graph.lodNearDistance=10;graph.lodFarDistance=40;
                 // Not the viewing camera. Use an identity Gallery transform.
@@ -690,12 +725,21 @@ export class CocosSplinesExampleGalleryV2 extends Component {
                 graph.material=material;graph.rebuild();
                 const actualLevel=graph.getRenderedLodLevel();
                 if(!renderer.mesh||actualLevel!==level)throw Error('Missing mesh or unexpected runtime LOD: '+actualLevel);
-                const stats=graph.profileRollLod().geometry.find(g=>g.level===level)?.outputs[0];
+                const report=graph.profileRollLod();
+                const stats=report.geometry.find(g=>g.level===level)?.outputs[0];
                 if(!stats)throw Error('Missing CPU output statistics.');
-                results.push({level,actualLevel,ok:true,geometry:{vertices:stats.vertices,indices:stats.indices,triangles:stats.triangles}});
+                if(compatibility){
+                    if(report.levels.length!==2||!report.levels.every(l=>{
+                        if(compatibility==='mixed')return l.generators.length===1&&l.ordinaryGenerators.length===1;
+                        if(compatibility==='authored')return l.generators.length===1&&l.generators[0].stages.every(s=>s.limits.position<=.01&&s.limits.directionDegrees<=2);
+                        return l.generators.length===1&&l.generators[0].profile?.policy===compatibility;
+                    }))throw Error('Unexpected compatibility diagnostic policy: '+compatibility);
+                }
+                results.push({level,actualLevel,ok:true,geometry:{vertices:stats.vertices,indices:stats.indices,triangles:stats.triangles},
+                    ...(compatibility?{diagnostics:report.levels}:{})});
             }catch(error){results.push({level,ok:false,error:String(error)});}
         }
-        console.log('[Cocos Splines Roll LOD Gallery] '+JSON.stringify({label,scope:'runtime-level-and-detached-cpu-counts',
+        console.log('[Cocos Splines Roll LOD Gallery] '+JSON.stringify({label,scope:'runtime-level-and-detached-cpu-counts',...(compatibility?{compatibility}:{}),
             cases:results,passed:results.every(r=>r.ok),visualAcceptance:'MANUAL'}));
     }
     private showRollComparison(label:string,closed:boolean,graphData:{version:number;nodes:object[];output:string}):void {

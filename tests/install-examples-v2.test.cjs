@@ -160,7 +160,14 @@ try {
    assert(EXAMPLE_FILES.some(([target])=>target===rel));
    assert.equal(fs.readFileSync(path.join(first.folder,rel),'utf8'),fs.readFileSync(path.join(root,'examples/installable',rel),'utf8'));
   }
- const demo=JSON.parse(fs.readFileSync(
+ for(const f of ["MixedBranch.json","AuthoredReduction.json","LinearProfile.json","SmoothstepProfile.json","StepProfile.json","ConcaveProfile.json","QuadUvProfile.json","ConvexA.json","ConvexB.json","ConcaveA.json","ConcaveB.json","QuadA.json","QuadB.json","CompatibilitySetup.md"]){
+   const rel='GeometryGraph/RollLOD/Compatibility/'+f;
+   assert(EXAMPLE_FILES.some(([target])=>target===rel));
+   const bytes=fs.readFileSync(path.join(first.folder,rel),'utf8');
+   assert.equal(bytes,fs.readFileSync(path.join(root,'examples/installable',rel),'utf8'));
+   if(f.endsWith('.json')&&JSON.parse(bytes).nodes)parseGraph(bytes);
+  }
+  const demo=JSON.parse(fs.readFileSync(
    path.join(first.folder,'GeometryGraph/BasicRibbonGraph.json'),'utf8'));
  assert.equal(demo.version,1);
  assert.equal(demo.output,'output');
@@ -467,6 +474,19 @@ try {
  fs.writeFileSync(rollLodPath,Buffer.concat([oldRollQa,Buffer.from('\n// user customized\n')]));
  assert.equal(installSplineExamples({projectPath:rollLodProject,extensionRoot:root}).updated,0);
  assert(fs.readFileSync(rollLodPath,'utf8').includes('// user customized'));
+ const compatibilityProject=path.join(temp,'Previous 27-mode Roll LOD Gallery');
+ const compatibilityFolder=path.join(compatibilityProject,'assets',EXAMPLE_FOLDER);
+ fs.mkdirSync(compatibilityFolder,{recursive:true});
+ const compatibilityPath=path.join(compatibilityFolder,'ExampleGallery.ts');
+ const oldRollLod=fs.readFileSync(path.join(root,'tests/fixtures/ExampleGallery-v2-roll-lod.ts'));
+ fs.writeFileSync(compatibilityPath,oldRollLod);fs.writeFileSync(compatibilityPath+'.meta',galleryMeta);
+ assert.equal(installSplineExamples({projectPath:compatibilityProject,extensionRoot:root}).updated,1);
+ assert(fs.readFileSync(compatibilityPath,'utf8').includes('GeometryGraphLodQuadUv=33'));
+ assert.equal(fs.readFileSync(compatibilityPath+'.meta','utf8'),galleryMeta);
+ assert.equal(installSplineExamples({projectPath:compatibilityProject,extensionRoot:root}).updated,0);
+ fs.writeFileSync(compatibilityPath,Buffer.concat([oldRollLod,Buffer.from('\n// user customized\n')]));
+ assert.equal(installSplineExamples({projectPath:compatibilityProject,extensionRoot:root}).updated,0);
+ assert(fs.readFileSync(compatibilityPath,'utf8').includes('// user customized'));
  const priorProject=path.join(temp,'Previous UV Atlas Gallery Project');
  const priorFolder=path.join(priorProject,'assets',EXAMPLE_FOLDER);
  fs.mkdirSync(priorFolder,{recursive:true});

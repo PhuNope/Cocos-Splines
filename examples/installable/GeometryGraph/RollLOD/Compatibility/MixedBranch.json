@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "nodes": [
+    {
+      "id": "source",
+      "type": "spline"
+    },
+    {
+      "id": "transform",
+      "type": "transform",
+      "input": "source",
+      "frameTwist": 90,
+      "frameRollSampling": 1
+    },
+    {
+      "id": "ribbon",
+      "type": "ribbon",
+      "input": "transform",
+      "width": 1.5,
+      "thickness": 0,
+      "capEnds": false,
+      "uvMetersPerRepeat": 2
+    },
+    {
+      "id": "side",
+      "type": "offset",
+      "input": "source",
+      "right": 2.1
+    },
+    {
+      "id": "tube",
+      "type": "tube",
+      "input": "side",
+      "radius": 0.4,
+      "radialSegments": 8,
+      "capEnds": false
+    },
+    {
+      "id": "merged",
+      "type": "mergeMesh",
+      "input": "ribbon",
+      "meshInputB": "tube"
+    },
+    {
+      "id": "output",
+      "type": "output",
+      "input": "merged"
+    }
+  ],
+  "output": "output"
+}

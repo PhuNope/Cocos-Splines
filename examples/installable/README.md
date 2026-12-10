@@ -8,7 +8,7 @@ These are **project-owned scripts** (not linked to the extension package). You c
 
 Run Install Examples again to upgrade unmodified TrainSingleSpline.ts and TrainRouteConsist.ts in place. For customized copies, import `CCBoolean` from `cc` and use `@property({ type: CCBoolean })` on `wrapClosed`, `backwards`, `loopRoute` and `playOnStart`, preserving their defaults and existing `.meta` files.
 
-## Quick start: 27 runnable examples
+## Quick start: 34 runnable examples
 
 1. Make or open a **3D Scene** in Cocos Creator 3.8.x and save it.
 2. Once script compilation finishes, choose **Extension → Cocos Splines → Create Example Gallery in Scene**. The Editor creates a Node with **CocosSplinesExampleGalleryV2**; clicking again selects the same Node.
@@ -45,6 +45,13 @@ Run Install Examples again to upgrade unmodified TrainSingleSpline.ts and TrainR
 | GeometryGraphLodBankingRoad | Blue Full / green LOD1 / orange LOD2 banked road. |
 | GeometryGraphLodTwistedExtrude | Three fixed runtime LOD levels of a two-turn Extrude. |
 | GeometryGraphLodClosedLoop | Three fixed runtime LOD levels of a closed one-turn Extrude. |
+| GeometryGraphLodMixed | Three fixed LOD levels: Mixed Roll and Ordinary; diagnostic mixed. |
+| GeometryGraphLodAuthored | Three fixed LOD levels: Authored Reduction; diagnostic authored. |
+| GeometryGraphLodLinear | Three fixed LOD levels: Linear Morph; diagnostic vertex-error. |
+| GeometryGraphLodSmoothstep | Three fixed LOD levels: Smoothstep Morph; diagnostic vertex-error. |
+| GeometryGraphLodStep | Three fixed LOD levels: Step Profile; diagnostic step. |
+| GeometryGraphLodConcave | Three fixed LOD levels: Concave Morph; diagnostic nonconvex. |
+| GeometryGraphLodQuadUv | Three fixed LOD levels: Quad UV Fallback; diagnostic uv-layout. |
 
 ### Geometry Graph Roll Curve examples
 
@@ -285,3 +292,5 @@ For unsupported transform rejection checks, attach CocosSplinesNativeFrozenFrame
 **Roll-aware LOD Gallery:** Select one of the three new LOD modes and Play in an identity-transform Gallery Node. Three independent splines use identical adaptive graphs and fixed observer targets, not the viewing camera. See GeometryGraph/RollLOD/RollLodSetup.md for presets, log interpretation and manual checks. No exact reduction ratio is promised; native NOT RUN.
 
 **Native Roll LOD QA:** Install Examples → GeometryGraph/RollLOD/NativeRollLodProbe.ts. Add CocosSplinesNativeRollLodProbe to an empty identity-transform Node; run separately with Closed Loop off/on. See NativeRollLodQA.md. Native NOT RUN.
+
+**Roll LOD Compatibility:** seven additional comparison modes with transient profiles, preset Graph/Profile JSONs, and expected policy checks. See GeometryGraph/RollLOD/Compatibility/CompatibilitySetup.md. Native NOT RUN.

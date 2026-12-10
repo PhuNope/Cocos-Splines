@@ -5,6 +5,7 @@
  */
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const PRISTINE_GALLERY_BLOBS=new Set([
+ '21bd4df046b33c5e99389e699062fe4464826e10', // Pristine 27-mode Roll LOD Gallery
  '1e95fc702a963d8fb387d24bfc22cfba9bd3eacb', // Pristine 24-mode Roll QA (typecheck fix)
  '4de53ac0c4c88cf212a0adec5994b2ea3d240637', // Roll QA initial 24-mode
  'b72ccfe89dd82b6033c8121c167c06a1346cdd98', // Roll Curve 23-mode
@@ -138,6 +139,20 @@ const FILES=Object.freeze([
  ['GeometryGraph/RollLOD/NativeRollLodProbe.ts','examples/installable/GeometryGraph/RollLOD/NativeRollLodProbe.ts'],
  ['GeometryGraph/RollLOD/NativeRollLodProbeMath.ts','examples/installable/GeometryGraph/RollLOD/NativeRollLodProbeMath.ts'],
  ['GeometryGraph/RollLOD/NativeRollLodQA.md','examples/installable/GeometryGraph/RollLOD/NativeRollLodQA.md'],
+ ['GeometryGraph/RollLOD/Compatibility/MixedBranch.json','examples/installable/GeometryGraph/RollLOD/Compatibility/MixedBranch.json'],
+ ['GeometryGraph/RollLOD/Compatibility/AuthoredReduction.json','examples/installable/GeometryGraph/RollLOD/Compatibility/AuthoredReduction.json'],
+ ['GeometryGraph/RollLOD/Compatibility/LinearProfile.json','examples/installable/GeometryGraph/RollLOD/Compatibility/LinearProfile.json'],
+ ['GeometryGraph/RollLOD/Compatibility/SmoothstepProfile.json','examples/installable/GeometryGraph/RollLOD/Compatibility/SmoothstepProfile.json'],
+ ['GeometryGraph/RollLOD/Compatibility/StepProfile.json','examples/installable/GeometryGraph/RollLOD/Compatibility/StepProfile.json'],
+ ['GeometryGraph/RollLOD/Compatibility/ConcaveProfile.json','examples/installable/GeometryGraph/RollLOD/Compatibility/ConcaveProfile.json'],
+ ['GeometryGraph/RollLOD/Compatibility/QuadUvProfile.json','examples/installable/GeometryGraph/RollLOD/Compatibility/QuadUvProfile.json'],
+ ['GeometryGraph/RollLOD/Compatibility/ConvexA.json','examples/installable/GeometryGraph/RollLOD/Compatibility/ConvexA.json'],
+ ['GeometryGraph/RollLOD/Compatibility/ConvexB.json','examples/installable/GeometryGraph/RollLOD/Compatibility/ConvexB.json'],
+ ['GeometryGraph/RollLOD/Compatibility/ConcaveA.json','examples/installable/GeometryGraph/RollLOD/Compatibility/ConcaveA.json'],
+ ['GeometryGraph/RollLOD/Compatibility/ConcaveB.json','examples/installable/GeometryGraph/RollLOD/Compatibility/ConcaveB.json'],
+ ['GeometryGraph/RollLOD/Compatibility/QuadA.json','examples/installable/GeometryGraph/RollLOD/Compatibility/QuadA.json'],
+ ['GeometryGraph/RollLOD/Compatibility/QuadB.json','examples/installable/GeometryGraph/RollLOD/Compatibility/QuadB.json'],
+ ['GeometryGraph/RollLOD/Compatibility/CompatibilitySetup.md','examples/installable/GeometryGraph/RollLOD/Compatibility/CompatibilitySetup.md'],
  ['GeometryGraph/RollQA/RollQaCoarseRibbon.json','examples/installable/GeometryGraph/RollQA/RollQaCoarseRibbon.json'],
  ['GeometryGraph/RollQA/RollQaAdaptiveRibbon.json','examples/installable/GeometryGraph/RollQA/RollQaAdaptiveRibbon.json'],
  ['GeometryGraph/RollQA/RollQaFrameExtrude.json','examples/installable/GeometryGraph/RollQA/RollQaFrameExtrude.json'],
