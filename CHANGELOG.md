@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Allow sampled world vertex-error-aware reduction in simple continuous keyed profile morphs while protecting keys and complex UV/profile layouts.
+
 - Support conservative adaptive keyed Extrude LOD with exact sampled profile sections, protected transitions and UV-layout preservation.
 
 - Support conservative terminal authored Reduce Roll Rings chains in visual/export LOD with cumulative sampled references and inherited stricter limits.

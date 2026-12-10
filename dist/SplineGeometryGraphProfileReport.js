@@ -149,6 +149,10 @@ function formatRollLodProfile(input){
     if(!validReduction(r,new Set([g.id]))||
        r.inputRings!==(previous?previous.outputRings:g.inputRings)||!intRange(r.referenceRings,g.inputRings,1025)||(previous&&r.referenceRings!==previous.referenceRings)||
        (g.profileProtectedRings!==undefined&&(r.referenceRings!==g.inputRings||r.outputRings<g.profileProtectedRings))||
+       (r.maxProfileVertexError!==undefined&&(g.profileProtectedRings===undefined||
+          !Number.isFinite(r.maxProfileVertexError)||r.maxProfileVertexError<0||r.maxProfileVertexError>.01||
+          (r.referenceRemovedRings===0&&r.maxProfileVertexError!==0)))||
+       (previous&&(r.maxProfileVertexError===undefined)!==(previous.maxProfileVertexError===undefined))||
        ![3,4].some(min=>r.requestedSegments===Math.max(min,Math.ceil((g.inputRings-1)/(i===0?2:4))))||
        !errorKeys.every(k=>r.configuredLimits[k]===defaults[k]&&
          (r.referenceRings===g.inputRings?r.limits[k]===defaults[k]:r.limits[k]<=defaults[k])&&
@@ -159,7 +163,7 @@ function formatRollLodProfile(input){
  }
  const byId=new Map(far.generators.map(g=>[g.id,g]));
  if(medium.generators.length!==far.generators.length)bad();
- const sameStage=(a,b)=>['id','requestedSegments','inputRings','outputRings','removedRings','referenceRings','referenceRemovedRings'].every(k=>a[k]===b[k])&&
+ const sameStage=(a,b)=>['id','requestedSegments','inputRings','outputRings','removedRings','referenceRings','referenceRemovedRings','maxProfileVertexError'].every(k=>a[k]===b[k])&&
    reductionStops.every(k=>a.stops[k]===b.stops[k])&&
    ['maxAccepted','limits','configuredLimits'].every(field=>errorKeys.every(k=>a[field][k]===b[field][k]));
  const lines=['Roll-aware LOD · manual CPU snapshot (all graph generators)',
@@ -168,7 +172,7 @@ function formatRollLodProfile(input){
   const f=byId.get(m.id);
   if(!f||m.inputRings!==f.inputRings||f.outputRings>m.outputRings||f.profileProtectedRings!==m.profileProtectedRings||!sameStage(m.stages[0],f.stages[0]))bad();
   lines.push(m.id+' | '+m.inputRings+' | '+m.outputRings+' | '+f.outputRings);
-  if(m.profileProtectedRings!==undefined)lines.push('  Profile protected rings: '+m.profileProtectedRings+' (full sampled key brackets and changing sections; included in keyOrCoincident stops).');
+  if(m.profileProtectedRings!==undefined)lines.push('  Profile protected rings: '+m.profileProtectedRings+' (key brackets, mandatory transition samples or protected UV layout; included in keyOrCoincident stops).');
   if(m.stages[0].referenceRings>m.inputRings){
    const l=m.stages[0].limits;
    lines.push('  Authored reduction reference: '+m.stages[0].referenceRings+' rings | already removed '+(m.stages[0].referenceRings-m.inputRings)+' before LOD0');
@@ -180,6 +184,7 @@ function formatRollLodProfile(input){
      ' ('+(100*r.referenceRemovedRings/r.referenceRings).toFixed(1)+'%)');
    lines.push('  Sampled accepted maxima: travel '+e.travelDegrees.toFixed(3)+'° | position '+e.position.toFixed(6)+
      ' | direction '+e.directionDegrees.toFixed(3)+'° | magnitude '+(100*e.magnitudeRelative).toFixed(3)+'% | width '+e.widthFactor.toFixed(6));
+   if(r.maxProfileVertexError!==undefined)lines.push('  Sampled world vertex-chord error: '+r.maxProfileVertexError.toFixed(6)+' / 0.01 (position stops include vertex failures).');
    lines.push('  Retained-edge stops: '+reductionStops.filter(k=>r.stops[k]>0).map(k=>k+' '+r.stops[k]).join(', '));
   }
  }

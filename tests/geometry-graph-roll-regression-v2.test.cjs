@@ -955,7 +955,8 @@ try{
   const prof=raw({...generators[2],profileKeys:[{progress:0,slot:0},{progress:1,slot:1}]});
   assert.equal(supportsRollAwareGraphLod(prof.nodes),true);
   // Keep exact sampled profile sections, including narrow transitions and
-  // inserted key/midpoint frames. Reduce only constant profile regions.
+  // inserted key/midpoint frames. Continuous convex morphs may also reduce
+  // where actual sampled world vertex chords stay within the fixed limit.
   {
    const square=[{x:-.5,y:-.5},{x:.5,y:-.5},{x:.5,y:.5},{x:-.5,y:.5}];
    const wide=square.map(p=>({x:p.x*1.5,y:p.y*.7}));
@@ -977,17 +978,39 @@ try{
     if(!closed)assert(f.ringCount<a.ringCount);
     assert.deepEqual(fd.stages[0],md.stages[0]);
     const at=tuples(a),bt=tuples(b);assert([...bt].every(x=>at.has(x)));assert([...tuples(f)].every(x=>bt.has(x)));
-    // Independently require full sampled rings of every morph interval,
-    // or the neighboring Step rings at each key, via the retained V values.
+    // Independently map retained rings by V and check every omitted
+    // original vertex against the chord of the corresponding endpoints.
     const vs=m=>Array.from({length:m.ringCount},(_,i)=>m.uvs[i*4+1]);
     const av=vs(a),fv=new Set(vs(f)),span=av[av.length-1]-av[0];
     for(let i=1;i<profileKeys.length;i++){
      const lo=profileKeys[i-1],hi=profileKeys[i];
      if(lo.slot===hi.slot)continue;
-     if(mode!==0)for(const v of av)if((v-av[0])/span>=lo.progress-1e-9&&(v-av[0])/span<=hi.progress+1e-9)assert(fv.has(v));
+     if(mode!==0)assert([...fv].some(v=>(v-av[0])/span>lo.progress+1e-9&&(v-av[0])/span<hi.progress-1e-9));
      const j=av.findIndex(v=>(v-av[0])/span>=hi.progress-1e-10);
      if(j>0){assert(fv.has(av[j]));if(mode===0)assert(fv.has(av[j-1]));}
     }
+    if(mode!==0){
+     const audit=(m,stage,linear)=>{
+      const map=vs(m).map(v=>av.indexOf(v));let max=0;
+      assert(map.every((v,i)=>v>=0&&(i===0||v>map[i-1])));
+      for(let i=1;i<map.length;i++){
+       const lo=map[i-1],hi=map[i];
+       for(let k=lo+1;k<hi;k++){
+        const t=(av[k]-av[lo])/(av[hi]-av[lo]);
+        for(let band=0;band<a.bands;band++)for(let side=0;side<2;side++){
+         const point=(j)=>xyz(a.positions,2*(band*a.ringCount+j)+side);
+         const x=point(lo),y=point(hi),z=point(k);
+         const d=z.map((v,j)=>v-(x[j]+(y[j]-x[j])*t));
+         const w=linear?[0,1,2].map(j=>linear[j]*d[0]+linear[j+3]*d[1]+linear[j+6]*d[2]):d;
+         max=Math.max(max,Math.hypot(...w));
+        }
+       }
+      }
+      assert(max<=.01+1e-9);assert(Math.abs(max-stage.maxProfileVertexError)<1e-9);
+     };
+     audit(b,md.stages[0]);audit(f,fd.stages[1]);
+     if(!closed)assert(av.some(v=>(v-av[0])/span>.75&&(v-av[0])/span<1&&!fv.has(v)),'smooth morph region should reduce');
+    }else assert(fd.stages.every(s=>s.maxProfileVertexError===undefined));
     if(closed)seamAudit(f,'extrude');
     assert.deepEqual(rr.evaluate(p,{...c,rollLodLevel:2}),f);assert.deepEqual(rr.rollLodDiagnostics,[fd]);
     const uv={sideIslandMode:2};
@@ -996,6 +1019,14 @@ try{
     assert.deepEqual(farIslands,fullIslands);
     assert.equal(rr.rollLodDiagnostics[0].profileProtectedRings,fullIslands.ringCount);
     assert.deepEqual(rr.evaluate(p,c),a);
+    if(mode!==0&&!closed){
+     const concave=[{x:-.5,y:-.5},{x:.5,y:-.5},{x:0,y:0},{x:.5,y:.5},{x:-.5,y:.5}];
+     const complex={...c,profileSources:[concave,concave.map(p=>({x:p.x*1.2,y:p.y*.8}))],profileRevisions:['concave-a','concave-b']};
+     const base=rr.evaluate(p,complex),reduced=rr.evaluate(p,{...complex,rollLodLevel:2});
+     const allV=vs(base),kept=new Set(vs(reduced)),length=allV[allV.length-1]-allV[0];
+     for(const v of allV)if((v-allV[0])/length>=.75-1e-9)assert(kept.has(v));
+     assert(rr.rollLodDiagnostics[0].stages.every(s=>s.maxProfileVertexError===undefined));
+    }
     const authored=JSON.parse(JSON.stringify(data));
     authored.nodes.splice(2,0,{id:'reducer',type:'resample',input:'transform',resampleMode:2,resampleSegments:64});
     authored.nodes.find(n=>n.id==='geometry').input='reducer';assert(!supportsRollAwareGraphLod(authored.nodes));

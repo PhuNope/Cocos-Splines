@@ -115,6 +115,16 @@ for(const change of [
  p=>delete p.levels[0].generators[0].profileProtectedRings,
  p=>p.levels[1].generators[0].profileProtectedRings=11
 ]){const bad=JSON.parse(JSON.stringify(keyed));change(bad);assert.throws(()=>formatRollLodProfile(bad),/Invalid/);}
+const morph=JSON.parse(JSON.stringify(keyed));
+for(const l of morph.levels)for(const s of l.generators[0].stages)s.maxProfileVertexError=.004;
+assert.match(formatRollLodProfile(morph),/Sampled world vertex-chord error: 0.004000/);
+for(const change of [
+ p=>p.levels[0].generators[0].stages[0].maxProfileVertexError=.01001,
+ p=>p.levels[1].generators[0].stages[0].maxProfileVertexError=.003,
+ p=>delete p.levels[1].generators[0].stages[1].maxProfileVertexError,
+ p=>p.levels[1].generators[0].stages[1].maxProfileVertexError=-1,
+ p=>{for(const l of p.levels)delete l.generators[0].profileProtectedRings;}
+]){const bad=JSON.parse(JSON.stringify(morph));change(bad);assert.throws(()=>formatRollLodProfile(bad),/Invalid/);}
 const lodBefore=JSON.stringify(lod);
 for(const edit of [
  p=>p.levels.reverse(),p=>p.levels[0].generators.push(p.levels[0].generators[0]),
