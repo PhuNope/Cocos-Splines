@@ -141,7 +141,7 @@ module.exports={...base,template,$,formatPlan,formatComparison,formatFixedCompar
     const r=pageAction?await Editor.Message.request('cocos-splines','select-authored-fixed-order-guide',uuid,guide.token,guide.page+(action==='prev'?-1:1)):
       await Editor.Message.request('cocos-splines',(action==='optimize'||action==='directions'||action==='fixed')?'query-authored-itinerary-order':action==='apply'?'apply-authored-itinerary-order':'clear-authored-itinerary-order',uuid,...(action==='apply'?[token]:action==='fixed'?[true,true]:action==='directions'?[true]:[]));
     if(!current())return;
-    if(!r?.ok){if(pageAction)this._routeGuide=null;this.$.results.textContent=r?.error||'Action failed.';return;}
+    if(!r?.ok){this.$.results.textContent=r?.error||'Action failed.';return;}
     if(pageAction){this._routeGuide=validateGuideWindow(r.guide,guide.legCount,guide.token);
       if(this._routeGuide.page!==guide.page+(action==='prev'?-1:1))throw Error('Unexpected guide page.');return;}
     if(action==='optimize'){this.$.results.textContent=formatPlan(r);if(r.status==='reachable')this._routeToken=r.token;}
