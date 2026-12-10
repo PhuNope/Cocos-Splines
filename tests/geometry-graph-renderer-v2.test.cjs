@@ -1237,11 +1237,18 @@ async function run(){
     assert.equal(frameBuilds,builds);
     const explicit=g.snapshotGeometryAtLod(2);
     assert.deepEqual(out.mesh.data.indices,explicit.outputs[0].geometry.indices);
+    const live=out.mesh,profile=g.profileRollLod();
+    assert.deepEqual(profile.levels.map(l=>l.level),[1,2]);
+    assert.deepEqual(profile.levels.map(l=>l.generators[0].id),['road','road']);
+    assert.equal(profile.levels[0].generators[0].outputRings,g.snapshotGeometryAtLod(1).outputs[0].geometry.ringCount);
+    assert.equal(profile.levels[1].generators[0].outputRings,explicit.outputs[0].geometry.ringCount);
+    assert.equal(out.mesh,live);assert.equal(c.mesh,collider);assert.equal(g.getRenderedLodLevel(),2);
     assert.deepEqual(g.snapshotGeometryForBake(),full);
     observer.worldPosition=new Vec3(0,0,5);g.update();assert.equal(g.getRenderedLodLevel(),0);
     graph.nodes[1].frameRollSampling=0;g.graphJson=JSON.stringify(graph);
     observer.worldPosition=new Vec3(0,100,5);g.rebuild();assert.equal(g.getRenderedLodLevel(),0);
     assert.throws(()=>g.snapshotGeometryAtLod(2),/unsupported by LOD export/);
+    assert.throws(()=>g.profileRollLod(),/not eligible/);
     g.onDestroy();assert.equal(c.mesh,null);
    }
    console.log('GEOMETRY GRAPH RENDERER V2 PASS: atomic generated Mesh replacement, frame cache, source immutability, live updates, Inspector and ownership.');

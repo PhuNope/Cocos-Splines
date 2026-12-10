@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Expose detached per-generator Roll-aware LOD reduction stage diagnostics and an isolated paired renderer profile API; retain sampled limits and visual/collision state.
+
 - Add conservative Roll-aware runtime and export LOD after full Adaptive Roll evaluation, preserving cumulative sampled limits and full-resolution collision/default bake.
 
 - Protect consecutive Roll ring reductions against cumulative sampled error using a shared original reference and strictest chain limits; reject noncomparable intervening path changes.

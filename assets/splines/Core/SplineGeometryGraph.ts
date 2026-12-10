@@ -188,7 +188,7 @@ interface RollReductionHistory {
 interface GraphMesh {kind:'mesh';geometry:RoadGeometry}
 interface GraphMeshSource {kind:'meshSource';geometry:Readonly<MeshGeometry>}
 type GraphValue=GraphPath|GraphMesh|GraphMeshSource;
-interface CacheEntry {key:string;version:number;value:GraphValue;rollSampling?:GeometryRollSamplingDiagnostic;rollReduction?:GeometryRollReductionDiagnostic}
+interface CacheEntry {key:string;version:number;value:GraphValue;rollSampling?:GeometryRollSamplingDiagnostic;rollReduction?:GeometryRollReductionDiagnostic;rollLod?:GeometryRollLodDiagnostic}
 const finite=(x:unknown):x is number=>typeof x==='number'&&Number.isFinite(x);
 const bound=(x:unknown,min:number,max:number,name:string):number=>{
     if(!finite(x)||x<min||x>max)throw Error('Geometry Graph '+name+' must be between '+min+' and '+max+'.');
@@ -771,6 +771,17 @@ export interface GeometryRollReductionDiagnostic {
     configuredLimits:GeometryRollReductionErrors;
     referenceRings:number;referenceRemovedRings:number;
 }
+/** Per-generator visual LOD evidence. The stages use the exact same
+ * reducer as authored Resample nodes; stage 2 compares against the original
+ * generator input when stage 1 removed rings. Not a surface certificate. */
+export interface GeometryRollLodDiagnostic {
+    id:string;level:1|2;inputRings:number;outputRings:number;
+    stages:GeometryRollReductionDiagnostic[];
+}
+function copyRollReduction(report:GeometryRollReductionDiagnostic):GeometryRollReductionDiagnostic{
+    return {...report,stops:{...report.stops},maxAccepted:{...report.maxAccepted},
+        limits:{...report.limits},configuredLimits:{...report.configuredLimits}};
+}
 /** Validate even dormant settings, so switching modes cannot activate
  * an invalid value. Defaults reproduce the original mode-2 decisions. */
 function rollReductionLimits(node:GeometryGraphNode):GeometryRollReductionErrors{
@@ -925,12 +936,14 @@ function reduceRollRings(source:GraphPath,node:GeometryGraphNode,linear?:Readonl
 /** Fixed default sampled tolerances for both levels. Derive far LOD
  * from medium so its retained ring set is nested and original omissions
  * are revalidated. Never reduce the spline before Adaptive Roll. */
-function reduceRollLodPath(source:GraphPath,id:string,level:1|2,linear?:ReadonlyArray<number>):GraphPath{
+function reduceRollLodPath(source:GraphPath,id:string,level:1|2,linear?:ReadonlyArray<number>):{path:GraphPath;report:GeometryRollLodDiagnostic}{
     const segments=source.frames.length-1,minimum=source.closed?4:3;
     const target=(divisor:number)=>Math.min(1024,Math.max(minimum,Math.ceil(segments/divisor)));
-    const medium=reduceRollRings(source,{id,type:'resample',resampleMode:2,resampleSegments:target(2)},linear).path;
-    return level===1?medium:
-        reduceRollRings(medium,{id,type:'resample',resampleMode:2,resampleSegments:target(4)},linear).path;
+    const medium=reduceRollRings(source,{id,type:'resample',resampleMode:2,resampleSegments:target(2)},linear);
+    const far=level===2?reduceRollRings(medium.path,{id,type:'resample',resampleMode:2,resampleSegments:target(4)},linear):undefined;
+    const path=far?.path??medium.path;
+    return {path,report:{id,level,inputRings:source.frames.length,outputRings:path.frames.length,
+        stages:far?[medium.report,far.report]:[medium.report]}};
 }
 function resamplePath(source:GraphPath,node:GeometryGraphNode,linear?:ReadonlyArray<number>):GraphPath{
     if(node.resampleMode===1)return preserveResampleRings(source,node.resampleSegments??32,linear);
@@ -1457,7 +1470,13 @@ export class GeometryGraphRunner {
     /** Per-node reports from last successful evaluation, including warm hits. */
     get rollReductionDiagnostics():GeometryRollReductionDiagnostic[]{
         return Array.from(this.cache.values()).flatMap(entry=>entry.rollReduction?
-            [{...entry.rollReduction,stops:{...entry.rollReduction.stops},maxAccepted:{...entry.rollReduction.maxAccepted},limits:{...entry.rollReduction.limits},configuredLimits:{...entry.rollReduction.configuredLimits}}]:[]);
+            [copyRollReduction(entry.rollReduction)]:[]);
+    }
+    /** Generator-boundary LOD reports from the last successful evaluation.
+     * Full-resolution runs have no implicit LOD reports. Detached on read. */
+    get rollLodDiagnostics():GeometryRollLodDiagnostic[]{
+        return Array.from(this.cache.values()).flatMap(entry=>entry.rollLod?
+            [{...entry.rollLod,stages:entry.rollLod.stages.map(copyRollReduction)}]:[]);
     }
     /** Bounded detached snapshot of one cached protected path, or null.
      * Authored progress/travel refer to the originating Transform, not
@@ -1552,9 +1571,11 @@ export class GeometryGraphRunner {
                 let source=input?.value;
                 const secondaryPath=inputs.get('pathInputB')?.value;
                 assertRollDownstreamSafe(node,source,secondaryPath);
+                let rollLodReport:GeometryRollLodDiagnostic|undefined;
                 if(rollLodGenerator){
                     if(source?.kind!=='path'||source.varyingRoll!=='adaptive')throw Error('Geometry Graph Roll LOD lost protected input.');
-                    source=reduceRollLodPath(source,node.id,rollLod!,context.worldUvLinear);
+                    const result=reduceRollLodPath(source,node.id,rollLod!,context.worldUvLinear);
+                    source=result.path;rollLodReport=result.report;
                 }
                 let value:GraphValue;
                 let rollSampling:GeometryRollSamplingDiagnostic|undefined;
@@ -1774,7 +1795,7 @@ export class GeometryGraphRunner {
                 }
                 // The internal values are not exposed to callers; only a clone
                 // is returned from the selected output.
-                next.set(node.id,{key,version:++this.sequence,value,rollSampling,rollReduction});
+                next.set(node.id,{key,version:++this.sequence,value,rollSampling,rollReduction,rollLod:rollLodReport});
                 computed++;
                 if(timings){
                     const durationMs=elapsedMs(start,this.profileClock());

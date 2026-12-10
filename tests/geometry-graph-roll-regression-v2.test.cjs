@@ -766,8 +766,24 @@ try{
   const data=raw(g),plan=compileGeometryGraph(data),ctx=context(line(257),false,'roll-lod');
   assert.equal(supportsGraphLod(plan.nodes),false);assert.equal(supportsRollAwareGraphLod(plan.nodes),true);
   const r=new GeometryGraphRunner(),full=r.evaluate(plan,ctx),reference=r.getRollPathProvenance('transform');
-  const medium=r.evaluate(plan,{...ctx,rollLodLevel:1}),far=r.evaluate(plan,{...ctx,rollLodLevel:2});
+  assert.deepEqual(r.rollLodDiagnostics,[]);
+  const medium=r.evaluate(plan,{...ctx,rollLodLevel:1}),mediumReports=r.rollLodDiagnostics;
+  const far=r.evaluate(plan,{...ctx,rollLodLevel:2}),farReports=r.rollLodDiagnostics;
   assert(medium.ringCount<full.ringCount&&far.ringCount<=medium.ringCount);
+  assert.equal(mediumReports.length,1);assert.equal(farReports.length,1);
+  const md=mediumReports[0],fd=farReports[0];
+  assert.equal(md.id,'geometry');assert.equal(md.level,1);assert.equal(fd.level,2);
+  assert.equal(md.inputRings,full.ringCount);assert.equal(fd.inputRings,full.ringCount);
+  assert.equal(md.outputRings,medium.ringCount);assert.equal(fd.outputRings,far.ringCount);
+  assert.equal(md.stages.length,1);assert.equal(fd.stages.length,2);
+  assert.deepEqual(fd.stages[0],md.stages[0]);
+  assert.equal(fd.stages[1].inputRings,medium.ringCount);
+  assert.equal(fd.stages[1].referenceRings,full.ringCount);
+  assert.equal(fd.stages[1].referenceRemovedRings,full.ringCount-far.ringCount);
+  assert.deepEqual(r.rollReductionDiagnostics,[]); // implicit LOD != authored reducer
+  const mutated=r.rollLodDiagnostics;mutated[0].stages[0].stops.end=-99;
+  mutated[0].stages[1].limits.position=-99;mutated[0].stages.pop();
+  assert.deepEqual(r.rollLodDiagnostics,farReports);
   assert.deepEqual(r.getRollPathProvenance('transform'),reference);
   const ringIndices=(m,base)=>Array.from({length:m.ringCount},(_,i)=>{
    const j=Array.from({length:base.ringCount},(_,k)=>k).find(k=>base.positions[k*6+2]===m.positions[i*6+2]);
@@ -783,10 +799,14 @@ try{
   explicit.nodes.splice(2,0,{id:'medium',type:'resample',input:'transform',resampleMode:2,resampleSegments:Math.max(3,Math.ceil(segments/2))},
    {id:'far',type:'resample',input:'medium',resampleMode:2,resampleSegments:Math.max(3,Math.ceil(segments/4))});
   explicit.nodes.find(n=>n.id==='geometry').input='far';
-  assert.deepEqual(run(explicit,ctx),far);
+  const explicitRunner=new GeometryGraphRunner();
+  assert.deepEqual(explicitRunner.evaluate(compileGeometryGraph(explicit),ctx),far);
+  assert.deepEqual(fd.stages,explicitRunner.rollReductionDiagnostics.map(d=>({...d,id:'geometry'})));
   assert.deepEqual(r.evaluate(plan,{...ctx,rollLodLevel:2}),far);assert.equal(r.metrics.reused,4);
-  assert.deepEqual(r.evaluate(plan,ctx),full);
+  assert.deepEqual(r.rollLodDiagnostics,farReports);
   for(const level of [null,0,3,true,'1'])assert.throws(()=>r.evaluate(plan,{...ctx,rollLodLevel:level}),/Roll LOD/);
+  assert.deepEqual(r.rollLodDiagnostics,farReports);
+  assert.deepEqual(r.evaluate(plan,ctx),full);assert.deepEqual(r.rollLodDiagnostics,[]);
   const legacy=raw(g);legacy.nodes[1].frameRollSampling=0;
   assert.equal(supportsRollAwareGraphLod(legacy.nodes),false);
   assert.throws(()=>r.evaluate(compileGeometryGraph(legacy),{...ctx,rollLodLevel:1}),/Roll LOD/);
@@ -801,6 +821,9 @@ try{
   const mp=compileGeometryGraph(multi),a=r.evaluateOutputs(mp,ctx),b=r.evaluateOutputs(mp,{...ctx,rollLodLevel:2});
   assert.deepEqual(Object.keys(a),Object.keys(b));
   for(const id of Object.keys(a))assert(b[id].ringCount<=a[id].ringCount);
+  assert.deepEqual(r.rollLodDiagnostics.map(d=>d.id).sort(),['geometry','tube']);
+  for(const d of r.rollLodDiagnostics)assert.equal(d.stages.length,2);
+  r.clear();assert.deepEqual(r.rollLodDiagnostics,[]);
   multi.nodes.find(n=>n.id==='tube').input='source';assert.equal(supportsRollAwareGraphLod(multi.nodes),false);
   const prof=raw({...generators[2],profileKeys:[{progress:0,slot:0},{progress:1,slot:1}]});
   assert.equal(supportsRollAwareGraphLod(prof.nodes),false);
