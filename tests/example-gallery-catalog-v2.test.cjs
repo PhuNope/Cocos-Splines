@@ -37,7 +37,7 @@ const catalog=[
     'Follower','Road','Extrude','Junction','Proximity','Positioner',
     'Projector','Triggers','Modifiers','Morph',
     'MeshDeform','TrafficController','PrefabSpawning','GeometryGraphUVAtlas',
-    'GeometryGraphTriangleUV','GeometryGraphAdvancedAtlas','GeometryGraphProfileHoles','GeometryGraphMultiContour','GeometryGraphMultiHollow','GeometryGraphAtlasPriority','GeometryGraphBankingRoad','GeometryGraphTwistedExtrude','GeometryGraphClosedLoopTwist','GeometryGraphRollQa',
+    'GeometryGraphTriangleUV','GeometryGraphAdvancedAtlas','GeometryGraphProfileHoles','GeometryGraphMultiContour','GeometryGraphMultiHollow','GeometryGraphAtlasPriority','GeometryGraphBankingRoad','GeometryGraphTwistedExtrude','GeometryGraphClosedLoopTwist','GeometryGraphRollQa','GeometryGraphLodBankingRoad','GeometryGraphLodTwistedExtrude','GeometryGraphLodClosedLoop',
 ];
 assert.deepEqual(enums,catalog.map((name,i)=>[name,i]),
     'The original enum serialization IDs must remain unchanged');
@@ -46,7 +46,7 @@ const expectedMethods=[
     'showFollower','showRoad','showExtrude','showJunction','showProximity',
     'showPositioner','showProjector','showTriggers','showModifiers','showMorph',
     'showMeshDeform','showTrafficController','showPrefabSpawning',
-    'showGeometryGraphUVAtlas','showGeometryGraphTriangleUV','showGeometryGraphAdvancedAtlas','showGeometryGraphProfileHoles','showGeometryGraphMultiContour','showGeometryGraphMultiHollow','showGeometryGraphAtlasPriority','showGeometryGraphBankingRoad','showGeometryGraphTwistedExtrude','showGeometryGraphClosedLoopTwist','showGeometryGraphRollQa',
+    'showGeometryGraphUVAtlas','showGeometryGraphTriangleUV','showGeometryGraphAdvancedAtlas','showGeometryGraphProfileHoles','showGeometryGraphMultiContour','showGeometryGraphMultiHollow','showGeometryGraphAtlasPriority','showGeometryGraphBankingRoad','showGeometryGraphTwistedExtrude','showGeometryGraphClosedLoopTwist','showGeometryGraphRollQa','showGeometryGraphLodBankingRoad','showGeometryGraphLodTwistedExtrude','showGeometryGraphLodClosedLoop',
 ];
 for(const method of expectedMethods){
     assert(methods.includes(method),'Missing gallery handler '+method);
@@ -74,7 +74,7 @@ for(const script of [
         'Bundle missing '+script);
 }
 const dispatch=source.slice(source.indexOf('switch(this.example)'),source.indexOf('private child('));
-assert.equal((dispatch.match(/case SplineExampleKind\./g)||[]).length,24);
+assert.equal((dispatch.match(/case SplineExampleKind\./g)||[]).length,27);
 assert(source.includes("new JsonAsset()"),
  'UV Atlas Gallery must build runtime Profile JsonAssets without requiring asset drag/drop');
 assert(source.includes('graph.profileAssetA=transientProfile'));

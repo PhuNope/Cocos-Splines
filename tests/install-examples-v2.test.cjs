@@ -147,6 +147,14 @@ try {
   parseGraph(fs.readFileSync(path.join(first.folder,rel),'utf8'));
  }
  assert(fs.existsSync(path.join(first.folder,'GeometryGraph/RollQA/NativeRollQA.md')));
+  for(const file of ["RollLodBankingRoad.json","RollLodTwistedExtrude.json","RollLodClosedLoop.json"]){
+   const rel='GeometryGraph/RollLOD/'+file;
+   assert(EXAMPLE_FILES.some(([target])=>target===rel));
+   const data=fs.readFileSync(path.join(first.folder,rel),'utf8');
+   assert.equal(data,fs.readFileSync(path.join(root,'examples/installable',rel),'utf8'));
+   assert.equal(parseGraph(data).map.get('transform').frameRollSampling,1);
+  }
+  assert(fs.existsSync(path.join(first.folder,'GeometryGraph/RollLOD/RollLodSetup.md')));
  const demo=JSON.parse(fs.readFileSync(
    path.join(first.folder,'GeometryGraph/BasicRibbonGraph.json'),'utf8'));
  assert.equal(demo.version,1);
@@ -441,6 +449,19 @@ try {
  assert.equal(fs.readFileSync(legacyPath+'.meta','utf8'),galleryMeta);
  // A clean 14-mode Gallery from the immediately preceding build is also
  // eligible for safe upgrade without losing the component's existing UUID.
+ const rollLodProject=path.join(temp,'Previous Roll QA Gallery Project');
+ const rollLodFolder=path.join(rollLodProject,'assets',EXAMPLE_FOLDER);
+ fs.mkdirSync(rollLodFolder,{recursive:true});
+ const rollLodPath=path.join(rollLodFolder,'ExampleGallery.ts');
+ const oldRollQa=fs.readFileSync(path.join(root,'tests/fixtures/ExampleGallery-v2-roll-qa.ts'));
+ fs.writeFileSync(rollLodPath,oldRollQa);fs.writeFileSync(rollLodPath+'.meta',galleryMeta);
+ assert.equal(installSplineExamples({projectPath:rollLodProject,extensionRoot:root}).updated,1);
+ assert(fs.readFileSync(rollLodPath,'utf8').includes('GeometryGraphLodClosedLoop=26'));
+ assert.equal(fs.readFileSync(rollLodPath+'.meta','utf8'),galleryMeta);
+ assert.equal(installSplineExamples({projectPath:rollLodProject,extensionRoot:root}).updated,0);
+ fs.writeFileSync(rollLodPath,Buffer.concat([oldRollQa,Buffer.from('\n// user customized\n')]));
+ assert.equal(installSplineExamples({projectPath:rollLodProject,extensionRoot:root}).updated,0);
+ assert(fs.readFileSync(rollLodPath,'utf8').includes('// user customized'));
  const priorProject=path.join(temp,'Previous UV Atlas Gallery Project');
  const priorFolder=path.join(priorProject,'assets',EXAMPLE_FOLDER);
  fs.mkdirSync(priorFolder,{recursive:true});

@@ -835,6 +835,23 @@ try{
   const prof=raw({...generators[2],profileKeys:[{progress:0,slot:0},{progress:1,slot:1}]});
   assert.equal(supportsRollAwareGraphLod(prof.nodes),false);
  }
+ // Installed Roll LOD presets exercise real Core reduction, not Gallery mocks.
+ {
+  const {supportsRollAwareGraphLod}=require(tmp+'/Core/SplineGraphLodMath.js');
+  for(const [file,closed] of [["RollLodBankingRoad.json",false],["RollLodTwistedExtrude.json",false],["RollLodClosedLoop.json",true]]){
+   const plan=parseGeometryGraph(fs.readFileSync(path.join(root,'examples/installable/GeometryGraph/RollLOD',file),'utf8'));
+   assert(supportsRollAwareGraphLod(plan.nodes));
+   const r=new GeometryGraphRunner(),ctx=context(closed?loop(257):line(257),closed,file);
+   const full=r.evaluate(plan,ctx),medium=r.evaluate(plan,{...ctx,rollLodLevel:1}),far=r.evaluate(plan,{...ctx,rollLodLevel:2});
+   assert(far.ringCount<=medium.ringCount&&medium.ringCount<=full.ringCount);
+   for(const mesh of [full,medium,far]){
+    assert(mesh.positions.every(Number.isFinite)&&mesh.normals.every(Number.isFinite));
+    assert.equal(mesh.indices.length%3,0);
+    if(closed)seamAudit(mesh,'extrude');
+   }
+   assert.equal(r.rollLodDiagnostics[0].stages.length,2);
+  }
+ }
  // Native QA presets: real Core stream checks on straight and closed
  // synthetic frames; the Gallery test separately covers scene wiring.
  {

@@ -8,7 +8,7 @@ These are **project-owned scripts** (not linked to the extension package). You c
 
 Run Install Examples again to upgrade unmodified TrainSingleSpline.ts and TrainRouteConsist.ts in place. For customized copies, import `CCBoolean` from `cc` and use `@property({ type: CCBoolean })` on `wrapClosed`, `backwards`, `loopRoute` and `playOnStart`, preserving their defaults and existing `.meta` files.
 
-## Quick start: 24 runnable examples
+## Quick start: 27 runnable examples
 
 1. Make or open a **3D Scene** in Cocos Creator 3.8.x and save it.
 2. Once script compilation finishes, choose **Extension → Cocos Splines → Create Example Gallery in Scene**. The Editor creates a Node with **CocosSplinesExampleGalleryV2**; clicking again selects the same Node.
@@ -42,6 +42,9 @@ Run Install Examples again to upgrade unmodified TrainSingleSpline.ts and TrainR
 | GeometryGraphTwistedExtrude | Unrolled vs rectangular Extrude with two full turns. |
 | GeometryGraphClosedLoopTwist | Unrolled vs one-turn closed Extrude with matching seam. |
 | GeometryGraphRollQa | Six runtime comparison meshes and native CPU evidence log; manual visual/Undo/Redo checklist in GeometryGraph/RollQA/NativeRollQA.md. |
+| GeometryGraphLodBankingRoad | Blue Full / green LOD1 / orange LOD2 banked road. |
+| GeometryGraphLodTwistedExtrude | Three fixed runtime LOD levels of a two-turn Extrude. |
+| GeometryGraphLodClosedLoop | Three fixed runtime LOD levels of a closed one-turn Extrude. |
 
 ### Geometry Graph Roll Curve examples
 
@@ -278,3 +281,5 @@ To screen all 24 frozen-frame fixture combinations automatically in one Play ses
 For actual sampled transform readback, attach CocosSplinesNativeFrozenFrameReadback to an empty scene. It creates and seeks only its own offset-collider fixture. See FROZEN_FRAME_ACCEPTANCE.md.
 
 For unsupported transform rejection checks, attach CocosSplinesNativeFrozenFrameRejection alone in an empty scene. It first verifies a rigid baseline, then mutates only owned nodes. See FROZEN_FRAME_ACCEPTANCE.md.
+
+**Roll-aware LOD Gallery:** Select one of the three new LOD modes and Play in an identity-transform Gallery Node. Three independent splines use identical adaptive graphs and fixed observer targets, not the viewing camera. See GeometryGraph/RollLOD/RollLodSetup.md for presets, log interpretation and manual checks. No exact reduction ratio is promised; native NOT RUN.

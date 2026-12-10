@@ -5,6 +5,7 @@
  */
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const PRISTINE_GALLERY_BLOBS=new Set([
+ '1e95fc702a963d8fb387d24bfc22cfba9bd3eacb', // Pristine 24-mode Roll QA (typecheck fix)
  '4de53ac0c4c88cf212a0adec5994b2ea3d240637', // Roll QA initial 24-mode
  'b72ccfe89dd82b6033c8121c167c06a1346cdd98', // Roll Curve 23-mode
  '695802586d6a1928e9821e2ec32b3c9c78e86d62', // Atlas Priority 20-mode
@@ -130,6 +131,10 @@ const FILES=Object.freeze([
  ['GeometryGraph/TwistedExtrudeGraph.json','examples/installable/GeometryGraph/TwistedExtrudeGraph.json'],
  ['GeometryGraph/ClosedLoopTwistGraph.json','examples/installable/GeometryGraph/ClosedLoopTwistGraph.json'],
  ['GeometryGraph/RollCurveSetup.md','examples/installable/GeometryGraph/RollCurveSetup.md'],
+ ['GeometryGraph/RollLOD/RollLodBankingRoad.json','examples/installable/GeometryGraph/RollLOD/RollLodBankingRoad.json'],
+ ['GeometryGraph/RollLOD/RollLodTwistedExtrude.json','examples/installable/GeometryGraph/RollLOD/RollLodTwistedExtrude.json'],
+ ['GeometryGraph/RollLOD/RollLodClosedLoop.json','examples/installable/GeometryGraph/RollLOD/RollLodClosedLoop.json'],
+ ['GeometryGraph/RollLOD/RollLodSetup.md','examples/installable/GeometryGraph/RollLOD/RollLodSetup.md'],
  ['GeometryGraph/RollQA/RollQaCoarseRibbon.json','examples/installable/GeometryGraph/RollQA/RollQaCoarseRibbon.json'],
  ['GeometryGraph/RollQA/RollQaAdaptiveRibbon.json','examples/installable/GeometryGraph/RollQA/RollQaAdaptiveRibbon.json'],
  ['GeometryGraph/RollQA/RollQaFrameExtrude.json','examples/installable/GeometryGraph/RollQA/RollQaFrameExtrude.json'],

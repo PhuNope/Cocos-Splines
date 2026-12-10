@@ -30,6 +30,7 @@ export enum SplineExampleKind {
     GeometryGraphUVAtlas=13, GeometryGraphTriangleUV=14, GeometryGraphAdvancedAtlas=15, GeometryGraphProfileHoles=16, GeometryGraphMultiContour=17, GeometryGraphMultiHollow=18, GeometryGraphAtlasPriority=19,
     GeometryGraphBankingRoad=20, GeometryGraphTwistedExtrude=21, GeometryGraphClosedLoopTwist=22,
     GeometryGraphRollQa=23,
+    GeometryGraphLodBankingRoad=24, GeometryGraphLodTwistedExtrude=25, GeometryGraphLodClosedLoop=26,
 }
 Enum(SplineExampleKind);
 
@@ -75,6 +76,9 @@ export class CocosSplinesExampleGalleryV2 extends Component {
             case SplineExampleKind.GeometryGraphTwistedExtrude:this.showGeometryGraphTwistedExtrude();break;
             case SplineExampleKind.GeometryGraphClosedLoopTwist:this.showGeometryGraphClosedLoopTwist();break;
             case SplineExampleKind.GeometryGraphRollQa:this.showGeometryGraphRollQa();break;
+            case SplineExampleKind.GeometryGraphLodBankingRoad:this.showGeometryGraphLodBankingRoad();break;
+            case SplineExampleKind.GeometryGraphLodTwistedExtrude:this.showGeometryGraphLodTwistedExtrude();break;
+            case SplineExampleKind.GeometryGraphLodClosedLoop:this.showGeometryGraphLodClosedLoop();break;
         }
     }
     private child(parent:Node,name:string,at?:Vec3):Node {
@@ -651,6 +655,47 @@ export class CocosSplinesExampleGalleryV2 extends Component {
         }
         // CPU evidence only; a successful log is not a native visual verdict.
         console.log('[Cocos Splines Roll QA] '+JSON.stringify({scope:'native-cpu-probe',
+            cases:results,passed:results.every(r=>r.ok),visualAcceptance:'MANUAL'}));
+    }
+    private showGeometryGraphLodBankingRoad():void {
+        this.showRollLodComparison('Banking Road',false,{"version":1,"nodes":[{"id":"source","type":"spline"},{"id":"transform","type":"transform","input":"source","frameRollMode":1,"frameRollKeys":[{"progress":0,"degrees":0},{"progress":0.25,"degrees":25},{"progress":0.5,"degrees":-30},{"progress":0.75,"degrees":20},{"progress":1,"degrees":0}],"frameRollSampling":1},{"id":"ribbon","type":"ribbon","input":"transform","width":3,"thickness":0.12,"capEnds":true,"uvMetersPerRepeat":2},{"id":"output","type":"output","input":"ribbon"}],"output":"output"});
+    }
+    private showGeometryGraphLodTwistedExtrude():void {
+        this.showRollLodComparison('Twisted Extrude',false,{"version":1,"nodes":[{"id":"source","type":"spline"},{"id":"transform","type":"transform","input":"source","frameRollMode":0,"frameRollKeys":[{"progress":0,"degrees":0},{"progress":0.35,"degrees":180},{"progress":0.7,"degrees":540},{"progress":1,"degrees":720}],"frameRollSampling":1},{"id":"extrude","type":"extrude","input":"transform","width":1.8,"height":0.75,"profileShape":0,"capEnds":true,"uvMetersPerRepeat":2},{"id":"output","type":"output","input":"extrude"}],"output":"output"});
+    }
+    private showGeometryGraphLodClosedLoop():void {
+        this.showRollLodComparison('Closed Loop',true,{"version":1,"nodes":[{"id":"source","type":"spline"},{"id":"transform","type":"transform","input":"source","frameRollMode":1,"frameRollKeys":[{"progress":0,"degrees":0},{"progress":0.5,"degrees":180},{"progress":1,"degrees":360}],"frameRollSampling":1},{"id":"extrude","type":"extrude","input":"transform","width":1.6,"height":0.65,"profileShape":0,"capEnds":false,"uvMetersPerRepeat":2},{"id":"output","type":"output","input":"extrude"}],"output":"output"});
+    }
+    /** Independent fixed observers exercise the actual runtime LOD policy. */
+    private showRollLodComparison(label:string,closed:boolean,graphData:{version:number;nodes:object[];output:string}):void {
+        const results:Array<{level:number;actualLevel?:number;ok:boolean;geometry?:{vertices:number;indices:number;triangles:number};error?:string}>=[];
+        for(const level of [0,1,2]){
+            try{
+                const z=(level-1)*6;
+                const points=closed?
+                    [new Vec3(-2.5,1,z),new Vec3(0,1,z-2.5),new Vec3(2.5,1,z),new Vec3(0,1,z+2.5)]:
+                    [new Vec3(-8,1,z),new Vec3(-3,1.4,z-1),new Vec3(3,1.6,z+1),new Vec3(8,1,z)];
+                const spline=this.spline(label+' · LOD '+level,points);spline.closed=closed;spline.refresh();
+                const node=this.child(spline.node,'Roll LOD '+level+' Mesh');
+                const renderer=node.addComponent(MeshRenderer);
+                const graph=node.addComponent(SplineGeometryGraphRenderer);
+                graph.spline=spline;graph.useGraphAsset=false;graph.graphJson=JSON.stringify(graphData);
+                graph.samplesPerCurve=64;graph.rebuildOnChange=false;
+                graph.runtimeLod=true;graph.lodNearDistance=10;graph.lodFarDistance=40;
+                // Not the viewing camera. Use an identity Gallery transform.
+                const p=points[0];
+                graph.lodTarget=this.child(spline.node,'LOD '+level+' Fixed Observer',new Vec3(p.x,p.y+[0,25,70][level],p.z));
+                const material=new Material();material.initialize({effectName:'builtin-standard'});
+                material.setProperty('albedo',[new Color(80,175,240),new Color(90,215,150),new Color(250,175,75)][level]);
+                graph.material=material;graph.rebuild();
+                const actualLevel=graph.getRenderedLodLevel();
+                if(!renderer.mesh||actualLevel!==level)throw Error('Missing mesh or unexpected runtime LOD: '+actualLevel);
+                const stats=graph.profileRollLod().geometry.find(g=>g.level===level)?.outputs[0];
+                if(!stats)throw Error('Missing CPU output statistics.');
+                results.push({level,actualLevel,ok:true,geometry:{vertices:stats.vertices,indices:stats.indices,triangles:stats.triangles}});
+            }catch(error){results.push({level,ok:false,error:String(error)});}
+        }
+        console.log('[Cocos Splines Roll LOD Gallery] '+JSON.stringify({label,scope:'runtime-level-and-detached-cpu-counts',
             cases:results,passed:results.every(r=>r.ok),visualAcceptance:'MANUAL'}));
     }
     private showRollComparison(label:string,closed:boolean,graphData:{version:number;nodes:object[];output:string}):void {

@@ -27,6 +27,8 @@ class SplineContainer extends Component {refresh(){this.refreshed=true;}}
 class SplineKnot extends Component {}
 class SplineGeometryGraphRenderer extends Component {
  // Deliberate CPU stubs: test wiring and report routing, not geometry.
+ getRenderedLodLevel(){const d=this.lodTarget.position.y-this.spline.node.children[0].position.y;return d>=44?2:d>=11?1:0;}
+ profileRollLod(){return {geometry:[0,1,2].map(level=>({level,outputs:[{vertices:100-level*20,indices:300-level*60,triangles:100-level*20}]}))};}
  profileGraph(){
   const node=JSON.parse(this.graphJson).nodes.find(n=>n.type==='transform');
   return {rollSampling:[{id:'transform',sampledSegments:node.frameRollSampling?16:2,overBudgetSegments:node.frameRollSampling?0:2}]};
@@ -40,7 +42,7 @@ class SplineGeometryGraphRenderer extends Component {
   if(!data){
    const graph=JSON.parse(this.graphJson);
    assert(graph.nodes.some(n=>n.type==='transform'));
-   assert(this.node.name.startsWith('RR')?[2,8].includes(this.samplesPerCurve):this.samplesPerCurve===32);assert.equal(this.spline?.refreshed,true);
+   assert(this.node.name.startsWith('RR')?[2,8].includes(this.samplesPerCurve):this.node.name.startsWith('Roll LOD')?this.samplesPerCurve===64:this.samplesPerCurve===32);assert.equal(this.spline?.refreshed,true);
    assert.equal(this.useGraphAsset,false);assert.equal(this.rebuildOnChange,false);
    assert(this.material);
    this.node.getComponent(MeshRenderer).mesh={positions:[1,2,3]};
@@ -227,6 +229,24 @@ for(const [i,c] of [{"id":"RR01","file":"RollQaCoarseRibbon.json","closed":false
  assert.deepEqual(JSON.parse(graph.graphJson),JSON.parse(fs.readFileSync(path.join(root,'examples/installable/GeometryGraph/RollQA',c.file),'utf8')));
  assert.equal(graph.spline.closed,c.closed);assert.equal(graph.samplesPerCurve,c.samples);
  assert.deepEqual(graph.node.scale,c.mirror?[-1,1,1]:undefined);
+}
+
+for(const [kind,file,closed,id] of [["GeometryGraphLodBankingRoad","RollLodBankingRoad.json",false,24],["GeometryGraphLodTwistedExtrude","RollLodTwistedExtrude.json",false,25],["GeometryGraphLodClosedLoop","RollLodClosedLoop.json",true,26]]){
+ const demo=new CocosSplinesExampleGalleryV2();demo.node=new Node(kind);demo.example=SplineExampleKind[kind];assert.equal(demo.example,id);
+ const start=observed.length;let report;
+ try{console.log=msg=>{if(msg.startsWith('[Cocos Splines Roll LOD Gallery] '))report=JSON.parse(msg.slice('[Cocos Splines Roll LOD Gallery] '.length));};
+  demo.start();demo.start();
+ }finally{console.log=log;}
+ assert.equal(observed.length,start+3);assert.equal(report.passed,true);
+ assert.equal(report.visualAcceptance,'MANUAL');
+ assert.deepEqual(report.cases.map(c=>c.actualLevel),[0,1,2]);
+ const preset=JSON.parse(fs.readFileSync(path.join(root,'examples/installable/GeometryGraph/RollLOD',file),'utf8'));
+ for(const [i,g] of observed.slice(start).entries()){
+  assert.deepEqual(JSON.parse(g.graphJson),preset);assert.equal(g.spline.closed,closed);
+  assert.equal(g.runtimeLod,true);assert.equal(g.lodNearDistance,10);assert.equal(g.lodFarDistance,40);
+  assert.equal(g.lodTarget.parent,g.spline.node);
+  assert.equal(g.lodTarget.position.y-g.spline.node.children[0].position.y,[0,25,70][i]);
+ }
 }
 assert(require(root+'/package.json').scripts.test.includes('example-gallery-uv-atlas-v2.test.cjs'));
 console.log('EXAMPLE UV ATLAS GALLERY V2 PASS: Play creates two Geometry Graph renderers without asset drag/drop, preserves author assets, clones Profile JSON, and keeps original enum IDs.');
