@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add 44-case Roll LOD compatibility headless matrix with glTF/material/UV/cache checks and separate native acceptance checklist.
+
 - Add seven Roll LOD compatibility Gallery modes, reusable graph/profile presets and safe 27-mode Gallery upgrade.
 
 - Explain keyed Profile LOD fallback policy, mandatory rings, key-interval reduction and sampled vertex-error first stops in Inspector diagnostics.

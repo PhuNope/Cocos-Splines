@@ -1294,6 +1294,20 @@ async function run(){
     assert.deepEqual(g.snapshotGeometryForBake(),keyedFull);
     assert.match(require(root+'/src/SplineGeometryGraphProfileReport').formatRollLodProfile(g.profileRollLod()),/Profile protected rings/);
     observer.worldPosition=new Vec3(0,0,5);g.update();assert.equal(g.getRenderedLodLevel(),0);
+    // A profile revision switches the policy without changing the graph.
+    // Quad islands must retain every ring, even while runtime LOD is far.
+    g.profileAssetA={json:{...g.profileAssetA.json,uv:{sideIslandMode:2}}};
+    g.profileAssetB={json:{...g.profileAssetB.json,uv:{sideIslandMode:2}}};
+    g.rebuild();
+    const quadFull=g.snapshotGeometryForBake(),quadCollider=c.mesh;
+    observer.worldPosition=new Vec3(0,100,5);g.update();assert.equal(g.getRenderedLodLevel(),2);
+    assert.equal(c.mesh,quadCollider);
+    const quadFar=g.snapshotGeometryAtLod(2);
+    assert.deepEqual(quadFar.outputs[0].geometry,quadFull.outputs[0].geometry);
+    assert(g.profileRollLod().levels.every(l=>l.generators[0].profile.policy==='uv-layout'));
+    const detachedQuad=quadFar.outputs[0].geometry;detachedQuad.positions[0]=999999;
+    assert.deepEqual(g.snapshotGeometryForBake(),quadFull);
+    observer.worldPosition=new Vec3(0,0,5);g.update();assert.equal(g.getRenderedLodLevel(),0);
     g.profileAssetA=null;g.profileAssetB=null;g.graphJson=JSON.stringify(graph);g.rebuild();
     const authored=JSON.parse(JSON.stringify(graph));
     authored.nodes.splice(2,0,{id:'reduce',type:'resample',input:'roll',resampleMode:2,resampleSegments:32,

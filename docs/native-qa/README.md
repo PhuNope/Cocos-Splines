@@ -701,3 +701,7 @@ Set PASS/FAIL only with notes and independent log/text/image evidence; BLOCKED n
 ## Native Roll LOD acceptance (RL01–RL10, NOT RUN)
 
 `node docs/native-qa/review-native-roll-lod.cjs init PREVIEW_BUILD.txt manifest.json` creates a NOT RUN manifest. Capture separate Open Ribbon and Closed Extrude probe logs with exact build SHA and distinct labels. Fill cpuLogs.open/closed, environment and ten manual cases using relative paths. RL01/02 PASS must cite their own matched raw log. `node docs/native-qa/review-native-roll-lod.cjs review manifest.json` independently checks all 12 observations in each raw report, fixed topology, count consistency, cleanup and evidence SHA-256; blocks duplicate logs/labels, wrong builds and missing evidence. Exit 0 READY_FOR_HUMAN_REVIEW, 1 incomplete/inconsistent, 2 malformed. No actual native origin, session independence, GPU/Physics certification or release approval. See examples/installable/GeometryGraph/RollLOD/NativeRollLodQA.md.
+
+## Roll LOD compatibility matrix (RC01–RC12, NOT RUN)
+
+See [Roll LOD compatibility QA](ROLL_LOD_COMPATIBILITY_QA.md). The Core regression suite emits a deterministic 44-case synthetic matrix (42 preset/density/metric combinations + two UV fallback cases), including glTF stream and material group checks. RC01–RC12 are separate manual native cases; do not treat synthetic success as native evidence or replace the RL01–RL10 probe review.

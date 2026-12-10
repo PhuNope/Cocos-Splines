@@ -1111,6 +1111,137 @@ try{
    assert.deepEqual(r.evaluate(p,ctx),full);assert.deepEqual(r.rollLodDiagnostics,[]);
   }
  }
+ // Cross-feature QA matrix: exact exported streams, per-slot counts,
+ // nested retention, real Core cache and invalid-context rollback.
+ // This is not native Creator import, GPU or collision-contact acceptance.
+ {
+  const {supportsRollAwareGraphLod}=require(tmp+'/Core/SplineGraphLodMath.js');
+  const {encodeBakedGltf}=require(root+'/dist/SplineGeometryMeshBake');
+  const read=f=>JSON.parse(fs.readFileSync(path.join(root,'examples/installable/GeometryGraph/RollLOD/Compatibility',f+'.json'),'utf8'));
+  const cases=[['MixedBranch',null,'mixed'],['AuthoredReduction',null,'authored'],
+   ['LinearProfile','Convex','vertex-error'],['SmoothstepProfile','Convex','vertex-error'],
+   ['StepProfile','Convex','step'],['ConcaveProfile','Concave','nonconvex'],['QuadUvProfile','Quad','uv-layout']];
+  const metrics=[
+   ['identity',[1,0,0,0,1,0,0,0,1],false],
+   ['scaled-sheared',[2,0,0,.3,.6,0,.1,.2,1.4],false],
+   ['reflected',[-1.5,0,0,.2,.75,0,0,0,1.25],true]
+  ];
+  const clone=x=>JSON.parse(JSON.stringify(x));
+  const auditExport=(geometry,id)=>{
+   const snapshot={outputs:[{outputId:'output',geometry}]},before=JSON.stringify(snapshot);
+   const encoded=encodeBakedGltf(snapshot),g=JSON.parse(encoded),buffer=Buffer.from(g.buffers[0].uri.split(',')[1],'base64');
+   assert.equal(buffer.length,g.buffers[0].byteLength,id);
+   assert.equal(g.asset.version,'2.0');assert.equal(g.meshes.length,1);
+   const readAccessor=i=>{
+    const a=g.accessors[i],view=g.bufferViews[a.bufferView],offset=(view.byteOffset??0)+(a.byteOffset??0);
+    const n=a.count*({VEC3:3,VEC2:2,SCALAR:1}[a.type]);
+    assert([5123,5126].includes(a.componentType));
+    return Array.from({length:n},(_,j)=>a.componentType===5123?buffer.readUInt16LE(offset+2*j):buffer.readFloatLE(offset+4*j));
+   };
+   const groups=new Map();
+   for(let t=0;t<geometry.indices.length/3;t++){
+    const slot=geometry.triangleMaterialSlots?.[t]??0;
+    if(!groups.has(slot))groups.set(slot,[]);
+    groups.get(slot).push(...geometry.indices.slice(t*3,t*3+3));
+   }
+   assert.deepEqual(g.materials.map(m=>m.name),[...groups.keys()].sort((a,b)=>a-b).map(slot=>'output_group_'+slot),id);
+   const primitives=g.meshes[0].primitives,attr=primitives[0].attributes;
+   assert.equal(primitives.length,groups.size,id);
+   closeArray(readAccessor(attr.POSITION),geometry.positions.map(Math.fround),1e-7);
+   closeArray(readAccessor(attr.TEXCOORD_0),geometry.uvs.map((v,i)=>Math.fround(i%2?1-v:v)),1e-7);
+   closeArray(readAccessor(attr.NORMAL),geometry.normals.map((v,i)=>{
+    const j=i-i%3;return Math.fround(v/Math.hypot(...geometry.normals.slice(j,j+3)));
+   }),1e-7);
+   for(const p of primitives){
+    const slot=Number(g.materials[p.material].name.split('_').pop());
+    assert.deepEqual(p.attributes,attr);assert.deepEqual(readAccessor(p.indices),groups.get(slot),id);
+   }
+   assert.equal(JSON.stringify(snapshot),before,id);
+   assert.equal(encodeBakedGltf(snapshot),encoded,id);
+  };
+  const tuples=m=>new Set(Array.from({length:m.positions.length/3},(_,i)=>JSON.stringify([
+    ...m.positions.slice(i*3,i*3+3),...m.uvs.slice(i*2,i*2+2)])));
+  const results=[];
+  for(const [file,profile,policy] of cases)for(const density of [65,257])for(const [metric,linear,mirror] of metrics){
+   const id=[file,density,metric].join('/'),raw=read(file),ctx={...context(line(density).map(f=>mirror?reflectFrame(f):f),false,id),worldUvLinear:linear};
+   if(profile){
+    const a=read(profile+'A'),b=read(profile+'B');
+    const uv=profile==='Quad'?a.uv:{uMetersPerRepeat:.5,uWorldSpace:true,sideIslandMode:1};
+    Object.assign(ctx,{profileSources:[a.points,b.points],profileUVs:[uv,uv],profileRevisions:[profile+'A',profile+'B']});
+    const extrude=raw.nodes.find(n=>n.type==='extrude');
+    // Side-band material mapping is deterministic at every LOD.
+    extrude.profileMaterials={outer:0,edgeSlots:a.points.map((_,i)=>i%2)};
+   }
+   const plan=compileGeometryGraph(raw),runner=new GeometryGraphRunner(),sourceBefore=JSON.stringify(ctx),graphBefore=JSON.stringify(raw);
+   assert(supportsRollAwareGraphLod(plan.nodes),id);
+   const meshes=[],reports=[];
+   for(const level of [0,1,2]){
+    const input=level?{...ctx,rollLodLevel:level}:ctx;
+    const m=runner.evaluate(plan,input);
+    const evidence={roll:runner.rollLodDiagnostics,ordinary:runner.ordinaryLodDiagnostics,authored:runner.rollReductionDiagnostics};
+    assert.deepEqual(m,new GeometryGraphRunner().evaluate(plan,input),id);
+    assert.deepEqual(runner.evaluate(plan,input),m,id);
+    assert.equal(runner.metrics.computed,0,id);assert.equal(runner.metrics.reused,plan.nodes.length,id);
+    assert.deepEqual(runner.rollLodDiagnostics,evidence.roll,id);
+    const detached=runner.evaluate(plan,input);detached.positions[0]=999999;
+    assert.deepEqual(runner.evaluate(plan,input),m,id);
+    const stats=runner.getMeshStatistics('output');
+    assert.deepEqual(stats,{id:'output',vertices:m.positions.length/3,indices:m.indices.length,triangles:m.indices.length/3},id);
+    assert(m.positions.every(Number.isFinite)&&m.normals.every(Number.isFinite)&&m.uvs.every(Number.isFinite),id);
+    assert.equal(m.normals.length,m.positions.length);assert.equal(m.uvs.length,m.positions.length/3*2);
+    assert(m.indices.every(i=>Number.isInteger(i)&&i>=0&&i<m.positions.length/3),id);
+    auditExport(m,id+'/LOD'+level);
+    if(profile){
+     assert.equal(m.triangleMaterialSlots.length,m.indices.length/3);
+     assert.deepEqual([...new Set(m.triangleMaterialSlots)].sort(),[0,1],id);
+    }
+    if(level){
+     const g=evidence.roll[0];assert(g,id);
+     if(profile)assert.equal(g.profile.policy,policy,id);
+     if(policy==='mixed')assert.deepEqual(evidence.ordinary.map(d=>d.id),['tube'],id);
+     if(policy==='authored'){
+      const a=evidence.authored[0];assert(a,id);
+      for(const s of g.stages){
+       assert.equal(s.referenceRings,a.referenceRings,id);
+       if(a.removedRings)assert.equal(s.limits.position,.005,id);
+      }
+     }
+    }
+    meshes.push(m);reports.push(evidence);
+   }
+   const [full,mid,far]=meshes;
+   assert(far.indices.length<=mid.indices.length&&mid.indices.length<=full.indices.length,id);
+   assert.deepEqual(reports[1].roll[0].stages[0],reports[2].roll[0].stages[0],id);
+   const a=tuples(full),b=tuples(mid),d=tuples(far);
+   assert([...b].every(x=>a.has(x))&&[...d].every(x=>b.has(x)),id+' retained position/UV tuples');
+   if(policy==='uv-layout'){assert.deepEqual(mid,full,id);assert.deepEqual(far,full,id);}
+   // The matrix changes without a revision change. A warm cached far
+   // result must never survive invalid metric or stale valid metric.
+   assert.throws(()=>runner.evaluate(plan,{...ctx,rollLodLevel:2,worldUvLinear:[0,0,0,0,1,0,0,0,1]}),/world linear matrix/i);
+   assert.deepEqual(runner.rollLodDiagnostics,reports[2].roll,id);
+   assert.deepEqual(runner.evaluate(plan,{...ctx,rollLodLevel:2}),far,id);
+   const changed={...ctx,rollLodLevel:2,worldUvLinear:[1.3,0,0,.1,.8,0,0,.1,1]};
+   assert.deepEqual(runner.evaluate(plan,changed),new GeometryGraphRunner().evaluate(plan,changed),id);
+   assert(runner.metrics.computed>0,id);
+   assert.deepEqual(runner.evaluate(plan,ctx),full,id);
+   assert.deepEqual(runner.rollLodDiagnostics,[]);assert.deepEqual(runner.ordinaryLodDiagnostics,[]);
+   assert.equal(JSON.stringify(ctx),sourceBefore,id);assert.equal(JSON.stringify(raw),graphBefore,id);
+   results.push({id,policy,triangles:meshes.map(m=>m.indices.length/3),native:false});
+  }
+  // Atlas and per-triangle unwrap must not change streams with LOD.
+  for(const [name,uv] of [['atlas',{sideIslandMode:1,atlasPacking:true}],['triangle',{triangleUnwrap:true}]]){
+   const raw=read('SmoothstepProfile'),plan=compileGeometryGraph(raw),a=read('ConvexA'),b=read('ConvexB');
+   const ctx={...context(line(65),false,name),profileSources:[a.points,b.points],profileUVs:[uv,uv],profileRevisions:[name+'A',name+'B']};
+   const r=new GeometryGraphRunner(),full=r.evaluate(plan,ctx);
+   for(const level of [1,2]){
+    const m=r.evaluate(plan,{...ctx,rollLodLevel:level});assert.deepEqual(m,full,name);
+    assert.equal(r.rollLodDiagnostics[0].profile.policy,'uv-layout',name);auditExport(m,name);
+   }
+   results.push({id:name,policy:'uv-layout',triangles:Array(3).fill(full.indices.length/3),native:false});
+  }
+  assert.equal(results.length,44);
+  console.log('ROLL LOD COMPATIBILITY MATRIX '+JSON.stringify({schema:'cocos-splines-roll-lod-headless-v1',cases:results,nativeAcceptance:'NOT_RUN'}));
+ }
  // Native QA presets: real Core stream checks on straight and closed
  // synthetic frames; the Gallery test separately covers scene wiring.
  {
