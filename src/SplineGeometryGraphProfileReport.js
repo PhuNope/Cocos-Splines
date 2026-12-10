@@ -141,12 +141,14 @@ function formatRollLodProfile(input){
   for(const g of level.generators){
    if(!g||typeof g.id!=='string'||!idPattern.test(g.id)||ids.has(g.id)||g.level!==level.level||
       !intRange(g.inputRings,2,1025)||!intRange(g.outputRings,2,g.inputRings)||
-      !Array.isArray(g.stages)||g.stages.length!==level.level)bad();
+      !Array.isArray(g.stages)||g.stages.length!==level.level||
+      (g.profileProtectedRings!==undefined&&!intRange(g.profileProtectedRings,2,g.outputRings)))bad();
    ids.add(g.id);
    for(const [i,r] of g.stages.entries()){
     const previous=g.stages[i-1];
     if(!validReduction(r,new Set([g.id]))||
        r.inputRings!==(previous?previous.outputRings:g.inputRings)||!intRange(r.referenceRings,g.inputRings,1025)||(previous&&r.referenceRings!==previous.referenceRings)||
+       (g.profileProtectedRings!==undefined&&(r.referenceRings!==g.inputRings||r.outputRings<g.profileProtectedRings))||
        ![3,4].some(min=>r.requestedSegments===Math.max(min,Math.ceil((g.inputRings-1)/(i===0?2:4))))||
        !errorKeys.every(k=>r.configuredLimits[k]===defaults[k]&&
          (r.referenceRings===g.inputRings?r.limits[k]===defaults[k]:r.limits[k]<=defaults[k])&&
@@ -164,8 +166,9 @@ function formatRollLodProfile(input){
   'Generator | Full rings | LOD1 rings | LOD2 rings'];
  for(const m of medium.generators){
   const f=byId.get(m.id);
-  if(!f||m.inputRings!==f.inputRings||f.outputRings>m.outputRings||!sameStage(m.stages[0],f.stages[0]))bad();
+  if(!f||m.inputRings!==f.inputRings||f.outputRings>m.outputRings||f.profileProtectedRings!==m.profileProtectedRings||!sameStage(m.stages[0],f.stages[0]))bad();
   lines.push(m.id+' | '+m.inputRings+' | '+m.outputRings+' | '+f.outputRings);
+  if(m.profileProtectedRings!==undefined)lines.push('  Profile protected rings: '+m.profileProtectedRings+' (full sampled key brackets and changing sections; included in keyOrCoincident stops).');
   if(m.stages[0].referenceRings>m.inputRings){
    const l=m.stages[0].limits;
    lines.push('  Authored reduction reference: '+m.stages[0].referenceRings+' rings | already removed '+(m.stages[0].referenceRings-m.inputRings)+' before LOD0');

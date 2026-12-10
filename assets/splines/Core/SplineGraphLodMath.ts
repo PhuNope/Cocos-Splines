@@ -61,7 +61,8 @@ export function supportsGraphLod(nodes:ReadonlyArray<{type:string}>):boolean{
  * and nonvarying Transform can run before or after it. A terminal chain
  * of authored Reduce Roll Rings is allowed only with limits no looser than
  * implicit defaults. Other path changes after a reducer, uniform
- * resampling, changing profiles and external geometry remain excluded.
+ * resampling and external geometry remain excluded. Keyed profiles are
+ * allowed only on adaptive branches without authored reduction history.
  * Accept compiled nodes; dependency lookup does not depend on array order. */
 export function supportsRollAwareGraphLod(nodes:ReadonlyArray<GeometryGraphNode>):boolean{
     const pathOps=new Set(['offset','width','reverse']);
@@ -82,8 +83,9 @@ export function supportsRollAwareGraphLod(nodes:ReadonlyArray<GeometryGraphNode>
     if(!meshes.length)return false;
     let protectedGenerators=0;
     const eligible=meshes.every(n=>{
-        if(n.type==='extrude'&&(n.profileKeys!==undefined||(n.profileInterpolation??0)!==0))return false;
-        let input=n.input,rolls=0,ordinary=true,terminal=true;
+        const keyed=n.type==='extrude'&&n.profileKeys!==undefined;
+        if(n.type==='extrude'&&!keyed&&(n.profileInterpolation??0)!==0)return false;
+        let input=n.input,rolls=0,ordinary=!keyed,terminal=true;
         const visited=new Set<string>();
         while(input!==undefined){
             if(visited.has(input))return false;
@@ -96,7 +98,7 @@ export function supportsRollAwareGraphLod(nodes:ReadonlyArray<GeometryGraphNode>
             if(authoredReducer(p)){
                 // Walking backwards: only a contiguous suffix directly
                 // upstream of the generator may have authored reductions.
-                if(!terminal||rolls!==0)return false;
+                if(keyed||!terminal||rolls!==0)return false;
                 ordinary=false;
             }else{
                 terminal=false;

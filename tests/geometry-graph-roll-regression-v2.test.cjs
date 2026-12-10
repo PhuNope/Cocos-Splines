@@ -953,7 +953,58 @@ try{
    const plain=JSON.parse(JSON.stringify(multi));plain.nodes=plain.nodes.filter(n=>n.id!=='transform');plain.nodes.find(n=>n.id==='geometry').input='source';
    assert(!supportsRollAwareGraphLod(plain.nodes));assert(supportsGraphLod(plain.nodes));
   const prof=raw({...generators[2],profileKeys:[{progress:0,slot:0},{progress:1,slot:1}]});
-  assert.equal(supportsRollAwareGraphLod(prof.nodes),false);
+  assert.equal(supportsRollAwareGraphLod(prof.nodes),true);
+  // Keep exact sampled profile sections, including narrow transitions and
+  // inserted key/midpoint frames. Reduce only constant profile regions.
+  {
+   const square=[{x:-.5,y:-.5},{x:.5,y:-.5},{x:.5,y:.5},{x:-.5,y:.5}];
+   const wide=square.map(p=>({x:p.x*1.5,y:p.y*.7}));
+   const profileKeys=[{progress:0,slot:0},{progress:.35,slot:0},{progress:.4,slot:1},{progress:.75,slot:1},{progress:1,slot:0}];
+   const tuples=m=>new Set(Array.from({length:m.positions.length/3},(_,i)=>JSON.stringify([...m.positions.slice(i*3,i*3+3),...m.uvs.slice(i*2,i*2+2)])));
+   for(const closed of [false,true])for(const mode of [0,1,2]){
+    const data=raw({...generators[2],capEnds:false,profileKeys,profileInterpolation:mode},
+      [{progress:0,degrees:0},{progress:1,degrees:closed?360:90}]);
+    const p=compileGeometryGraph(data),rr=new GeometryGraphRunner();
+    const c={...context(closed?loop(257):line(257),closed,'keyed-'+closed+'-'+mode),
+      profileSources:[square,wide],profileRevisions:['square','wide']};
+    assert(supportsRollAwareGraphLod(p.nodes));
+    const a=rr.evaluate(p,c),b=rr.evaluate(p,{...c,rollLodLevel:1}),md=rr.rollLodDiagnostics[0];
+    const f=rr.evaluate(p,{...c,rollLodLevel:2}),fd=rr.rollLodDiagnostics[0];
+    assert.equal(md.inputRings,a.ringCount);assert.equal(fd.outputRings,f.ringCount);
+    assert(md.profileProtectedRings>=2&&md.profileProtectedRings<=f.ringCount);
+    assert.equal(fd.profileProtectedRings,md.profileProtectedRings);
+    assert(f.ringCount<=b.ringCount&&b.ringCount<=a.ringCount);
+    if(!closed)assert(f.ringCount<a.ringCount);
+    assert.deepEqual(fd.stages[0],md.stages[0]);
+    const at=tuples(a),bt=tuples(b);assert([...bt].every(x=>at.has(x)));assert([...tuples(f)].every(x=>bt.has(x)));
+    // Independently require full sampled rings of every morph interval,
+    // or the neighboring Step rings at each key, via the retained V values.
+    const vs=m=>Array.from({length:m.ringCount},(_,i)=>m.uvs[i*4+1]);
+    const av=vs(a),fv=new Set(vs(f)),span=av[av.length-1]-av[0];
+    for(let i=1;i<profileKeys.length;i++){
+     const lo=profileKeys[i-1],hi=profileKeys[i];
+     if(lo.slot===hi.slot)continue;
+     if(mode!==0)for(const v of av)if((v-av[0])/span>=lo.progress-1e-9&&(v-av[0])/span<=hi.progress+1e-9)assert(fv.has(v));
+     const j=av.findIndex(v=>(v-av[0])/span>=hi.progress-1e-10);
+     if(j>0){assert(fv.has(av[j]));if(mode===0)assert(fv.has(av[j-1]));}
+    }
+    if(closed)seamAudit(f,'extrude');
+    assert.deepEqual(rr.evaluate(p,{...c,rollLodLevel:2}),f);assert.deepEqual(rr.rollLodDiagnostics,[fd]);
+    const uv={sideIslandMode:2};
+    const islands={...c,profileUVs:[uv,uv],profileRevisions:['square-islands','wide-islands']};
+    const fullIslands=rr.evaluate(p,islands),farIslands=rr.evaluate(p,{...islands,rollLodLevel:2});
+    assert.deepEqual(farIslands,fullIslands);
+    assert.equal(rr.rollLodDiagnostics[0].profileProtectedRings,fullIslands.ringCount);
+    assert.deepEqual(rr.evaluate(p,c),a);
+    const authored=JSON.parse(JSON.stringify(data));
+    authored.nodes.splice(2,0,{id:'reducer',type:'resample',input:'transform',resampleMode:2,resampleSegments:64});
+    authored.nodes.find(n=>n.id==='geometry').input='reducer';assert(!supportsRollAwareGraphLod(authored.nodes));
+   }
+   const ordinaryKeyed=JSON.parse(JSON.stringify(multi));
+   ordinaryKeyed.nodes.find(n=>n.id==='tube').type='extrude';
+   const ordinary=ordinaryKeyed.nodes.find(n=>n.id==='tube');delete ordinary.radius;ordinary.profileKeys=profileKeys;
+   assert(!supportsRollAwareGraphLod(ordinaryKeyed.nodes));
+  }
  }
  // Installed Roll LOD presets exercise real Core reduction, not Gallery mocks.
  {

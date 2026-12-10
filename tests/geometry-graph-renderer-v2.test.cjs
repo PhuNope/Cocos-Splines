@@ -1279,6 +1279,22 @@ async function run(){
     assert.match(require(root+'/src/SplineGeometryGraphProfileReport').formatRollLodProfile(g.profileRollLod()),/Output total/);
     observer.worldPosition=new Vec3(0,0,5);g.update();assert.equal(g.getRenderedLodLevel(),0);
     g.graphJson=JSON.stringify(graph);g.rebuild();
+    const keyed=JSON.parse(JSON.stringify(graph));
+    const road=keyed.nodes.find(n=>n.id==='road');
+    road.type='extrude';delete road.thickness;delete road.endWidth;delete road.cornerMode;
+    road.profileKeys=[{progress:0,slot:0},{progress:.4,slot:0},{progress:.5,slot:1},{progress:1,slot:1}];road.profileInterpolation=1;
+    const points=[{x:-.5,y:-.5},{x:.5,y:-.5},{x:.5,y:.5},{x:-.5,y:.5}];
+    g.profileAssetA={json:{format:'cocos-splines/profile',version:1,points}};
+    g.profileAssetB={json:{format:'cocos-splines/profile',version:1,points:points.map(p=>({x:p.x*1.2,y:p.y*.8}))}};
+    g.graphJson=JSON.stringify(keyed);g.rebuild();
+    const keyedFull=g.snapshotGeometryForBake(),keyedCollider=c.mesh;
+    observer.worldPosition=new Vec3(0,100,5);g.update();assert.equal(g.getRenderedLodLevel(),2);
+    assert.equal(c.mesh,keyedCollider);
+    assert.deepEqual(out.mesh.data.indices,g.snapshotGeometryAtLod(2).outputs[0].geometry.indices);
+    assert.deepEqual(g.snapshotGeometryForBake(),keyedFull);
+    assert.match(require(root+'/src/SplineGeometryGraphProfileReport').formatRollLodProfile(g.profileRollLod()),/Profile protected rings/);
+    observer.worldPosition=new Vec3(0,0,5);g.update();assert.equal(g.getRenderedLodLevel(),0);
+    g.profileAssetA=null;g.profileAssetB=null;g.graphJson=JSON.stringify(graph);g.rebuild();
     const authored=JSON.parse(JSON.stringify(graph));
     authored.nodes.splice(2,0,{id:'reduce',type:'resample',input:'roll',resampleMode:2,resampleSegments:32,
       resamplePositionTolerance:.005});

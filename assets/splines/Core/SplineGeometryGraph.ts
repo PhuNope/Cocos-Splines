@@ -785,6 +785,8 @@ export interface GeometryOrdinaryLodDiagnostic {
 export interface GeometryRollLodDiagnostic {
     id:string;level:1|2;inputRings:number;outputRings:number;
     stages:GeometryRollReductionDiagnostic[];
+    /** Mandatory profile sample rings, including protected UV layouts. */
+    profileProtectedRings?:number;
 }
 function copyRollReduction(report:GeometryRollReductionDiagnostic):GeometryRollReductionDiagnostic{
     return {...report,stops:{...report.stops},maxAccepted:{...report.maxAccepted},
@@ -807,7 +809,7 @@ function intersectReductionLimits(a:GeometryRollReductionErrors,b:Readonly<Geome
         widthFactor:Math.min(a.widthFactor,b.widthFactor)};
 }
 const reductionErrors=():GeometryRollReductionErrors=>({travelDegrees:0,position:0,directionDegrees:0,magnitudeRelative:0,widthFactor:0});
-function reduceRollRings(source:GraphPath,node:GeometryGraphNode,linear?:ReadonlyArray<number>):{path:GraphPath;report:GeometryRollReductionDiagnostic}{
+function reduceRollRings(source:GraphPath,node:GeometryGraphNode,linear?:ReadonlyArray<number>,extraMandatory?:ReadonlySet<GraphFrame>):{path:GraphPath;report:GeometryRollReductionDiagnostic}{
     if(source.varyingRoll!=='adaptive')
         throw Error('Geometry Graph Reduce Roll Rings requires a varying Adaptive Roll upstream.');
     const count=node.resampleSegments??32,frames=source.frames,last=frames.length-1;
@@ -837,7 +839,7 @@ function reduceRollRings(source:GraphPath,node:GeometryGraphNode,linear?:Readonl
         throw Error('Geometry Graph Reduce Roll Rings requires coincident closed-loop endpoints.');
     const maxGap=Math.ceil(last/count);
     function protectedRings(list:ReadonlyArray<GraphFrame>):boolean[]{
-        const mandatory=list.map((f,i)=>i===0||i===list.length-1||f.rollProvenance!.keyIndex>=0);
+        const mandatory=list.map((f,i)=>i===0||i===list.length-1||f.rollProvenance!.keyIndex>=0||extraMandatory?.has(f)===true);
         for(let i=1;i<list.length;i++){
             const a=list[i-1],b=list[i];
             if(b.distance<=a.distance||chord(a.position,b.position)<=1e-9)
@@ -954,17 +956,18 @@ function reduceOrdinaryMixedLodPath(source:GraphPath,id:string,level:1|2):{path:
     const medium=subset(source.frames,target(2)),frames=level===1?medium:subset(medium,target(4));
     return {path:{...source,frames},report:{id,level,inputRings:source.frames.length,outputRings:frames.length,closed:source.closed}};
 }
-function reduceRollLodPath(source:GraphPath,id:string,level:1|2,linear?:ReadonlyArray<number>):{path:GraphPath;report:GeometryRollLodDiagnostic}{
+function reduceRollLodPath(source:GraphPath,id:string,level:1|2,linear?:ReadonlyArray<number>,profileMandatory?:ReadonlySet<GraphFrame>):{path:GraphPath;report:GeometryRollLodDiagnostic}{
     // Targets are relative to the authored LOD0 path; the reducer inherits
     // the original reference and stricter limits, never a fresh budget.
     if(source.reductionHistory?.blocked)throw Error('Geometry Graph Roll LOD cannot use blocked reduction history.');
     const segments=source.frames.length-1,minimum=source.closed?4:3;
     const target=(divisor:number)=>Math.min(1024,Math.max(minimum,Math.ceil(segments/divisor)));
-    const medium=reduceRollRings(source,{id,type:'resample',resampleMode:2,resampleSegments:target(2)},linear);
-    const far=level===2?reduceRollRings(medium.path,{id,type:'resample',resampleMode:2,resampleSegments:target(4)},linear):undefined;
+    const medium=reduceRollRings(source,{id,type:'resample',resampleMode:2,resampleSegments:target(2)},linear,profileMandatory);
+    const far=level===2?reduceRollRings(medium.path,{id,type:'resample',resampleMode:2,resampleSegments:target(4)},linear,profileMandatory):undefined;
     const path=far?.path??medium.path;
     return {path,report:{id,level,inputRings:source.frames.length,outputRings:path.frames.length,
-        stages:far?[medium.report,far.report]:[medium.report]}};
+        stages:far?[medium.report,far.report]:[medium.report],
+        ...(profileMandatory?{profileProtectedRings:profileMandatory.size}:{})}};
 }
 function resamplePath(source:GraphPath,node:GeometryGraphNode,linear?:ReadonlyArray<number>):GraphPath{
     if(node.resampleMode===1)return preserveResampleRings(source,node.resampleSegments??32,linear);
@@ -1094,6 +1097,29 @@ function sampleProfileKeys(node:GeometryGraphNode,source:GraphPath,context:Geome
         return interpolateGraphProfile(from,to,t);
     });
     return {frames,sections};
+}
+/** Freeze the exact full-resolution profile sampling before reducing.
+ * A changing pair of sections is never merged across: Step brackets and
+ * every sampled morph interval retain both ends. Keep key brackets even
+ * when the adjacent slots agree. Span-dependent UV layouts keep all rings.
+ * Identity of section objects is conservative: interpolation may allocate
+ * distinct but equal polygons; that can only prevent extra reduction. */
+function protectProfileLodRings(node:GeometryGraphNode,frames:GraphFrame[],sections:ReadonlyArray<GraphAuthoredProfile>):Set<GraphFrame>{
+    const mandatory=new Set<GraphFrame>();
+    const uv=sections[0].uv;
+    if(uv?.sideIslandMode===2||uv?.atlasPacking===true||uv?.triangleUnwrap===true)return new Set(frames);
+    for(let i=1;i<frames.length;i++)if(sections[i]!==sections[i-1]){
+        mandatory.add(frames[i-1]);mandatory.add(frames[i]);
+    }
+    const first=frames[0].distance,span=frames[frames.length-1].distance-first;
+    for(const key of node.profileKeys!){
+        const distance=first+span*key.progress;
+        let i=frames.findIndex(f=>f.distance>=distance);
+        if(i<0)i=frames.length-1;
+        mandatory.add(frames[i]);
+        if(i>0)mandatory.add(frames[i-1]);
+    }
+    return mandatory;
 }
 const meshCopy=(data:RoadGeometry):RoadGeometry=>({
     positions:data.positions.slice(),normals:data.normals.slice(),
@@ -1606,11 +1632,26 @@ export class GeometryGraphRunner {
                 assertRollDownstreamSafe(node,source,secondaryPath);
                 let rollLodReport:GeometryRollLodDiagnostic|undefined;
                 let ordinaryLodReport:GeometryOrdinaryLodDiagnostic|undefined;
+                let profileLodSections:ReadonlyArray<GraphAuthoredProfile>|undefined;
                 if(rollLodGenerator){
                     if(source?.kind!=='path')throw Error('Geometry Graph Roll LOD lost path input.');
                     if(source.varyingRoll==='adaptive'){
-                        const result=reduceRollLodPath(source,node.id,rollLod!,context.worldUvLinear);
-                        source=result.path;rollLodReport=result.report;
+                        if(node.type==='extrude'&&node.profileKeys){
+                            if(source.reductionHistory)throw Error('Geometry Graph keyed Profile LOD cannot combine authored reduction history.');
+                            const sampled=sampleProfileKeys(node,source,context);
+                            const mandatory=protectProfileLodRings(node,sampled.frames,sampled.sections);
+                            const byFrame=new Map(sampled.frames.map((f,i)=>[f,sampled.sections[i]]));
+                            const result=reduceRollLodPath({...source,frames:sampled.frames},node.id,rollLod!,context.worldUvLinear,mandatory);
+                            source=result.path;rollLodReport=result.report;
+                            profileLodSections=result.path.frames.map(f=>{
+                                const section=byFrame.get(f);
+                                if(!section)throw Error('Geometry Graph Profile LOD lost a sampled section.');
+                                return section;
+                            });
+                        }else{
+                            const result=reduceRollLodPath(source,node.id,rollLod!,context.worldUvLinear);
+                            source=result.path;rollLodReport=result.report;
+                        }
                     }else if(source.varyingRoll===undefined){
                         const result=reduceOrdinaryMixedLodPath(source,node.id,rollLod!);
                         source=result.path;ordinaryLodReport=result.report;
@@ -1757,7 +1798,9 @@ export class GeometryGraphRunner {
                     let authoredOuterHoles:ReadonlyArray<ReadonlyArray<ReadonlyArray<Readonly<GraphProfilePoint>>>>|undefined;
                     let profileSections:ReadonlyArray<GraphAuthoredProfile>|undefined;
                     let extrusionFrames=source.frames;
-                    if(node.profileKeys){
+                    if(profileLodSections){
+                        profileSections=profileLodSections;
+                    }else if(node.profileKeys){
                         const sampled=sampleProfileKeys(node,source,context);
                         extrusionFrames=sampled.frames;profileSections=sampled.sections;
                     }else if(node.profileSlot!==undefined){

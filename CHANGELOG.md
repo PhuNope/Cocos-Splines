@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Support conservative adaptive keyed Extrude LOD with exact sampled profile sections, protected transitions and UV-layout preservation.
+
 - Support conservative terminal authored Reduce Roll Rings chains in visual/export LOD with cumulative sampled references and inherited stricter limits.
 
 - Support mixed adaptive Roll and simple ordinary generator branches with independent nested LOD subsets, full shared sources and separate diagnostics.

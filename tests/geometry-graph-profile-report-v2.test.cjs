@@ -106,6 +106,15 @@ for(const change of [
  p=>p.levels[0].generators[0].stages[0].limits.position=.02,
  p=>p.levels[1].generators[0].stages[0].configuredLimits.position=.005
 ]){const bad=JSON.parse(JSON.stringify(authored));change(bad);assert.throws(()=>formatRollLodProfile(bad),/Invalid/);}
+const keyed=JSON.parse(JSON.stringify(lod));
+for(const l of keyed.levels)l.generators[0].profileProtectedRings=10;
+assert.match(formatRollLodProfile(keyed),/Profile protected rings: 10/);
+for(const change of [
+ p=>p.levels[0].generators[0].profileProtectedRings=1,
+ p=>p.levels[1].generators[0].profileProtectedRings=18,
+ p=>delete p.levels[0].generators[0].profileProtectedRings,
+ p=>p.levels[1].generators[0].profileProtectedRings=11
+]){const bad=JSON.parse(JSON.stringify(keyed));change(bad);assert.throws(()=>formatRollLodProfile(bad),/Invalid/);}
 const lodBefore=JSON.stringify(lod);
 for(const edit of [
  p=>p.levels.reverse(),p=>p.levels[0].generators.push(p.levels[0].generators[0]),
