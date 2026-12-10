@@ -22,6 +22,19 @@ export type RouteControllerState='idle'|'traveling'|'dwelling'|'retrying'|'pause
 interface Waypoint {spline:SplineContainer;progress:number;dwellSeconds:number;arrivalDirection?:1|-1}
 export type DirectionalItineraryStartResult={status:'started'|'rejected';message:string;order:number[]};
 type OrderPreview=OptimizedItineraryPreview<SplineContainer>;
+/** Observational snapshot of the committed suffix, not a new recommendation. */
+export interface RemainingItineraryPreview{
+    state:'traveling'|'dwelling'|'retrying'|'paused';
+    phase:'traveling'|'dwelling'|'retrying';
+    currentWaypointIndex:number;
+    repeat:boolean;
+    waitingForTraffic:boolean;
+    currentDwellSeconds:number;
+    retryRemainingSeconds:number;
+    waypointIndices:number[];
+    requiredArrivalDirections:(1|-1|null)[];
+    preview:ItineraryPreview<SplineContainer>;
+}
 export type WaypointOrderApplyResult={status:'applied'|'unchanged'|'rejected';message:string;order:number[]};
 interface OrderSnapshot{
     follower:SplineAnimate;source:SplineContainer;progress:number;direction:1|-1;
@@ -131,6 +144,52 @@ export class SplineRouteController extends Component {
     public previewItinerary(startIndex=0):ItineraryPreview<SplineContainer>{
         const f=this.follower;if(!this.live(f)||!active(f.currentSpline))throw Error('Route preview requires an active follower source.');
         return this.preview(f,Array.from(this.waypoints,w=>this.readWaypoint(w)),startIndex,this.repeat);
+    }
+    /** Read the committed suffix from the current follower pose, even if
+     * authored rows changed after start. No new cycle, optimization, traffic
+     * admission, lease or command. Dwell already in progress is separate;
+     * preview.dwellSeconds is the reachable future-leg dwell total only. */
+    public previewRemainingItinerary():RemainingItineraryPreview{
+        const f=this.driven,state=this.stateValue,phase=state==='paused'?this.pausedFrom:state;
+        if(EDITOR_NOT_IN_PREVIEW||!this.live(f)||this.follower!==f||!this.ownsCommand()||
+           !active(f.currentSpline)||!(state==='traveling'||state==='dwelling'||state==='retrying'||state==='paused')||
+           !(phase==='traveling'||phase==='dwelling'||phase==='retrying'))
+            throw Error('Remaining itinerary preview requires an active owned runtime route.');
+        const itinerary=this.itinerary,index=this.index,w=itinerary[index];
+        const source=f.currentSpline,progress=f.currentProgress,direction=f.travelDirection;
+        const dwell=this.remaining,retry=this.retryRemaining,waiting=!!f.isWaitingForTraffic;
+        const arrived=f.routeArrived,playing=f.isPlaying,costSpace=f.routeCostSpace===RouteCostSpace.World?'world':'local';
+        const execution=this.executionOrder,repeat=this.repeatSnapshot,policy=[f.routeCostSpace,f.routeTransferPenalty,f.routeMaxWorldGap];
+        if(!w||!Number.isFinite(progress)||progress<0||progress>1||(direction!==1&&direction!==-1))
+            throw Error('Invalid active itinerary pose.');
+        if(phase==='dwelling'&&(!arrived||playing||source!==w.spline||Math.abs(progress-w.progress)>1e-8||
+           (w.arrivalDirection!==undefined&&direction!==w.arrivalDirection)))
+            throw Error('Active itinerary arrival changed during dwell.');
+        const first=index+(phase==='dwelling'?1:0),suffix=itinerary.slice(first);
+        const waypointIndices=suffix.map((_,i)=>execution?.[first+i]??first+i);
+        const requiredArrivalDirections=suffix.map(row=>row.arrivalDirection??null);
+        let queryIndex=0;
+        const preview:ItineraryPreview<SplineContainer>=suffix.length?
+            previewSplineItinerary({spline:source,progress},direction,suffix,0,false,costSpace,(from,dir,to)=>{
+                const row=suffix[queryIndex++];
+                if(!active(to.spline))return {status:'invalid',message:'Committed waypoint is no longer available.',route:null};
+                const d=f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress,row.arrivalDirection);
+                if(d.status==='reachable'&&d.route&&row.arrivalDirection!==undefined&&
+                    (d.route.steps[d.route.steps.length-1]?.direction??dir)!==row.arrivalDirection)
+                    return {status:'invalid',message:'Planner returned wrong committed arrival direction.',route:null};
+                return d;
+            }):{status:'reachable',message:'No further waypoints in the committed suffix.',costSpace,distance:0,cost:0,switchCount:0,dwellSeconds:0,legs:[]};
+        if(this.driven!==f||this.follower!==f||!this.ownsCommand()||this.itinerary!==itinerary||this.executionOrder!==execution||
+           this.index!==index||this.stateValue!==state||this.repeatSnapshot!==repeat||(state==='paused'&&this.pausedFrom!==phase)||
+           f.currentSpline!==source||f.currentProgress!==progress||f.travelDirection!==direction||
+           f.routeArrived!==arrived||f.isPlaying!==playing||!!f.isWaitingForTraffic!==waiting||
+           this.remaining!==dwell||this.retryRemaining!==retry||
+           !policy.every((v,i)=>Object.is(v,[f.routeCostSpace,f.routeTransferPenalty,f.routeMaxWorldGap][i])))
+            throw Error('Active itinerary changed during remaining preview.');
+        preview.legs.forEach((leg,i)=>{leg.waypointIndex=waypointIndices[i];});
+        return {state,phase,currentWaypointIndex:execution?.[index]??index,repeat,waitingForTraffic:waiting,
+            currentDwellSeconds:phase==='dwelling'?dwell:0,retryRemainingSeconds:phase==='retrying'?retry:0,
+            waypointIndices,requiredArrivalDirections,preview};
     }
     /** Bounded authoring-only guide; never depends on the live follower pose
      * or an active command. Optimized recommendations use the explicit API. */

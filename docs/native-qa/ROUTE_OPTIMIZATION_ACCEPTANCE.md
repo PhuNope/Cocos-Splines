@@ -62,3 +62,18 @@ policy, first-arrival termination, distance, transfer penalty and aggregates.
 The world metric oracle is limited to the explicitly linear fixture arcs, not
 an independent validation of arbitrary sampled world arc interpolation. The
 128-waypoint fixture includes actual empty intermediate legs and a seam return.
+
+## Runtime committed suffix diagnostics
+
+During an owned active itinerary, call `route.previewRemainingItinerary()`.
+It returns the live state/phase, original committed waypoint indices, required
+arrival directions (null for ordinary routes), current dwell and retry time
+separately, traffic-wait flag, and a detached route preview of the remaining
+visits in this pass. Already-arrived dwell is not re-counted as a future leg.
+Repeat does not append another cycle. Editing authored rows after start does
+not change this diagnostic's committed order. No movement, retry, admission
+or reoptimization is triggered; cost is a current static planner estimate,
+not an ETA. Idle/completed/failed/unowned commands and stale pose are rejected.
+RO11 (NOT RUN): inspect during travel, signal wait, pause, dwell, retry and final
+dwell; verify state/clock/queue and authored rows are unchanged and all
+remaining directions match the committed plan.

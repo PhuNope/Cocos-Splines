@@ -407,6 +407,51 @@ try{
    assert(r.startRoute(1));assert.equal(r.waypointIndex,1);assert.equal(r.waypointArrivalDirection,null);r.stopRoute();
   }
 
+  // Remaining preview reads the active committed order, not edited authored
+  // rows, and never changes commands, retry clocks, dwell or traffic waits.
+  {
+   const f=new SplineAnimate(),r=new SplineRouteController(),first=new SplineContainer(),second=new SplineContainer();
+   first.requiredDirection=-1;second.arrivalDirection=-1;
+   r.follower=f;r.waypoints=[w(first,.4,1),w(second,.7,2)];
+   r.maxRouteRetries=2;r.retryDelay=.5;
+   assert.throws(()=>r.previewRemainingItinerary(),/active owned runtime route/);
+   const p=r.prepareDirectionalItinerary();assert.deepEqual(p.order,[1,0]);
+   assert.equal(r.startPreparedDirectionalItinerary(p).status,'started');
+   r.waypoints=[w(a)]; // intentionally no longer matches the committed rows
+   f.isWaitingForTraffic=true;const commands=f.commands.length,cancels=f.cancels;
+   let remaining=r.previewRemainingItinerary();
+   assert.equal(remaining.state,'traveling');assert(remaining.waitingForTraffic);
+   assert.deepEqual(remaining.waypointIndices,[1,0]);assert.deepEqual(remaining.requiredArrivalDirections,[-1,-1]);
+   assert.deepEqual(remaining.preview.legs.map(l=>[l.waypointIndex,l.arrivalDirection]),[[1,-1],[0,-1]]);
+   assert.equal(remaining.preview.dwellSeconds,3);assert.equal(remaining.preview.status,'reachable');
+   remaining.waypointIndices[0]=99;remaining.requiredArrivalDirections[0]=1;remaining.preview.legs[0].route.steps[0].direction=1;
+   assert.deepEqual(r.previewRemainingItinerary().waypointIndices,[1,0]);
+   assert.equal(r.previewRemainingItinerary().preview.legs[0].route.steps[0].direction,-1);
+   assert.equal(f.commands.length,commands);assert.equal(f.cancels,cancels);assert(f.isWaitingForTraffic);
+   f.isWaitingForTraffic=false;assert(r.pauseRoute());remaining=r.previewRemainingItinerary();
+   assert.equal(remaining.state,'paused');assert.equal(remaining.phase,'traveling');assert(!f.isPlaying);assert(r.resumeRoute());
+   f.arrive();r.lateUpdate(0);r.lateUpdate(.5);
+   remaining=r.previewRemainingItinerary();assert.equal(remaining.phase,'dwelling');
+   assert.equal(remaining.currentDwellSeconds,1.5);assert.equal(remaining.preview.dwellSeconds,1);
+   assert.deepEqual(remaining.waypointIndices,[0]);assert.equal(r.dwellRemaining,1.5);
+   assert(r.pauseRoute());assert.equal(r.previewRemainingItinerary().currentDwellSeconds,1.5);assert(r.resumeRoute());
+   first.unreachable=true;r.lateUpdate(1.5);assert.equal(r.state,'retrying');
+   remaining=r.previewRemainingItinerary();assert.equal(remaining.retryRemainingSeconds,.5);
+   assert.equal(remaining.preview.status,'unreachable');assert.equal(r.routeRetryCount,0);
+   first.unreachable=false;assert.equal(r.previewRemainingItinerary().preview.status,'reachable');
+   assert.equal(r.routeRetryRemaining,.5);r.lateUpdate(.5);f.arrive();r.lateUpdate(0);
+   remaining=r.previewRemainingItinerary();assert.equal(remaining.currentDwellSeconds,1);
+   assert.deepEqual(remaining.waypointIndices,[]);assert.deepEqual(remaining.preview.legs,[]);assert.equal(remaining.preview.cost,0);
+   r.lateUpdate(1);assert.throws(()=>r.previewRemainingItinerary(),/active owned runtime route/);r.stopRoute();
+   // Ordinary repeat only previews the current suffix; no implicit wrap.
+   r.repeat=true;r.waypoints=[w(a),w(b),w(a)];assert(r.startRoute(1));
+   remaining=r.previewRemainingItinerary();assert(remaining.repeat);
+   assert.deepEqual(remaining.waypointIndices,[1,2]);assert.deepEqual(remaining.requiredArrivalDirections,[null,null]);
+   assert(remaining.preview.legs.every(l=>!l.repeatReturn));
+   f.routeDestination=a;assert.throws(()=>r.previewRemainingItinerary(),/active owned runtime route/);
+   r.stopRoute();f.cancelRouteNavigation();
+  }
+
   // Fixed-order preparation shares the exclusive lease and validation
   // contract. A reorder would succeed in this fixture, fixed order must fail.
   {
