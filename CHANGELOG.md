@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add bounded per-node Roll reduction tolerances and report the active limits; preserve default behavior and fixed angular travel cap.
+
 - Add sampled Roll reduction diagnostics to CPU profiling and repair stale Resample mode validation regression.
 
 - Add opt-in sampled Reduce Roll Rings mode with authored key/travel and sampled world position/basis/width guards.

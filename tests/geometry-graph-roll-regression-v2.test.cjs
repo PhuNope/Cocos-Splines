@@ -574,7 +574,8 @@ try{
   assert(d.maxAccepted.travelDegrees<=45+1e-8&&d.maxAccepted.position<=.01&&d.maxAccepted.directionDegrees<=2+1e-9);
   assert(d.maxAccepted.magnitudeRelative<=.01+1e-12&&d.maxAccepted.widthFactor<=.005);
   assert(d.maxAccepted.travelDegrees>0);
-  const detached=r.rollReductionDiagnostics;detached[0].stops.travel=999;detached[0].maxAccepted.position=999;
+  assert.deepEqual(d.limits,{travelDegrees:45,position:.01,directionDegrees:2,magnitudeRelative:.01,widthFactor:.005});
+  const detached=r.rollReductionDiagnostics;detached[0].stops.travel=999;detached[0].maxAccepted.position=999;detached[0].limits.position=999;
   assert.deepEqual(r.rollReductionDiagnostics,reports);
   assert.deepEqual(p.frames.filter(f=>f.keyIndex>=0),original.frames.filter(f=>f.keyIndex>=0));
   assert.equal(p.frames.at(-1).travelDegrees,720);
@@ -645,6 +646,50 @@ try{
   const editor=require(root+'/dist/SplineGeometryGraphVisualModel.js');
   assert.match(editor.renderNodeParameters(JSON.stringify(raw(key)),'reduce'),/Reduce Roll Rings/);
   assert.equal(editor.parseGraph(JSON.stringify(raw(key))).map.get('reduce').resampleMode,2);
+  // Explicit defaults are exact mesh/diagnostic parity with omitted fields.
+  const configured=raw(key),defaults={"resamplePositionTolerance":0.01,"resampleDirectionTolerance":2,"resampleMagnitudeTolerance":0.01,"resampleWidthTolerance":0.005};
+  Object.assign(configured.nodes.find(n=>n.id==='reduce'),defaults);
+  assert.deepEqual(r.evaluate(compileGeometryGraph(configured),ctx),reduced);
+  assert.deepEqual(r.rollReductionDiagnostics,reports);
+  // Controlled alternating displacement: default retains all rings, while
+  // relaxed position tolerance can skip some. All other guards stay active.
+  const smallZig=context(line(65).map((f,i)=>({...f,position:{...f.position,x:i%2?.03:0}})),false,'small-zig');
+  const strict=raw(slow,2,3);
+  const strictMesh=r.evaluate(compileGeometryGraph(strict),smallZig);
+  assert.equal(strictMesh.ringCount,65);
+  const relaxed=raw(slow,2,3);Object.assign(relaxed.nodes.find(n=>n.id==='reduce'),{resamplePositionTolerance:.1});
+  const relaxedMesh=r.evaluate(compileGeometryGraph(relaxed),smallZig),relaxedReport=r.rollReductionDiagnostics[0];
+  assert(relaxedMesh.ringCount<strictMesh.ringCount);
+  assert.equal(relaxedReport.limits.position,.1);
+  assert(relaxedReport.maxAccepted.position>.01&&relaxedReport.maxAccepted.position<=.1);
+  assert(relaxedReport.maxAccepted.travelDegrees<=45+1e-8);
+  const ui=editor.renderNodeParameters(JSON.stringify(relaxed),'reduce');
+  const fields=[["resamplePositionTolerance",0.1],["resampleDirectionTolerance",10],["resampleMagnitudeTolerance",0.05],["resampleWidthTolerance",0.05]];
+  for(const [name,max] of fields){
+   assert(ui.includes('data-graph-param="'+name+'"'));
+   for(const invalid of [null,true,'0',-1,max+1,NaN,Infinity]){
+    const bad=raw(key);bad.nodes.find(n=>n.id==='reduce')[name]=invalid;
+    assert.throws(()=>compileGeometryGraph(bad),/Resample/);
+    assert.throws(()=>editor.parseGraph(JSON.stringify(bad)));
+   }
+   for(const value of [0,max]){
+    const edited=editor.applyGraphEdit(JSON.stringify(raw(key)),'param',{id:'reduce',key:name,value});
+    assert.equal(editor.parseGraph(edited).map.get('reduce')[name],value);
+    compileGeometryGraph(JSON.parse(edited));
+   }
+  }
+  // Switching modes keeps validated dormant settings; no effect until mode 2.
+  const dormant=editor.applyGraphEdit(JSON.stringify(relaxed),'param',{id:'reduce',key:'resampleMode',value:1});
+  assert.equal(editor.parseGraph(dormant).map.get('reduce').resamplePositionTolerance,.1);
+  assert(!editor.renderNodeParameters(dormant,'reduce').includes('data-graph-param="resamplePositionTolerance"'));
+  assert.deepEqual(run(JSON.parse(dormant),smallZig),run(raw(slow,1,3),smallZig));
+  assert.throws(()=>editor.applyGraphEdit(dormant,'param',{id:'reduce',key:'resamplePositionTolerance',value:.01}),/does not support/);
+  const reactivated=editor.applyGraphEdit(dormant,'param',{id:'reduce',key:'resampleMode',value:2});
+  assert.deepEqual(run(JSON.parse(reactivated),smallZig),relaxedMesh);
+  // A failed limit edit must not replace the last valid cached result.
+  const invalid=raw(slow,2,3);invalid.nodes.find(n=>n.id==='reduce').resamplePositionTolerance=.101;
+  assert.throws(()=>r.evaluate(invalid,smallZig),/Resample/);
+  assert.deepEqual(r.rollReductionDiagnostics[0],relaxedReport);
  }
  // Native QA presets: real Core stream checks on straight and closed
  // synthetic frames; the Gallery test separately covers scene wiring.

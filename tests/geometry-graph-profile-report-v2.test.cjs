@@ -39,12 +39,18 @@ const reduction={...adaptive,cold:{totalMs:2.25,computed:5,reused:0,nodes:reduct
  warm:{totalMs:0,computed:0,reused:5,nodes:reductionTimings.map(n=>({...n,cached:true,durationMs:0}))},
  rollReduction:[{id:'reduce',requestedSegments:8,inputRings:65,outputRings:17,removedRings:48,
  stops:{end:1,keyOrCoincident:1,spacing:2,target:0,travel:10,position:2,width:0,direction:0,magnitude:0,invalid:0},
+ limits:{travelDegrees:45,position:.01,directionDegrees:2,magnitudeRelative:.01,widthFactor:.005},
  maxAccepted:{travelDegrees:44.5,position:.009,directionDegrees:1.9,magnitudeRelative:.009,widthFactor:.004}}]};
 const rt=formatGeometryGraphProfile(reduction);
 assert.match(rt,/65 → 17 rings/);assert.match(rt,/removed 48/);assert.match(rt,/travel 10/);
 assert.match(rt,/No continuous surface or cumulative error certificate/);
+assert.match(rt,/Configured limits: travel 45°/);
+const relaxed={...reduction.rollReduction[0],limits:{...reduction.rollReduction[0].limits,position:.1},maxAccepted:{...reduction.rollReduction[0].maxAccepted,position:.09}};
+assert.match(formatGeometryGraphProfile({...reduction,rollReduction:[relaxed]}),/position 0.1/);
 for(const change of [{id:'road'},{removedRings:49},{requestedSegments:17},{outputRings:1026},
  {stops:{...reduction.rollReduction[0].stops,travel:11}},{stops:{...reduction.rollReduction[0].stops,evil:0}},
+ {limits:null},{limits:{...reduction.rollReduction[0].limits,travelDegrees:46}},
+ {limits:{...reduction.rollReduction[0].limits,position:.101}},{limits:{...reduction.rollReduction[0].limits,position:0}},
  {maxAccepted:{...reduction.rollReduction[0].maxAccepted,position:.02}},
  {maxAccepted:{...reduction.rollReduction[0].maxAccepted,directionDegrees:NaN}}]){
  assert.throws(()=>formatGeometryGraphProfile({...reduction,rollReduction:[{...reduction.rollReduction[0],...change}]}),/Invalid/);

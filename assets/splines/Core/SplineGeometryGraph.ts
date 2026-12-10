@@ -65,6 +65,11 @@ export interface GeometryGraphNode {
     resampleSegments?:number;
     /** 0 uniform replacement, 1 retain rings + grid, 2 reduce protected Roll rings. */
     resampleMode?:number;
+    /** Mode 2 sampled error limits, independent of the fixed authored travel cap. */
+    resamplePositionTolerance?:number;
+    resampleDirectionTolerance?:number;
+    resampleMagnitudeTolerance?:number;
+    resampleWidthTolerance?:number;
     conformRayHeight?:number;conformRayDepth?:number;conformOffset?:number;
     conformMinNormalY?:number;conformMissing?:number;conformAlign?:number;
     multiplier?:number;
@@ -749,15 +754,27 @@ export interface GeometryRollReductionDiagnostic {
     stops:Record<GeometryRollReductionStop,number>;
     /** Maxima of final accepted merged spans only. Zero if no removal. */
     maxAccepted:GeometryRollReductionErrors;
+    limits:GeometryRollReductionErrors;
+}
+/** Validate even dormant settings, so switching modes cannot activate
+ * an invalid value. Defaults reproduce the original mode-2 decisions. */
+function rollReductionLimits(node:GeometryGraphNode):GeometryRollReductionErrors{
+    return {travelDegrees:45,
+        position:bound(node.resamplePositionTolerance===undefined?0.01:node.resamplePositionTolerance,0,0.1,'Resample World Position Error'),
+        directionDegrees:bound(node.resampleDirectionTolerance===undefined?2:node.resampleDirectionTolerance,0,10,'Resample Basis Direction (degrees)'),
+        magnitudeRelative:bound(node.resampleMagnitudeTolerance===undefined?0.01:node.resampleMagnitudeTolerance,0,0.05,'Resample Basis Magnitude (fraction)'),
+        widthFactor:bound(node.resampleWidthTolerance===undefined?0.005:node.resampleWidthTolerance,0,0.05,'Resample Width Factor Error'),
+    };
 }
 const reductionErrors=():GeometryRollReductionErrors=>({travelDegrees:0,position:0,directionDegrees:0,magnitudeRelative:0,widthFactor:0});
 function reduceRollRings(source:GraphPath,node:GeometryGraphNode,linear?:ReadonlyArray<number>):{path:GraphPath;report:GeometryRollReductionDiagnostic}{
     if(source.varyingRoll!=='adaptive')
         throw Error('Geometry Graph Reduce Roll Rings requires a varying Adaptive Roll upstream.');
     const count=node.resampleSegments??32,frames=source.frames,last=frames.length-1;
+    const limits=rollReductionLimits(node);
     const report:GeometryRollReductionDiagnostic={id:node.id,requestedSegments:count,inputRings:frames.length,
         outputRings:frames.length,removedRings:0,stops:{end:0,keyOrCoincident:0,spacing:0,target:0,travel:0,position:0,width:0,direction:0,magnitude:0,invalid:0},
-        maxAccepted:reductionErrors()};
+        maxAccepted:reductionErrors(),limits};
     if(last<=count){report.stops.target=last;return {path:source,report};}
     const {sample,chord,world}=sampledPathMetric(linear);
     const curve=frames[0].rollProvenance?.curve;
@@ -778,14 +795,14 @@ function reduceRollRings(source:GraphPath,node:GeometryGraphNode,linear?:Readonl
     const axisError=(a:FrameVec3,b:FrameVec3,errors:GeometryRollReductionErrors):GeometryRollReductionStop|undefined=>{
         const x=world(a),y=world(b),u=Math.hypot(x.x,x.y,x.z),v=Math.hypot(y.x,y.y,y.z);
         if(!finite(u)||!finite(v)||u<=1e-9||v<=1e-9)return 'invalid';
-        if(Math.abs(u-v)>u*.01)return 'magnitude';
+        if(Math.abs(u-v)>u*limits.magnitudeRelative)return 'magnitude';
         errors.magnitudeRelative=Math.max(errors.magnitudeRelative,Math.abs(u-v)/u);
         const p={x:x.x/u,y:x.y/u,z:x.z/u},q={x:y.x/v,y:y.y/v,z:y.z/v};
         const cross=Math.hypot(p.y*q.z-p.z*q.y,p.z*q.x-p.x*q.z,p.x*q.y-p.y*q.x);
         const dot=p.x*q.x+p.y*q.y+p.z*q.z;
         const angle=Math.atan2(cross,dot);
         if(!finite(angle))return 'invalid';
-        if(angle>2*Math.PI/180)return 'direction';
+        if(angle>limits.directionDegrees*Math.PI/180)return 'direction';
         errors.directionDegrees=Math.max(errors.directionDegrees,angle*180/Math.PI);
         return undefined;
     };
@@ -794,7 +811,7 @@ function reduceRollRings(source:GraphPath,node:GeometryGraphNode,linear?:Readonl
         if(b.distance<=a.distance||chord(a.position,b.position)<=1e-9)return 'invalid';
         const errors=reductionErrors();
         errors.travelDegrees=Math.abs(y.travelDegrees-x.travelDegrees);
-        if(errors.travelDegrees>45+1e-8)return 'travel';
+        if(errors.travelDegrees>limits.travelDegrees+1e-8)return 'travel';
         const pair=[a,b];
         try{
             // Reject a degenerate candidate interpolation even if the only
@@ -805,8 +822,8 @@ function reduceRollRings(source:GraphPath,node:GeometryGraphNode,linear?:Readonl
                 const f=frames[k],g=sample(pair,f.distance);
                 const position=chord(f.position,g.position),width=Math.abs(f.widthFactor-g.widthFactor);
                 if(!finite(position)||!finite(width))return 'invalid';
-                if(position>.01)return 'position';
-                if(width>.005)return 'width';
+                if(position>limits.position)return 'position';
+                if(width>limits.widthFactor)return 'width';
                 errors.position=Math.max(errors.position,position);errors.widthFactor=Math.max(errors.widthFactor,width);
                 const failure=axisError(f.forward,g.forward,errors)||axisError(f.right,g.right,errors)||axisError(f.up,g.up,errors);
                 if(failure)return failure;
@@ -1055,7 +1072,7 @@ export function compileGeometryGraph(graph:GeometryGraph):GeometryGraphPlan{
             node.type==='transform'?['translateX','translateY','translateZ','rotateX','rotateY','rotateZ','pathScale','frameRoll','frameTwist','frameRollMode','frameRollKeys','frameRollSampling']:
             node.type==='noise'?['noiseMode','noiseRight','noiseUp','noiseForward','noiseFrequency','noiseOctaves','noisePersistence','noisePhase','noiseSeed','noiseFadeEnds']:
             node.type==='clip'?['clipStart','clipEnd']:
-            node.type==='resample'?['resampleSegments','resampleMode']:
+            node.type==='resample'?['resampleSegments','resampleMode','resamplePositionTolerance','resampleDirectionTolerance','resampleMagnitudeTolerance','resampleWidthTolerance']:
             node.type==='conform'?['conformRayHeight','conformRayDepth','conformOffset','conformMinNormalY','conformMissing','conformAlign']:
             node.type==='mergePath'?['mergeDirection','mergeMaxGap','mergeMaxAngle']:
             node.type==='width'?['multiplier','midMultiplier','endMultiplier','taperMode','widthKeys']:
@@ -1126,6 +1143,7 @@ export function compileGeometryGraph(graph:GeometryGraph):GeometryGraphPlan{
             if(!Number.isInteger(count))throw Error('Geometry Graph Resample segments must be an integer.');
             if(node.resampleMode!==undefined&&node.resampleMode!==0&&node.resampleMode!==1&&node.resampleMode!==2)
                 throw Error('Geometry Graph Resample mode must be integer 0, 1 or 2.');
+            rollReductionLimits(node);
         }
         if(node.type==='conform'){
             const h=bound(node.conformRayHeight===undefined?10:node.conformRayHeight,0,10000,'Conform ray height');
@@ -1373,7 +1391,7 @@ export class GeometryGraphRunner {
     /** Per-node reports from last successful evaluation, including warm hits. */
     get rollReductionDiagnostics():GeometryRollReductionDiagnostic[]{
         return Array.from(this.cache.values()).flatMap(entry=>entry.rollReduction?
-            [{...entry.rollReduction,stops:{...entry.rollReduction.stops},maxAccepted:{...entry.rollReduction.maxAccepted}}]:[]);
+            [{...entry.rollReduction,stops:{...entry.rollReduction.stops},maxAccepted:{...entry.rollReduction.maxAccepted},limits:{...entry.rollReduction.limits}}]:[]);
     }
     /** Bounded detached snapshot of one cached protected path, or null.
      * Authored progress/travel refer to the originating Transform, not

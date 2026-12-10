@@ -15,7 +15,7 @@ const TYPES=Object.freeze({
   noise:{input:'path',output:'path',params:['noiseMode','noiseRight','noiseUp','noiseForward','noiseFrequency','noiseOctaves','noisePersistence','noisePhase','noiseSeed','noiseFadeEnds']},
   reverse:{input:'path',output:'path',params:[]},
   clip:{input:'path',output:'path',params:['clipStart','clipEnd']},
-  resample:{input:'path',output:'path',params:['resampleMode','resampleSegments']},
+  resample:{input:'path',output:'path',params:['resampleMode','resampleSegments','resamplePositionTolerance','resampleDirectionTolerance','resampleMagnitudeTolerance','resampleWidthTolerance']},
   conform:{input:'path',output:'path',params:['conformRayHeight','conformRayDepth','conformOffset','conformMinNormalY','conformMissing','conformAlign']},
   mergePath:{input:'path',output:'path',params:['mergeDirection','mergeMaxGap','mergeMaxAngle']},
   width:{input:'path',output:'path',params:['multiplier','midMultiplier','endMultiplier','taperMode']},
@@ -50,6 +50,7 @@ const LIMITS=Object.freeze({
   noiseFrequency:[1,64,4],noiseOctaves:[1,6,2],noisePersistence:[0,1,.5],noisePhase:[-1000,1000,0],
   noiseSeed:[-2147483647,2147483647,12345],noiseFadeEnds:[0,.5,.1],
   clipStart:[0,1,0],clipEnd:[0,1,1],resampleSegments:[3,1024,32],resampleMode:[0,2,0],
+  resamplePositionTolerance:[0,0.1,0.01],resampleDirectionTolerance:[0,10,2],resampleMagnitudeTolerance:[0,0.05,0.01],resampleWidthTolerance:[0,0.05,0.005],
   conformRayHeight:[0,10000,10],conformRayDepth:[0,10000,50],conformOffset:[-1000,1000,0],
   conformMinNormalY:[0,1,.3],conformMissing:[0,1,0],conformAlign:[0,1,1],
   mergeDirection:[0,2,0],mergeMaxGap:[0,10000,.05],mergeMaxAngle:[0,179,120],
@@ -62,7 +63,7 @@ const LIMITS=Object.freeze({
   deformShape:[0,1,0],axis:[0,2,2],slot:[0,2,0],segments:[2,64,12],repeats:[1,16,1],
   repeatLayout:[0,1,0],tileLength:[0,10000,0],uvMode:[0,2,2],
 });
-const NODE_KEYS=new Set(['id','type','input','meshInput','meshInputB','pathInputB','mergeDirection','mergeMaxGap','mergeMaxAngle','right','up','translateX','translateY','translateZ','rotateX','rotateY','rotateZ','pathScale','frameRoll','frameTwist','frameRollMode','frameRollKeys','frameRollSampling','noiseMode','noiseRight','noiseUp','noiseForward','noiseFrequency','noiseOctaves','noisePersistence','noisePhase','noiseSeed','noiseFadeEnds','clipStart','clipEnd','resampleSegments','resampleMode','conformRayHeight','conformRayDepth','conformOffset','conformMinNormalY','conformMissing','conformAlign','multiplier','midMultiplier','endMultiplier','taperMode','width','widthKeys',
+const NODE_KEYS=new Set(['id','type','input','meshInput','meshInputB','pathInputB','mergeDirection','mergeMaxGap','mergeMaxAngle','right','up','translateX','translateY','translateZ','rotateX','rotateY','rotateZ','pathScale','frameRoll','frameTwist','frameRollMode','frameRollKeys','frameRollSampling','noiseMode','noiseRight','noiseUp','noiseForward','noiseFrequency','noiseOctaves','noisePersistence','noisePhase','noiseSeed','noiseFadeEnds','clipStart','clipEnd','resampleSegments','resampleMode','resamplePositionTolerance','resampleDirectionTolerance','resampleMagnitudeTolerance','resampleWidthTolerance','conformRayHeight','conformRayDepth','conformOffset','conformMinNormalY','conformMissing','conformAlign','multiplier','midMultiplier','endMultiplier','taperMode','width','widthKeys',
   'endWidth','uvMetersPerRepeat','thickness','capEnds','cornerMode','surfaceNormalMode','radius','radialSegments',
   'height','profileShape','profileSlot','profileKeys','profileInterpolation','profileMaterials','deformShape','axis','slot','segments','repeats','repeatLayout','tileLength','uvMode']);
 const finite=n=>typeof n==='number'&&Number.isFinite(n);
@@ -339,6 +340,7 @@ function supportsGraphParameter(node,key){
     !(node.type==='extrude'&&node.profileKeys&&['profileSlot','profileShape'].includes(key))&&
     !(key==='profileInterpolation'&&!node.profileKeys)&&
     !(node.type==='noise'&&node.noiseMode===1&&key!=='noiseMode')&&
+    !(node.type==='resample'&&node.resampleMode!==2&&['resamplePositionTolerance','resampleDirectionTolerance','resampleMagnitudeTolerance','resampleWidthTolerance'].includes(key))&&
     !(node.type==='transform'&&node.frameRollKeys&&['frameRoll','frameTwist'].includes(key))&&
     !(node.type==='width'&&node.widthKeys&&['multiplier','midMultiplier','endMultiplier'].includes(key));
 }
@@ -1265,9 +1267,14 @@ function renderNodeParameters(graphJson,id){
         ['Linear','Smoothstep (ease in/out)'].map((name,i)=>
           '<option value="'+i+'"'+(value===i?' selected':'')+'>'+name+'</option>').join('')+
         '</select></label>';
+    if(['resamplePositionTolerance','resampleDirectionTolerance','resampleMagnitudeTolerance','resampleWidthTolerance'].includes(key)){
+      const labels={resamplePositionTolerance:"World Position Error",resampleDirectionTolerance:"Basis Direction (degrees)",resampleMagnitudeTolerance:"Basis Magnitude (fraction)",resampleWidthTolerance:"Width Factor Error"};
+      return '<label>'+labels[key]+' <input type="number" data-graph-param="'+key+
+        '" min="'+min+'" max="'+max+'" step="any" value="'+value+'"></label>';
+    }
     if(key==='resampleMode')return '<label>Resample Mode <select data-graph-param="resampleMode">'+
       ['Uniform replacement (default)','Preserve Rings (add only)','Reduce Roll Rings (sampled)'].map((name,i)=>'<option value="'+i+'"'+(value===i?' selected':'')+'>'+name+'</option>').join('')+'</select></label>'+
-      (value===1?'<div class="spl-vg-note">Retains all input rings and distance/UV coordinates. Segments sets an added uniform grid, not an exact final count. Maximum 1025 frames.</div>':value===2?'<div class="spl-vg-note">Requires Adaptive varying Roll upstream. Segments is a minimum target; keys, 45° authored travel and sampled position/basis/width error guards can retain more rings. No continuous surface error certificate.</div>':'');
+      (value===1?'<div class="spl-vg-note">Retains all input rings and distance/UV coordinates. Segments sets an added uniform grid, not an exact final count. Maximum 1025 frames.</div>':value===2?'<div class="spl-vg-note">Requires Adaptive varying Roll upstream. Segments is a minimum target; keys, fixed 45° authored travel and the configured sampled error limits can retain more rings. Magnitude is a fraction (0.01 = 1%). No continuous surface error certificate.</div>':'');
     if(key==='frameRollSampling')return '<label>Roll Sampling <select data-graph-param="frameRollSampling">'+
       ['Preserve input (default)','Adaptive (45° per interval)'].map((name,i)=>'<option value="'+i+'"'+(value===i?' selected':'')+'>'+name+'</option>').join('')+'</select></label>';
     if(key==='frameRollMode')return '<label>Roll Interpolation <select data-graph-param="frameRollMode">'+

@@ -26,17 +26,20 @@ function validRun(run){
 }
 const ms=value=>value.toFixed(3)+' ms';
 const reductionStops=['end','keyOrCoincident','spacing','target','travel','position','width','direction','magnitude','invalid'];
-const reductionMax={travelDegrees:45+1e-8,position:.01,directionDegrees:2+1e-9,magnitudeRelative:.01+1e-12,widthFactor:.005};
+const reductionMax={travelDegrees:45,position:.1,directionDegrees:10,magnitudeRelative:.05,widthFactor:.05};
+const reductionSlack={travelDegrees:1e-8,position:0,directionDegrees:1e-9,magnitudeRelative:1e-12,widthFactor:0};
 const intRange=(v,lo,hi)=>Number.isInteger(v)&&v>=lo&&v<=hi;
 function validReduction(r,ids){
  if(!r||!ids.has(r.id)||!intRange(r.requestedSegments,3,1024)||!intRange(r.inputRings,2,1025)||
     !intRange(r.outputRings,Math.min(r.inputRings,r.requestedSegments+1),r.inputRings)||
-    r.removedRings!==r.inputRings-r.outputRings||!r.stops||!r.maxAccepted)return false;
+    r.removedRings!==r.inputRings-r.outputRings||!r.stops||!r.maxAccepted||!r.limits||r.limits.travelDegrees!==45)return false;
  return Object.keys(r.stops).length===reductionStops.length&&reductionStops.every(k=>intRange(r.stops[k],0,1024))&&
     reductionStops.reduce((n,k)=>n+r.stops[k],0)===r.outputRings-1&&
+    Object.keys(r.limits).length===Object.keys(reductionMax).length&&
     Object.keys(r.maxAccepted).length===Object.keys(reductionMax).length&&
-    Object.entries(reductionMax).every(([k,max])=>Number.isFinite(r.maxAccepted[k])&&r.maxAccepted[k]>=0&&
-      r.maxAccepted[k]<=max&&(r.removedRings!==0||r.maxAccepted[k]===0));
+    Object.entries(reductionMax).every(([k,max])=>Number.isFinite(r.limits[k])&&r.limits[k]>=0&&r.limits[k]<=max&&
+      Number.isFinite(r.maxAccepted[k])&&r.maxAccepted[k]>=0&&r.maxAccepted[k]<=r.limits[k]+reductionSlack[k]&&
+      (r.removedRings!==0||r.maxAccepted[k]===0));
 }
 function formatGeometryGraphProfile(input){
   if(!input||typeof input!=='object'||![1,2].includes(input.graphVersion)||
@@ -103,11 +106,13 @@ function formatGeometryGraphProfile(input){
     if(reports.length){
       lines.push('Roll reduction · sampled per-node diagnostics');
       for(const r of reports){
-        const e=r.maxAccepted,s=r.stops;
+        const e=r.maxAccepted,s=r.stops,l=r.limits;
         lines.push(r.id+' | '+r.inputRings+' → '+r.outputRings+' rings | removed '+r.removedRings+
           ' ('+(100*r.removedRings/r.inputRings).toFixed(1)+'%) | target '+r.requestedSegments+' segments');
         lines.push('  Accepted merged spans: travel '+e.travelDegrees.toFixed(3)+'° | position '+e.position.toFixed(6)+
           ' | direction '+e.directionDegrees.toFixed(3)+'° | magnitude '+(100*e.magnitudeRelative).toFixed(3)+'% | width '+e.widthFactor.toFixed(6));
+        lines.push('  Configured limits: travel '+l.travelDegrees+'° | position '+l.position+
+          ' | direction '+l.directionDegrees+'° | magnitude '+(100*l.magnitudeRelative)+'% | width '+l.widthFactor);
         lines.push('  Retained-edge stops: '+reductionStops.filter(k=>s[k]>0).map(k=>k+' '+s[k]).join(', '));
       }
       lines.push('Sampled input only; maxima exclude rejected trials and unmerged edges. Stop counts are first reasons in greedy order, not all possible blockers. No continuous surface or cumulative error certificate.');
