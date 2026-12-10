@@ -6,7 +6,7 @@ import {RoadFrame,RoadGeometry} from '../Core/SplineRoadMath';
 import {generateGraphTangents,captureGraphNormalFrames} from '../Core/SplineGeometryTangents';
 import {SplineGraphColliderBinding} from '../Core/SplineGraphColliderBinding';
 import {SplineGraphChunkBinding} from '../Core/SplineGraphChunkBinding';
-import {selectGraphLod,reduceGraphLodSource,graphLodPathDistance,supportsGraphLod} from '../Core/SplineGraphLodMath';
+import {selectGraphLod,reduceGraphLodSource,graphLodPathDistance,supportsGraphLod,supportsRollAwareGraphLod} from '../Core/SplineGraphLodMath';
 import type {GraphLodLevel} from '../Core/SplineGraphLodMath';
 import type {GraphChunkTransaction} from '../Core/SplineGraphChunkBinding';
 import type {GraphMultiMeshChunk} from '../Core/SplineGeometryGraphMultiMesh';
@@ -165,7 +165,7 @@ export class SplineGeometryGraphRenderer extends Component {
     public getRenderedLodLevel():number{return this._lodLevel;}
     private desiredLod(plan:GeometryGraphPlan,frames:Map<number,GeometryGraphSplineSource>):GraphLodLevel{
         if(EDITOR_NOT_IN_PREVIEW||!this.runtimeLod||!this.lodTarget||
-           this.lodTarget.isValid===false||this.lodTarget.activeInHierarchy===false||!supportsGraphLod(plan.nodes))
+           this.lodTarget.isValid===false||this.lodTarget.activeInHierarchy===false||!(supportsGraphLod(plan.nodes)||supportsRollAwareGraphLod(plan.nodes)))
             return 0;
         const m=this.node.worldMatrix,p=this.lodTarget.worldPosition;
         if(!p)return 0;
@@ -306,7 +306,8 @@ export class SplineGeometryGraphRenderer extends Component {
     private snapshotGeometryLevels(levels:GraphLodLevel[],includeRenderTangents=false){
         if(levels.some(level=>level!==0&&level!==1&&level!==2))throw Error('Invalid export LOD level.');
         const plan=this.planFor(this.activeGraphJson());
-        if(levels.some(level=>level!==0)&&!supportsGraphLod(plan.nodes))throw Error('Graph contains nodes unsupported by LOD export.');
+        const rollAware=supportsRollAwareGraphLod(plan.nodes);
+        if(levels.some(level=>level!==0)&&!supportsGraphLod(plan.nodes)&&!rollAware)throw Error('Graph contains nodes unsupported by LOD export.');
         const nextFrames=this.prepareSplineFrames(plan);
         const context={...this.splineFrameContext(plan,nextFrames),worldUvLinear:this.worldUvLinear(),
             ...this.graphMeshContext(plan),...this.graphProfileContext(plan),...this.graphConformContext(plan),...this.graphNoiseContext(plan)};
@@ -324,6 +325,8 @@ export class SplineGeometryGraphRenderer extends Component {
         return levels.map(level=>{
         let outputs=full;
         if(level!==0){
+            if(rollAware)outputs=evaluate({...context,rollLodLevel:level});
+            else{
             const reduced=new Map<number,GeometryGraphSplineSource>(),bySource=new Map<GeometryGraphSplineSource,GeometryGraphSplineSource>();
             for(const [slot,source] of nextFrames){
                 let field=bySource.get(source);
@@ -331,6 +334,7 @@ export class SplineGeometryGraphRenderer extends Component {
                 reduced.set(slot,field);
             }
             outputs=evaluate({...context,...this.splineFrameContext(plan,reduced)});
+            }
             for(let i=0;i<outputs.length;i++){
                 if(outputs[i].outputId!==full[i].outputId)throw Error('LOD output order changed.');
                 this.checkLodMaterialGroups(full[i].geometry,outputs[i].geometry);
@@ -969,8 +973,9 @@ export class SplineGeometryGraphRenderer extends Component {
             worldUvLinear:this.worldUvLinear(),
             ...this.graphMeshContext(plan),...profiles,...this.graphConformContext(plan),...this.graphNoiseContext(plan)};
         const visualRunner=lod===0?this._runner:this._lodRunners[lod-1];
-        let visualContext=context;
-        if(lod!==0){
+        let visualContext:GeometryGraphContext=context;
+        if(lod!==0&&supportsRollAwareGraphLod(plan.nodes))visualContext={...context,rollLodLevel:lod};
+        else if(lod!==0){
             const reduced=new Map<number,GeometryGraphSplineSource>(),bySource=new Map<GeometryGraphSplineSource,GeometryGraphSplineSource>();
             for(const [slot,source] of nextFrames){
                 let field=bySource.get(source);

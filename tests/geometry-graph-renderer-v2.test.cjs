@@ -1212,6 +1212,38 @@ async function run(){
     renderer.rebuild();assert.deepEqual(renderer.snapshotGeometryForBake(),disabled);
     renderer.onDestroy();
    }
+   // Roll-aware visual LOD uses full sampled source, preserves collision
+   // and ordinary bake, and shares explicit export's level evaluation.
+   {
+    const owner=new Node('roll lod'),out=owner.addComponent(MeshRenderer),g=owner.addComponent(SplineGeometryGraphRenderer);
+    g.spline={count:2,segmentCount:1,closed:false,node:new Node('roll source'),getRevision:()=>1};
+    g.samplesPerCurve=64;
+    const graph={version:1,output:'out',nodes:[{id:'src',type:'spline'},
+     {id:'roll',type:'transform',input:'src',frameTwist:360,frameRollSampling:1},
+     {id:'road',type:'ribbon',input:'roll',width:1},{id:'out',type:'output',input:'road'}]};
+    g.graphJson=JSON.stringify(graph);
+    const c=owner.addComponent(MeshCollider);g.generateCollider=true;g.colliderTarget=c;
+    const observer=new Node('roll observer');observer.worldPosition=new Vec3(0,0,5);
+    g.runtimeLod=true;g.lodTarget=observer;g.lodNearDistance=20;g.lodFarDistance=60;
+    g.rebuild();assert.equal(g.getRenderedLodLevel(),0);
+    const full=g.snapshotGeometryForBake(),collider=c.mesh,base=out.mesh,builds=frameBuilds;
+    observer.worldPosition=new Vec3(0,30,5);g.update();
+    assert.equal(g.getRenderedLodLevel(),1);assert.equal(c.mesh,collider);
+    const medium=out.mesh;assert(medium.data.indices.length<base.data.indices.length);
+    assert.equal(frameBuilds,builds);
+    observer.worldPosition=new Vec3(0,100,5);g.update();
+    assert.equal(g.getRenderedLodLevel(),2);assert.equal(c.mesh,collider);
+    assert(out.mesh.data.indices.length<=medium.data.indices.length);
+    assert.equal(frameBuilds,builds);
+    const explicit=g.snapshotGeometryAtLod(2);
+    assert.deepEqual(out.mesh.data.indices,explicit.outputs[0].geometry.indices);
+    assert.deepEqual(g.snapshotGeometryForBake(),full);
+    observer.worldPosition=new Vec3(0,0,5);g.update();assert.equal(g.getRenderedLodLevel(),0);
+    graph.nodes[1].frameRollSampling=0;g.graphJson=JSON.stringify(graph);
+    observer.worldPosition=new Vec3(0,100,5);g.rebuild();assert.equal(g.getRenderedLodLevel(),0);
+    assert.throws(()=>g.snapshotGeometryAtLod(2),/unsupported by LOD export/);
+    g.onDestroy();assert.equal(c.mesh,null);
+   }
    console.log('GEOMETRY GRAPH RENDERER V2 PASS: atomic generated Mesh replacement, frame cache, source immutability, live updates, Inspector and ownership.');
   }finally{
    Module._load=original;globalThis.Editor=previousEditor;

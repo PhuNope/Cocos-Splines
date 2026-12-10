@@ -2,7 +2,7 @@
  * authoritative for bake and collision. No vertex decimation or resampling
  * of spline assets, and no engine dependencies in the pure policy.
  */
-import type {GeometryGraphSplineSource} from './SplineGeometryGraph';
+import type {GeometryGraphSplineSource,GeometryGraphNode} from './SplineGeometryGraph';
 import type {V3} from './SplineRoadMath';
 export type GraphLodLevel=0|1|2;
 export function selectGraphLod(distance:number,near:number,far:number,previous:GraphLodLevel):GraphLodLevel{
@@ -51,4 +51,37 @@ export function graphLodPathDistance(camera:V3,sources:ReadonlyArray<GeometryGra
 const SUPPORTED=new Set(['spline','offset','width','reverse','ribbon','tube','extrude','mergeMesh','output']);
 export function supportsGraphLod(nodes:ReadonlyArray<{type:string}>):boolean{
     return nodes.every(n=>SUPPORTED.has(n.type));
+}
+
+/** Separate conservative strategy. Unlike source LOD, roll-aware LOD must
+ * evaluate the full-resolution path first and reduce at the mesh boundary.
+ * Only graphs in which every generator is reached through exactly one
+ * varying adaptive Transform are eligible. No resampling, changing profile
+ * topology, external geometry, or unsupported path rebuilds in this slice.
+ * Accept compiled nodes; dependency lookup does not depend on array order. */
+export function supportsRollAwareGraphLod(nodes:ReadonlyArray<GeometryGraphNode>):boolean{
+    const pathOps=new Set(['offset','width','reverse']);
+    const generators=new Set(['ribbon','tube','extrude']);
+    const map=new Map(nodes.map(n=>[n.id,n]));
+    const adaptive=(n:GeometryGraphNode)=>n.type==='transform'&&n.frameRollSampling===1&&
+        (n.frameRollKeys?n.frameRollKeys.some(k=>k.degrees!==n.frameRollKeys![0].degrees):(n.frameTwist??0)!==0);
+    if(map.size!==nodes.length||!nodes.every(n=>n.type==='spline'||pathOps.has(n.type)||adaptive(n)||
+        generators.has(n.type)||n.type==='mergeMesh'||n.type==='output'))return false;
+    const meshes=nodes.filter(n=>generators.has(n.type));
+    if(!meshes.length)return false;
+    return meshes.every(n=>{
+        if(n.type==='extrude'&&(n.profileKeys!==undefined||(n.profileInterpolation??0)!==0))return false;
+        let input=n.input,rolls=0;
+        const visited=new Set<string>();
+        while(input!==undefined){
+            if(visited.has(input))return false;
+            visited.add(input);
+            const p=map.get(input);if(!p)return false;
+            if(p.type==='spline')return rolls===1;
+            if(adaptive(p)){if(++rolls>1)return false;}
+            else if(!pathOps.has(p.type))return false;
+            input=p.input;
+        }
+        return false;
+    });
 }

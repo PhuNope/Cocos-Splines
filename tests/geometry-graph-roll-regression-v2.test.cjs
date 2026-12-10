@@ -755,6 +755,56 @@ try{
   r.evaluate(compileGeometryGraph(afterNoop),smallZig);
   assert.equal(r.rollReductionDiagnostics.find(d=>d.id==='second').limits.position,.1);
  }
+ // Roll-aware LOD must preserve full upstream evaluation, nested rings,
+ // UVs, closed seams and independent branches. Compare with explicit
+ // equivalent consecutive reduction nodes, not source decimation.
+ {
+  const {supportsGraphLod,supportsRollAwareGraphLod}=require(tmp+'/Core/SplineGraphLodMath.js');
+  const keys=[{progress:0,degrees:0},{progress:.3,degrees:360},{progress:1,degrees:720}];
+  const raw=(g,k=keys)=>{const d=graph(g,k);d.nodes[1].frameRollSampling=1;return d;};
+  const g={...generators[0],thickness:0,capEnds:false};
+  const data=raw(g),plan=compileGeometryGraph(data),ctx=context(line(257),false,'roll-lod');
+  assert.equal(supportsGraphLod(plan.nodes),false);assert.equal(supportsRollAwareGraphLod(plan.nodes),true);
+  const r=new GeometryGraphRunner(),full=r.evaluate(plan,ctx),reference=r.getRollPathProvenance('transform');
+  const medium=r.evaluate(plan,{...ctx,rollLodLevel:1}),far=r.evaluate(plan,{...ctx,rollLodLevel:2});
+  assert(medium.ringCount<full.ringCount&&far.ringCount<=medium.ringCount);
+  assert.deepEqual(r.getRollPathProvenance('transform'),reference);
+  const ringIndices=(m,base)=>Array.from({length:m.ringCount},(_,i)=>{
+   const j=Array.from({length:base.ringCount},(_,k)=>k).find(k=>base.positions[k*6+2]===m.positions[i*6+2]);
+   assert(j!==undefined);closeArray(m.positions.slice(i*6,i*6+6),base.positions.slice(j*6,j*6+6),0);
+   closeArray(m.uvs.slice(i*4,i*4+4),base.uvs.slice(j*4,j*4+4),0);return j;
+  });
+  const mi=ringIndices(medium,full),fi=ringIndices(far,full);
+  assert(fi.every(i=>mi.includes(i)));
+  for(const f of reference.frames.filter(f=>f.keyIndex>=0))
+   assert(fi.includes(reference.frames.indexOf(f)));
+  for(let i=1;i<fi.length;i++)assert(Math.abs(reference.frames[fi[i]].travelDegrees-reference.frames[fi[i-1]].travelDegrees)<=45+1e-8);
+  const explicit=raw(g),segments=reference.frames.length-1;
+  explicit.nodes.splice(2,0,{id:'medium',type:'resample',input:'transform',resampleMode:2,resampleSegments:Math.max(3,Math.ceil(segments/2))},
+   {id:'far',type:'resample',input:'medium',resampleMode:2,resampleSegments:Math.max(3,Math.ceil(segments/4))});
+  explicit.nodes.find(n=>n.id==='geometry').input='far';
+  assert.deepEqual(run(explicit,ctx),far);
+  assert.deepEqual(r.evaluate(plan,{...ctx,rollLodLevel:2}),far);assert.equal(r.metrics.reused,4);
+  assert.deepEqual(r.evaluate(plan,ctx),full);
+  for(const level of [null,0,3,true,'1'])assert.throws(()=>r.evaluate(plan,{...ctx,rollLodLevel:level}),/Roll LOD/);
+  const legacy=raw(g);legacy.nodes[1].frameRollSampling=0;
+  assert.equal(supportsRollAwareGraphLod(legacy.nodes),false);
+  assert.throws(()=>r.evaluate(compileGeometryGraph(legacy),{...ctx,rollLodLevel:1}),/Roll LOD/);
+  assert.equal(supportsRollAwareGraphLod(explicit.nodes),false);
+  for(const generator of generators)for(const mirror of [false,true]){
+   const c=context(loop(257).map(f=>mirror?reflectFrame(f):f),true,'roll-lod-'+mirror);
+   const p=compileGeometryGraph(raw(generator)),a=r.evaluate(p,c),b=r.evaluate(p,{...c,rollLodLevel:1}),d=r.evaluate(p,{...c,rollLodLevel:2});
+   assert(d.ringCount<=b.ringCount&&b.ringCount<=a.ringCount);seamAudit(d,generator.type);
+   assert(d.positions.every(Number.isFinite)&&d.normals.every(Number.isFinite));
+  }
+  const multi=raw(g);multi.version=2;multi.nodes.push({id:'tube',type:'tube',input:'transform',radius:.5},{id:'outB',type:'output',input:'tube'});
+  const mp=compileGeometryGraph(multi),a=r.evaluateOutputs(mp,ctx),b=r.evaluateOutputs(mp,{...ctx,rollLodLevel:2});
+  assert.deepEqual(Object.keys(a),Object.keys(b));
+  for(const id of Object.keys(a))assert(b[id].ringCount<=a[id].ringCount);
+  multi.nodes.find(n=>n.id==='tube').input='source';assert.equal(supportsRollAwareGraphLod(multi.nodes),false);
+  const prof=raw({...generators[2],profileKeys:[{progress:0,slot:0},{progress:1,slot:1}]});
+  assert.equal(supportsRollAwareGraphLod(prof.nodes),false);
+ }
  // Native QA presets: real Core stream checks on straight and closed
  // synthetic frames; the Gallery test separately covers scene wiring.
  {

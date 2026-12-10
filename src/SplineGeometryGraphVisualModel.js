@@ -1329,7 +1329,7 @@ function renderNodeParameters(graphJson,id){
     (n.type==='mergeMesh'?'<div class="spl-vg-note">One output material; positions, normals and UVs preserved. No vertex welding.</div>':'')+
     (rows?'<div class="spl-vg-params">'+rows+'</div>':'')+
     (n.type==='transform'?renderRollKeyControls(n)+(n.frameRollSampling===1?
-      '<div class="spl-vg-note">Adaptive varying roll protects downstream rings. Use Resample in Preserve Rings or Reduce Roll Rings mode, or place uniform Resample, Noise, Conform and Merge Path before this Transform. Use Ribbon, Tube or Extrude; combine varying roll curves in one Transform. LOD stays at full resolution.</div>':''):'')+
+      '<div class="spl-vg-note">Adaptive varying roll protects downstream rings. Use Resample in Preserve Rings or Reduce Roll Rings mode, or place uniform Resample, Noise, Conform and Merge Path before this Transform. Use Ribbon, Tube or Extrude; combine varying roll curves in one Transform. Eligible adaptive graphs use full-path sampled Roll-aware LOD at the generator boundary; unsupported graphs stay full resolution.</div>':''):'')+
     (n.type==='width'?renderWidthKeyControls(n):n.type==='extrude'?renderProfileKeyControls(n)+renderProfileMaterialControls(n):'');
 }
 module.exports={TYPES,LIMITS,STAGE,inputPorts,inputLinks,parseGraph,validateGraph,applyGraphEdit,

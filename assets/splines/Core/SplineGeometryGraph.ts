@@ -11,6 +11,7 @@ import {MeshGeometry} from './SplineMeshDeformMath';
 import {sampleNoiseLayers,NoiseLayerConfig,NoiseField,compileNoiseField} from './SplineNoiseMath';
 import {buildStableFrames,FrameVec3} from './SplineStableFrames';
 import {projectSurfaceCandidates,PopulationSurfaceRaycast} from './SplinePopulationSurfaceMath';
+import {supportsRollAwareGraphLod} from './SplineGraphLodMath';
 
 export const GEOMETRY_GRAPH_VERSION=1;
 /** Multi-output opt-in; v1 scenes/assets remain unchanged. */
@@ -111,6 +112,8 @@ export type GeometryGraphNoiseField=NoiseField;
 /** Compatibility alias: shared authored field validation lives in NoiseMath. */
 export const compileGraphNoiseField=compileNoiseField;
 export interface GeometryGraphContext extends GeometryGraphSplineSource {
+    /** Visual-only roll LOD; caller must supply full-resolution source frames. */
+    rollLodLevel?:1|2;
     /** Explicit host field for noiseMode 1; no engine objects in the DAG. */
     noiseField?:GeometryGraphNoiseField;
     /** Independent sampled spline slots A/B/C. Legacy context fields represent A
@@ -919,6 +922,16 @@ function reduceRollRings(source:GraphPath,node:GeometryGraphNode,linear?:Readonl
     return {path:{...source,frames:report.removedRings===0?frames:kept,
         reductionHistory:{reference,limits,blocked:false}},report};
 }
+/** Fixed default sampled tolerances for both levels. Derive far LOD
+ * from medium so its retained ring set is nested and original omissions
+ * are revalidated. Never reduce the spline before Adaptive Roll. */
+function reduceRollLodPath(source:GraphPath,id:string,level:1|2,linear?:ReadonlyArray<number>):GraphPath{
+    const segments=source.frames.length-1,minimum=source.closed?4:3;
+    const target=(divisor:number)=>Math.min(1024,Math.max(minimum,Math.ceil(segments/divisor)));
+    const medium=reduceRollRings(source,{id,type:'resample',resampleMode:2,resampleSegments:target(2)},linear).path;
+    return level===1?medium:
+        reduceRollRings(medium,{id,type:'resample',resampleMode:2,resampleSegments:target(4)},linear).path;
+}
 function resamplePath(source:GraphPath,node:GeometryGraphNode,linear?:ReadonlyArray<number>):GraphPath{
     if(node.resampleMode===1)return preserveResampleRings(source,node.resampleSegments??32,linear);
     const frames=source.frames,count=node.resampleSegments??32;
@@ -1474,6 +1487,9 @@ export class GeometryGraphRunner {
         const checked=compileGeometryGraph({
             version:plan.version??1,nodes:plan.nodes,output:plan.output,
         });
+        const rollLod=context.rollLodLevel;
+        if(rollLod!==undefined&&(rollLod!==1&&rollLod!==2||!supportsRollAwareGraphLod(checked.nodes)))
+            throw Error('Geometry Graph Roll LOD requires an eligible adaptive graph and visual level 1 or 2.');
         const requested=selectedOutputId===undefined||selectedOutputId===''?
             checked.output:selectedOutputId;
         if(requested!==checked.output&&
@@ -1505,8 +1521,10 @@ export class GeometryGraphRunner {
                 }
                 const input=inputs.get('input');
                 const splineSource=node.type==='spline'?splineSlots.get(node.slot??0):undefined;
+                const rollLodGenerator=rollLod!==undefined&&['ribbon','tube','extrude'].includes(node.type);
                 const key=JSON.stringify([
                     node,
+                    rollLodGenerator?[rollLod,context.worldUvLinear??null]:null,
                     splineSource?.revision??null,
                     splineSource?.closed??null,
                     node.type==='meshAsset'?
@@ -1531,9 +1549,13 @@ export class GeometryGraphRunner {
                     continue;
                 }
                 const start=timings?this.profileClock():0;
-                const source=input?.value;
+                let source=input?.value;
                 const secondaryPath=inputs.get('pathInputB')?.value;
                 assertRollDownstreamSafe(node,source,secondaryPath);
+                if(rollLodGenerator){
+                    if(source?.kind!=='path'||source.varyingRoll!=='adaptive')throw Error('Geometry Graph Roll LOD lost protected input.');
+                    source=reduceRollLodPath(source,node.id,rollLod!,context.worldUvLinear);
+                }
                 let value:GraphValue;
                 let rollSampling:GeometryRollSamplingDiagnostic|undefined;
                 let rollReduction:GeometryRollReductionDiagnostic|undefined;
