@@ -233,11 +233,12 @@ async function main(){
    const batch={kind:'Splines.SplinePopulationBatchController',enabled:true,
     previewBatchPlacement:()=>({completed:[{controller:member,priority:0,inputIndex:0,mode:'ordinary',
      internalPeers:[],externalPeers:[],internalOccupantCount:0,externalOccupantCount:0,
-     publishesRoot:true,acceptedIndices:[0],summary:stats}],failed:null,error:null,skipped:[],total:7,accepted:1,rejected:6})};
+     publishesRoot:true,acceptedIndices:[0],summary:{...stats,prefabVariants:[{slot:4,accepted:1}]}}],failed:null,error:null,skipped:[],total:7,accepted:1,rejected:6})};
    const batchNode={uuid:'batch',name:'Batch',isValid:true,components:[batch],children:[],parent:sceneRoot};
    sceneRoot.children.push(batchNode);
    const snapshot=scene.methods.queryPopulationBatchSummary('batch');
    assert.equal(snapshot.ok,true);assert.equal(snapshot.summary.rows[0].name,'<A>');
+   assert.deepEqual(snapshot.summary.rows[0].summary.prefabVariants,[{slot:4,accepted:1}]);
    assert(!JSON.stringify(snapshot).includes('controller'));
    assert.equal(scene.methods.queryPopulationBatchSummary('missing').ok,false);
    batchNode.components.push(batch);assert.equal(scene.methods.queryPopulationBatchSummary('batch').ok,false);batchNode.components.pop();
@@ -250,6 +251,26 @@ async function main(){
    assert.match(batchPanel.template,/spl-field-controllers/);
    assert.match(batchPanel.formatBatchSummary(snapshot.summary),/<A>.*Priority 0/);
    assert.match(batchPanel.formatBatchSummary(snapshot.summary),/Rejected: 6/);
+   assert.match(batchPanel.formatBatchSummary(snapshot.summary),/Slot 4: 1/);
+   const graphPreview=()=>({completed:[{...savedPreview().completed[0],mode:'graph',acceptedIndices:[1],
+    summary:{...graphSummary,prefabVariants:[{slot:2,accepted:1}]}}],
+    failed:null,error:null,skipped:[],total:3,accepted:1,rejected:2});
+   batch.previewBatchPlacement=graphPreview;
+   const graphSnapshot=scene.methods.queryPopulationBatchSummary('batch');
+   assert.equal(graphSnapshot.ok,true);
+   assert.deepEqual(graphSnapshot.summary.rows[0].summary.graphStages,graphSummary.graphStages);
+   assert.match(batchPanel.formatBatchSummary(graphSnapshot.summary),/ground \(surface\): 2 → 1/);
+   assert.match(batchPanel.formatBatchSummary(graphSnapshot.summary),/Slot 2: 1/);
+   for(const corrupt of [
+    s=>delete s.prefabVariants,s=>s.prefabVariants[0].accepted=2,
+    s=>s.prefabVariants.push({slot:2,accepted:1}),s=>delete s.graphStages,
+    s=>s.graphStages[2].input=99,s=>s.graphStages[2].examples=['<script>'],
+    s=>s.graphStages[0].id='bad<script>',s=>s.graphStages[1].output=3
+   ]){
+    batch.previewBatchPlacement=()=>{const p=JSON.parse(JSON.stringify(graphPreview()));corrupt(p.completed[0].summary);return p;};
+    assert.equal(scene.methods.queryPopulationBatchSummary('batch').ok,false);
+   }
+   batch.previewBatchPlacement=savedPreview;
    assert.throws(()=>batchPanel.formatBatchSummary({...snapshot.summary,total:99}));
    const partial={...savedPreview(),failed:{node:{uuid:'failed',name:'B'}},error:'Invalid peer',skipped:[{node:{uuid:'skip',name:'C'}}]};
    batch.previewBatchPlacement=()=>partial;

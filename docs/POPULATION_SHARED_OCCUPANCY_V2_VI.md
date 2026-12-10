@@ -110,3 +110,7 @@ Enable `autoFootprint` on Shared Occupancy. The filter uses the same weighted pr
 ### Installable presets (Phase 4.8f3d3a)
 
 Use Install Examples to add `SharedOccupancyPopulationGraph.json`, `AutoFootprintPopulationGraph.json` and `SharedOccupancyGraphSetup.md`. The fixed 10-unit fixture keeps B indexes [2,3] against A's endpoint centers. Automatic preset uses two prefab slots, random scale and weighted selection. Offline tests compare the shipped preset with an independent unfiltered placement baseline. Native acceptance G01–G09 is defined in docs/native-qa/README.md; not executed yet.
+
+### Batch member diagnostics — Phase 3.8c2b2b3f
+
+Analyze Batch now reports accepted counts grouped by original authored Prefab slot **per controller**, including sparse/null slots and deterministic weighted selection. Graph members also show the candidate-flow stage counts and rejected examples already calculated during the same virtual-occupancy preflight. Internal peers still use simulated new populations, not stale children. No second placement pass, no spawn, no Undo entry, no aggregate of unrelated slot numbers. Scene IPC validates and copies bounded stage/variant data; Inspector independently checks totals. Native Creator acceptance pending.

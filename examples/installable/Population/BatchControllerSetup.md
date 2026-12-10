@@ -26,3 +26,5 @@ Graph consumer option: switch B to Population Graph and insert Shared Occupancy 
 Enable Auto Footprint in the graph Shared Occupancy node to use the downstream Weighted Prefab choice, upstream graph scale and parent stretch. Move all Scale/Offset/Surface nodes before this automatic filter. The manual footprint radius is a minimum; supported readable prefab geometry is required for selectable slots. Native acceptance pending.
 
 For graph consumers, Install Examples now provides SharedOccupancyPopulationGraph.json and AutoFootprintPopulationGraph.json. Follow SharedOccupancyGraphSetup.md for exact slot requirements and reference tests.
+
+Analyze Batch also reports accepted original Prefab slot counts per member and Graph stage candidate counts for graph-mode members. These are from the same simulated placement, not standalone previews; slot indexes are local to each controller. Native NOT RUN.

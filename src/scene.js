@@ -1533,7 +1533,8 @@ function queryPopulationBatchSummary(uuid){
                !Array.isArray(row.acceptedIndices)||row.acceptedIndices.length!==row.summary.accepted||
                row.acceptedIndices.some((n,i)=>!count(n,2047)||(i>0&&n<=row.acceptedIndices[i-1])))
                 throw Error('Invalid batch placement row.');
-            // Explicitly copy the bounded reason histogram and examples only.
+            // Explicitly copy bounded primitive diagnostics. Slots are local
+            // to this member; never aggregate numeric slots across owners.
             const byReason={},examples={};
             for(const reason of ['accepted','surface','collider','peer','exclusion','density','spacing']){
                 const n=row.summary.byReason?.[reason];
@@ -1548,12 +1549,44 @@ function queryPopulationBatchSummary(uuid){
             }
             if(Object.values(byReason).reduce((a,b)=>a+b,0)!==row.summary.total||byReason.accepted!==row.summary.accepted)
                 throw Error('Invalid batch reason totals.');
+            const variants=row.summary.prefabVariants;
+            if(!Array.isArray(variants)||variants.length>2048)throw Error('Invalid batch Prefab variant summary.');
+            let lastSlot=-1,variantTotal=0;
+            const prefabVariants=Array.from(variants,v=>{
+                if(!v||!Number.isSafeInteger(v.slot)||v.slot<=lastSlot||
+                   !count(v.accepted,row.summary.accepted)||v.accepted===0)throw Error('Invalid batch Prefab variant count or order.');
+                lastSlot=v.slot;variantTotal+=v.accepted;
+                return {slot:v.slot,accepted:v.accepted};
+            });
+            if(variantTotal!==row.summary.accepted)throw Error('Invalid batch Prefab variant totals.');
+            let graphStages;
+            if(row.mode==='graph'){
+                const stages=row.summary.graphStages;
+                if(!Array.isArray(stages)||stages.length<3||stages.length>31)throw Error('Invalid batch Graph stage count.');
+                const ids=new Set();let previous=0,rejected=0;
+                const distributions=['count','spacing','random','jitter'];
+                const filters=['range','density','spatialDensity','textureDensity','terrainDensity','materialDensity','offset','rotation','scale','align','surface','obstacle','sharedOccupancy'];
+                graphStages=Array.from(stages,(s,i)=>{
+                    if(!s||typeof s.id!=='string'||!/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(s.id)||ids.has(s.id)||
+                       !(i===0?distributions:i===stages.length-2?['prefab']:i===stages.length-1?['output']:filters).includes(s.type)||
+                       ![s.input,s.output,s.rejected].every(n=>count(n,2048))||s.input!==previous||
+                       (i===0?(s.output!==row.summary.total||s.rejected!==0):s.output+s.rejected!==s.input)||
+                       !Array.isArray(s.examples)||s.examples.length!==Math.min(s.rejected,3)||
+                       Array.from(s.examples).some((n,j)=>!count(n,2047)||(j>0&&n<=s.examples[j-1])))
+                        throw Error('Invalid batch Graph stage statistics.');
+                    ids.add(s.id);previous=s.output;rejected+=s.rejected;
+                    return {id:s.id,type:s.type,input:s.input,output:s.output,rejected:s.rejected,examples:s.examples.slice()};
+                });
+                if(previous!==row.summary.accepted||rejected!==row.summary.rejected)
+                    throw Error('Invalid batch Graph stage totals.');
+            }else if(row.summary.graphStages!==undefined)throw Error('Unexpected batch Graph stages for ordinary member.');
             return {...identity(row.controller),priority:row.priority,inputIndex:row.inputIndex,mode:row.mode,
                 internalPeers:row.internalPeers.map(identity),externalPeers:row.externalPeers.map(identity),
                 internalOccupantCount:row.internalOccupantCount,externalOccupantCount:row.externalOccupantCount,
                 publishesRoot:row.publishesRoot,spawnOnStart:row.spawnOnStart===true,rebuildOnChange:row.rebuildOnChange===true,
                 acceptedExamples:row.acceptedIndices.slice(0,3),
-                summary:{total:row.summary.total,accepted:row.summary.accepted,rejected:row.summary.rejected,byReason,examples}};
+                summary:{total:row.summary.total,accepted:row.summary.accepted,rejected:row.summary.rejected,byReason,examples,prefabVariants,
+                    ...(graphStages?{graphStages}:{})}};
         });
         const total=rows.reduce((n,r)=>n+r.summary.total,0),accepted=rows.reduce((n,r)=>n+r.summary.accepted,0);
         if(report.total!==total||report.accepted!==accepted||report.rejected!==total-accepted||

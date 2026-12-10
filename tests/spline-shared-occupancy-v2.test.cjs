@@ -151,6 +151,7 @@ try{
    x.spline=spline;x.prefabs=[{}];x.count=i===0?2:6;x.alignToSpline=false;
    x.occupancyPriority=i;x.sharedOccupancyRadius=i===0?1:.5;
   }
+  b.prefabs=[null,{},null,{}];b.usePrefabWeights=true;b.prefabWeights=[0,0,0,1];
   b.avoidPeerPopulation=true;b.occupancyPeerNodes=[a.node];b.peerOccupancyClearance=.5;
   c.avoidPeerPopulation=true;c.occupancyPeerNodes=[a.node,b.node];
   assert.equal(a.spawnedRoot,null);assert.equal(b.spawnedRoot,null);
@@ -169,6 +170,9 @@ try{
   assert.deepEqual(preview.completed.map(x=>x.internalOccupantCount),[0,2,4]);
   assert.deepEqual(preview.completed.map(x=>x.summary.byReason.peer),[0,4,4]);
   assert.equal(preview.total,14);assert.equal(preview.accepted,6);assert.equal(preview.rejected,8);
+  assert.deepEqual(preview.completed.map(x=>x.summary.prefabVariants),[[{slot:0,accepted:2}],[{slot:3,accepted:2}],[{slot:0,accepted:2}]]);
+  preview.completed[1].summary.prefabVariants[0].accepted=999;
+  assert.deepEqual(SplineObjectController.previewBatchPlacement([c,b,a]).completed[1].summary.prefabVariants,[{slot:3,accepted:2}]);
   assert.equal(a.spawnedRoot,null);assert.equal(b.spawnedRoot,null);assert.equal(c.spawnedRoot,null);
   preview.completed[1].acceptedIndices.length=0;preview.completed[1].summary.byReason.peer=0;
   assert.equal(SplineObjectController.previewBatchPlacement([c,b,a]).completed[1].summary.byReason.peer,4);
@@ -198,13 +202,15 @@ try{
   const pooledEmpty=SplineObjectController.previewBatchPlacement([b,fresh]);
   assert.equal(pooledEmpty.failed,null);assert.equal(pooledEmpty.completed[0].publishesRoot,true);
   assert.equal(pooledEmpty.completed[1].summary.accepted,6);assert.equal(fresh.spawnedRoot,null);
+  assert.deepEqual(pooledEmpty.completed[0].summary.prefabVariants,[]);
+  assert.deepEqual(pooledEmpty.completed[1].summary.prefabVariants,[{slot:3,accepted:6}]);
   fresh.poolCapacity=-1;
   const invalidPool=SplineObjectController.previewBatchPlacement([b,fresh]);
   assert.equal(invalidPool.failed,fresh);assert.deepEqual(invalidPool.skipped,[b]);
   b.occupancyPeerNodes=originalPeers;
   // Graph publishers use their evaluated diagnostics and published manual radius.
   const originalGraph=a.prepareGraphPlacement;a.usePopulationGraph=true;
-  a.prepareGraphPlacement=()=>({diagnostics:[{index:0,progress:0,position:pos(4),radius:0,reason:'accepted'}],stages:[]});
+  a.prepareGraphPlacement=()=>({diagnostics:[{index:0,progress:0,position:pos(4),radius:0,reason:'accepted'}],instances:[{index:0,prefabSlot:0}],stages:[]});
   const mixed=SplineObjectController.previewBatchPlacement([b,a]);
   assert.equal(mixed.failed,null);assert.equal(mixed.completed[0].mode,'graph');
   assert.deepEqual(mixed.completed[1].acceptedIndices,[0,4,5]);
@@ -345,6 +351,11 @@ try{
   assert.equal(graphBatch.failed,null);
   assert.deepEqual(graphBatch.completed[1].acceptedIndices,[2,3]);
   assert.equal(graphBatch.completed[1].summary.byReason.peer,4);
+  assert.deepEqual(graphBatch.completed[1].summary.prefabVariants,[{slot:0,accepted:2}]);
+  assert.deepEqual(graphBatch.completed[1].summary.graphStages.map(s=>[s.id,s.input,s.output]),[
+   ['dist',0,6],['peer',6,2],['prefab',2,2],['out',2,2]]);
+  graphBatch.completed[1].summary.graphStages[1].output=999;
+  assert.equal(SplineObjectController.previewBatchPlacement([graphConsumer,a]).completed[1].summary.graphStages[1].output,2);
   assert.equal(graphConsumer.spawnedRoot,null);
   graphConsumer.occupancyPriority=0;
   assert.throws(()=>SplineObjectController.previewBatch([graphConsumer,a]),/LOWER priority/);

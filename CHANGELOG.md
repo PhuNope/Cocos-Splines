@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Show per-member Prefab variant counts and Population Graph stage diagnostics in Analyze Batch without re-planning or mutating the Scene.
+
 - Add 44-case Roll LOD compatibility headless matrix with glTF/material/UV/cache checks and separate native acceptance checklist.
 
 - Add seven Roll LOD compatibility Gallery modes, reusable graph/profile presets and safe 27-mode Gallery upgrade.

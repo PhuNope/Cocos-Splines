@@ -5,7 +5,7 @@ import { SplineModifiers } from './SplineModifiers';
 import { SplineNoise } from './SplineNoise';
 import { InstantiateMethod } from './SplineInstantiate';
 import {PopulationCandidate,PopulationDensityKey,PopulationExclusion,PopulationPolicy,PopulationRejectReason,planPopulation} from '../Core/SplinePopulationMath';
-import {PlacementDiagnostic,PlacementSummary,attributePlacementDiagnostics,summarizePlacementDiagnostics,createPlacementReport,PlacementReport} from '../Core/SplinePlacementDiagnostics';
+import {PlacementDiagnostic,PlacementSummary,attributePlacementDiagnostics,summarizePlacementDiagnostics,summarizePrefabVariants,createPlacementReport,PlacementReport} from '../Core/SplinePlacementDiagnostics';
 import {registerGizmos} from 'db://cocos-gizmos/RegisterGizmos';
 import {SplinePlacementGizmos} from '../Editor/SplinePlacementGizmos';
 import {PopulationWorldAabb,filterObstacleCandidates,validatePrefabWeights,selectWeightedPrefab} from '../Core/SplinePopulationPlacementMath';
@@ -732,12 +732,17 @@ export class SplineObjectController extends Component {
         }
         const prepared=this.preparePlacement(true);
         const diagnostics=prepared?.diagnostics??[];
-        if(!prepared)return this.profiledReport([],[]);
+        return this.profiledReport(diagnostics,this.ordinaryPrefabAssignments(prepared,diagnostics));
+    }
+    /** Identical deterministic picker for individual and simulated batch
+     * reports. Slot indexes are local to the controller's authored array. */
+    private ordinaryPrefabAssignments(prepared:ReturnType<SplineObjectController['preparePlacement']>,
+        diagnostics:ReadonlyArray<PlacementDiagnostic>):Array<{index:number;prefabSlot:number}>{
+        if(!prepared)return [];
         const slots=this.prefabs.map((p,i)=>p?i:-1).filter(i=>i>=0);
-        const assignments=diagnostics.filter(d=>d.reason==='accepted').map(d=>({
+        return diagnostics.filter(d=>d.reason==='accepted').map(d=>({
             index:d.index,prefabSlot:slots[this.pickPrefabIndex(prepared.variants.length,prepared.weights,d.index)]
         }));
-        return this.profiledReport(diagnostics,assignments);
     }
     private profiledReport(...args:Parameters<typeof createPlacementReport>):PlacementReport{
         const profile=this.populationProfile,start=profile?.begin();
@@ -983,13 +988,16 @@ export class SplineObjectController extends Component {
                     const graph=c.prepareGraphPlacement(true,occupied);
                     diagnostics=graph.diagnostics!;
                     if(c.publishPrefabFootprints)radii=c.graphPublishedRadii(graph.instances);
-                    summary={...summarizePlacementDiagnostics(diagnostics),graphStages:graph.stages!};
+                    summary={...summarizePlacementDiagnostics(diagnostics),
+                        prefabVariants:summarizePrefabVariants(diagnostics,graph.instances),
+                        graphStages:graph.stages!.map(s=>({...s,examples:s.examples.slice()}))};
                     createsRoot=true;
                 }else{
                     const prepared=c.preparePlacement(true,occupied);
                     diagnostics=prepared?.diagnostics??[];
                     radii=prepared?.candidateRadii??new Map();
-                    summary=summarizePlacementDiagnostics(diagnostics);
+                    summary={...summarizePlacementDiagnostics(diagnostics),
+                        prefabVariants:summarizePrefabVariants(diagnostics,c.ordinaryPrefabAssignments(prepared,diagnostics))};
                     // Legacy non-pooled empty placement never creates a root.
                     createsRoot=!!prepared&&(c.useObjectPool||summary.accepted>0);
                 }
