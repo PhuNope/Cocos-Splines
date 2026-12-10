@@ -152,6 +152,8 @@ function formatRollLodProfile(input){
        (r.maxProfileVertexError!==undefined&&(g.profileProtectedRings===undefined||
           !Number.isFinite(r.maxProfileVertexError)||r.maxProfileVertexError<0||r.maxProfileVertexError>.01||
           (r.referenceRemovedRings===0&&r.maxProfileVertexError!==0)))||
+       (r.profileVertexStops!==undefined&&(r.maxProfileVertexError===undefined||
+         !intRange(r.profileVertexStops,0,r.stops.position)))||
        (previous&&(r.maxProfileVertexError===undefined)!==(previous.maxProfileVertexError===undefined))||
        ![3,4].some(min=>r.requestedSegments===Math.max(min,Math.ceil((g.inputRings-1)/(i===0?2:4))))||
        !errorKeys.every(k=>r.configuredLimits[k]===defaults[k]&&
@@ -159,11 +161,35 @@ function formatRollLodProfile(input){
          (!previous||r.limits[k]===previous.limits[k])))bad();
    }
    if(g.stages[g.stages.length-1].outputRings!==g.outputRings)bad();
+   if(g.profile!==undefined){
+    const p=g.profile,policies=['vertex-error','step','complex-topology','nonconvex','uv-layout'];
+    if(!p||!policies.includes(p.policy)||g.profileProtectedRings===undefined||
+       !['keyBrackets','transitionSamples','uvLayoutRings'].every(k=>intRange(p[k],0,g.inputRings))||
+       p.keyBrackets+p.transitionSamples+p.uvLayoutRings!==g.profileProtectedRings||
+       !Array.isArray(p.regions)||!intRange(p.regions.length,1,15)||
+       (p.policy==='uv-layout'?(p.uvLayoutRings!==g.inputRings||p.keyBrackets!==0||p.transitionSamples!==0):
+        (p.uvLayoutRings!==0||p.keyBrackets<2))||
+       !g.stages.every(s=>p.policy==='vertex-error'?
+         s.maxProfileVertexError!==undefined&&s.profileVertexStops!==undefined:
+         s.maxProfileVertexError===undefined&&s.profileVertexStops===undefined))bad();
+    let input=0,output=0,protectedCount=0;
+    for(const [i,r] of p.regions.entries()){
+     const prev=p.regions[i-1];
+     if(!r||!Number.isFinite(r.start)||!Number.isFinite(r.end)||r.start<0||r.end>1||
+        r.end-r.start<.001-1e-9||(prev?r.start!==prev.end||r.fromSlot!==prev.toSlot:r.start!==0)||
+        !intRange(r.fromSlot,0,2)||!intRange(r.toSlot,0,2)||
+        !intRange(r.inputRings,0,g.inputRings)||!intRange(r.protectedRings,0,r.inputRings)||
+        !intRange(r.outputRings,r.protectedRings,r.inputRings))bad();
+     input+=r.inputRings;output+=r.outputRings;protectedCount+=r.protectedRings;
+    }
+    if(p.regions[p.regions.length-1].end!==1||input!==g.inputRings||output!==g.outputRings||
+       protectedCount!==g.profileProtectedRings)bad();
+   }
   }
  }
  const byId=new Map(far.generators.map(g=>[g.id,g]));
  if(medium.generators.length!==far.generators.length)bad();
- const sameStage=(a,b)=>['id','requestedSegments','inputRings','outputRings','removedRings','referenceRings','referenceRemovedRings','maxProfileVertexError'].every(k=>a[k]===b[k])&&
+ const sameStage=(a,b)=>['id','requestedSegments','inputRings','outputRings','removedRings','referenceRings','referenceRemovedRings','maxProfileVertexError','profileVertexStops'].every(k=>a[k]===b[k])&&
    reductionStops.every(k=>a.stops[k]===b.stops[k])&&
    ['maxAccepted','limits','configuredLimits'].every(field=>errorKeys.every(k=>a[field][k]===b[field][k]));
  const lines=['Roll-aware LOD · manual CPU snapshot (all graph generators)',
@@ -173,6 +199,24 @@ function formatRollLodProfile(input){
   if(!f||m.inputRings!==f.inputRings||f.outputRings>m.outputRings||f.profileProtectedRings!==m.profileProtectedRings||!sameStage(m.stages[0],f.stages[0]))bad();
   lines.push(m.id+' | '+m.inputRings+' | '+m.outputRings+' | '+f.outputRings);
   if(m.profileProtectedRings!==undefined)lines.push('  Profile protected rings: '+m.profileProtectedRings+' (key brackets, mandatory transition samples or protected UV layout; included in keyOrCoincident stops).');
+  if((m.profile===undefined)!==(f.profile===undefined))bad();
+  if(m.profile){
+   const a=m.profile,b=f.profile;
+   if(!['policy','keyBrackets','transitionSamples','uvLayoutRings'].every(k=>a[k]===b[k])||
+      a.regions.length!==b.regions.length)bad();
+   const policyLabels={'vertex-error':'sampled world vertex error','step':'Step transition protection',
+     'complex-topology':'complex contour fallback','nonconvex':'nonconvex/collinear fallback','uv-layout':'UV layout: all rings retained'};
+   lines.push('  Profile LOD policy: '+policyLabels[a.policy]);
+   lines.push('  Mandatory profile rings (disjoint): key brackets '+a.keyBrackets+' | extra transition samples '+a.transitionSamples+' | UV layout '+a.uvLayoutRings);
+   lines.push('  Profile key intervals (half-open; last includes endpoint) | Full / LOD1 / LOD2 rings | protected | reduction LOD1 / LOD2');
+   const pct=(full,kept)=>full?((full-kept)*100/full).toFixed(1)+'%':'n/a';
+   for(const [i,r] of a.regions.entries()){
+    const s=b.regions[i];
+    if(!['start','end','fromSlot','toSlot','inputRings','protectedRings'].every(k=>r[k]===s[k])||s.outputRings>r.outputRings)bad();
+    lines.push('  '+(r.start*100).toFixed(2)+'–'+(r.end*100).toFixed(2)+'% | slot '+r.fromSlot+' → '+r.toSlot+' | '+
+      r.inputRings+' / '+r.outputRings+' / '+s.outputRings+' | '+r.protectedRings+' | '+pct(r.inputRings,r.outputRings)+' / '+pct(r.inputRings,s.outputRings));
+   }
+  }
   if(m.stages[0].referenceRings>m.inputRings){
    const l=m.stages[0].limits;
    lines.push('  Authored reduction reference: '+m.stages[0].referenceRings+' rings | already removed '+(m.stages[0].referenceRings-m.inputRings)+' before LOD0');
@@ -185,6 +229,7 @@ function formatRollLodProfile(input){
    lines.push('  Sampled accepted maxima: travel '+e.travelDegrees.toFixed(3)+'° | position '+e.position.toFixed(6)+
      ' | direction '+e.directionDegrees.toFixed(3)+'° | magnitude '+(100*e.magnitudeRelative).toFixed(3)+'% | width '+e.widthFactor.toFixed(6));
    if(r.maxProfileVertexError!==undefined)lines.push('  Sampled world vertex-chord error: '+r.maxProfileVertexError.toFixed(6)+' / 0.01 (position stops include vertex failures).');
+   if(r.profileVertexStops!==undefined)lines.push('  Profile vertex first-stop count: '+r.profileVertexStops+' / '+r.stops.position+' position stops (not all rejected trials).');
    lines.push('  Retained-edge stops: '+reductionStops.filter(k=>r.stops[k]>0).map(k=>k+' '+r.stops[k]).join(', '));
   }
  }

@@ -982,6 +982,25 @@ try{
     // original vertex against the chord of the corresponding endpoints.
     const vs=m=>Array.from({length:m.ringCount},(_,i)=>m.uvs[i*4+1]);
     const av=vs(a),fv=new Set(vs(f)),span=av[av.length-1]-av[0];
+    const auditRegions=(report,mesh)=>{
+     const p=report.profile;assert.equal(p.policy,mode===0?'step':'vertex-error');
+     assert.equal(p.keyBrackets+p.transitionSamples+p.uvLayoutRings,report.profileProtectedRings);
+     assert.equal(p.uvLayoutRings,0);assert.equal(p.regions.length,profileKeys.length-1);
+     const counts=values=>{const n=Array(profileKeys.length-1).fill(0);for(const v of values){
+      let i=0;while(i+1<n.length&&profileKeys[i+1].progress<=(v-av[0])/span+1e-10)i++;n[i]++;
+     }return n;};
+     assert.deepEqual(p.regions.map(x=>x.inputRings),counts(av));
+     assert.deepEqual(p.regions.map(x=>x.outputRings),counts(vs(mesh)));
+     assert.equal(p.regions.reduce((n,x)=>n+x.protectedRings,0),report.profileProtectedRings);
+     p.regions.forEach((x,i)=>{assert.equal(x.start,profileKeys[i].progress);assert.equal(x.end,profileKeys[i+1].progress);
+      assert.equal(x.fromSlot,profileKeys[i].slot);assert.equal(x.toSlot,profileKeys[i+1].slot);
+      assert(x.protectedRings<=x.outputRings&&x.outputRings<=x.inputRings);});
+     for(const s of report.stages)if(mode!==0)assert(Number.isInteger(s.profileVertexStops)&&s.profileVertexStops>=0&&s.profileVertexStops<=s.stops.position);
+     else assert.equal(s.profileVertexStops,undefined);
+    };
+    auditRegions(md,b);auditRegions(fd,f);
+    const detached=rr.rollLodDiagnostics;detached[0].profile.regions[0].inputRings=-99;detached[0].profile.keyBrackets=-1;
+    assert.deepEqual(rr.rollLodDiagnostics,[fd]);
     for(let i=1;i<profileKeys.length;i++){
      const lo=profileKeys[i-1],hi=profileKeys[i];
      if(lo.slot===hi.slot)continue;
@@ -1018,6 +1037,10 @@ try{
     const fullIslands=rr.evaluate(p,islands),farIslands=rr.evaluate(p,{...islands,rollLodLevel:2});
     assert.deepEqual(farIslands,fullIslands);
     assert.equal(rr.rollLodDiagnostics[0].profileProtectedRings,fullIslands.ringCount);
+    const protectedUV=rr.rollLodDiagnostics[0].profile;
+    assert.equal(protectedUV.policy,'uv-layout');assert.equal(protectedUV.uvLayoutRings,fullIslands.ringCount);
+    assert.equal(protectedUV.keyBrackets,0);assert.equal(protectedUV.transitionSamples,0);
+    assert(protectedUV.regions.every(r=>r.inputRings===r.outputRings&&r.outputRings===r.protectedRings));
     assert.deepEqual(rr.evaluate(p,c),a);
     if(mode!==0&&!closed){
      const concave=[{x:-.5,y:-.5},{x:.5,y:-.5},{x:0,y:0},{x:.5,y:.5},{x:-.5,y:.5}];
@@ -1026,6 +1049,7 @@ try{
      const allV=vs(base),kept=new Set(vs(reduced)),length=allV[allV.length-1]-allV[0];
      for(const v of allV)if((v-allV[0])/length>=.75-1e-9)assert(kept.has(v));
      assert(rr.rollLodDiagnostics[0].stages.every(s=>s.maxProfileVertexError===undefined));
+     assert.equal(rr.rollLodDiagnostics[0].profile.policy,'nonconvex');
     }
     const authored=JSON.parse(JSON.stringify(data));
     authored.nodes.splice(2,0,{id:'reducer',type:'resample',input:'transform',resampleMode:2,resampleSegments:64});

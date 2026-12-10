@@ -125,6 +125,29 @@ for(const change of [
  p=>p.levels[1].generators[0].stages[1].maxProfileVertexError=-1,
  p=>{for(const l of p.levels)delete l.generators[0].profileProtectedRings;}
 ]){const bad=JSON.parse(JSON.stringify(morph));change(bad);assert.throws(()=>formatRollLodProfile(bad),/Invalid/);}
+const detailed=JSON.parse(JSON.stringify(morph));
+for(const l of detailed.levels){
+ const g=l.generators[0];
+ g.profile={policy:'vertex-error',keyBrackets:6,transitionSamples:4,uvLayoutRings:0,regions:[
+  {start:0,end:.5,fromSlot:0,toSlot:1,inputRings:32,protectedRings:5,outputRings:l.level===1?16:8},
+  {start:.5,end:1,fromSlot:1,toSlot:0,inputRings:33,protectedRings:5,outputRings:l.level===1?17:9}]};
+ for(const s of g.stages)s.profileVertexStops=0;
+}
+assert.match(formatRollLodProfile(detailed),/Profile LOD policy: sampled world vertex error/);
+assert.match(formatRollLodProfile(detailed),/0.00–50.00% \| slot 0 → 1 \| 32 \/ 16 \/ 8 \| 5 \| 50.0% \/ 75.0%/);
+assert.match(formatRollLodProfile(detailed),/Profile vertex first-stop count: 0/);
+for(const change of [
+ p=>p.levels[0].generators[0].profile.policy='<script>',
+ p=>p.levels[1].generators[0].profile.keyBrackets=7,
+ p=>p.levels[1].generators[0].profile.regions[0].outputRings=9,
+ p=>p.levels[1].generators[0].profile.regions[0].protectedRings=9,
+ p=>p.levels[1].generators[0].profile.regions[1].start=.6,
+ p=>p.levels[1].generators[0].profile.regions[1].fromSlot=2,
+ p=>p.levels[0].generators[0].stages[0].profileVertexStops=1,
+ p=>delete p.levels[1].generators[0].stages[1].profileVertexStops,
+ p=>delete p.levels[0].generators[0].profile,
+ p=>p.levels[0].generators[0].profile.regions=Array(16).fill({})
+]){const bad=JSON.parse(JSON.stringify(detailed));change(bad);assert.throws(()=>formatRollLodProfile(bad),/Invalid/);}
 const lodBefore=JSON.stringify(lod);
 for(const edit of [
  p=>p.levels.reverse(),p=>p.levels[0].generators.push(p.levels[0].generators[0]),

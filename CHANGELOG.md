@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Explain keyed Profile LOD fallback policy, mandatory rings, key-interval reduction and sampled vertex-error first stops in Inspector diagnostics.
+
 - Allow sampled world vertex-error-aware reduction in simple continuous keyed profile morphs while protecting keys and complex UV/profile layouts.
 
 - Support conservative adaptive keyed Extrude LOD with exact sampled profile sections, protected transitions and UV-layout preservation.

@@ -773,6 +773,8 @@ export interface GeometryRollReductionDiagnostic {
     /** Optional keyed continuous profile vertex-chord error in world units,
      * measured at omitted original samples, not over triangle interiors. */
     maxProfileVertexError?:number;
+    /** Subset of position stops caused by the profile vertex limit. */
+    profileVertexStops?:number;
 }
 /** Per-generator visual LOD evidence. The stages use the exact same
  * reducer as authored Resample nodes. A terminal authored reduction chain
@@ -785,11 +787,25 @@ export interface GeometryGraphMeshStatistics {
 export interface GeometryOrdinaryLodDiagnostic {
     id:string;level:1|2;inputRings:number;outputRings:number;closed:boolean;
 }
+export type GeometryProfileLodPolicy='vertex-error'|'step'|'complex-topology'|'nonconvex'|'uv-layout';
+export interface GeometryProfileLodRegion {
+    start:number;end:number;fromSlot:number;toSlot:number;
+    inputRings:number;protectedRings:number;outputRings:number;
+}
+export interface GeometryProfileLodDiagnostic {
+    policy:GeometryProfileLodPolicy;
+    /** Disjoint reasons: key brackets first, then extra transition/interior
+     * samples; UV layout supersedes both. Not all path-mandatory rings. */
+    keyBrackets:number;transitionSamples:number;uvLayoutRings:number;
+    /** Half-open authored key intervals, last includes final endpoint. */
+    regions:GeometryProfileLodRegion[];
+}
 export interface GeometryRollLodDiagnostic {
     id:string;level:1|2;inputRings:number;outputRings:number;
     stages:GeometryRollReductionDiagnostic[];
     /** Mandatory profile sample rings, including protected UV layouts. */
     profileProtectedRings?:number;
+    profile?:GeometryProfileLodDiagnostic;
 }
 function copyRollReduction(report:GeometryRollReductionDiagnostic):GeometryRollReductionDiagnostic{
     return {...report,stops:{...report.stops},maxAccepted:{...report.maxAccepted},
@@ -828,7 +844,7 @@ function reduceRollRings(source:GraphPath,node:GeometryGraphNode,linear?:Readonl
     const report:GeometryRollReductionDiagnostic={id:node.id,requestedSegments:count,inputRings:frames.length,
         outputRings:frames.length,removedRings:0,stops:{end:0,keyOrCoincident:0,spacing:0,target:0,travel:0,position:0,width:0,direction:0,magnitude:0,invalid:0},
         maxAccepted:reductionErrors(),limits,configuredLimits,referenceRings:reference.length,referenceRemovedRings:reference.length-frames.length};
-    if(profileError)report.maxProfileVertexError=0;
+    if(profileError){report.maxProfileVertexError=0;report.profileVertexStops=0;}
     // First no-op does not establish a reduction history or constrain a
     // later effective reduction. A chained no-op must still revalidate.
     if(last<=count&&!history){report.stops.target=last;return {path:source,report};}
@@ -873,7 +889,7 @@ function reduceRollRings(source:GraphPath,node:GeometryGraphNode,linear?:Readonl
         errors.directionDegrees=Math.max(errors.directionDegrees,angle*180/Math.PI);
         return undefined;
     };
-    function inspect(lo:number,hi:number):AcceptedReduction|GeometryRollReductionStop{
+    function inspect(lo:number,hi:number):AcceptedReduction|GeometryRollReductionStop|'profileVertex'{
         const a=frames[lo],b=frames[hi],x=a.rollProvenance!,y=b.rollProvenance!;
         if(b.distance<=a.distance||chord(a.position,b.position)<=1e-9)return 'invalid';
         const errors:AcceptedReduction=reductionErrors();
@@ -901,7 +917,7 @@ function reduceRollRings(source:GraphPath,node:GeometryGraphNode,linear?:Readonl
                     // Position stop covers both centerline and keyed vertex
                     // chord limits; accepted maxima are reported separately.
                     if(!finite(error))return 'invalid';
-                    if(error>PROFILE_LOD_VERTEX_LIMIT)return 'position';
+                    if(error>PROFILE_LOD_VERTEX_LIMIT)return 'profileVertex';
                     errors.profileVertexError=Math.max(errors.profileVertexError??0,error);
                 }
             }
@@ -924,7 +940,11 @@ function reduceRollRings(source:GraphPath,node:GeometryGraphNode,linear?:Readonl
             if(mandatory[hi]){reason='keyOrCoincident';break;}
             if(kept.length+last-hi<count+1){reason='target';break;}
             const trial=inspect(lo,hi+1);
-            if(typeof trial==='string'){reason=trial;break;}
+            if(typeof trial==='string'){
+                if(trial==='profileVertex'){reason='position';report.profileVertexStops!++;}
+                else reason=trial;
+                break;
+            }
             accepted=trial;hi++;
         }
         report.stops[reason]++;
@@ -1119,15 +1139,15 @@ function sampleProfileKeys(node:GeometryGraphNode,source:GraphPath,context:Geome
  * Compare the exact Extrude vertex formula against endpoint vertex chords
  * at the original sampled arc fraction in the renderer world metric.
  * This is not a continuous surface/normal/UV interpolation certificate. */
-function profileLodVertexError(node:GeometryGraphNode,frames:GraphFrame[],sections:ReadonlyArray<GraphAuthoredProfile>,linear?:ReadonlyArray<number>):ProfileVertexError|undefined{
+function profileLodVertexError(node:GeometryGraphNode,frames:GraphFrame[],sections:ReadonlyArray<GraphAuthoredProfile>,linear?:ReadonlyArray<number>):{policy:GeometryProfileLodPolicy;error?:ProfileVertexError}{
     const uv=sections[0].uv;
-    if(!(node.profileInterpolation===1||node.profileInterpolation===2)||
-       uv?.sideIslandMode===2||uv?.atlasPacking===true||uv?.triangleUnwrap===true)return undefined;
+    if(uv?.sideIslandMode===2||uv?.atlasPacking===true||uv?.triangleUnwrap===true)return {policy:'uv-layout'};
+    if(!(node.profileInterpolation===1||node.profileInterpolation===2))return {policy:'step'};
     const checked=new Map<GraphAuthoredProfile,GraphProfilePoint[]>();
     for(const section of sections){
         if(checked.has(section))continue;
         const parsed=parseGraphProfileAsset(section);
-        if(parsed.holes?.length||parsed.outerContours?.length||parsed.outerHoles?.length)return undefined;
+        if(parsed.holes?.length||parsed.outerContours?.length||parsed.outerHoles?.length)return {policy:'complex-topology'};
         const p=parsed.points;
         // Strict convexity excludes collinear, concave and near-degenerate
         // corners. All other profiles retain the prior transition protection.
@@ -1135,7 +1155,7 @@ function profileLodVertexError(node:GeometryGraphNode,frames:GraphFrame[],sectio
         for(let i=0;i<p.length;i++){
             const a=p[i],b=p[(i+1)%p.length],c=p[(i+2)%p.length];
             const cross=(b.x-a.x)*(c.y-b.y)-(b.y-a.y)*(c.x-b.x);
-            if(!finite(cross)||Math.abs(cross)<=1e-9||sign!==0&&Math.sign(cross)!==sign)return undefined;
+            if(!finite(cross)||Math.abs(cross)<=1e-9||sign!==0&&Math.sign(cross)!==sign)return {policy:'nonconvex'};
             sign=Math.sign(cross);
         }
         checked.set(section,p);
@@ -1148,7 +1168,7 @@ function profileLodVertexError(node:GeometryGraphNode,frames:GraphFrame[],sectio
         return {x:f.position.x+f.right.x*x+f.up.x*y,
             y:f.position.y+f.right.y*x+f.up.y*y,z:f.position.z+f.right.z*x+f.up.z*y};
     })));
-    return (a,b,f)=>{
+    return {policy:'vertex-error',error:(a,b,f)=>{
         const av=vertices.get(a),bv=vertices.get(b),fv=vertices.get(f);
         if(!av||!bv||!fv||av.length!==fv.length||bv.length!==fv.length)return Infinity;
         const t=(f.distance-a.distance)/(b.distance-a.distance);
@@ -1160,19 +1180,18 @@ function profileLodVertexError(node:GeometryGraphNode,frames:GraphFrame[],sectio
             max=Math.max(max,Math.hypot(d.x,d.y,d.z));
         }
         return max;
-    };
+    }};
 }
 /** Freeze full-resolution profile sampling. Step and unsupported morphs
  * keep all changing-section brackets. Error-aware morphs keep key brackets
  * and at least one original interior sample per changing key interval.
  * Span-dependent UV layouts keep all rings. */
-function protectProfileLodRings(node:GeometryGraphNode,frames:GraphFrame[],sections:ReadonlyArray<GraphAuthoredProfile>,errorAware:boolean):Set<GraphFrame>{
+function protectProfileLodRings(node:GeometryGraphNode,frames:GraphFrame[],sections:ReadonlyArray<GraphAuthoredProfile>,errorAware:boolean):
+    {mandatory:Set<GraphFrame>;keyBrackets:number;transitionSamples:number;uvLayoutRings:number}{
     const mandatory=new Set<GraphFrame>();
     const uv=sections[0].uv;
-    if(uv?.sideIslandMode===2||uv?.atlasPacking===true||uv?.triangleUnwrap===true)return new Set(frames);
-    if(!errorAware)for(let i=1;i<frames.length;i++)if(sections[i]!==sections[i-1]){
-        mandatory.add(frames[i-1]);mandatory.add(frames[i]);
-    }
+    if(uv?.sideIslandMode===2||uv?.atlasPacking===true||uv?.triangleUnwrap===true)
+        return {mandatory:new Set(frames),keyBrackets:0,transitionSamples:0,uvLayoutRings:frames.length};
     const first=frames[0].distance,span=frames[frames.length-1].distance-first;
     for(const key of node.profileKeys!){
         const distance=first+span*key.progress;
@@ -1180,6 +1199,10 @@ function protectProfileLodRings(node:GeometryGraphNode,frames:GraphFrame[],secti
         if(i<0)i=frames.length-1;
         mandatory.add(frames[i]);
         if(i>0)mandatory.add(frames[i-1]);
+    }
+    const keyBrackets=mandatory.size;
+    if(!errorAware)for(let i=1;i<frames.length;i++)if(sections[i]!==sections[i-1]){
+        mandatory.add(frames[i-1]);mandatory.add(frames[i]);
     }
     if(errorAware){
         const keys=node.profileKeys!,epsilon=Math.max(1e-12,span*1e-10);
@@ -1193,7 +1216,23 @@ function protectProfileLodRings(node:GeometryGraphNode,frames:GraphFrame[],secti
             if(closest)mandatory.add(closest);
         }
     }
-    return mandatory;
+    return {mandatory,keyBrackets,transitionSamples:mandatory.size-keyBrackets,uvLayoutRings:0};
+}
+/** Assign each reference ring exactly once using the same boundary epsilon
+ * as profile section sampling. No mesh data or frame references escape. */
+function profileLodRegions(node:GeometryGraphNode,frames:GraphFrame[],kept:GraphFrame[],mandatory:ReadonlySet<GraphFrame>):GeometryProfileLodRegion[]{
+    const keys=node.profileKeys!,retained=new Set(kept),first=frames[0].distance,span=frames[frames.length-1].distance-first;
+    const regions=keys.slice(0,-1).map((a,i)=>({start:a.progress,end:keys[i+1].progress,
+        fromSlot:a.slot,toSlot:keys[i+1].slot,inputRings:0,protectedRings:0,outputRings:0}));
+    let i=0;
+    for(const f of frames){
+        const progress=(f.distance-first)/span;
+        while(i+1<regions.length&&regions[i].end<=progress+1e-10)i++;
+        const r=regions[i];r.inputRings++;
+        if(mandatory.has(f))r.protectedRings++;
+        if(retained.has(f))r.outputRings++;
+    }
+    return regions;
 }
 const meshCopy=(data:RoadGeometry):RoadGeometry=>({
     positions:data.positions.slice(),normals:data.normals.slice(),
@@ -1597,7 +1636,8 @@ export class GeometryGraphRunner {
      * Full-resolution runs have no implicit LOD reports. Detached on read. */
     get rollLodDiagnostics():GeometryRollLodDiagnostic[]{
         return Array.from(this.cache.values()).flatMap(entry=>entry.rollLod?
-            [{...entry.rollLod,stages:entry.rollLod.stages.map(copyRollReduction)}]:[]);
+            [{...entry.rollLod,stages:entry.rollLod.stages.map(copyRollReduction),
+                ...(entry.rollLod.profile?{profile:{...entry.rollLod.profile,regions:entry.rollLod.profile.regions.map(r=>({...r}))}}:{})}]:[]);
     }
     /** Detached ordinary mixed-graph reports from the last successful evaluation. */
     get ordinaryLodDiagnostics():GeometryOrdinaryLodDiagnostic[]{
@@ -1713,11 +1753,13 @@ export class GeometryGraphRunner {
                         if(node.type==='extrude'&&node.profileKeys){
                             if(source.reductionHistory)throw Error('Geometry Graph keyed Profile LOD cannot combine authored reduction history.');
                             const sampled=sampleProfileKeys(node,source,context);
-                            const profileError=profileLodVertexError(node,sampled.frames,sampled.sections,context.worldUvLinear);
-                            const mandatory=protectProfileLodRings(node,sampled.frames,sampled.sections,!!profileError);
+                            const {policy,error:profileError}=profileLodVertexError(node,sampled.frames,sampled.sections,context.worldUvLinear);
+                            const {mandatory,keyBrackets,transitionSamples,uvLayoutRings}=protectProfileLodRings(node,sampled.frames,sampled.sections,!!profileError);
                             const byFrame=new Map(sampled.frames.map((f,i)=>[f,sampled.sections[i]]));
                             const result=reduceRollLodPath({...source,frames:sampled.frames},node.id,rollLod!,context.worldUvLinear,mandatory,profileError);
                             source=result.path;rollLodReport=result.report;
+                            rollLodReport.profile={policy,keyBrackets,transitionSamples,uvLayoutRings,
+                                regions:profileLodRegions(node,sampled.frames,result.path.frames,mandatory)};
                             profileLodSections=result.path.frames.map(f=>{
                                 const section=byFrame.get(f);
                                 if(!section)throw Error('Geometry Graph Profile LOD lost a sampled section.');
