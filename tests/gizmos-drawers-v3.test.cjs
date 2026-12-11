@@ -22,15 +22,21 @@ assert.match(knotDrawer,/editorWorldEuler/);
 assert.match(knotDrawer,/editorGroupWorldPosition/);
 assert.match(knotDrawer,/selectedGroup\(\)/);
 assert.match(knotDrawer,/phase==='cancel'/);
-for(const name of ['SplineContainerGizmos','SplineKnotGizmos','SplineNoiseGizmos','SplinePositionerGizmos','SplineProjectorGizmos']){
+for(const name of ['SplineContainerGizmos','SplineKnotGizmos','SplineNoiseGizmos','SplinePositionerGizmos','SplineProjectorGizmos','SplineMarkerGizmos']){
     const base='assets/splines/Editor/'+name+'.ts';
     assert(read(base).length>300);
     assert.match(JSON.parse(read(base+'.meta')).uuid,/^[a-f\d-]{36}$/);
 }
-for(const name of ['SplineRoad','SplineExtrude','SplineMeshDeform','SplineObjectBender','SplineJunctionMesh','SplineModifiers','SplineSpeedProfile','SplineLaneChanger','SplineEventTrack','SplineNoise','SplinePositioner','SplineProjector']){
+for(const name of ['SplineRoad','SplineExtrude','SplineMeshDeform','SplineObjectBender','SplineJunctionMesh','SplineModifiers','SplineSpeedProfile','SplineLaneChanger','SplineEventTrack','SplineNoise','SplinePositioner','SplineProjector','SplineJunction','SplineTrigger','SplineGeometryGraphRenderer','SplineObjectController']){
     const file=read('assets/splines/Components/'+name+'.ts');
     assert.match(file,/@registerGizmos\(/);
     assert.doesNotMatch(file,/onDrawGizmos(?:Selected)?\s*\(/);
+}
+// All top-level runtime component files must remain free of drawing hooks.
+for(const name of fs.readdirSync(path.join(root,'assets/splines/Components')).filter(n=>n.endsWith('.ts'))){
+    const file=read('assets/splines/Components/'+name);
+    assert.doesNotMatch(file,/\bonDrawGizmos(?:Selected)?\s*\(|\bonGizmo(?:Settings|Handles|Changed)\s*\(/,name+' contains legacy drawing hook');
+    assert.doesNotMatch(file,/globalThis[^\n]*Gizmos[23]D/,name+' accesses drawing backend');
 }
 const coreMesh=read('assets/splines/Core/SplineMeshGizmos.ts');
 assert.doesNotMatch(coreMesh,/globalThis|drawMeshGizmoLines/);

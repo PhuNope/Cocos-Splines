@@ -148,6 +148,53 @@ try {
    assert.equal(draws.length,count);
    globalThis.Gizmos3D=null;assert.doesNotThrow(()=>positioner.onDrawGizmosSelected());assert.doesNotThrow(()=>projector.onDrawGizmosSelected());
   }finally{globalThis.Gizmos3D=prior;}
+  // Registered Junction/Trigger marker drawers retain XY circles and
+  // world-space spheres for XZ/3D, without events, admission or registry writes.
+  {
+   const old3=globalThis.Gizmos3D,old2=globalThis.Gizmos2D,draws=[];
+   const api=kind=>({beginColor:(owner,color)=>draws.push({kind,owner,color}),
+    drawLine:(owner,a,b)=>draws.push({kind,owner,a,b}),
+    drawCircle:(owner,p,r)=>draws.push({kind,owner,p,r}),
+    drawSphere:(owner,p,r)=>draws.push({kind,owner,p,r})});
+   const marker=new SplineTrigger();marker.node=new Node('Marker');marker.node.worldPosition=new Vec3(1,2,3);
+   const joint=new SplineJunction();joint.node=new Node('Joint');
+   const xy={node:new Node('XY'),count:2,dimension:1,length:20,distanceAtT:t=>20*t*t,evaluateWorldPosition:p=>new Vec3(p*20,2,0)};
+   const xz={...xy,node:new Node('XZ'),dimension:2,evaluateWorldPosition:p=>new Vec3(p*20,0,3)};
+   const link=s=>{const l=new SplineJunctionLink();l.spline=s;l.positionMode=Mode.Distance;l.distance=5;return l;};
+   const links=[link(xy),link(xz)];joint.connections=links;
+   marker.spline=xy;marker.positionMode=Mode.SplineT;marker.progress=.5;
+   const triggerCount=SplineTrigger.active.size,junctionCount=SplineJunction.active.size;
+   marker.fire=()=>{throw Error('Gizmo dispatched trigger');};
+   joint.reaches=joint.switched=joint.pick=()=>{throw Error('Gizmo dispatched junction');};
+   try{
+    globalThis.Gizmos2D=api('2D');globalThis.Gizmos3D=api('3D');
+    marker.onDrawGizmosSelected();joint.onDrawGizmosSelected();
+    assert.equal(draws.length,9);
+    assert.equal(draws[1].kind,'2D');assert.equal(draws[1].r,8);near(draws[1].p.x,5);
+    assert.equal(draws[4].kind,'2D');assert.equal(draws[7].kind,'3D');assert.equal(draws[7].r,.16);
+    assert.equal(draws[7].p.z,3);
+    assert.notEqual(draws[2].a,marker.node.worldPosition);
+    assert.deepEqual(marker.node.worldPosition,new Vec3(1,2,3));
+    assert.equal(marker.node.events.length,0);assert.equal(joint.node.events.length,0);
+    assert.equal(SplineTrigger.active.size,triggerCount);assert.equal(SplineJunction.active.size,junctionCount);
+    assert.equal(joint.connections,links);assert.equal(links[0].distance,5);
+    globalThis.Gizmos2D={drawLine(){throw Error('Incomplete XY API');}};
+    marker.onDrawGizmosSelected();assert.equal(draws.at(-2).kind,'3D');assert.equal(draws.at(-2).r,.17);
+    const count=draws.length;
+    marker.enabled=false;marker.onDrawGizmosSelected();marker.enabled=true;
+    joint.node.activeInHierarchy=false;joint.onDrawGizmosSelected();joint.node.activeInHierarchy=true;
+    xy.enabled=false;marker.onDrawGizmosSelected();xy.enabled=true;
+    xy.evaluateWorldPosition=()=>new Vec3(NaN,0,0);marker.onDrawGizmosSelected();
+    assert.equal(draws.length,count);
+    xy.evaluateWorldPosition=()=>{throw Error('Stale link');};
+    joint.onDrawGizmosSelected();assert.equal(draws.length,count+3);
+    joint.connections=Array.from({length:300},()=>link(xz));
+    const bounded=draws.length;joint.onDrawGizmosSelected();assert.equal(draws.length-bounded,256*3);
+    assert.equal(joint.connections.length,300);
+    globalThis.Gizmos3D=null;globalThis.Gizmos2D=null;
+    assert.doesNotThrow(()=>marker.onDrawGizmosSelected());assert.doesNotThrow(()=>joint.onDrawGizmosSelected());
+   }finally{globalThis.Gizmos3D=old3;globalThis.Gizmos2D=old2;}
+  }
   trigger.onDisable();junction.onDisable();
  }finally {Module._load=original;}
  console.log('POSITION MODES PASS: arc LUT inverse, t vs distance, clamp, Trigger/Junction routing, Animate seek/start/preview.');

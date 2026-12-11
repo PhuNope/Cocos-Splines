@@ -1,5 +1,7 @@
-import { _decorator, Component, Enum, EventHandler, Color } from 'cc';
+import { _decorator, Component, Enum, EventHandler } from 'cc';
 import { EDITOR_NOT_IN_PREVIEW } from 'cc/env';
+import {registerGizmos} from 'db://cocos-gizmos/RegisterGizmos';
+import {SplineTriggerGizmos} from '../Editor/SplineMarkerGizmos';
 import { SplineContainer } from '../Core/SplineContainer';
 import { SplinePositionMode, toNormalizedDistance } from '../Core/SplinePosition';
 import type { SplineAnimate } from './SplineAnimate';
@@ -20,6 +22,7 @@ Enum(TriggerDirection);Enum(SplinePositionMode);
  */
 @ccclass('Splines.SplineTrigger')
 @menu('Splines/Spline Trigger')
+@registerGizmos(SplineTriggerGizmos)
 export class SplineTrigger extends Component {
     static readonly active=new Set<SplineTrigger>();
     @property({type:SplineContainer,tooltip:'Optional if this node is a child of a SplineContainer.'}) spline:SplineContainer|null=null;
@@ -49,17 +52,6 @@ export class SplineTrigger extends Component {
     }
     /** Always resolves from current arc length, so editing knots repositions distance markers. */
     public getProgress():number{const spline=this.getSpline();return spline?toNormalizedDistance(spline,this.positionMode,this.progress,this.distance):0;}
-    public onDrawGizmosSelected():void {
-        const spline=this.getSpline();if(!spline||spline.count<2)return;
-        const is2D=spline.dimension===1;
-        const g=(is2D&&(globalThis as any).Gizmos2D)||(globalThis as any).Gizmos3D;
-        if(!g)return;
-        const p=spline.evaluateWorldPosition(this.getProgress());
-        g.beginColor(this.node,new Color(255,210,50,255));
-        if(is2D&&(globalThis as any).Gizmos2D)g.drawCircle(this.node,p,8);
-        else g.drawSphere(this.node,p,0.17,false,10,8);
-        g.drawLine(this.node,this.node.worldPosition,p);
-    }
     public resetTrigger():void{this._worked=false;this._seen=new WeakMap();}
     public onSplinePoolRelease():void{this.resetTrigger();this._crossCallbacks.clear();}
     public fire(follower:SplineAnimate,direction:Direction):boolean {

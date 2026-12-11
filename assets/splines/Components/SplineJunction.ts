@@ -1,7 +1,9 @@
 import { SplineEventCallbacks, type SplineEventCallback } from '../Core/SplineEventCallbacks';
 import {splineTrafficGate} from '../Core/SplineTrafficGate';
-import { _decorator, Component, Enum, EventHandler, Color } from 'cc';
+import { _decorator, Component, Enum, EventHandler } from 'cc';
 import { EDITOR_NOT_IN_PREVIEW } from 'cc/env';
+import {registerGizmos} from 'db://cocos-gizmos/RegisterGizmos';
+import {SplineJunctionGizmos} from '../Editor/SplineMarkerGizmos';
 import { SplineContainer } from '../Core/SplineContainer';
 import { SplinePositionMode, toNormalizedDistance } from '../Core/SplinePosition';
 import type { SplineAnimate } from './SplineAnimate';
@@ -46,6 +48,7 @@ export interface JunctionEvent {
  */
 @ccclass('Splines.SplineJunction')
 @menu('Splines/Spline Junction')
+@registerGizmos(SplineJunctionGizmos)
 export class SplineJunction extends Component {
     static readonly active=new Set<SplineJunction>();
     @property({type:[SplineJunctionLink],tooltip:'At least two links. Each link supports normalized arc Progress, Distance units or Spline t.'})
@@ -93,21 +96,6 @@ export class SplineJunction extends Component {
     }
     onDisable():void{SplineJunction.active.delete(this);splineTrafficGate.releaseJunction(this);}
     onDestroy():void{SplineJunction.active.delete(this);splineTrafficGate.releaseJunction(this);this._reachCallbacks.clear();this._switchCallbacks.clear();}
-    public onDrawGizmosSelected():void{
-        const g3=(globalThis as any).Gizmos3D;
-        const g2=(globalThis as any).Gizmos2D;
-        for(const entry of this.entries()){
-            const spline=entry.link.spline;
-            if(!spline)continue;
-            const use2D=spline.dimension===1&&!!g2;
-            const g=use2D?g2:g3;if(!g)continue;
-            const p=spline.evaluateWorldPosition(entry.link.getProgress());
-            g.beginColor(this.node,new Color(250,80,204,255));
-            if(use2D)g.drawCircle(this.node,p,8);
-            else g.drawSphere(this.node,p,0.16,false,8,6);
-            g.drawLine(this.node,this.node.worldPosition,p);
-        }
-    }
     /** Valid links for runtime; entries retain their serialized index. */
     public entries():Array<{index:number;link:SplineJunctionLink}> {
         return this.connections.map((link,index)=>({index,link})).filter(x=>!!x.link?.spline&&x.link.spline.count>1);
