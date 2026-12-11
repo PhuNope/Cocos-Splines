@@ -194,3 +194,18 @@ Counter decreases/jumps and configuration changes are observations for review,
 not failures: stop/restart or missed transitions may explain them. RO18:
 review native logs alongside the analysis, including dropped samples, pause,
 retry and clock/recorder faults. No precise event times or native certification.
+
+## Offline trace timeline viewer (RO19, NOT RUN natively)
+
+Run `node docs/native-qa/view-route-trace.cjs TRACE.json > report.html` and
+open report.html in a browser. The report recomputes analysis from validated
+raw trace (not a supplied analysis JSON), records raw input SHA-256, shows
+retained coverage, estimated timeline, mode durations, transition and review
+tables and expandable scalar snapshots linked by absolute sequence number.
+No scripts, remote assets, external requests or Cocos dependencies; all
+untrusted labels/errors are HTML escaped. The report is bounded to 4 MiB
+UTF-8, with explicit failure instead of truncation. Empty/single-sample and
+zero-time intervals remain inspectable. The timeline is a previous-sample
+hold estimate, not replay. Dropped prefix/unsampled tail are not drawn.
+RO19: open report generated from native trace, inspect linked samples and
+compare with raw trace/logs. Browser/native visual acceptance NOT RUN.
