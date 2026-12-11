@@ -994,6 +994,8 @@ function capturePortableComponents(node,classOf,version=2,splineIndexOf,junction
         // World or malformed settings to Local during portable export.
         if(version<29&&type==='Splines.SplineLengthMonitor'&&component.lengthSpace!==undefined&&component.lengthSpace!==0)
             throw Error('Portable Length Monitor requires Local lengthSpace for this authoring schema. World requires a future schema.');
+        if(type==='Splines.SplineLengthMonitor'&&component.hysteresis!==undefined&&component.hysteresis!==0)
+            throw Error('Portable Length Monitor requires zero hysteresis for this authoring schema. Nonzero hysteresis requires a future schema.');
         if(version<26&&(type===ROAD||type===EXTRUDE)&&component.useNoiseLayers===true)
             throw Error('Renderer Noise Layers requires authoring group V26.');
         let splineIndex=null;

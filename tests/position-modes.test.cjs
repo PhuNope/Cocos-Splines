@@ -154,8 +154,48 @@ try {
    assert.match(sourceText,/@property\(\{type:Enum\(SplineLengthSpace\)[^\n]*lengthSpace:SplineLengthSpace=SplineLengthSpace.Local/);
    for(const dir of ['src','dist']){
     const inspector=fs.readFileSync(path.join(root,dir,'contributions/inspector/common.js'),'utf8');
-    assert(inspector.includes("fields:['spline','lengthSpace','threshold','tolerance','autoCheck']"));
+    assert(inspector.includes("fields:['spline','lengthSpace','threshold','hysteresis','tolerance','autoCheck']"));
    }
+   monitor.onDestroy();
+  }
+  // Length hysteresis: positive deadband latches on accepted samples only;
+  // zero preserves legacy exact-threshold behavior. Config edits and invalid
+  // samples rebaseline without fabricated crossing events.
+  {
+   const {SplineLengthMonitor,SplineLengthSpace}=require(path.join(out,'Components','SplineLengthMonitor.js'));
+   const monitor=new SplineLengthMonitor();monitor.node=new Node('Hysteresis');
+   const source={node:new Node('Length'),length:9};
+   monitor.spline=source;monitor.threshold=10;monitor.hysteresis=1;monitor.onEnable();
+   const up=[],down=[],changes=[];
+   monitor.AddOnCrossAboveEvent(e=>up.push(e));monitor.AddOnCrossBelowEvent(e=>down.push(e));monitor.AddOnChangedEvent(e=>changes.push(e));
+   const at=n=>{source.length=n;return monitor.checkNow();};
+   for(const n of [9.9,10.1,9.9,10.5,10.998])at(n);
+   assert.equal(up.length,0);assert.equal(down.length,0);
+   at(11);assert.equal(up.length,1);assert.equal(up[0].lowerThreshold,9);assert.equal(up[0].upperThreshold,11);assert.equal(up[0].hysteresis,1);
+   for(const n of [10,9.1,10.2,10.99,11.2,9.1])at(n);
+   assert.equal(up.length,1);assert.equal(down.length,0);
+   at(9);assert.equal(down.length,1);
+   at(12);assert.equal(up.length,2);at(8);assert.equal(down.length,2);
+   assert(changes.length>10,'ordinary changes remain active inside deadband');
+   monitor.tolerance=.1;at(10.95);at(11.01);assert.equal(up.length,2,'crossing waits for accepted change');
+   at(11.1);assert.equal(up.length,3);
+   monitor.threshold=20;at(25);assert.equal(up.length,3,'configuration edit must not synthesize crossing');
+   at(18);assert.equal(down.length,3);at(21);assert.equal(up.length,4);
+   monitor.hysteresis=NaN;at(15);at(30);assert.equal(up.length,4);assert.equal(down.length,3);assert.equal(changes.at(-1).upperThreshold,null);
+   monitor.hysteresis=2;at(23);assert.equal(up.length,4);at(18);assert.equal(down.length,4);
+   at(NaN);at(30);assert.equal(up.length,4);at(18);assert.equal(down.length,5);
+   monitor.threshold=1;monitor.hysteresis=2;at(4);assert.equal(up.length,4);
+   at(0);assert.equal(down.length,6);assert.equal(down.at(-1).lowerThreshold,0);
+   at(3);assert.equal(up.length,5);
+   monitor.spline={node:new Node('Other'),length:0};assert.equal(monitor.checkNow(),0);
+   monitor.spline.length=3;monitor.checkNow();assert.equal(up.length,6);
+   monitor.onDisable();monitor.spline.length=0;monitor.onEnable();assert.equal(down.length,6);
+   env.EDITOR_NOT_IN_PREVIEW=true;try{monitor.spline.length=3;monitor.checkNow();assert.equal(up.length,6);}finally{env.EDITOR_NOT_IN_PREVIEW=false;}
+   monitor.spline.length=2;monitor.checkNow();assert.equal(up.length,6);
+   monitor.spline.length=0;monitor.checkNow();assert.equal(down.length,7);
+   monitor.spline=source;source.length=9;monitor.threshold=10;monitor.hysteresis=0;monitor.tolerance=.001;monitor.reset();
+   at(10);assert.equal(up.length,7);at(9);assert.equal(down.length,7,'legacy equality behavior retained');
+   at(11);at(10);assert.equal(up.length,8);assert.equal(down.length,8);
    monitor.onDestroy();
   }
   // Editor preview uses distance and does not dispatch gameplay events.

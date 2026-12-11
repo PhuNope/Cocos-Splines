@@ -154,6 +154,18 @@ for(const bad of [[{...monitor,type:'cc.Camera'}],[monitor,monitor],[{...monitor
 const monitorComp={kind:monitor.type,enabled:false,spline:null,...monitor.settings,onChanged:[],onGrowing:[],onShrinking:[],onCrossAbove:[],onCrossBelow:[]};
 const childConfig={...asTransform(nodeTransform),name:'Noise',parent:root,children:[],components:[{kind:noise.type,enabled:true,spline:null,seed:-123,layers:[]}]};
 root.components=[...root.components,monitorComp];root.children.push(childConfig);
+for(let v=2;v<=29;v++){
+ monitorComp.hysteresis=0;
+ const expected=capturePortableComponentsForHysteresis(monitorComp,v);
+ delete monitorComp.hysteresis;
+ assert.deepEqual(capturePortableComponentsForHysteresis(monitorComp,v),expected);
+ for(const bad of [1,-1,NaN,Infinity,null]){
+  monitorComp.hysteresis=bad;
+  assert.throws(()=>capturePortableComponentsForHysteresis(monitorComp,v),/requires zero hysteresis/);
+ }
+ delete monitorComp.hysteresis;
+}
+function capturePortableComponentsForHysteresis(c,v){return require('../src/SplineJsonInterop').capturePortableComponents({components:[c]},x=>x.kind,v);}
 const groupV2=captureSplineAuthoringGroup(['G'],resolveGroup,c=>c.kind,true);
 const groupV2Text=serializeSplineAuthoringGroupJSON(groupV2);
 assert.equal(groupV2.version,2);assert.deepEqual(groupAuthoringStats(groupV2),{nodes:4,splines:2,knots:6,components:2});
