@@ -492,7 +492,23 @@ try {
         assert.equal(controller.waypoints,rows);telemetrySamples++;
         return q;
       };
-      const tick=dt=>{f.update(dt);controller.lateUpdate(dt);observe();};
+      const {parseRouteEvidence,compareRouteEvidence}=require(path.join(root,'dist','SplineRouteEvidence.js'));
+      const {parseRouteTrace,analyzeRouteTrace}=require(path.join(root,'dist','SplineRouteTraceAnalysis.js'));
+      const {renderRouteTraceHtml}=require(path.join(root,'dist','SplineRouteTraceViewer.js'));
+      const {compareRouteTraces}=require(path.join(root,'dist','SplineRouteTraceComparison.js'));
+      let expectedClock=0,expectedSamples=[],recording=false;
+      const sampleOracle=()=>{
+        // Read after the runtime tick, independently of the recorder's clock
+        // and buffer bookkeeping. Arrival callbacks and gate state remain
+        // separately verified by observe().
+        const q=observe();
+        expectedSamples.push({sequence:expectedSamples.length,elapsedSeconds:expectedClock,telemetry:q});
+      };
+      const controllerTick=dt=>{
+        controller.lateUpdate(dt);
+        if(recording){expectedClock+=dt;sampleOracle();}
+      };
+      const tick=dt=>{f.update(dt);controllerTick(dt);observe();};
       try{
 
         // Selected editor guide is authored, read-only and bounded, even
@@ -592,6 +608,11 @@ try {
         assert.equal(controller.startPreparedDirectionalItinerary(plan).status,'started');
         assert.equal(lease.followerControllerOwner(f),controller);assert.equal(controller.waypoints,rows);
         observe({state:'traveling',completedArrivals:0,remainingArrivalsThisPass:2});
+        controller.startItineraryTrace('e2e-full',64);recording=true;sampleOracle();
+        const firstEvidenceJson=controller.exportItineraryEvidence('start',expectedClock);
+        const firstEvidence=parseRouteEvidence(firstEvidenceJson);
+        assert.deepEqual(firstEvidence.committedWaypoints.map(w=>[w.splineNodeUuid,w.requiredArrivalDirection]),[[forward.node.uuid,1],[backward.node.uuid,-1]]);
+        assert.deepEqual(firstEvidence.telemetry,expectedSamples[0].telemetry);
         tick(1);assert.equal(controller.state,'dwelling');near(f.currentProgress,.5);
         assert.equal(controller.completedWaypoints,1);assert.equal(controller.completedDirectionalCycles,0);
         high.setTrafficSignal(1,CycleSignal.Red);
@@ -605,6 +626,9 @@ try {
           f.inspectRouteFrom=f.inspectRouteTo=()=>{throw Error('Telemetry invoked route planner');};
           for(let i=0;i<128;i++)observe({state:'traveling',waitingForTraffic:true,remainingArrivalsThisPass:1});
         }finally{f.inspectRouteFrom=inspect;f.inspectRouteTo=inspectTo;}
+        const waitingEvidence=parseRouteEvidence(controller.exportItineraryEvidence('red',expectedClock));
+        assert(waitingEvidence.telemetry.waitingForTraffic);
+        assert.deepEqual(waitingEvidence.committedWaypoints,firstEvidence.committedWaypoints);
         const before=reaches.length;tick(.1);assert.equal(reaches.length,before);
         assert(!controller.replanCurrentWaypoint());assert(controller.pauseRoute());
         observe({state:'paused',phase:'traveling',followerPlaying:false});
@@ -615,10 +639,11 @@ try {
         assert.equal(controller.state,'retrying');assert(!f.isWaitingForTraffic);
         near(f.currentProgress,.8);assert.equal(cycleGate.waiting(high,1),0);
         observe({state:'retrying',retryCount:0,retryRemainingSeconds:.25,waitingForTraffic:false});
-        assert(controller.pauseRoute());controller.lateUpdate(5);
+        // Record retry itself and its paused phase as distinct observations.
+        assert(controller.pauseRoute());controllerTick(5);
         observe({state:'paused',phase:'retrying',retryRemainingSeconds:.25});
         assert(controller.resumeRoute());
-        high.connections[1].exitDirection=2;controller.lateUpdate(.25);
+        high.connections[1].exitDirection=2;controllerTick(.25);
         assert.equal(controller.state,'traveling');assert.equal(controller.routeRetryCount,1);
         observe({state:'traveling',retryCount:1,retryRemainingSeconds:0});
         tick(.1);assert(controller.isWaitingForTraffic);near(f.currentProgress,.8);
@@ -627,7 +652,7 @@ try {
         assert.equal(controller.state,'dwelling');assert.equal(f.currentSpline,backward);near(f.currentProgress,.5);
         assert.equal(f.travelDirection,-1);assert.equal(cycleGate.count(high,1),1);
         observe({state:'dwelling',arrivalCompletedPasses:1,completedDirectionalCycles:0,dwellRemainingSeconds:.5});
-        assert(controller.pauseRoute());controller.lateUpdate(5);
+        assert(controller.pauseRoute());controllerTick(5);
         observe({state:'paused',phase:'dwelling',dwellRemainingSeconds:.5});
         assert(controller.resumeRoute());
         low.setTrafficSignal(0,CycleSignal.Red);tick(.5);tick(3);
@@ -646,6 +671,84 @@ try {
         assert.equal(controller.completedWaypoints,5);assert.equal(controller.waypoints,rows);
         observe({state:'dwelling',completedArrivals:5,arrivalCompletedPasses:2,completedDirectionalCycles:2});
         assert(telemetrySamples>=140);
+        const gatesBefore=gateSnapshot(),poseBefore=f.target.worldPosition.clone(),eventsBefore=arrivals.length;
+        const endEvidenceJson=controller.exportItineraryEvidence('end',expectedClock);
+        const endEvidence=parseRouteEvidence(endEvidenceJson);
+        assert.deepEqual(endEvidence.committedWaypoints,firstEvidence.committedWaypoints);
+        assert.equal(endEvidence.telemetry.completedArrivals,eventsBefore);
+        const evidenceComparison=compareRouteEvidence(firstEvidence,endEvidence);
+        assert.equal(evidenceComparison.status,'OBSERVED_DIFFERENCES');
+        assert.equal(evidenceComparison.configurationChanged,false);
+        assert.equal(evidenceComparison.reportedCounterDeltas.completedArrivals,5);
+        assert.equal(evidenceComparison.reportedCounterDeltas.completedDirectionalCycles,2);
+        assert(controller.stopItineraryTrace());recording=false;sampleOracle();
+        const raw=controller.exportItineraryTrace(),full=parseRouteTrace(raw);
+        assert.equal(full.stopReason,'manual');assert.equal(full.droppedSamples,0);
+        assert.deepEqual(full.samples,expectedSamples);
+        assert.equal(full.elapsedSeconds,expectedClock);
+        const analysis=analyzeRouteTrace(full);
+        // Independent interval oracle: accumulate directly from the samples
+        // read alongside real gate/arrival assertions, never use analyzer
+        // segments to compute the expected result.
+        const totals={idle:0,traveling:0,'traffic-wait':0,dwelling:0,retrying:0,paused:0,completed:0,failed:0,unowned:0};
+        for(let i=1;i<expectedSamples.length;i++){
+          const prev=expectedSamples[i-1],q=prev.telemetry;
+          const mode=q.phase&&!q.ownsActiveCommand?'unowned':q.state==='traveling'&&q.waitingForTraffic?'traffic-wait':q.state;
+          totals[mode]+=expectedSamples[i].elapsedSeconds-prev.elapsedSeconds;
+        }
+        for(const [mode,seconds] of Object.entries(totals))near(analysis.secondsByMode[mode],seconds);
+        near(Object.values(totals).reduce((x,y)=>x+y,0),expectedClock);
+        assert(totals['traffic-wait']>0&&totals.retrying>0&&totals.paused>0&&totals.dwelling>0);
+        assert.equal(analysis.counters.lastObservedArrivals,5);
+        assert.equal(analysis.counters.positiveArrivalChanges,5);
+        assert.deepEqual(analysis.notes,[]);
+        const html=renderRouteTraceHtml(full);
+        assert.match(html,/Traffic wait/);assert.match(html,/Retry/);assert.match(html,/NOT CERTIFIED/);
+        assert(html.includes('id="sample-'+(full.totalSamples-1)+'"'));
+        const same=compareRouteTraces(full,full);
+        assert.equal(same.status,'OBSERVED_WINDOWS_COMPARABLE');
+        assert(same.durations.every(d=>d.deltaSeconds===0));
+        assert.deepEqual(gateSnapshot(),gatesBefore);assert.deepEqual(f.target.worldPosition,poseBefore);
+        assert.equal(arrivals.length,eventsBefore);assert.equal(lease.followerControllerOwner(f),controller);
+        // A second actual captured window is deliberately truncated. It is
+        // not an independent run or matched workload; comparison must gate
+        // deltas even though its source controller and committed rows match.
+        assert(controller.pauseRoute());
+        controller.startItineraryTrace('e2e-wrapped',2);
+        controller.lateUpdate(.125);controller.lateUpdate(.125);
+        assert(controller.stopItineraryTrace());
+        const wrappedRaw=controller.exportItineraryTrace(),wrapped=parseRouteTrace(wrappedRaw);
+        assert.equal(wrapped.droppedSamples,2);
+        const limited=compareRouteTraces(full,wrapped);
+        assert.equal(limited.status,'LIMITED_OBSERVATIONS');
+        assert(limited.blockers.includes('AFTER_DROPPED_PREFIX'));
+        assert(limited.durations.every(d=>d.deltaSeconds===null));
+        assert(controller.resumeRoute());
+        // Execute the installed-style offline CLI chain over actual exports,
+        // with separate temp files. The CLI uses the same strict reader.
+        const folder=fs.mkdtempSync(path.join(os.tmpdir(),'route-diagnostics-e2e-'));
+        try{
+          const write=(name,raw)=>{const file=path.join(folder,name);fs.writeFileSync(file,raw);return file;};
+          const beforeFile=write('before.json',firstEvidenceJson),afterFile=write('after.json',endEvidenceJson);
+          const traceFile=write('trace.json',raw),wrappedFile=write('wrapped.json',wrappedRaw);
+          const run=(name,args,code)=>{
+            const p=cp.spawnSync(process.execPath,[path.join(root,'docs','native-qa',name),...args],{encoding:'utf8',maxBuffer:8*1024*1024});
+            assert.equal(p.status,code,p.stderr);return p.stdout;
+          };
+          const cliEvidence=JSON.parse(run('compare-route-itinerary.cjs',[beforeFile,afterFile],1));
+          assert.deepEqual(cliEvidence.reportedCounterDeltas,evidenceComparison.reportedCounterDeltas);
+          const cliAnalysis=JSON.parse(run('analyze-route-trace.cjs',[traceFile],0));
+          assert.deepEqual(cliAnalysis.secondsByMode,analysis.secondsByMode);
+          const hash=require('node:crypto').createHash('sha256').update(raw).digest('hex');
+          assert.equal(cliAnalysis.inputSha256,hash);
+          const cliHtml=run('view-route-trace.cjs',[traceFile],0);
+          assert.equal(cliHtml,renderRouteTraceHtml(full,hash)+'\n');
+          const cliComparison=JSON.parse(run('compare-route-traces.cjs',[traceFile,wrappedFile],1));
+          assert.deepEqual(cliComparison.blockers,limited.blockers);
+          assert.equal(cliComparison.inputSha256.before,hash);
+          assert.equal(JSON.parse(run('compare-route-traces.cjs',[traceFile,traceFile],0)).status,'OBSERVED_WINDOWS_COMPARABLE');
+        }finally{fs.rmSync(folder,{recursive:true,force:true});}
+        assert.deepEqual(gateSnapshot(),gatesBefore);assert.equal(arrivals.length,eventsBefore);
         controller.stopRoute();assert.equal(lease.followerControllerOwner(f),undefined);
         assert.equal(f.routeArrivalDirection,null);assert.equal(cycleGate.count(low,0),1);
         const stopped=validateRouteTelemetry(controller.getItineraryTelemetry());
@@ -658,7 +761,7 @@ try {
       }
       assert.equal(cycleGate.waiting(high,1),0);assert.equal(cycleGate.waiting(low,0),0);
       assert.equal(cycleGate.count(high,1),0);assert.equal(cycleGate.count(low,0),0);
-      console.log('DIRECTIONAL ITINERARY E2E PASS: two cycles, gate waits, topology recovery, exact entry retry, reservation and lease cleanup, scalar telemetry/IPC parity and read-only gate/pose checks.');
+      console.log('DIRECTIONAL ITINERARY E2E PASS: two cycles, gate waits, topology recovery, exact entry retry, reservation and lease cleanup, scalar telemetry/IPC parity, real recorder/evidence export, offline CLI chain and read-only gate/pose checks.');
     }
     const legacyArrival=makeFollower(JunctionMode.Off);
     legacyArrival.routeDestination=a;

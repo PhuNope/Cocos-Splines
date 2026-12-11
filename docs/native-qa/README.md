@@ -717,3 +717,5 @@ Route trace: `node docs/native-qa/analyze-route-trace.cjs TRACE.json` (RO17–RO
 Trace viewer: `node docs/native-qa/view-route-trace.cjs TRACE.json > report.html` creates a standalone script-free offline report (RO19).
 
 Trace comparison: `node docs/native-qa/compare-route-traces.cjs BEFORE.json AFTER.json` (RO20). Descriptive equal-window deltas only; no native or performance verdict.
+
+Route diagnostics end-to-end: RO21 in [ROUTE_OPTIMIZATION_ACCEPTANCE.md](ROUTE_OPTIMIZATION_ACCEPTANCE.md) covers actual runtime exports through offline CLI analysis/view/comparison. Headless only; native NOT RUN.

@@ -223,3 +223,21 @@ configuration. These are descriptive gates, not workload or identity proof.
 Exit 0 OBSERVED_WINDOWS_COMPARABLE, 1 LIMITED_OBSERVATIONS, 2 invalid input.
 No sample alignment, replay, performance regression verdict or native PASS.
 RO20: compare two native captures, inspect each timeline and review blockers.
+
+## Consolidated route diagnostics integration (RO21, NOT RUN natively)
+
+The headless directional two-road fixture now records a full bounded trace
+from the committed start through red gates, topology retry, paused retry
+and dwell, and two directional return cycles. Real controller evidence
+and trace exports pass the same offline validators, comparator, analysis,
+HTML renderer and command-line readers used by the distributed tools.
+Every recorded sample is compared to a separate post-tick observation;
+arrival callbacks/gate/pose assertions remain independent of the recorder.
+An interval oracle sums adjacent observed samples without using analyzer
+segments. Full self-comparison tests zero deltas (not independent runs);
+a second real wrapped window must suppress deltas. Temporary raw files
+exercise CLI output, hashes and exit codes and are removed afterward.
+This is headless integration with mocked engine primitives/geometry, not
+native process accessibility or visual/movement certification. RO21:
+repeat the fixture in Creator, retain raw JSON/logs and inspect generated
+reports; record actual build, environment and manual observations.
