@@ -709,3 +709,5 @@ See [Roll LOD compatibility QA](ROLL_LOD_COMPATIBILITY_QA.md). The Core regressi
 ## Route Optimization acceptance
 
 See [ROUTE_OPTIMIZATION_ACCEPTANCE.md](ROUTE_OPTIMIZATION_ACCEPTANCE.md) for RO01–RO10. Native NOT RUN; headless graph tests do not certify Creator.
+
+Route runtime evidence: see RO15–RO16 in [ROUTE_OPTIMIZATION_ACCEPTANCE.md](ROUTE_OPTIMIZATION_ACCEPTANCE.md) and run `node docs/native-qa/compare-route-itinerary.cjs BEFORE.json AFTER.json`. Reported observations only, not native acceptance.

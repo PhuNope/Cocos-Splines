@@ -140,3 +140,21 @@ The caller owns persistence; review error text and identifiers before sharing.
 RO15: capture at travel, red wait, pause, dwell, retry, completion and stop;
 compare to direct telemetry, verify no command or queue changes, and save
 JSON externally if needed. Native Preview accessibility is not required.
+
+## Offline evidence comparison (RO16, NOT RUN natively)
+
+From the extension root, run:
+`node docs/native-qa/compare-route-itinerary.cjs BEFORE.json AFTER.json`.
+The tool reads bounded regular UTF-8 files, rejects malformed schema,
+inconsistent telemetry/committed rows, invalid suffix indices or timers,
+and emits JSON with SHA-256 of both raw inputs. Exit 0 OBSERVED_MATCH,
+1 OBSERVED_DIFFERENCES, 2 invalid input or usage. Exact reported scalar
+values are compared, with configuration, execution-row and telemetry
+changes separated. Metadata labels and sample times are reported but do
+not by themselves change the observation status; a different known
+controller UUID does. Counter differences are arithmetic only, emitted
+only for matching reported configuration and non-null matching controller
+UUID with committed rows. They do not imply the same run or elapsed time.
+No UUID remapping, topology equivalence, native origin, timing alignment,
+or replay verification. RO16: compare two independently captured JSON
+files and manually review changed rows, clocks and native logs.

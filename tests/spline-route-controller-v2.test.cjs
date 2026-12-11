@@ -469,7 +469,8 @@ try{
    first.node.uuid='road-A';second.node.uuid='road-B';
    first.node.circular=first;second.node.circular=second;
    const parse=()=>JSON.parse(r.exportItineraryEvidence('case-01',2.5));
-   const idle=parse();assert.equal(idle.schema,'cocos-splines/route-itinerary-evidence/v1');
+   const {parseRouteEvidence}=require(root+'/dist/SplineRouteEvidence.js');
+   const idle=parseRouteEvidence(r.exportItineraryEvidence('case-01',2.5));assert.equal(idle.schema,'cocos-splines/route-itinerary-evidence/v1');
    assert.equal(idle.label,'case-01');assert.equal(idle.sampleTimeSeconds,2.5);
    assert.equal(idle.controllerNodeUuid,'controller-evidence');assert.deepEqual(idle.committedWaypoints,[]);
    assert.equal(idle.committedRetryDelaySeconds,null);
@@ -488,6 +489,7 @@ try{
    Object.defineProperty(f,'currentProgress',{configurable:true,get(){throw Error('evidence read pose');}});
    const json=r.exportItineraryEvidence('case-01',2.5),report=JSON.parse(json);
    assert.equal(r.exportItineraryEvidence('case-01',2.5),json);
+   assert.deepEqual(parseRouteEvidence(json),report);
    assert.equal(report.committedRetryDelaySeconds,.5);assert(report.telemetry.waitingForTraffic);
    assert.deepEqual(report.telemetry,r.getItineraryTelemetry());
    assert.deepEqual(report.committedWaypoints,[
@@ -507,6 +509,7 @@ try{
    first.requiredDirection=undefined;first.node.uuid='x'.repeat(128);r.repeat=true;
    r.waypoints=Array.from({length:128},(_,i)=>w(first,i/128,0));
    assert(r.startRoute(127));const full=r.exportItineraryEvidence();const q=JSON.parse(full);
+   assert.deepEqual(parseRouteEvidence(full),q);
    assert(full.length<128*1024);assert.equal(q.committedWaypoints.length,128);
    assert.equal(q.telemetry.firstPassWaypointCount,1);assert.equal(q.telemetry.executionIndex,127);
    assert.equal(q.committedWaypoints[127].requiredArrivalDirection,null);
