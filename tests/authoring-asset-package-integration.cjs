@@ -4,7 +4,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const interop=require('../src/SplineJsonInterop'),pkg=require('../src/SplineAuthoringAssetPackage');
 module.exports=async function verifyAuthoringPackageMatrix(fixtures){
-    assert.equal(fixtures.length,28);
+    assert.equal(fixtures.length,29);
     const models=fixtures.map((json,i)=>{
         const model=interop.parseSplineAuthoringGroupJSON(json);assert.equal(model.version,i+1);
         assert.equal(interop.serializeSplineAuthoringGroupJSON(model),json);
@@ -160,6 +160,6 @@ module.exports=async function verifyAuthoringPackageMatrix(fixtures){
                 assert.deepEqual(fs.readdirSync(destAssets).sort(),[path.basename(t.path),path.basename(t.path)+'.meta'].sort());
             }
         }
-        console.log('AUTHORING PACKAGE MATRIX PASS: V1–V28 parser parity, typed direct assets, package export/verify/install/reuse and Terrain metadata conflict; AssetDB mock only.');
+        console.log('AUTHORING PACKAGE MATRIX PASS: V1–V29 parser parity, typed direct assets, package export/verify/install/reuse and Terrain metadata conflict; AssetDB mock only.');
     }finally{fs.rmSync(root,{recursive:true,force:true});}
 };
