@@ -94,6 +94,8 @@ checkRel('assets/splines/Editor/SplineProjectorGizmos.ts');
 checkRel('assets/splines/Editor/SplineProjectorGizmos.ts.meta');
 checkRel('assets/splines/Editor/SplineMarkerGizmos.ts');
 checkRel('assets/splines/Editor/SplineMarkerGizmos.ts.meta');
+checkRel('assets/splines/Editor/SplineGizmoUtils.ts');
+checkRel('assets/splines/Editor/SplineGizmoUtils.ts.meta');
 checkRel('assets/splines/Core/SplinePrefabPool.ts');
 checkRel('assets/splines/Core/SplinePrefabPool.ts.meta');
 checkRel('assets/splines/Core/SplinePoolLifecycle.ts');

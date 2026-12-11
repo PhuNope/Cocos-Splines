@@ -104,6 +104,24 @@ try {
   near(scrubbing.target.worldPosition.x,5);
   scrubbing.previewInEditor=false;scrubbing.update(0);
   near(scrubbing.target.worldPosition.x,0);
+  // Shared editor backend is resolved on demand, rejects non-callable
+  // members and preserves the receiver. No import-time backend snapshot.
+  {
+   const {getGizmoBackend,finiteGizmoPoint,copyGizmoPoint,activeGizmoSpline,validGizmoProgress}=require(path.join(out,'Editor','SplineGizmoUtils.js'));
+   const prior=globalThis.Gizmos3D;
+   try{
+    globalThis.Gizmos3D=null;assert.equal(getGizmoBackend('3D',['drawLine']),null);
+    globalThis.Gizmos3D={drawLine:true};assert.equal(getGizmoBackend('3D',['drawLine']),null);
+    const backend={drawLine(){assert.equal(this,backend);}};
+    globalThis.Gizmos3D=backend;const g=getGizmoBackend('3D',['drawLine']);assert.equal(g,backend);g.drawLine();
+    globalThis.Gizmos3D={drawSphere(){}};assert.equal(getGizmoBackend('3D',['drawLine']),null);
+    assert(finiteGizmoPoint(new Vec3(1,2,3)));assert(!finiteGizmoPoint(null));assert(!finiteGizmoPoint(new Vec3(Infinity,0,0)));
+    const v=new Vec3(1,2,3),copy=copyGizmoPoint(v);assert.deepEqual(copy,v);assert.notEqual(copy,v);
+    assert(activeGizmoSpline(a));assert(!activeGizmoSpline({...a,count:NaN}));assert(!activeGizmoSpline({...a,enabled:false}));
+    for(const n of [0,.5,1])assert(validGizmoProgress(n));
+    for(const n of [-1,2,NaN,Infinity])assert(!validGizmoProgress(n));
+   }finally{globalThis.Gizmos3D=prior;}
+  }
   // Selected-only Positioner/Projector drawers must not call gameplay
   // placement or projection APIs. Test real registered hooks through the
   // Gizmos decorator mock, including detached coordinates and invalid data.
@@ -178,7 +196,7 @@ try {
     assert.equal(marker.node.events.length,0);assert.equal(joint.node.events.length,0);
     assert.equal(SplineTrigger.active.size,triggerCount);assert.equal(SplineJunction.active.size,junctionCount);
     assert.equal(joint.connections,links);assert.equal(links[0].distance,5);
-    globalThis.Gizmos2D={drawLine(){throw Error('Incomplete XY API');}};
+    globalThis.Gizmos2D={beginColor(){throw Error('Incomplete XY API');},drawLine(){},drawCircle:true};
     marker.onDrawGizmosSelected();assert.equal(draws.at(-2).kind,'3D');assert.equal(draws.at(-2).r,.17);
     const count=draws.length;
     marker.enabled=false;marker.onDrawGizmosSelected();marker.enabled=true;

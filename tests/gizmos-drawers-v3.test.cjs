@@ -22,7 +22,7 @@ assert.match(knotDrawer,/editorWorldEuler/);
 assert.match(knotDrawer,/editorGroupWorldPosition/);
 assert.match(knotDrawer,/selectedGroup\(\)/);
 assert.match(knotDrawer,/phase==='cancel'/);
-for(const name of ['SplineContainerGizmos','SplineKnotGizmos','SplineNoiseGizmos','SplinePositionerGizmos','SplineProjectorGizmos','SplineMarkerGizmos']){
+for(const name of ['SplineContainerGizmos','SplineKnotGizmos','SplineNoiseGizmos','SplinePositionerGizmos','SplineProjectorGizmos','SplineMarkerGizmos','SplineGizmoUtils']){
     const base='assets/splines/Editor/'+name+'.ts';
     assert(read(base).length>300);
     assert.match(JSON.parse(read(base+'.meta')).uuid,/^[a-f\d-]{36}$/);
@@ -32,11 +32,26 @@ for(const name of ['SplineRoad','SplineExtrude','SplineMeshDeform','SplineObject
     assert.match(file,/@registerGizmos\(/);
     assert.doesNotMatch(file,/onDrawGizmos(?:Selected)?\s*\(/);
 }
-// All top-level runtime component files must remain free of drawing hooks.
-for(const name of fs.readdirSync(path.join(root,'assets/splines/Components')).filter(n=>n.endsWith('.ts'))){
-    const file=read('assets/splines/Components/'+name);
-    assert.doesNotMatch(file,/\bonDrawGizmos(?:Selected)?\s*\(|\bonGizmo(?:Settings|Handles|Changed)\s*\(/,name+' contains legacy drawing hook');
-    assert.doesNotMatch(file,/globalThis[^\n]*Gizmos[23]D/,name+' accesses drawing backend');
+// Recursively scan the mounted asset source, excluding only the Editor
+// directory. Core math and future runtime subdirectories are covered.
+function scan(dir){
+    let count=0;
+    for(const entry of fs.readdirSync(path.join(root,dir),{withFileTypes:true})){
+        if(entry.name==='Editor'&&entry.isDirectory())continue;
+        const rel=dir+'/'+entry.name;
+        if(entry.isDirectory()){count+=scan(rel);continue;}
+        if(!entry.isFile()||!entry.name.endsWith('.ts'))continue;
+        const file=read(rel);count++;
+        assert.doesNotMatch(file,/\bonDrawGizmos(?:Selected)?\s*\(|\bonGizmo(?:Settings|Handles|Changed)\s*\(/,rel+' contains legacy drawing hook');
+        assert.doesNotMatch(file,/globalThis[^\n]*Gizmos[23]D/,rel+' accesses drawing backend');
+    }
+    return count;
+}
+const runtimeFiles=scan('assets/splines');assert(runtimeFiles>=100);
+for(const name of ['SplinePositionerGizmos','SplineProjectorGizmos','SplineMarkerGizmos','SplineEventTrackGizmos']){
+    const file=read('assets/splines/Editor/'+name+'.ts');
+    assert(file.includes("from './SplineGizmoUtils'"));
+    assert.doesNotMatch(file,/globalThis/);
 }
 const coreMesh=read('assets/splines/Core/SplineMeshGizmos.ts');
 assert.doesNotMatch(coreMesh,/globalThis|drawMeshGizmoLines/);
@@ -44,4 +59,4 @@ const meshDrawer=read('assets/splines/Editor/SplineMeshDrawers.ts');
 const modifierDrawer=read('assets/splines/Editor/SplineModifierGizmos.ts');
 assert(meshDrawer.includes('drawMeshGizmoLines'));
 assert(modifierDrawer.includes('onDrawGizmosSelected'));
-console.log('GIZMOS DRAWER V3 PASS: official decorator, isolated core/mesh/modifier Gizmos.');
+console.log('GIZMOS DRAWER V3 PASS: '+runtimeFiles+' runtime source files, registered drawers and shared marker guards.');

@@ -1,30 +1,31 @@
 import {Color,Vec3} from 'cc';
 import type {SplineEventTrack} from '../Components/SplineEventTrack';
-const finite=(p:Vec3)=>Number.isFinite(p.x)&&Number.isFinite(p.y)&&Number.isFinite(p.z);
+import {activeGizmoNode,activeGizmoSpline,finiteGizmoPoint,copyGizmoPoint,getGizmoBackend} from './SplineGizmoUtils';
 /** Selected-only marker diagnostics. Color encodes repeat policy; direction
  * ticks and entry crossbars are illustrative, not event dispatch. */
 export class SplineEventTrackGizmos{
     constructor(public readonly component:SplineEventTrack){}
     onDrawGizmosSelected():void{
-        const c=this.component,s=c.spline,g=(globalThis as any).Gizmos3D;
-        if(!c.showGizmos||c.enabled===false||!c.node?.isValid||c.node.activeInHierarchy===false||
-           !s||s.enabled===false||!s.node?.isValid||s.node.activeInHierarchy===false||s.count<2||
-           !g?.beginColor||!g?.drawLine)return;
-        const size=Math.min(2,Math.max(.02,Number.isFinite(c.gizmoMarkerSize)?c.gizmoMarkerSize:.18));
+        const c=this.component,s=c.spline;
         try{
+            const g=getGizmoBackend('3D',['beginColor','drawLine']);
+            if(!g||!c.showGizmos||c.enabled===false||!activeGizmoNode(c.node)||!activeGizmoSpline(s))return;
+            const size=Math.min(2,Math.max(.02,Number.isFinite(c.gizmoMarkerSize)?c.gizmoMarkerSize:.18));
             const marks=c.resolvedMarkers().map(hit=>{
                 const world=s.evaluateWorldPosition(hit.progress);
-                const p=new Vec3(world.x,world.y,world.z);
-                const a=s.evaluateWorldPosition(Math.max(0,hit.progress-.001));
-                const b=s.evaluateWorldPosition(Math.min(1,hit.progress+.001));
-                if(!finite(p)||!finite(a)||!finite(b))throw Error('Invalid event marker geometry.');
+                if(!finiteGizmoPoint(world))throw Error('Invalid event marker geometry.');
+                const p=copyGizmoPoint(world);
+                const first=s.evaluateWorldPosition(Math.max(0,hit.progress-.001));
+                if(!finiteGizmoPoint(first))throw Error('Invalid event marker geometry.');
+                const a=copyGizmoPoint(first),b=s.evaluateWorldPosition(Math.min(1,hit.progress+.001));
+                if(!finiteGizmoPoint(b))throw Error('Invalid event marker geometry.');
                 const dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z,len=Math.hypot(dx,dy,dz);
                 return {marker:hit.marker,p,d:len>1e-9?new Vec3(dx/len,dy/len,dz/len):null};
             });
             for(const {marker:m,p,d} of marks){
                 const rgb=m.enabled===false?[128,128,128]:m.repeat===1?[255,190,65]:m.repeat===2?[202,131,255]:[70,140,255];
                 g.beginColor(c.node,new Color(rgb[0],rgb[1],rgb[2],255));
-                if(g.drawSphere)g.drawSphere(c.node,p,size,false,10,8);
+                if(typeof g.drawSphere==='function')g.drawSphere(c.node,copyGizmoPoint(p),size,false,10,8);
                 else{
                     g.drawLine(c.node,new Vec3(p.x-size,p.y,p.z),new Vec3(p.x+size,p.y,p.z));
                     g.drawLine(c.node,new Vec3(p.x,p.y-size,p.z),new Vec3(p.x,p.y+size,p.z));
