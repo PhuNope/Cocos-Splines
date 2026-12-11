@@ -460,6 +460,66 @@ try{
    assert.equal(q.requiredArrivalDirection,1);r.stopRoute();
   }
 
+  // Bounded trace is opt-in, chronological after wrap and does not turn
+  // invalid dt into simulated time or issue commands while sampling.
+  {
+   const f=new SplineAnimate(),r=new SplineRouteController();r.follower=f;r.playOnStart=false;
+   r.waypoints=[w(a,.5,1)];r.onEnable();
+   assert.equal(r.getItineraryTrace(),null);assert.equal(r.exportItineraryTrace(),null);
+   assert.equal(r.stopItineraryTrace(),false);
+   assert.throws(()=>r.startItineraryTrace('bad',513),/settings/);
+   assert.throws(()=>r.startItineraryTrace('bad',0),/settings/);
+   editor=true;try{assert.throws(()=>r.startItineraryTrace(),/runtime/);}finally{editor=false;}
+   r.startItineraryTrace('cycle',4);
+   assert.throws(()=>r.startItineraryTrace(),/Stop/);assert.throws(()=>r.clearItineraryTrace(),/Stop/);
+   assert(r.startRoute());r.lateUpdate(.25);
+   f.isWaitingForTraffic=true;r.lateUpdate(.5);
+   let q=r.getItineraryTrace();
+   assert.deepEqual(q.samples.map(s=>s.telemetry.state),['idle','traveling','traveling']);
+   assert(q.samples[2].telemetry.waitingForTraffic);
+   assert.deepEqual(q.samples.map(s=>s.elapsedSeconds),[0,.25,.75]);
+   const reads=f.inspections.length,commands=f.commands.length,cancels=f.cancels;
+   f.isWaitingForTraffic=false;assert(r.pauseRoute());r.lateUpdate(.25);
+   r.lateUpdate(NaN);r.lateUpdate(-1);assert(r.resumeRoute());
+   f.arrive();r.lateUpdate(.5);r.lateUpdate(.25);
+   q=r.getItineraryTrace();assert.equal(q.invalidTicks,2);assert.equal(q.totalSamples,6);
+   assert.equal(q.droppedSamples,2);assert.deepEqual(q.samples.map(s=>s.sequence),[2,3,4,5]);
+   assert.deepEqual(q.samples.map(s=>s.telemetry.state),['traveling','paused','dwelling','dwelling']);
+   assert.equal(q.samples[3].telemetry.dwellRemainingSeconds,.75);
+   assert.equal(q.elapsedSeconds,1.75);
+   q.samples[0].telemetry.state='failed';assert.equal(r.getItineraryTrace().samples[0].telemetry.state,'traveling');
+   const {validateRouteTelemetry}=require(root+'/dist/SplineRouteTelemetry.js');
+   for(const s of JSON.parse(r.exportItineraryTrace()).samples)validateRouteTelemetry(s.telemetry);
+   assert.equal(f.inspections.length,reads);assert.equal(f.commands.length,commands);assert.equal(f.cancels,cancels);
+   r.lateUpdate(.75);assert.equal(r.state,'completed');
+   assert(r.stopItineraryTrace());q=r.getItineraryTrace();
+   assert.equal(q.recording,false);assert.equal(q.stopReason,'manual');
+   assert.equal(q.samples.at(-1).telemetry.state,'completed');
+   assert.equal(q.samples.at(-1).elapsedSeconds,2.5);
+   const frozen=r.exportItineraryTrace();r.lateUpdate(3);assert.equal(r.exportItineraryTrace(),frozen);
+   assert(!r.stopItineraryTrace());r.stopRoute();assert.equal(r.exportItineraryTrace(),frozen);
+   r.clearItineraryTrace();assert.equal(r.getItineraryTrace(),null);
+   // Disable retains a final idle sample, never auto-restarts on enable.
+   r.startItineraryTrace('disable',1);assert(r.startRoute());r.lateUpdate(0);r.onDisable();
+   q=r.getItineraryTrace();assert.equal(q.stopReason,'disabled');assert.equal(q.totalSamples,3);
+   assert.equal(q.droppedSamples,2);assert.equal(q.samples[0].telemetry.state,'idle');
+   r.onEnable();r.lateUpdate(1);assert.equal(r.getItineraryTrace().totalSamples,3);
+   // A diagnostic failure freezes recording, not the controller.
+   r.startItineraryTrace('fault',2);const read=r.getItineraryTelemetry;
+   r.getItineraryTelemetry=()=>{throw Error('injected capture failure');};
+   assert(r.startRoute());assert.doesNotThrow(()=>r.lateUpdate(0));
+   r.getItineraryTelemetry=read;assert.equal(r.state,'traveling');
+   assert.equal(r.getItineraryTrace().stopReason,'capture-error');r.stopRoute();
+   r.startItineraryTrace('overflow',2);r.lateUpdate(Number.MAX_VALUE);
+   assert.equal(r.getItineraryTrace().stopReason,'clock-overflow');
+   r.startItineraryTrace('bounded',512);
+   for(let i=0;i<2048;i++)r.lateUpdate(0);
+   q=r.getItineraryTrace();assert.equal(q.samples.length,512);assert.equal(q.totalSamples,2049);
+   assert.equal(q.droppedSamples,1537);assert.equal(q.samples.at(-1).sequence,2048);
+   assert(r.exportItineraryTrace().length<2*1024*1024);
+   r.onDestroy();assert.equal(r.getItineraryTrace(),null);
+  }
+
   // Explicit JSON evidence is independent of native Preview IPC, records
   // committed rows only, and never walks component graphs or authored rows.
   {

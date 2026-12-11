@@ -33,6 +33,10 @@ export class CocosSplinesRouteControllerExampleV2 extends Component{
     public exportItineraryEvidence(label='',sampleTimeSeconds:number|null=null){
         return this.route?.exportItineraryEvidence(label,sampleTimeSeconds)??null;
     }
+    public startItineraryTrace(label='',capacity=256):void{this.route?.startItineraryTrace(label,capacity);}
+    public stopItineraryTrace():boolean{return this.route?.stopItineraryTrace()??false;}
+    public exportItineraryTrace(){return this.route?.exportItineraryTrace()??null;}
+    public clearItineraryTrace():void{this.route?.clearItineraryTrace();}
     public startItinerary():boolean{return this.route?.startRoute()??false;}
     public pauseItinerary():boolean{return this.route?.pauseRoute()??false;}
     public resumeItinerary():boolean{return this.route?.resumeRoute()??false;}

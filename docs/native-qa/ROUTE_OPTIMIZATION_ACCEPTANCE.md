@@ -158,3 +158,24 @@ UUID with committed rows. They do not imply the same run or elapsed time.
 No UUID remapping, topology equivalence, native origin, timing alignment,
 or replay verification. RO16: compare two independently captured JSON
 files and manually review changed rows, clocks and native logs.
+
+## Bounded runtime trace (RO17, NOT RUN natively)
+
+Call `route.startItineraryTrace('traffic-run', 256)` before starting a route.
+The runtime-only recorder stores one initial scalar snapshot at time zero,
+then one post-lateUpdate snapshot per finite nonnegative dt, even while idle
+or paused. The clock is accumulated controller tick time, not wall time or
+movement time. No interpolation, catch-up samples or guarantee of seeing
+events between ticks. Invalid dt is skipped and counted. Capacity 1–512,
+default 256; overwrite oldest in O(1) and report droppedSamples with
+absolute zero-based sequence numbers. Stop explicitly with
+`route.stopItineraryTrace()` (one final sample at the same clock time), then
+`route.exportItineraryTrace()` returns JSON schema
+cocos-splines/route-itinerary-trace/v1; export is bounded to 2 Mi UTF-16 code
+units. A capture fault/clock overflow freezes the recorder without affecting
+route logic. stopRoute alone does not stop tracing; disabling the controller
+stops and retains final idle telemetry, destroying clears it. Starting
+another trace replaces only a stopped trace; clear explicitly after stop.
+No automatic persistence, no replay, no route planning or geometry reads.
+RO17: trace red wait, pause, retry, dwell, completion, wrap and disable;
+compare retained snapshots to runtime logs and record any missed transitions.

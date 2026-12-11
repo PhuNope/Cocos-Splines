@@ -8,6 +8,8 @@ import {SplineAnimate,JunctionMode,RouteCostSpace} from './SplineAnimate';
 import type {SplineRouteDiagnosis} from '../Core/SplineNetwork';
 import {previewSplineItinerary,previewOptimizedSplineItinerary} from '../Core/SplineRouteItineraryMath';
 import type {ItineraryPreview,OptimizedItineraryPreview} from '../Core/SplineRouteItineraryMath';
+import {SplineRouteTraceRecorder} from '../Core/SplineRouteTraceRecorder';
+import type {RouteTraceSnapshot} from '../Core/SplineRouteTraceRecorder';
 const {ccclass,property,menu}=_decorator;
 Enum(SplinePositionMode);
 @ccclass('Splines.SplineRouteWaypoint')
@@ -147,6 +149,7 @@ export class SplineRouteController extends Component {
     private repeatSnapshot=false;
     private visited=0;
     private firstPassCount=0;
+    private traceRecorder:SplineRouteTraceRecorder|null=null;
     public get state():RouteControllerState{return this.stateValue;}
     public get waypointIndex():number{return this.executionOrder?.[this.index]??this.index;}
     /** Authored row indices in the committed one-pass directional itinerary. */
@@ -211,6 +214,23 @@ export class SplineRouteController extends Component {
         const json=JSON.stringify(evidence);
         if(json.length>128*1024)throw Error('Itinerary evidence exceeds size limit.');
         return json;
+    }
+    /** Begin a new explicit trace, replacing only a stopped trace. The
+     * initial observation is at time zero; later samples use lateUpdate dt. */
+    public startItineraryTrace(label='',capacity=256):void{
+        if(EDITOR_NOT_IN_PREVIEW||this.enabled===false||this.node?.isValid===false||this.node?.activeInHierarchy===false)
+            throw Error('Itinerary trace requires an active runtime controller.');
+        if(this.traceRecorder?.recording)throw Error('Stop the current itinerary trace first.');
+        this.traceRecorder=new SplineRouteTraceRecorder(label,capacity,()=>this.getItineraryTelemetry());
+    }
+    public stopItineraryTrace():boolean{
+        return !EDITOR_NOT_IN_PREVIEW&&!!this.traceRecorder?.stop('manual',()=>this.getItineraryTelemetry());
+    }
+    public getItineraryTrace():RouteTraceSnapshot|null{return this.traceRecorder?.snapshot()??null;}
+    public exportItineraryTrace():string|null{return this.traceRecorder?.exportJson()??null;}
+    public clearItineraryTrace():void{
+        if(this.traceRecorder?.recording)throw Error('Stop the itinerary trace before clearing.');
+        this.traceRecorder=null;
     }
     private live(f:SplineAnimate|null):f is SplineAnimate{
         return !!f&&f.enabled!==false&&f.node?.isValid!==false&&f.node?.activeInHierarchy!==false;
@@ -672,10 +692,22 @@ export class SplineRouteController extends Component {
         this.pendingStart=false;this.release(!EDITOR_NOT_IN_PREVIEW);this.stateValue='idle';this.index=-1;this.remaining=0;this.error='';this.itinerary=[];this.executionOrder=null;this.repeatSnapshot=false;this.visited=0;this.firstPassCount=0;this.retryCount=0;this.retryBudget=0;this.retryRemaining=0;
     }
     onEnable():void{this.clearAuthoredWaypointOrder();this.orderRecommendation=null;if(!EDITOR_NOT_IN_PREVIEW)this.pendingStart=this.playOnStart;}
-    onDisable():void{this.stopRoute();}
-    onDestroy():void{this.stopRoute();}
+    onDisable():void{
+        this.stopRoute();
+        if(!EDITOR_NOT_IN_PREVIEW&&this.traceRecorder?.recording)
+            this.traceRecorder.stop('disabled',()=>this.getItineraryTelemetry());
+    }
+    onDestroy():void{this.stopRoute();this.traceRecorder=null;}
     lateUpdate(dt:number):void{
         if(EDITOR_NOT_IN_PREVIEW)return;
+        // Diagnostics must never change the existing early-return/stage logic.
+        // The default path allocates no callback and stores no samples.
+        if(!this.traceRecorder?.recording){this.advanceItinerary(dt);return;}
+        const trace=this.traceRecorder;
+        try{this.advanceItinerary(dt);}
+        finally{if(this.traceRecorder===trace&&trace.recording)trace.tick(dt,()=>this.getItineraryTelemetry());}
+    }
+    private advanceItinerary(dt:number):void{
         if(this.pendingStart){this.pendingStart=false;this.startRoute();return;}
         if(!this.driven)return;
         const f=this.driven;
