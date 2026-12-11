@@ -7,6 +7,37 @@ const {ccclass,property,menu,executeInEditMode}=_decorator;
 export enum SplineLengthSpace { Local=0, World=1 }
 Enum(SplineLengthSpace);
 export interface SplineLengthEvent {monitor:SplineLengthMonitor;spline:SplineContainer;previous:number;current:number;delta:number;threshold:number;space:SplineLengthSpace;hysteresis:number;lowerThreshold:number|null;upperThreshold:number|null}
+export const MAX_LENGTH_THRESHOLDS=64;
+@ccclass('Splines.SplineLengthThreshold')
+export class SplineLengthThreshold{
+    @property({tooltip:'Unique non-empty ID within this monitor.'}) id='threshold';
+    @property enabled=true;
+    @property({min:0}) threshold=10;
+    @property({min:0}) hysteresis=0;
+    @property({type:[EventHandler]}) onCrossAbove:EventHandler[]=[];
+    @property({type:[EventHandler]}) onCrossBelow:EventHandler[]=[];
+}
+export interface SplineLengthThresholdEvent extends SplineLengthEvent{
+    id:string;index:number;direction:'above'|'below';
+}
+interface ThresholdConfig{threshold:number;hysteresis:number;lower:number;upper:number}
+interface RowState{config:ThresholdConfig;id:string;above:boolean;previous:number}
+interface RowDispatch{payload:SplineLengthThresholdEvent;handlers:EventHandler[]}
+function lengthThresholdConfig(threshold:number,hysteresis:number):ThresholdConfig|null{
+    const upper=threshold+hysteresis;
+    if(!Number.isFinite(threshold)||threshold<0||!Number.isFinite(hysteresis)||hysteresis<0||!Number.isFinite(upper))return null;
+    return {threshold,hysteresis,lower:Math.max(0,threshold-hysteresis),upper};
+}
+function thresholdDirection(config:ThresholdConfig,above:boolean,previous:number,length:number):'above'|'below'|null{
+    if(config.hysteresis===0){
+        if(previous<config.threshold&&length>=config.threshold)return 'above';
+        if(previous>config.threshold&&length<=config.threshold)return 'below';
+    }else{
+        if(!above&&length>=config.upper)return 'above';
+        if(above&&length<=config.lower)return 'below';
+    }
+    return null;
+}
 /** Dreamteck LengthCalculator-inspired threshold monitor; local by default,
  * with opt-in sampled world length mode. */
 @ccclass('Splines.SplineLengthMonitor')
@@ -16,7 +47,7 @@ export class SplineLengthMonitor extends Component {
     @property({type:SplineContainer}) spline:SplineContainer|null=null;
     @property({type:Enum(SplineLengthSpace),tooltip:'Local (default) or sampled World length including parent transforms.'}) lengthSpace:SplineLengthSpace=SplineLengthSpace.Local;
     @property({min:0,tooltip:'Spline length in the active measurement space (Local by default).'}) threshold=10;
-    @property({min:0,tooltip:'Half-width of the threshold deadband in the selected length space. Zero preserves single-threshold crossings.'}) hysteresis=0;
+    @property({min:0,tooltip:'Threshold deadband half-width. Zero preserves legacy crossings.'}) hysteresis=0;
     @property({min:0.000001,tooltip:'Ignore smaller length changes.'}) tolerance=0.001;
     @property({tooltip:'Check length during gameplay; safe to call checkNow() manually.'}) autoCheck=true;
     @property({type:[EventHandler]}) onChanged:EventHandler[]=[];
@@ -24,6 +55,52 @@ export class SplineLengthMonitor extends Component {
     @property({type:[EventHandler]}) onShrinking:EventHandler[]=[];
     @property({type:[EventHandler]}) onCrossAbove:EventHandler[]=[];
     @property({type:[EventHandler]}) onCrossBelow:EventHandler[]=[];
+    @property({type:[SplineLengthThreshold],tooltip:'Additional independent thresholds; unique IDs, up to 64 rows.'}) thresholds:SplineLengthThreshold[]=[];
+    private readonly _thresholdCallbacks=new SplineEventCallbacks<SplineLengthThresholdEvent>();
+    public AddOnThresholdCrossEvent(cb:SplineEventCallback<SplineLengthThresholdEvent>,target?:object|null):void{this._thresholdCallbacks.add(cb,target);}
+    public RemoveOnThresholdCrossEvent(cb:SplineEventCallback<SplineLengthThresholdEvent>,target?:object|null):void{this._thresholdCallbacks.remove(cb,target);}
+    private readonly _rowStates=new Map<SplineLengthThreshold,RowState>();
+    private _checking=false;
+    /** Validate all rows before updating any latch; malformed arrays fail
+     * closed only for additional thresholds, not the primary monitor. */
+    private sampleThresholdRows(spline:SplineContainer|null,length:number|null,accepted:boolean,reset=false):RowDispatch[]{
+        if(reset)this._rowStates.clear();
+        if(!spline||length===null||!Array.isArray(this.thresholds)||this.thresholds.length>MAX_LENGTH_THRESHOLDS){
+            this._rowStates.clear();return [];
+        }
+        const rows=this.thresholds,ids=new Set<string>(),prepared:{row:SplineLengthThreshold;config:ThresholdConfig;index:number}[]=[];
+        for(let index=0;index<rows.length;index++){
+            const row=rows[index];
+            if(!row||typeof row.id!=='string'||!row.id.trim()||row.id.length>64||/[\u0000-\u001f\u007f]/.test(row.id)||
+                ids.has(row.id)||typeof row.enabled!=='boolean'||!Array.isArray(row.onCrossAbove)||!Array.isArray(row.onCrossBelow)){
+                this._rowStates.clear();return [];
+            }
+            const config=lengthThresholdConfig(row.threshold,row.hysteresis);
+            if(!config){this._rowStates.clear();return [];}
+            ids.add(row.id);if(row.enabled)prepared.push({row,config,index});
+        }
+        const next=new Map<SplineLengthThreshold,RowState>(),dispatch:RowDispatch[]=[];
+        for(const {row,config,index} of prepared){
+            const state=this._rowStates.get(row);
+            if(!state||state.id!==row.id||state.config.threshold!==config.threshold||state.config.hysteresis!==config.hysteresis){
+                next.set(row,{id:row.id,config,above:length>=config.threshold,previous:length});continue;
+            }
+            if(accepted){
+                const previous=state.previous,delta=length-previous;
+                const direction=delta===0?null:thresholdDirection(config,state.above,previous,length);
+                state.previous=length;
+                if(direction){
+                    state.above=direction==='above';
+                    dispatch.push({payload:{monitor:this,spline,previous,current:length,delta,space:this.lengthSpace,
+                        threshold:config.threshold,hysteresis:config.hysteresis,lowerThreshold:config.lower,upperThreshold:config.upper,
+                        id:row.id,index,direction},handlers:(direction==='above'?row.onCrossAbove:row.onCrossBelow).slice()});
+                }
+            }
+            next.set(row,state);
+        }
+        this._rowStates.clear();for(const [row,state] of next)this._rowStates.set(row,state);
+        return dispatch;
+    }
     private readonly _changedCallbacks=new SplineEventCallbacks<SplineLengthEvent>();
     private readonly _growingCallbacks=new SplineEventCallbacks<SplineLengthEvent>();
     private readonly _shrinkingCallbacks=new SplineEventCallbacks<SplineLengthEvent>();
@@ -42,13 +119,9 @@ export class SplineLengthMonitor extends Component {
     private _previous:number|null=null;
     private _previousSpline:SplineContainer|null=null;
     private _previousSpace:SplineLengthSpace|null=null;
-    private _thresholdConfig:{threshold:number;hysteresis:number;lower:number;upper:number}|null=null;
+    private _thresholdConfig:ThresholdConfig|null=null;
     private _thresholdAbove=false;
-    private thresholdConfig():{threshold:number;hysteresis:number;lower:number;upper:number}|null{
-        const threshold=this.threshold,hysteresis=this.hysteresis,upper=threshold+hysteresis;
-        if(!Number.isFinite(threshold)||threshold<0||!Number.isFinite(hysteresis)||hysteresis<0||!Number.isFinite(upper))return null;
-        return {threshold,hysteresis,lower:Math.max(0,threshold-hysteresis),upper};
-    }
+    private thresholdConfig():ThresholdConfig|null{return lengthThresholdConfig(this.threshold,this.hysteresis);}
     private baselineThreshold(length:number|null):void{
         this._thresholdConfig=this.thresholdConfig();
         this._thresholdAbove=length!==null&&this._thresholdConfig!==null&&length>=this._thresholdConfig.threshold;
@@ -62,14 +135,9 @@ export class SplineLengthMonitor extends Component {
             this.baselineThreshold(length);return null;
         }
         if(!accepted)return null;
-        if(config.hysteresis===0){
-            if(previous<config.threshold&&length>=config.threshold)return 'above';
-            if(previous>config.threshold&&length<=config.threshold)return 'below';
-            return null;
-        }
-        if(!this._thresholdAbove&&length>=config.upper){this._thresholdAbove=true;return 'above';}
-        if(this._thresholdAbove&&length<=config.lower){this._thresholdAbove=false;return 'below';}
-        return null;
+        const direction=thresholdDirection(config,this._thresholdAbove,previous,length);
+        if(direction)this._thresholdAbove=direction==='above';
+        return direction;
     }
     private _worldCache:{spline:SplineContainer;revision:string;matrix:number[];segments:number;samples:number;length:number}|null=null;
     /** Explicit script API; reset baseline instead of comparing unlike units.
@@ -107,21 +175,26 @@ export class SplineLengthMonitor extends Component {
     }
     public getSpline():SplineContainer|null{return this.spline||this.node.parent?.getComponent(SplineContainer)||this.getComponent(SplineContainer)||null;}
     onEnable():void{this.reset();}
-    onDestroy():void{this._changedCallbacks.clear();this._growingCallbacks.clear();this._shrinkingCallbacks.clear();this._crossAboveCallbacks.clear();this._crossBelowCallbacks.clear();}
+    onDestroy():void{this._changedCallbacks.clear();this._growingCallbacks.clear();this._shrinkingCallbacks.clear();this._crossAboveCallbacks.clear();this._crossBelowCallbacks.clear();this._thresholdCallbacks.clear();this._rowStates.clear();}
     public reset():void{
-        this._worldCache=null;this._previousSpline=this.getSpline();this._previousSpace=this.lengthSpace;this._previous=this.measure(this._previousSpline);this.baselineThreshold(this._previous);
+        this._worldCache=null;this._previousSpline=this.getSpline();this._previousSpace=this.lengthSpace;this._previous=this.measure(this._previousSpline);this.baselineThreshold(this._previous);this.sampleThresholdRows(this._previousSpline,this._previous,false,true);
     }
-    onDisable():void{this._previous=null;this._previousSpline=null;this._previousSpace=null;this._worldCache=null;this.baselineThreshold(null);}
+    onDisable():void{this._previous=null;this._previousSpline=null;this._previousSpace=null;this._worldCache=null;this.baselineThreshold(null);this._rowStates.clear();}
     /** Returns delta; no gameplay callbacks in Scene Editor. */
     public checkNow():number{
+        if(this._checking)return 0;
+        this._checking=true;try{return this.checkLength();}finally{this._checking=false;}
+    }
+    private checkLength():number{
         const spline=this.getSpline(),length=this.measure(spline);
-        if(!spline||length===null){this._previous=null;this._previousSpline=null;this._previousSpace=null;this.baselineThreshold(null);return 0;}
+        if(!spline||length===null){this._previous=null;this._previousSpline=null;this._previousSpace=null;this.baselineThreshold(null);this._rowStates.clear();return 0;}
         if(this._previous===null||this._previousSpline!==spline||this._previousSpace!==this.lengthSpace){
-            this._previousSpline=spline;this._previousSpace=this.lengthSpace;this._previous=length;this.baselineThreshold(length);return 0;
+            this._previousSpline=spline;this._previousSpace=this.lengthSpace;this._previous=length;this.baselineThreshold(length);this.sampleThresholdRows(spline,length,false,true);return 0;
         }
         const previous=this._previous,delta=length-previous;
         const accepted=Number.isFinite(delta)&&Math.abs(delta)>=Math.max(1e-8,Number.isFinite(this.tolerance)?this.tolerance:.001);
         const crossing=this.thresholdCrossing(previous,length,accepted);
+        const rowDispatch=this.sampleThresholdRows(spline,length,accepted);
         if(!accepted)return 0;
         this._previous=length;
         if(EDITOR_NOT_IN_PREVIEW)return delta;
@@ -135,6 +208,9 @@ export class SplineLengthMonitor extends Component {
             EventHandler.emitEvents(this.onCrossAbove,payload);this._crossAboveCallbacks.emit(payload);this.node.emit('spline-length-above',payload);
         }else if(crossing==='below'){
             EventHandler.emitEvents(this.onCrossBelow,payload);this._crossBelowCallbacks.emit(payload);this.node.emit('spline-length-below',payload);
+        }
+        for(const {payload:event,handlers} of rowDispatch){
+            EventHandler.emitEvents(handlers,{...event});this._thresholdCallbacks.emit({...event});this.node.emit('spline-length-threshold-cross',{...event});
         }
         return delta;
     }

@@ -198,6 +198,50 @@ try {
    at(11);at(10);assert.equal(up.length,8);assert.equal(down.length,8);
    monitor.onDestroy();
   }
+  // Multiple authored thresholds: independent latches, authored dispatch
+  // order, row identity under reorder, validation and callback isolation.
+  {
+   const {SplineLengthMonitor,SplineLengthThreshold,MAX_LENGTH_THRESHOLDS}=require(path.join(out,'Components','SplineLengthMonitor.js'));
+   const monitor=new SplineLengthMonitor();monitor.node=new Node('MultiLength');
+   const source={node:new Node('Road'),length:0};monitor.spline=source;monitor.threshold=10;
+   const row=(id,threshold,hysteresis=0)=>Object.assign(new SplineLengthThreshold(),{id,threshold,hysteresis});
+   const high=row('high',15,1),low=row('low',5,1),disabled=row('disabled',1);disabled.enabled=false;
+   monitor.thresholds=[high,low,disabled];
+   const events=[],native=[],primary=[];
+   high.onCrossAbove=[e=>native.push(e.id)];low.onCrossAbove=[e=>native.push(e.id)];
+   monitor.AddOnThresholdCrossEvent(e=>events.push([e.id,e.direction,e.index,e.threshold,e.delta]));
+   monitor.AddOnCrossAboveEvent(e=>primary.push(e.current));monitor.onEnable();
+   const at=n=>{source.length=n;return monitor.checkNow();};
+   at(20);assert.deepEqual(events,[['high','above',0,15,20],['low','above',1,5,20]]);
+   assert.deepEqual(native,['high','low']);assert.deepEqual(primary,[20]);
+   at(14);assert.deepEqual(events.at(-1),['high','below',0,15,-6]);
+   at(15.5);assert.equal(events.length,3);
+   monitor.thresholds=[low,high,disabled];at(16);assert.deepEqual(events.at(-1),['high','above',1,15,.5]);
+   at(4);assert.deepEqual(events.slice(-2).map(e=>e.slice(0,3)),[['low','below',0],['high','below',1]]);
+   low.threshold=2;at(4);assert.equal(events.length,6,'edited row rebaselines without firing');
+   at(1);assert.deepEqual(events.at(-1).slice(0,2),['low','below']);
+   low.enabled=false;at(20);assert.deepEqual(events.at(-1).slice(0,2),['high','above']);
+   low.enabled=true;at(20);assert.equal(events.length,8);
+   at(0);assert.deepEqual(events.slice(-2).map(e=>e.slice(0,2)),[['low','below'],['high','below']]);
+   const n=events.length;monitor.thresholds=[low,row('low',7)];at(30);assert.equal(events.length,n);
+   monitor.thresholds=[low,high];at(30);assert.equal(events.length,n);
+   at(0);assert.equal(events.length,n+2);
+   const before=events.length;monitor.thresholds=Array.from({length:MAX_LENGTH_THRESHOLDS+1},(_,k)=>row(String(k),1));
+   at(50);assert.equal(events.length,before);
+   monitor.thresholds=[low,high];at(0);assert.equal(events.length,before);
+   // Dispatch was prepared before callbacks. Removing the second row and
+   // changing its handler during the first event does not alter this batch.
+   low.onCrossAbove=[()=>{high.onCrossAbove=[];monitor.thresholds=[low];assert.equal(monitor.checkNow(),0);}];
+   const nativeBefore=native.length;at(20);assert.deepEqual(events.slice(-2).map(e=>e[0]),['low','high']);
+   assert.equal(native.length,nativeBefore+1);
+   at(0);assert.equal(events.at(-1)[0],'low');
+   const count=events.length;env.EDITOR_NOT_IN_PREVIEW=true;
+   try{at(20);}finally{env.EDITOR_NOT_IN_PREVIEW=false;}
+   assert.equal(events.length,count);at(0);assert.equal(events.length,count+1);
+   at(NaN);at(20);assert.equal(events.length,count+1);
+   monitor.onDisable();source.length=0;monitor.onEnable();at(20);assert.equal(events.length,count+2);
+   monitor.onDestroy();
+  }
   // Editor preview uses distance and does not dispatch gameplay events.
   env.EDITOR_NOT_IN_PREVIEW=true;
   const scrubbing=new SplineAnimate();scrubbing.node=new Node('Scrubber');scrubbing.target=new Node('PreviewCar');scrubbing.spline=a;

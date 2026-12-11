@@ -165,6 +165,14 @@ for(let v=2;v<=29;v++){
  }
  delete monitorComp.hysteresis;
 }
+for(let v=2;v<=29;v++){
+ monitorComp.thresholds=[];const expected=capturePortableComponentsForHysteresis(monitorComp,v);
+ delete monitorComp.thresholds;assert.deepEqual(capturePortableComponentsForHysteresis(monitorComp,v),expected);
+ for(const bad of [[{id:'extra',threshold:2}],null,{}]){
+  monitorComp.thresholds=bad;assert.throws(()=>capturePortableComponentsForHysteresis(monitorComp,v),/requires empty additional thresholds/);
+ }
+ delete monitorComp.thresholds;
+}
 function capturePortableComponentsForHysteresis(c,v){return require('../src/SplineJsonInterop').capturePortableComponents({components:[c]},x=>x.kind,v);}
 const groupV2=captureSplineAuthoringGroup(['G'],resolveGroup,c=>c.kind,true);
 const groupV2Text=serializeSplineAuthoringGroupJSON(groupV2);
