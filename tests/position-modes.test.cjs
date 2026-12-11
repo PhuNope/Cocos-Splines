@@ -94,6 +94,46 @@ try {
   assert.equal(anim.currentSpline,b);near(anim.currentDistance,4.2,1e-4);near(anim.target.worldPosition.x,104.2,1e-4);
   // Changing spline length should keep Distance marker at 10, now halfway->quarter etc.
   a.length=40;near(entry.getProgress(),.25);near(trigger.getProgress(),.25);
+  // Local remains default; World length observes nonuniform world scale,
+  // source/metric changes rebaseline, and unchanged polls reuse the cache.
+  {
+   const {SplineLengthMonitor,SplineLengthSpace}=require(path.join(out,'Components','SplineLengthMonitor.js'));
+   const {buildWorldArcLength}=require(path.join(out,'Core','SplineWorldArcLength.js'));
+   const reused=new Vec3();
+   near(buildWorldArcLength(p=>{reused.x=p*8;return reused;},1,32).at(-1).distance,8);
+   assert.throws(()=>buildWorldArcLength(()=>new Vec3(),1,32),/zero length/);
+   near(buildWorldArcLength(()=>new Vec3(),1,32,true).at(-1).distance,0);
+   const monitor=new SplineLengthMonitor();monitor.node=new Node('LengthMonitor');
+   const node=new Node('LengthRoad');
+   node.worldMatrix={m00:1,m01:0,m02:0,m03:0,m04:0,m05:1,m06:0,m07:0,m08:0,m09:0,m10:1,m11:0,m12:0,m13:0,m14:0,m15:1};
+   let revision=0,reads=0,invalid=false;
+   const source={node,length:10,segmentCount:1,samplesPerCurve:32,getRevision:()=>String(revision),
+    evaluateWorldPosition:p=>{reads++;return new Vec3(invalid?NaN:6*p*node.worldMatrix.m00+node.worldMatrix.m12,8*p*node.worldMatrix.m05,0);}};
+   monitor.spline=source;monitor.threshold=12;monitor.onEnable();
+   assert.equal(monitor.lengthSpace,SplineLengthSpace.Local);near(monitor.currentLength,10);assert.equal(reads,0);
+   const changes=[],above=[],below=[];
+   monitor.AddOnChangedEvent(e=>changes.push(e));monitor.AddOnCrossAboveEvent(e=>above.push(e));monitor.AddOnCrossBelowEvent(e=>below.push(e));
+   source.length=13;near(monitor.checkNow(),3);assert.equal(changes[0].space,SplineLengthSpace.Local);
+   assert.equal(above.length,1);source.length=10;near(monitor.checkNow(),-3);assert.equal(below.length,1);
+   monitor.setLengthSpace(SplineLengthSpace.World);near(monitor.currentLength,10);
+   const firstReads=reads;for(let i=0;i<100;i++)assert.equal(monitor.checkNow(),0);assert.equal(reads,firstReads);
+   node.worldMatrix.m00=2;node.worldMatrix.m05=.5;
+   near(monitor.checkNow(),Math.hypot(12,4)-10);assert.equal(above.length,2);
+   assert.equal(changes.at(-1).space,SplineLengthSpace.World);
+   node.worldMatrix.m12=100;near(monitor.checkNow(),0);assert.equal(changes.length,3);
+   node.worldMatrix.m00=node.worldMatrix.m05=0;
+   near(monitor.checkNow(),-Math.hypot(12,4));near(monitor.currentLength,0);assert.equal(below.length,2);
+   invalid=true;revision++;assert.equal(monitor.measureLength(),null);assert.equal(monitor.checkNow(),0);
+   invalid=false;revision++;node.worldMatrix.m00=node.worldMatrix.m05=1;
+   assert.equal(monitor.checkNow(),0,'recover with new baseline');near(monitor.currentLength,10);
+   monitor.spline={...source,length:20,getRevision:()=> 'other',evaluateWorldPosition:p=>new Vec3(20*p,0,0)};
+   assert.equal(monitor.checkNow(),0,'different source must rebaseline');near(monitor.currentLength,20);
+   monitor.setLengthSpace(SplineLengthSpace.Local);assert.equal(monitor.checkNow(),0);
+   assert.throws(()=>monitor.setLengthSpace(99),/space/);
+   env.EDITOR_NOT_IN_PREVIEW=true;try{monitor.spline.length=21;near(monitor.checkNow(),1);assert.equal(changes.length,4);}finally{env.EDITOR_NOT_IN_PREVIEW=false;}
+   monitor.onDisable();monitor.spline.length=22;monitor.onEnable();assert.equal(monitor.checkNow(),0);
+   monitor.onDestroy();
+  }
   // Editor preview uses distance and does not dispatch gameplay events.
   env.EDITOR_NOT_IN_PREVIEW=true;
   const scrubbing=new SplineAnimate();scrubbing.node=new Node('Scrubber');scrubbing.target=new Node('PreviewCar');scrubbing.spline=a;

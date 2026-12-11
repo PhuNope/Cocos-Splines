@@ -2,15 +2,18 @@ import { _decorator, Component, EventHandler } from 'cc';
 import { EDITOR_NOT_IN_PREVIEW } from 'cc/env';
 import { SplineContainer } from '../Core/SplineContainer';
 import { SplineEventCallbacks, type SplineEventCallback } from '../Core/SplineEventCallbacks';
+import {buildWorldArcLength} from '../Core/SplineWorldArcLength';
 const {ccclass,property,menu,executeInEditMode}=_decorator;
-export interface SplineLengthEvent {monitor:SplineLengthMonitor;spline:SplineContainer;previous:number;current:number;delta:number;threshold:number}
-/** Dreamteck LengthCalculator-inspired threshold monitor; in spline-local length units. */
+export enum SplineLengthSpace { Local=0, World=1 }
+export interface SplineLengthEvent {monitor:SplineLengthMonitor;spline:SplineContainer;previous:number;current:number;delta:number;threshold:number;space:SplineLengthSpace}
+/** Dreamteck LengthCalculator-inspired threshold monitor; local by default,
+ * with explicit script-only sampled world length mode. */
 @ccclass('Splines.SplineLengthMonitor')
 @menu('Splines/Spline Length Monitor')
 @executeInEditMode(true)
 export class SplineLengthMonitor extends Component {
     @property({type:SplineContainer}) spline:SplineContainer|null=null;
-    @property({min:0,tooltip:'Local-space spline length that raises On Cross Above / Below.'}) threshold=10;
+    @property({min:0,tooltip:'Spline length in the active measurement space (Local by default).'}) threshold=10;
     @property({min:0.000001,tooltip:'Ignore smaller length changes.'}) tolerance=0.001;
     @property({tooltip:'Check length during gameplay; safe to call checkNow() manually.'}) autoCheck=true;
     @property({type:[EventHandler]}) onChanged:EventHandler[]=[];
@@ -34,21 +37,59 @@ export class SplineLengthMonitor extends Component {
     public AddOnCrossBelowEvent(cb:SplineEventCallback<SplineLengthEvent>,target?:object|null):void{this._crossBelowCallbacks.add(cb,target);}
     public RemoveOnCrossBelowEvent(cb:SplineEventCallback<SplineLengthEvent>,target?:object|null):void{this._crossBelowCallbacks.remove(cb,target);}
     private _previous:number|null=null;
-    public get currentLength():number{return this.getSpline()?.length??0;}
+    private _previousSpline:SplineContainer|null=null;
+    private _lengthSpace=SplineLengthSpace.Local;
+    private _worldCache:{spline:SplineContainer;revision:string;matrix:number[];segments:number;samples:number;length:number}|null=null;
+    public get lengthSpace():SplineLengthSpace{return this._lengthSpace;}
+    /** Script-only mode; reset baseline instead of comparing unlike units. */
+    public setLengthSpace(space:SplineLengthSpace):void{
+        if(space!==SplineLengthSpace.Local&&space!==SplineLengthSpace.World)throw Error('Invalid length space.');
+        if(space===this._lengthSpace)return;
+        this._lengthSpace=space;this.reset();
+    }
+    public get currentLength():number{return this.measure(this.getSpline())??0;}
+    /** null means unavailable; unlike currentLength, distinguishes invalid from zero. */
+    public measureLength():number|null{return this.measure(this.getSpline());}
+    private measure(spline:SplineContainer|null):number|null{
+        if(!spline||spline.enabled===false||spline.node?.isValid===false||spline.node?.activeInHierarchy===false){
+            this._worldCache=null;return null;
+        }
+        try{
+            const local=spline.length;
+            if(!Number.isFinite(local)||local<0)throw Error('Invalid local length.');
+            if(this._lengthSpace===SplineLengthSpace.Local)return local;
+            const revision=spline.getRevision(),segments=spline.segmentCount,samples=spline.samplesPerCurve;
+            const w=spline.node.worldMatrix;
+            const matrix=[w.m00,w.m01,w.m02,w.m03,w.m04,w.m05,w.m06,w.m07,w.m08,w.m09,w.m10,w.m11,w.m12,w.m13,w.m14,w.m15];
+            if(!matrix.every(Number.isFinite))throw Error('Invalid world matrix.');
+            const cached=this._worldCache;
+            if(cached&&cached.spline===spline&&cached.revision===revision&&cached.segments===segments&&
+               cached.samples===samples&&matrix.every((x,i)=>x===cached.matrix[i]))return cached.length;
+            let length=0;
+            if(segments>0){
+                const arc=buildWorldArcLength(p=>spline.evaluateWorldPosition(p),segments,samples,true);
+                length=arc[arc.length-1].distance;
+            }else if(local!==0||segments!==0)throw Error('Invalid spline segments.');
+            this._worldCache={spline,revision,matrix,segments,samples,length};return length;
+        }catch{this._worldCache=null;return null;}
+    }
     public getSpline():SplineContainer|null{return this.spline||this.node.parent?.getComponent(SplineContainer)||this.getComponent(SplineContainer)||null;}
     onEnable():void{this.reset();}
     onDestroy():void{this._changedCallbacks.clear();this._growingCallbacks.clear();this._shrinkingCallbacks.clear();this._crossAboveCallbacks.clear();this._crossBelowCallbacks.clear();}
-    public reset():void{this._previous=this.getSpline()?.length??null;}
+    public reset():void{
+        this._worldCache=null;this._previousSpline=this.getSpline();this._previous=this.measure(this._previousSpline);
+    }
+    onDisable():void{this._previous=null;this._previousSpline=null;this._worldCache=null;}
     /** Returns delta; no gameplay callbacks in Scene Editor. */
     public checkNow():number{
-        const spline=this.getSpline();if(!spline)return 0;
-        const length=spline.length;
-        if(this._previous===null){this._previous=length;return 0;}
+        const spline=this.getSpline(),length=this.measure(spline);
+        if(!spline||length===null){this._previous=null;this._previousSpline=null;return 0;}
+        if(this._previous===null||this._previousSpline!==spline){this._previousSpline=spline;this._previous=length;return 0;}
         const previous=this._previous,delta=length-previous;
-        if(Math.abs(delta)<Math.max(1e-8,this.tolerance))return 0;
+        if(!Number.isFinite(delta)||Math.abs(delta)<Math.max(1e-8,Number.isFinite(this.tolerance)?this.tolerance:.001))return 0;
         this._previous=length;
         if(EDITOR_NOT_IN_PREVIEW)return delta;
-        const payload:SplineLengthEvent={monitor:this,spline,previous,current:length,delta,threshold:this.threshold};
+        const payload:SplineLengthEvent={monitor:this,spline,previous,current:length,delta,threshold:this.threshold,space:this._lengthSpace};
         EventHandler.emitEvents(this.onChanged,payload);this._changedCallbacks.emit(payload);this.node.emit('spline-length-change',payload);
         if(delta>0){EventHandler.emitEvents(this.onGrowing,payload);this._growingCallbacks.emit(payload);this.node.emit('spline-length-grow',payload);}
         else {EventHandler.emitEvents(this.onShrinking,payload);this._shrinkingCallbacks.emit(payload);this.node.emit('spline-length-shrink',payload);}

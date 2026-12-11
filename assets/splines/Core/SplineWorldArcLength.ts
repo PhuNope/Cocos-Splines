@@ -14,7 +14,7 @@ const distance=(a:WorldPosition,b:WorldPosition)=>Math.hypot(
  */
 export function buildWorldArcLength(
     evaluate:(progress:number)=>WorldPosition,segmentCount:number,
-    samplesPerCurve=32,
+    samplesPerCurve=32,allowZeroLength=false,
 ):WorldArcSample[]{
     if(typeof evaluate!=='function'||!Number.isFinite(segmentCount)||
        segmentCount<1||segmentCount>65536||!Number.isFinite(samplesPerCurve)||
@@ -23,8 +23,9 @@ export function buildWorldArcLength(
     const sampleCount=Math.min(4096,Math.max(64,
         Math.ceil(segmentCount)*Math.min(64,Math.ceil(samplesPerCurve))));
     const result:WorldArcSample[]=[{progress:0,distance:0}];
-    let previous=evaluate(0),length=0;
-    if(!valid(previous))throw Error('Invalid spline world position at progress 0.');
+    const start=evaluate(0);
+    if(!valid(start))throw Error('Invalid spline world position at progress 0.');
+    let previous={x:start.x,y:start.y,z:start.z},length=0;
     for(let i=1;i<=sampleCount;i++){
         const progress=i/sampleCount;
         const point=evaluate(progress);
@@ -34,9 +35,9 @@ export function buildWorldArcLength(
         length+=step;
         if(!Number.isFinite(length))throw Error('Nonfinite world arc length.');
         result.push({progress,distance:length});
-        previous=point;
+        previous={x:point.x,y:point.y,z:point.z};
     }
-    if(length<=1e-9)throw Error('World-space spline has zero length.');
+    if(!allowZeroLength&&length<=1e-9)throw Error('World-space spline has zero length.');
     return result;
 }
 /** Interpolate cumulative world arc distance at LOCAL normalized progress.
