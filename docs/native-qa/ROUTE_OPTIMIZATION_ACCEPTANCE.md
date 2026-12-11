@@ -179,3 +179,18 @@ another trace replaces only a stopped trace; clear explicitly after stop.
 No automatic persistence, no replay, no route planning or geometry reads.
 RO17: trace red wait, pause, retry, dwell, completion, wrap and disable;
 compare retained snapshots to runtime logs and record any missed transitions.
+
+## Offline trace analysis (RO18, NOT RUN natively)
+
+Run `node docs/native-qa/analyze-route-trace.cjs TRACE.json` for a bounded
+strict UTF-8 read, input SHA-256, validated trace schema and retained sample
+sequence/clock checks. Exit 0 means analysis produced, not native PASS;
+exit 2 means invalid input or usage. Durations use previous-sample hold
+between adjacent retained samples, with mutually exclusive states (traffic
+wait during traveling; paused remains paused; active without ownership is
+unowned). Zero-duration transitions still appear in observations. Dropped
+prefix and unsampled tail are excluded, not filled with invented state.
+Counter decreases/jumps and configuration changes are observations for review,
+not failures: stop/restart or missed transitions may explain them. RO18:
+review native logs alongside the analysis, including dropped samples, pause,
+retry and clock/recorder faults. No precise event times or native certification.

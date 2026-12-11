@@ -496,7 +496,12 @@ try{
    assert.equal(q.recording,false);assert.equal(q.stopReason,'manual');
    assert.equal(q.samples.at(-1).telemetry.state,'completed');
    assert.equal(q.samples.at(-1).elapsedSeconds,2.5);
-   const frozen=r.exportItineraryTrace();r.lateUpdate(3);assert.equal(r.exportItineraryTrace(),frozen);
+   const {parseRouteTrace,analyzeRouteTrace}=require(root+'/dist/SplineRouteTraceAnalysis.js');
+   const frozen=r.exportItineraryTrace();
+   const analysis=analyzeRouteTrace(parseRouteTrace(frozen));
+   assert.equal(analysis.coverage.retainedSamples,4);assert.equal(analysis.coverage.retainedIntervalSeconds,1);
+   assert.equal(analysis.secondsByMode.dwelling,1);assert(analysis.notes.includes('DROPPED_PREFIX'));
+   r.lateUpdate(3);assert.equal(r.exportItineraryTrace(),frozen);
    assert(!r.stopItineraryTrace());r.stopRoute();assert.equal(r.exportItineraryTrace(),frozen);
    r.clearItineraryTrace();assert.equal(r.getItineraryTrace(),null);
    // Disable retains a final idle sample, never auto-restarts on enable.
