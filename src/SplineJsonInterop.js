@@ -989,6 +989,10 @@ function capturePortableComponents(node,classOf,version=2,splineIndexOf,junction
         if(portableCollider(type)||type===TERRAIN||type===MATERIAL_SOURCE||!Object.hasOwn(PORTABLE_COMPONENTS,type))continue; // Collider records are captured only for referenced dedicated nodes.
         const spec=PORTABLE_COMPONENTS[type];
         if(version<(spec.minVersion||2))continue;
+        // V2–V28 have no length-space field. Never silently downgrade
+        // World or malformed settings to Local during portable export.
+        if(type==='Splines.SplineLengthMonitor'&&component.lengthSpace!==undefined&&component.lengthSpace!==0)
+            throw Error('Portable Length Monitor requires Local lengthSpace for this authoring schema. World requires a future schema.');
         if(version<26&&(type===ROAD||type===EXTRUDE)&&component.useNoiseLayers===true)
             throw Error('Renderer Noise Layers requires authoring group V26.');
         let splineIndex=null;

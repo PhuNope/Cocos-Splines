@@ -132,6 +132,30 @@ try {
    assert.throws(()=>monitor.setLengthSpace(99),/space/);
    env.EDITOR_NOT_IN_PREVIEW=true;try{monitor.spline.length=21;near(monitor.checkNow(),1);assert.equal(changes.length,4);}finally{env.EDITOR_NOT_IN_PREVIEW=false;}
    monitor.onDisable();monitor.spline.length=22;monitor.onEnable();assert.equal(monitor.checkNow(),0);
+   // A native serialized property write does not call setLengthSpace().
+   // Reading currentLength must not consume or alter the event baseline.
+   monitor.spline=source;source.length=10;monitor.lengthSpace=SplineLengthSpace.Local;
+   monitor.reset();const beforeModeEvents=changes.length;
+   node.worldMatrix.m00=2;node.worldMatrix.m05=.5;
+   monitor.lengthSpace=SplineLengthSpace.World;
+   near(monitor.measureLength(),Math.hypot(12,4));assert.equal(monitor.checkNow(),0);
+   assert.equal(changes.length,beforeModeEvents);
+   node.worldMatrix.m00=1;near(monitor.checkNow(),Math.hypot(6,4)-Math.hypot(12,4));
+   assert.equal(changes.at(-1).space,SplineLengthSpace.World);
+   monitor.lengthSpace=SplineLengthSpace.Local;near(monitor.currentLength,10);assert.equal(monitor.checkNow(),0);
+   monitor.lengthSpace=99;assert.equal(monitor.measureLength(),null);assert.equal(monitor.checkNow(),0);
+   monitor.lengthSpace=SplineLengthSpace.Local;assert.equal(monitor.checkNow(),0);
+   const afterModeEvents=changes.length;
+   const loaded=new SplineLengthMonitor();loaded.node=new Node('Loaded');loaded.spline=source;
+   loaded.lengthSpace=SplineLengthSpace.World;loaded.onEnable();
+   near(loaded.currentLength,Math.hypot(6,4));assert.equal(loaded.checkNow(),0);
+   assert.equal(changes.length,afterModeEvents);loaded.onDestroy();
+   const sourceText=fs.readFileSync(path.join(root,'assets/splines/Components/SplineLengthMonitor.ts'),'utf8');
+   assert.match(sourceText,/@property\(\{type:Enum\(SplineLengthSpace\)[^\n]*lengthSpace:SplineLengthSpace=SplineLengthSpace.Local/);
+   for(const dir of ['src','dist']){
+    const inspector=fs.readFileSync(path.join(root,dir,'contributions/inspector/common.js'),'utf8');
+    assert(inspector.includes("fields:['spline','lengthSpace','threshold','tolerance','autoCheck']"));
+   }
    monitor.onDestroy();
   }
   // Editor preview uses distance and does not dispatch gameplay events.

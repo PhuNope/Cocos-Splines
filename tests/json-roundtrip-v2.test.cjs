@@ -158,6 +158,25 @@ const groupV2=captureSplineAuthoringGroup(['G'],resolveGroup,c=>c.kind,true);
 const groupV2Text=serializeSplineAuthoringGroupJSON(groupV2);
 assert.equal(groupV2.version,2);assert.deepEqual(groupAuthoringStats(groupV2),{nodes:4,splines:2,knots:6,components:2});
 assert.deepEqual(groupV2.roots[0].children[0].components,[monitor]);
+const {capturePortableComponents}=require('../src/SplineJsonInterop');
+// Existing portable schemas retain their exact Local-only field layout.
+// Reject World rather than exporting a misleading Local reconstruction.
+for(let v=2;v<=28;v++){
+ const expected={...monitor,...(v>=3?{arrays:{}}:{}),...(v>=4?{splineIndex:null}:{})};
+ assert.deepEqual(capturePortableComponents({components:[monitorComp]},c=>c.kind,v),[expected]);
+ monitorComp.lengthSpace=0;
+ assert.deepEqual(capturePortableComponents({components:[monitorComp]},c=>c.kind,v),[expected]);
+ assert(!portableComponentFields(monitor.type,v).some(f=>f.key==='lengthSpace'));
+ monitorComp.lengthSpace=1;
+ assert.throws(()=>capturePortableComponents({components:[monitorComp]},c=>c.kind,v),/requires Local lengthSpace/);
+ assert.throws(()=>parsePortableComponents([{...expected,settings:{...monitor.settings,lengthSpace:1}}],v));
+ monitorComp.lengthSpace=99;
+ assert.throws(()=>capturePortableComponents({components:[monitorComp]},c=>c.kind,v),/requires Local lengthSpace/);
+ delete monitorComp.lengthSpace;
+}
+monitorComp.lengthSpace=1;
+assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,c=>c.kind,true),/requires Local lengthSpace/);
+delete monitorComp.lengthSpace;
 assert.deepEqual(groupV2.roots[0].children[0].children[0].components,[noise]);
 assert.deepEqual(captureSplineAuthoringGroup(['G'],resolveGroup,c=>c.kind),groupModel);
 assert.equal(assertAuthoringGroupParity(groupV2,JSON.parse(groupV2Text)),true);
