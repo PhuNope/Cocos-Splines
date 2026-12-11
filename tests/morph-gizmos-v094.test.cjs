@@ -43,6 +43,23 @@ try {
   drawMeshGizmoLines(new Node(),new Node(5),lines,new Color(255,0,0));
   assert.equal(drawCalls.filter(c=>c[0]==='line').length,lines.edgePairs.length/2);
   assert(drawCalls.find(c=>c[0]==='line')[1].x>=5,'transform preview edges by renderer world transform');
+  const validCount=drawCalls.length,owner=new Node(),model=new Node(5);
+  for(const bad of [
+   {positions:[0,0,0,1,1,1],edgePairs:[0,2]},
+   {positions:[0,0,0,1,1,1],edgePairs:[0,.5]},
+   {positions:[0,0,0,1,1,1],edgePairs:[0,1,0]},
+   {positions:[0,0,0,NaN,1,1],edgePairs:[0,1]},
+   {positions:[0,0,0,1,1],edgePairs:[0,1]},
+   {positions:[0,0,0],edgePairs:Array(4802).fill(0)}
+  ])assert.doesNotThrow(()=>drawMeshGizmoLines(owner,model,bad,new Color()));
+  model.worldMatrix.m12=Infinity;drawMeshGizmoLines(owner,model,lines,new Color());model.worldMatrix.m12=5;
+  model.activeInHierarchy=false;drawMeshGizmoLines(owner,model,lines,new Color());model.activeInHierarchy=true;
+  assert.equal(drawCalls.length,validCount,'invalid cache must emit no color or partial geometry');
+  const {SplineGeometryGraphGizmos}=require(path.join(tmp,'Editor/SplineMeshDrawers.js'));
+  let reads=0;const c={node:owner,showMeshGizmos:true,getMeshGizmoGeometry(){reads++;return lines;}};
+  const drawer=new SplineGeometryGraphGizmos(c);
+  globalThis.Gizmos3D={beginColor(){},drawLine:true};drawer.onDrawGizmosSelected();assert.equal(reads,0);
+  c.enabled=false;drawer.onDrawGizmosSelected();assert.equal(reads,0);
   globalThis.Gizmos3D=undefined;
   assert.doesNotThrow(()=>drawMeshGizmoLines(new Node(),new Node(),lines,new Color()));
   globalThis.Gizmos3D=oldGizmos;

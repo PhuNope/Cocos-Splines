@@ -48,7 +48,7 @@ function scan(dir){
     return count;
 }
 const runtimeFiles=scan('assets/splines');assert(runtimeFiles>=100);
-for(const name of ['SplinePositionerGizmos','SplineProjectorGizmos','SplineMarkerGizmos','SplineEventTrackGizmos']){
+for(const name of ['SplinePositionerGizmos','SplineProjectorGizmos','SplineMarkerGizmos','SplineEventTrackGizmos','SplineMeshDrawers','SplineModifierGizmos','SplineNoiseGizmos']){
     const file=read('assets/splines/Editor/'+name+'.ts');
     assert(file.includes("from './SplineGizmoUtils'"));
     assert.doesNotMatch(file,/globalThis/);

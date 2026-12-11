@@ -1,23 +1,36 @@
 import { Color, Vec3, Quat } from 'cc';
 import type { SplineModifiers } from '../Components/SplineModifiers';
+import {activeGizmoNode,activeGizmoSpline,finiteGizmoPoint,copyGizmoPoint,getGizmoBackend} from './SplineGizmoUtils';
 
 /** Editor-only modifier visualization; no runtime data mutation. */
 export class SplineModifierGizmos {
     constructor(public readonly component:SplineModifiers){}
     onDrawGizmosSelected():void {
         const c=this.component;
-        const g=(globalThis as any).Gizmos3D;
-        if(!c.showGizmos||!g?.beginColor||!g?.drawLine||!c.node.isValid)return;
+        try{
+        const backend=getGizmoBackend('3D',['beginColor','drawLine']);
+        if(!backend||!c.showGizmos||c.enabled===false||!activeGizmoNode(c.node))return;
         const spline=c.getSpline();
-        if(!spline||!spline.node.isValid||spline.count<2)return;
+        if(!activeGizmoSpline(spline))return;
         const owner=c.node;
+        // Build a bounded draw plan, then emit only after all sampled geometry
+        // passes validation. The actual backend is never called by sampling.
+        const commands:(()=>void)[]=[];
+        const checked=(p:Vec3)=>{if(!finiteGizmoPoint(p))throw Error('Invalid modifier preview point.');return copyGizmoPoint(p);};
+        const g={
+            beginColor:(n:typeof owner,color:Color)=>commands.push(()=>backend.beginColor(n,color)),
+            drawLine:(n:typeof owner,a:Vec3,b:Vec3)=>{const from=checked(a),to=checked(b);commands.push(()=>backend.drawLine(n,from,to));},
+            drawSphere:typeof backend.drawSphere==='function'?(n:typeof owner,p:Vec3,r:number,solid:boolean,segments:number,rings:number)=>{
+                const point=checked(p);commands.push(()=>backend.drawSphere!(n,point,r,solid,segments,rings));
+            }:undefined,
+        };
         const cyan=new Color(55,206,250,255),green=new Color(85,224,130,255);
         const purple=new Color(202,131,255,255),white=new Color(230,230,230,255);
         const frameAt=(p:number)=>{
             const t=Math.max(0,Math.min(1,Number.isFinite(p)?p:0));
             const value=c.sample(t);
             const frame=Quat.multiply(new Quat(),spline.node.worldRotation,spline.evaluateRotation(t));
-            const pos=spline.evaluateWorldPosition(t);
+            const pos=checked(spline.evaluateWorldPosition(t));
             const offset=Vec3.transformQuat(new Vec3(),new Vec3(value.offset.x,value.offset.y,value.offset.z),frame);
             Vec3.add(pos,pos,offset);
             return {pos,frame,value};
@@ -27,8 +40,8 @@ export class SplineModifierGizmos {
             const point=Vec3.multiplyScalar(new Vec3(),direction,amount);
             return Vec3.add(point,point,p);
         };
-        const total=Math.min(96,Math.max(8,Math.floor(c.gizmoSamples)||32));
-        const width=Math.max(0.1,Math.min(100,c.gizmoBaseWidth));
+        const total=Math.min(96,Math.max(8,Math.floor(Number.isFinite(c.gizmoSamples)?c.gizmoSamples:32)||32));
+        const width=Math.max(0.1,Math.min(100,Number.isFinite(c.gizmoBaseWidth)?c.gizmoBaseWidth:1));
         let previous:{pos:Vec3;left:Vec3;right:Vec3}|null=null;
         for(let i=0;i<=total;i++){
             const {pos,frame,value}=frameAt(i/total);
@@ -42,7 +55,7 @@ export class SplineModifierGizmos {
             if(c.showWidthGizmos&&i%4===0){g.beginColor(owner,green);g.drawLine(owner,left,right);}
             previous={pos,left,right};
         }
-        if(!c.showKeyGizmos&&!c.showFrameGizmos)return;
+        if(!c.showKeyGizmos&&!c.showFrameGizmos){for(const command of commands)command();return;}
         // Bound markers even for scenes containing thousands of keyframes.
         const maxKeys=64, keyCount=c.keys.length;
         for(let i=0;i<Math.min(maxKeys,keyCount);i++){
@@ -66,6 +79,7 @@ export class SplineModifierGizmos {
                 g.drawLine(owner,pos,ray(pos,new Vec3(0,0,1),rolled,axisLength*value.scale.z));
             }
         }
-    
+        for(const command of commands)command();
+        }catch{/* Invalid sampled geometry or stale backend: skip diagnostics. */}
     }
 }
