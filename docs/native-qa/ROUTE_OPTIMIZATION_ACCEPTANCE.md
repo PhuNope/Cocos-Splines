@@ -107,3 +107,18 @@ runs Preview in a separate process and Scene IPC only accesses Edit Mode,
 the panel explicitly reports runtime unavailable; it does not fabricate a
 live snapshot from the edit clone. In that case inspect getItineraryTelemetry()
 from a runtime script. Native accessibility in Creator 3.8.8 is NOT RUN.
+
+## Integrated runtime telemetry QA (RO14, NOT RUN natively)
+
+The headless animate-runtime suite now validates each directional-cycle tick
+through the same scalar IPC validator and formatter as Inspector. Actual
+arrival callbacks independently determine pass and cycle counts; actual
+follower command, pose, direction, gate counts and waits are cross-checked.
+128 consecutive reads at a red signal run with route inspection methods
+trapped; no planner invocation, movement, queue/slot change or event is
+allowed. Pause during traffic wait, retry and dwell is sampled explicitly;
+stop resets counters without releasing the follower's occupied exit.
+This is component integration with mocked engine primitives/geometry, not
+native Preview IPC accessibility, transform, performance or serialization
+certification. RO14: reproduce the same two-road directional repeat in
+Creator and compare runtime logs and (where accessible) Inspector snapshots.

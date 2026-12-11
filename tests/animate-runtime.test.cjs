@@ -457,7 +457,42 @@ try {
         j.onReach=[()=>reaches.push(j.node.uuid)];
         j.onSwitch=[()=>switches.push(j.node.uuid)];
       }
-      const tick=dt=>{f.update(dt);controller.lateUpdate(dt);};
+      const {validateRouteTelemetry,formatRouteTelemetry}=require(path.join(root,'dist','SplineRouteTelemetry.js'));
+      let telemetrySamples=0;
+      const gateSnapshot=()=>[cycleGate.count(high,1),cycleGate.waiting(high,1),cycleGate.count(low,0),cycleGate.waiting(low,0)];
+      // Independent observation: arrival callbacks, actual follower command,
+      // gate occupancy and physical pose, not just controller getter parity.
+      const observe=(expected={})=>{
+        const before=gateSnapshot(),pose=f.target.worldPosition.clone(),progress=f.currentProgress,
+          current=f.currentSpline,playing=f.isPlaying,events=arrivals.length,switchCount=switches.length,
+          reachCount=reaches.length,owner=lease.followerControllerOwner(f),destination=f.routeDestination;
+        const q=validateRouteTelemetry(JSON.parse(JSON.stringify(controller.getItineraryTelemetry())));
+        assert.equal(q.completedArrivals,events);
+        assert.equal(q.arrivalCompletedPasses,Math.floor(events/2));
+        assert.equal(q.completedDirectionalCycles,Math.max(0,Math.floor((events-1)/2)));
+        assert.equal(q.ownsActiveCommand,owner===controller);
+        assert.equal(q.waitingForTraffic,owner===controller&&f.isWaitingForTraffic);
+        if(q.ownsActiveCommand){
+          assert.equal(q.followerPlaying,playing);assert.equal(q.travelDirection,f.travelDirection);
+          assert.equal(q.authoredWaypointIndex,q.executionIndex);
+          assert.equal(destination,rows[q.authoredWaypointIndex].spline);
+          assert.equal(q.targetProgress,.5);assert.equal(q.requiredArrivalDirection,f.routeArrivalDirection);
+          const arrived=q.phase==='dwelling';
+          assert.equal(q.executionIndex,(events+(arrived?1:0))%2);
+          assert.equal(q.remainingArrivalsThisPass,2-q.executionIndex-Number(arrived));
+          if(arrived){assert.equal(current,destination);near(progress,.5);assert.equal(q.travelDirection,q.requiredArrivalDirection);}
+        }
+        for(const [key,value] of Object.entries(expected))assert.equal(q[key],value,'Telemetry '+key);
+        assert.match(formatRouteTelemetry(q),/Snapshot only/);
+        assert.deepEqual(gateSnapshot(),before);assert.deepEqual(f.target.worldPosition,pose);
+        assert.equal(f.currentSpline,current);near(f.currentProgress,progress);
+        assert.equal(f.isPlaying,playing);assert.equal(f.routeDestination,destination);
+        assert.equal(lease.followerControllerOwner(f),owner);assert.equal(arrivals.length,events);
+        assert.equal(switches.length,switchCount);assert.equal(reaches.length,reachCount);
+        assert.equal(controller.waypoints,rows);telemetrySamples++;
+        return q;
+      };
+      const tick=dt=>{f.update(dt);controller.lateUpdate(dt);observe();};
       try{
 
         // Selected editor guide is authored, read-only and bounded, even
@@ -556,26 +591,45 @@ try {
         assert.deepEqual(plan.preview.legs.map(l=>l.arrivalDirection),[1,-1,1]);
         assert.equal(controller.startPreparedDirectionalItinerary(plan).status,'started');
         assert.equal(lease.followerControllerOwner(f),controller);assert.equal(controller.waypoints,rows);
+        observe({state:'traveling',completedArrivals:0,remainingArrivalsThisPass:2});
         tick(1);assert.equal(controller.state,'dwelling');near(f.currentProgress,.5);
         assert.equal(controller.completedWaypoints,1);assert.equal(controller.completedDirectionalCycles,0);
         high.setTrafficSignal(1,CycleSignal.Red);
         tick(.25);assert.equal(controller.state,'traveling');assert.equal(f.routeArrivalDirection,-1);
         tick(3);assert(controller.isWaitingForTraffic);near(f.currentProgress,.8);
         assert.equal(cycleGate.waiting(high,1),1);assert.equal(arrivals.length,1);
+        // Repeated scalar sampling must not call the planner, acquire a
+        // different slot, trigger events or move the waiting follower.
+        const inspect=f.inspectRouteFrom,inspectTo=f.inspectRouteTo;
+        try{
+          f.inspectRouteFrom=f.inspectRouteTo=()=>{throw Error('Telemetry invoked route planner');};
+          for(let i=0;i<128;i++)observe({state:'traveling',waitingForTraffic:true,remainingArrivalsThisPass:1});
+        }finally{f.inspectRouteFrom=inspect;f.inspectRouteTo=inspectTo;}
         const before=reaches.length;tick(.1);assert.equal(reaches.length,before);
-        assert(!controller.replanCurrentWaypoint());assert(controller.pauseRoute());assert(controller.resumeRoute());
+        assert(!controller.replanCurrentWaypoint());assert(controller.pauseRoute());
+        observe({state:'paused',phase:'traveling',followerPlaying:false});
+        assert(controller.resumeRoute());observe({state:'traveling',phase:'traveling'});
         // Invalid topology cancels only the pending queue. Restoring it
         // retries from the exact marker, not by seeking or overshooting.
         high.connections[1].exitDirection=1;tick(.1);
         assert.equal(controller.state,'retrying');assert(!f.isWaitingForTraffic);
         near(f.currentProgress,.8);assert.equal(cycleGate.waiting(high,1),0);
+        observe({state:'retrying',retryCount:0,retryRemainingSeconds:.25,waitingForTraffic:false});
+        assert(controller.pauseRoute());controller.lateUpdate(5);
+        observe({state:'paused',phase:'retrying',retryRemainingSeconds:.25});
+        assert(controller.resumeRoute());
         high.connections[1].exitDirection=2;controller.lateUpdate(.25);
         assert.equal(controller.state,'traveling');assert.equal(controller.routeRetryCount,1);
+        observe({state:'traveling',retryCount:1,retryRemainingSeconds:0});
         tick(.1);assert(controller.isWaitingForTraffic);near(f.currentProgress,.8);
         assert.equal(cycleGate.waiting(high,1),1);assert.equal(reaches.length,before+1);
         high.setTrafficSignal(1,CycleSignal.Green);tick(3);
         assert.equal(controller.state,'dwelling');assert.equal(f.currentSpline,backward);near(f.currentProgress,.5);
         assert.equal(f.travelDirection,-1);assert.equal(cycleGate.count(high,1),1);
+        observe({state:'dwelling',arrivalCompletedPasses:1,completedDirectionalCycles:0,dwellRemainingSeconds:.5});
+        assert(controller.pauseRoute());controller.lateUpdate(5);
+        observe({state:'paused',phase:'dwelling',dwellRemainingSeconds:.5});
+        assert(controller.resumeRoute());
         low.setTrafficSignal(0,CycleSignal.Red);tick(.5);tick(3);
         assert(controller.isWaitingForTraffic);near(f.currentProgress,.2);
         assert.equal(cycleGate.count(high,1),1,'occupied prior exit retained while awaiting next admission');
@@ -590,15 +644,21 @@ try {
         assert(arrivals.every(e=>Math.abs(e.progress-.5)<1e-8));
         assert.deepEqual(switches,[high.node.uuid,low.node.uuid,high.node.uuid,low.node.uuid]);
         assert.equal(controller.completedWaypoints,5);assert.equal(controller.waypoints,rows);
+        observe({state:'dwelling',completedArrivals:5,arrivalCompletedPasses:2,completedDirectionalCycles:2});
+        assert(telemetrySamples>=140);
         controller.stopRoute();assert.equal(lease.followerControllerOwner(f),undefined);
         assert.equal(f.routeArrivalDirection,null);assert.equal(cycleGate.count(low,0),1);
+        const stopped=validateRouteTelemetry(controller.getItineraryTelemetry());
+        assert.equal(stopped.state,'idle');assert.equal(stopped.completedArrivals,0);
+        assert.equal(stopped.ownsActiveCommand,false);assert.equal(stopped.remainingArrivalsThisPass,null);
+        assert.equal(stopped.committedWaypointCount,0);assert.equal(stopped.retryBudget,0);
         f.onDisable();assert.equal(cycleGate.count(low,0),0);
       }finally{
         controller.onDestroy();f.onDestroy();high.onDisable();low.onDisable();
       }
       assert.equal(cycleGate.waiting(high,1),0);assert.equal(cycleGate.waiting(low,0),0);
       assert.equal(cycleGate.count(high,1),0);assert.equal(cycleGate.count(low,0),0);
-      console.log('DIRECTIONAL ITINERARY E2E PASS: two cycles, gate waits, topology recovery, exact entry retry, reservation and lease cleanup.');
+      console.log('DIRECTIONAL ITINERARY E2E PASS: two cycles, gate waits, topology recovery, exact entry retry, reservation and lease cleanup, scalar telemetry/IPC parity and read-only gate/pose checks.');
     }
     const legacyArrival=makeFollower(JunctionMode.Off);
     legacyArrival.routeDestination=a;
