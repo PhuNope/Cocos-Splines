@@ -909,6 +909,7 @@ function restorePortableSplineReference(node,target,type,classOf,binding){
 function portableFieldSpec(type,version){
     if(!Object.hasOwn(PORTABLE_COMPONENTS,type))throw Error('Unsupported portable component type.');
     const fields=PORTABLE_COMPONENTS[type].fields;
+    if(version>=29&&type==='Splines.SplineLengthMonitor')return {...fields,lengthSpace:['Enum',0,1]};
     return version>=26&&(type===ROAD||type===EXTRUDE)?{...fields,useNoiseLayers:['Boolean']}:fields;
 }
 function usesPortableNoiseGraph(text){
@@ -918,7 +919,7 @@ function portableComponentFields(type,version=25){
     return Object.entries(portableFieldSpec(type,version)).map(([key,[dumpType]])=>({key,dumpType:dumpType==='Color'?'cc.Color':dumpType==='Vector3'?'cc.Vec3':dumpType}));
 }
 function parsePortableComponents(list,version=2){
-    if(![2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28].includes(version))throw Error('Unsupported portable record version.');
+    if(![2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29].includes(version))throw Error('Unsupported portable record version.');
     if(!Array.isArray(list)||list.length>(version>=11?12:version>=10?11:version>=8?10:version>=7?8:version>=6?7:version>=5?6:4))throw Error('Too many portable components per Node.');
     const seen=new Set();
     return list.map(c=>{
@@ -991,7 +992,7 @@ function capturePortableComponents(node,classOf,version=2,splineIndexOf,junction
         if(version<(spec.minVersion||2))continue;
         // V2–V28 have no length-space field. Never silently downgrade
         // World or malformed settings to Local during portable export.
-        if(type==='Splines.SplineLengthMonitor'&&component.lengthSpace!==undefined&&component.lengthSpace!==0)
+        if(version<29&&type==='Splines.SplineLengthMonitor'&&component.lengthSpace!==undefined&&component.lengthSpace!==0)
             throw Error('Portable Length Monitor requires Local lengthSpace for this authoring schema. World requires a future schema.');
         if(version<26&&(type===ROAD||type===EXTRUDE)&&component.useNoiseLayers===true)
             throw Error('Renderer Noise Layers requires authoring group V26.');
@@ -1089,7 +1090,7 @@ function capturePortableComponents(node,classOf,version=2,splineIndexOf,junction
             throw Error(type+'.'+field+' must be empty for scalar-only portable export.');
         const settings={},arrays={};
         for(const [key,[kind]] of Object.entries(portableFieldSpec(type,version))){
-            const v=component[key];
+            const v=type==='Splines.SplineLengthMonitor'&&key==='lengthSpace'&&component[key]===undefined?0:component[key];
             settings[key]=kind==='Color'?portableColor({r:v?.r,g:v?.g,b:v?.b,a:v?.a}):kind==='Vector3'?{x:v?.x,y:v?.y,z:v?.z}:v;
         }
         for(const [key,arraySpec] of Object.entries(arraySpecs)){
@@ -1374,8 +1375,8 @@ function validatePortableTraffic(c,linkCount){
 }
 function parseAuthoringGroupModel(model){
     exactKeys(model,['format','version','space','roots'],'authoring group');
-    if(model.format!==AUTHORING_GROUP_FORMAT||![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28].includes(model.version)||model.space!=='parent-local')
-        throw Error('Expected cocos-splines/authoring-group v1–v28 in parent-local space.');
+    if(model.format!==AUTHORING_GROUP_FORMAT||![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29].includes(model.version)||model.space!=='parent-local')
+        throw Error('Expected cocos-splines/authoring-group v1–v29 in parent-local space.');
     if(!Array.isArray(model.roots)||!model.roots.length||model.roots.length>MAX_GROUP_NODES)
         throw Error('Authoring group requires nonempty roots.');
     const portable=model.version>=2;
@@ -1643,7 +1644,7 @@ function groupAuthoringStats(model){
     checked.roots.forEach(walk);return {nodes,splines,knots,...(checked.version>=2?{components}:{})};
 }
 function captureSplineAuthoringGroup(ids,resolve,classOf,includeComponents=false){
-    if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–28.');
+    if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–29.');
     const version=typeof includeComponents==='number'?includeComponents:includeComponents?2:1;
     if(!Array.isArray(ids)||!ids.length||ids.length>MAX_GROUP_NODES||
        new Set(ids).size!==ids.length||!ids.every(id=>typeof id==='string'&&id))
