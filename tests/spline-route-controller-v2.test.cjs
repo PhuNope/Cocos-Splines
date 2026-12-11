@@ -460,6 +460,61 @@ try{
    assert.equal(q.requiredArrivalDirection,1);r.stopRoute();
   }
 
+  // Explicit JSON evidence is independent of native Preview IPC, records
+  // committed rows only, and never walks component graphs or authored rows.
+  {
+   const f=new SplineAnimate(),r=new SplineRouteController();r.follower=f;
+   r.node.uuid='controller-evidence';
+   const first=new SplineContainer(),second=new SplineContainer();
+   first.node.uuid='road-A';second.node.uuid='road-B';
+   first.node.circular=first;second.node.circular=second;
+   const parse=()=>JSON.parse(r.exportItineraryEvidence('case-01',2.5));
+   const idle=parse();assert.equal(idle.schema,'cocos-splines/route-itinerary-evidence/v1');
+   assert.equal(idle.label,'case-01');assert.equal(idle.sampleTimeSeconds,2.5);
+   assert.equal(idle.controllerNodeUuid,'controller-evidence');assert.deepEqual(idle.committedWaypoints,[]);
+   assert.equal(idle.committedRetryDelaySeconds,null);
+   assert.throws(()=>r.exportItineraryEvidence('x'.repeat(129)),/metadata/);
+   assert.throws(()=>r.exportItineraryEvidence('bad\nlabel'),/metadata/);
+   assert.throws(()=>r.exportItineraryEvidence('',Infinity),/metadata/);
+   assert.throws(()=>r.exportItineraryEvidence('',-1),/metadata/);
+   editor=true;try{assert.throws(()=>r.exportItineraryEvidence(),/runtime/);}finally{editor=false;}
+   first.requiredDirection=-1;second.arrivalDirection=-1;
+   r.waypoints=[w(first,.4,1),w(second,.7,2)];r.maxRouteRetries=2;r.retryDelay=.5;
+   const p=r.prepareDirectionalItinerary();assert.deepEqual(p.order,[1,0]);
+   assert.equal(r.startPreparedDirectionalItinerary(p).status,'started');
+   const original=r.waypoints;r.waypoints=new Proxy([],{get(){throw Error('evidence read authored rows');}});
+   r.retryDelay=10;f.isWaitingForTraffic=true;
+   const reads=f.inspections.length,commands=f.commands.length,cancels=f.cancels;
+   Object.defineProperty(f,'currentProgress',{configurable:true,get(){throw Error('evidence read pose');}});
+   const json=r.exportItineraryEvidence('case-01',2.5),report=JSON.parse(json);
+   assert.equal(r.exportItineraryEvidence('case-01',2.5),json);
+   assert.equal(report.committedRetryDelaySeconds,.5);assert(report.telemetry.waitingForTraffic);
+   assert.deepEqual(report.telemetry,r.getItineraryTelemetry());
+   assert.deepEqual(report.committedWaypoints,[
+    {executionIndex:0,authoredWaypointIndex:1,splineNodeUuid:'road-B',targetProgress:.7,dwellSeconds:2,requiredArrivalDirection:-1},
+    {executionIndex:1,authoredWaypointIndex:0,splineNodeUuid:'road-A',targetProgress:.4,dwellSeconds:1,requiredArrivalDirection:-1}
+   ]);
+   report.committedWaypoints[0].targetProgress=0;report.telemetry.completedArrivals=999;
+   assert.equal(r.exportItineraryEvidence('case-01',2.5),json);
+   assert.equal(f.inspections.length,reads);assert.equal(f.commands.length,commands);assert.equal(f.cancels,cancels);
+   Object.defineProperty(f,'currentProgress',{configurable:true,writable:true,value:0});r.waypoints=original;
+   f.isWaitingForTraffic=false;f.arrive();r.lateUpdate(0);
+   assert.equal(parse().telemetry.completedArrivals,1);r.lateUpdate(2);f.arrive();r.lateUpdate(0);r.lateUpdate(1);
+   assert.equal(parse().telemetry.state,'completed');assert.equal(parse().committedWaypoints.length,2);
+   r.stopRoute();assert.deepEqual(parse().committedWaypoints,[]);
+   // Max authored rows; ordinary first-pass suffix still records the whole
+   // committed array, because later ordinary repeat can visit its prefix.
+   first.requiredDirection=undefined;first.node.uuid='x'.repeat(128);r.repeat=true;
+   r.waypoints=Array.from({length:128},(_,i)=>w(first,i/128,0));
+   assert(r.startRoute(127));const full=r.exportItineraryEvidence();const q=JSON.parse(full);
+   assert(full.length<128*1024);assert.equal(q.committedWaypoints.length,128);
+   assert.equal(q.telemetry.firstPassWaypointCount,1);assert.equal(q.telemetry.executionIndex,127);
+   assert.equal(q.committedWaypoints[127].requiredArrivalDirection,null);
+   assert.equal(q.sampleTimeSeconds,null);assert.equal(q.label,'');
+   first.node.uuid='x'.repeat(129);assert.equal(parse().committedWaypoints[0].splineNodeUuid,null);
+   r.stopRoute();
+  }
+
   // Remaining preview reads the active committed order, not edited authored
   // rows, and never changes commands, retry clocks, dwell or traffic waits.
   {

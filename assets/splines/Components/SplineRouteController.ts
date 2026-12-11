@@ -63,6 +63,17 @@ export interface RouteItineraryTelemetry{
     travelDirection:1|-1|null;
     lastError:string;
 }
+/** Plain diagnostic evidence, not a replayable route or topology proof. */
+export interface RouteItineraryEvidence{
+    schema:'cocos-splines/route-itinerary-evidence/v1';
+    label:string;
+    sampleTimeSeconds:number|null;
+    controllerNodeUuid:string|null;
+    telemetry:RouteItineraryTelemetry;
+    committedRetryDelaySeconds:number|null;
+    committedWaypoints:{executionIndex:number;authoredWaypointIndex:number;splineNodeUuid:string|null;
+        targetProgress:number;dwellSeconds:number;requiredArrivalDirection:1|-1|null}[];
+}
 export type WaypointOrderApplyResult={status:'applied'|'unchanged'|'rejected';message:string;order:number[]};
 interface OrderSnapshot{
     follower:SplineAnimate;source:SplineContainer;progress:number;direction:1|-1;
@@ -166,6 +177,40 @@ export class SplineRouteController extends Component {
             retryRemainingSeconds:phase==='retrying'?this.retryRemaining:0,
             waitingForTraffic:owned&&!!f?.isWaitingForTraffic,followerPlaying:owned?!!f?.isPlaying:null,
             travelDirection:owned?(f?.travelDirection??null):null,lastError:this.error.slice(0,512)};
+    }
+    /** Explicit bounded JSON export; deterministic for the same snapshot and
+     * caller metadata. No clock, filesystem, network, planner, pose or authored
+     * row reads. UUIDs are observational labels, not stable cross-run IDs.
+     * The caller owns storage and must review error text before sharing. */
+    public exportItineraryEvidence(label='',sampleTimeSeconds:number|null=null):string{
+        if(EDITOR_NOT_IN_PREVIEW)throw Error('Itinerary evidence requires runtime.');
+        if(typeof label!=='string'||label.length>128||/[\u0000-\u001f\u007f]/.test(label)||
+           !(sampleTimeSeconds===null||Number.isFinite(sampleTimeSeconds)&&sampleTimeSeconds>=0))
+            throw Error('Invalid itinerary evidence metadata.');
+        const uuid=(node:{uuid?:string}|null|undefined):string|null=>{
+            const id=node?.uuid;
+            return typeof id==='string'&&id.length>0&&id.length<=128&&!/[\u0000-\u001f\u007f]/.test(id)?id:null;
+        };
+        const itinerary=this.itinerary,order=this.executionOrder;
+        if(itinerary.length>128||order!==null&&order.length!==itinerary.length)
+            throw Error('Invalid committed itinerary evidence.');
+        const telemetry=this.getItineraryTelemetry();
+        const committedWaypoints=itinerary.map((w,i)=>{
+            const authoredWaypointIndex=order?.[i]??i;
+            if(!Number.isInteger(authoredWaypointIndex)||authoredWaypointIndex<0||authoredWaypointIndex>=128||
+               !Number.isFinite(w.progress)||w.progress<0||w.progress>1||
+               !Number.isFinite(w.dwellSeconds)||w.dwellSeconds<0||w.dwellSeconds>3600||
+               (order!==null?w.arrivalDirection!==1&&w.arrivalDirection!==-1:w.arrivalDirection!==undefined))
+                throw Error('Invalid committed itinerary evidence row.');
+            return {executionIndex:i,authoredWaypointIndex,splineNodeUuid:uuid(w.spline.node),targetProgress:w.progress,
+                dwellSeconds:w.dwellSeconds,requiredArrivalDirection:w.arrivalDirection??null};
+        });
+        const evidence:RouteItineraryEvidence={schema:'cocos-splines/route-itinerary-evidence/v1',
+            label,sampleTimeSeconds,controllerNodeUuid:uuid(this.node),telemetry,
+            committedRetryDelaySeconds:itinerary.length?this.retryInterval:null,committedWaypoints};
+        const json=JSON.stringify(evidence);
+        if(json.length>128*1024)throw Error('Itinerary evidence exceeds size limit.');
+        return json;
     }
     private live(f:SplineAnimate|null):f is SplineAnimate{
         return !!f&&f.enabled!==false&&f.node?.isValid!==false&&f.node?.activeInHierarchy!==false;

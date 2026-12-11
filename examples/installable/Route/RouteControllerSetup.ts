@@ -29,6 +29,10 @@ export class CocosSplinesRouteControllerExampleV2 extends Component{
         const recommendation=this.directionalRecommendation;this.directionalRecommendation=null;
         return recommendation&&this.route?this.route.startPreparedDirectionalItinerary(recommendation):null;
     }
+    public getItineraryTelemetry(){return this.route?.getItineraryTelemetry()??null;}
+    public exportItineraryEvidence(label='',sampleTimeSeconds:number|null=null){
+        return this.route?.exportItineraryEvidence(label,sampleTimeSeconds)??null;
+    }
     public startItinerary():boolean{return this.route?.startRoute()??false;}
     public pauseItinerary():boolean{return this.route?.pauseRoute()??false;}
     public resumeItinerary():boolean{return this.route?.resumeRoute()??false;}

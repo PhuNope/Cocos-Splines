@@ -122,3 +122,21 @@ This is component integration with mocked engine primitives/geometry, not
 native Preview IPC accessibility, transform, performance or serialization
 certification. RO14: reproduce the same two-road directional repeat in
 Creator and compare runtime logs and (where accessible) Inspector snapshots.
+
+## Runtime evidence export (RO15, NOT RUN natively)
+
+From a runtime script, call `route.exportItineraryEvidence('red-gate', elapsedSeconds)`.
+The returned JSON string uses schema cocos-splines/route-itinerary-evidence/v1.
+It includes the same scalar telemetry, committed retry delay, up to 128
+committed normalized waypoint rows with execution/authored indices and
+arrival directions, and optional caller label/time. The controller/spline
+Node UUIDs are observational labels at capture, not cross-run identities or
+a topology fingerprint. Missing or invalid UUIDs are null. Ordinary suffix
+starts retain the full committed array; directional suffix starts retain
+only their committed order. Terminal data persists until stop/replacement.
+The exporter is explicit, runtime-only, bounded to 128 Ki UTF-16 code units,
+and does not sample pose, plan routes, write files, or send network requests.
+The caller owns persistence; review error text and identifiers before sharing.
+RO15: capture at travel, red wait, pause, dwell, retry, completion and stop;
+compare to direct telemetry, verify no command or queue changes, and save
+JSON externally if needed. Native Preview accessibility is not required.
