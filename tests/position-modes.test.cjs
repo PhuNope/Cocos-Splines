@@ -52,7 +52,7 @@ try {
  const deco=(...args)=>args.length>1?undefined:()=>{};
  const env={EDITOR_NOT_IN_PREVIEW:false};
  const cc={_decorator:{ccclass:()=>cls=>cls,property:deco,menu:()=>cls=>cls,executeInEditMode:()=>cls=>cls},
-  Component:class Component{constructor(){this.enabled=true;}getComponent(){return null;}},Node,Vec3,Quat,EventHandler,Enum:x=>x};
+  Component:class Component{constructor(){this.enabled=true;}getComponent(){return null;}},Node,Vec3,Quat,EventHandler,Color:class Color{constructor(r,g,b,a){Object.assign(this,{r,g,b,a});}},Enum:x=>x};
  const original=Module._load;
  Module._load=function(name,parent,isMain){if(name==='cc')return cc;if(name==='cc/env')return env;return original.call(this,name,parent,isMain);};
  try {
@@ -104,6 +104,50 @@ try {
   near(scrubbing.target.worldPosition.x,5);
   scrubbing.previewInEditor=false;scrubbing.update(0);
   near(scrubbing.target.worldPosition.x,0);
+  // Selected-only Positioner/Projector drawers must not call gameplay
+  // placement or projection APIs. Test real registered hooks through the
+  // Gizmos decorator mock, including detached coordinates and invalid data.
+  const {SplinePositioner}=require(path.join(out,'Components','SplinePositioner.js'));
+  const {SplineProjector}=require(path.join(out,'Components','SplineProjector.js'));
+  const positioner=new SplinePositioner();positioner.node=new Node('Positioner');
+  const projector=new SplineProjector();projector.node=new Node('Projector');
+  const target=new Node('Target');target.worldPosition=new Vec3(9,4,3);
+  const origin=new Node('ProjectionSource');origin.worldPosition=new Vec3(3,5,7);
+  const hit=new Vec3(3,0,0),center=new Vec3(5,0,0);let projections=0,requestedSamples=0;
+  const road={node:new Node('GuideRoad'),count:2,length:20,distanceAtT:t=>20*t*t,
+   evaluateWorldPosition:p=>{near(p,.25);return center;},
+   projectWorld:(p,samples)=>{projections++;requestedSamples=samples;near(p.x,3);return {worldPosition:hit};}};
+  positioner.spline=road;positioner.target=target;positioner.positionMode=Mode.SplineT;positioner.progress=.5;
+  projector.spline=road;projector.sourceNode=origin;projector.projectedNode=target;
+  projector.snapToSpline=true;projector.notifyOnProject=true;projector.previewInEditor=true;
+  positioner.applyPosition=positioner.preview=()=>{throw Error('Drawer invoked placement');};
+  projector.projectNow=()=>{throw Error('Drawer invoked projection gameplay');};
+  const prior=globalThis.Gizmos3D,draws=[];
+  try{
+   globalThis.Gizmos3D={beginColor:(owner,color)=>draws.push({owner,color}),
+    drawLine:(owner,a,b)=>draws.push({owner,a,b}),drawSphere:(owner,p,size)=>draws.push({owner,p,size})};
+   positioner.onDrawGizmosSelected();projector.onDrawGizmosSelected();
+   assert.equal(draws.length,5);assert.equal(draws[0].owner,positioner.node);
+   assert.equal(draws[1].size,.13);assert.deepEqual(draws[1].p,center);assert.notEqual(draws[1].p,center);
+   assert.equal(draws[2].owner,projector.node);assert.equal(draws[3].owner,projector.node);
+   assert.deepEqual(draws[3].a,origin.worldPosition);assert.notEqual(draws[3].a,origin.worldPosition);
+   assert.deepEqual(draws[3].b,hit);assert.notEqual(draws[3].b,hit);
+   assert.equal(draws[4].size,.14);assert.equal(projections,1);assert.equal(requestedSamples,128);
+   assert.equal(projector.lastProjection,null);
+   assert.deepEqual(target.worldPosition,new Vec3(9,4,3));assert.equal(projector.node.events.length,0);
+   projector.samples=100000;projector.onDrawGizmosSelected();assert.equal(requestedSamples,1024);
+   const count=draws.length;
+   road.enabled=false;positioner.onDrawGizmosSelected();projector.onDrawGizmosSelected();
+   road.enabled=true;origin.isValid=false;projector.onDrawGizmosSelected();origin.isValid=true;
+   projector.samples=NaN;projector.onDrawGizmosSelected();projector.samples=128;
+   hit.x=NaN;projector.onDrawGizmosSelected();hit.x=3;
+   center.x=NaN;positioner.onDrawGizmosSelected();center.x=5;
+   positioner.enabled=false;positioner.onDrawGizmosSelected();positioner.enabled=true;
+   projector.node.activeInHierarchy=false;projector.onDrawGizmosSelected();projector.node.activeInHierarchy=true;
+   road.projectWorld=()=>{throw Error('stale geometry');};assert.doesNotThrow(()=>projector.onDrawGizmosSelected());
+   assert.equal(draws.length,count);
+   globalThis.Gizmos3D=null;assert.doesNotThrow(()=>positioner.onDrawGizmosSelected());assert.doesNotThrow(()=>projector.onDrawGizmosSelected());
+  }finally{globalThis.Gizmos3D=prior;}
   trigger.onDisable();junction.onDisable();
  }finally {Module._load=original;}
  console.log('POSITION MODES PASS: arc LUT inverse, t vs distance, clamp, Trigger/Junction routing, Animate seek/start/preview.');

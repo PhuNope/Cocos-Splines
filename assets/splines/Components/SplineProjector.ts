@@ -1,5 +1,7 @@
-import { _decorator, Component, Node, Vec3, Quat, EventHandler, Color } from 'cc';
+import { _decorator, Component, Node, Vec3, Quat, EventHandler } from 'cc';
 import { EDITOR_NOT_IN_PREVIEW } from 'cc/env';
+import {registerGizmos} from 'db://cocos-gizmos/RegisterGizmos';
+import {SplineProjectorGizmos} from '../Editor/SplineProjectorGizmos';
 import { SplineContainer } from '../Core/SplineContainer';
 import { SplineEventCallbacks, type SplineEventCallback } from '../Core/SplineEventCallbacks';
 const {ccclass,property,menu,executeInEditMode}=_decorator;
@@ -19,6 +21,7 @@ export interface SplineProjectionEvent {
 @ccclass('Splines.SplineProjector')
 @menu('Splines/Spline Projector')
 @executeInEditMode(true)
+@registerGizmos(SplineProjectorGizmos)
 export class SplineProjector extends Component {
     @property({type:SplineContainer}) spline:SplineContainer|null=null;
     @property({type:Node,tooltip:'World position to project; default = this component node.'}) sourceNode:Node|null=null;
@@ -88,16 +91,6 @@ export class SplineProjector extends Component {
             if(this.notifyOnProject){EventHandler.emitEvents(this.onProject,payload);this._projectCallbacks.emit(payload);this.node.emit('spline-project',payload);}
         }
         return payload;
-    }
-    /** Cocos-Gizmos optional selected-only preview, no mutation or gameplay callbacks. */
-    public onDrawGizmosSelected():void {
-        const g=(globalThis as any).Gizmos3D;
-        const spline=this.getSpline(),source=this.sourceNode||this.node;
-        if(!g?.drawLine||!g?.drawSphere||!spline||spline.count<2||!source.isValid)return;
-        const hit=spline.projectWorld(source.worldPosition,this.samples);
-        if(g.beginColor)g.beginColor(this.node,new Color(255,180,65,255));
-        g.drawLine(this.node,source.worldPosition,hit.worldPosition);
-        g.drawSphere(this.node,hit.worldPosition,0.14,false,8,6);
     }
     onEnable():void{this._initialized=false;if(EDITOR_NOT_IN_PREVIEW){if(this.previewInEditor)this.projectNow();}else this.projectNow();}
     update():void{

@@ -1,5 +1,7 @@
-import { _decorator, Component, Enum, Node, Quat, Vec3, Color } from 'cc';
+import { _decorator, Component, Enum, Node, Quat, Vec3 } from 'cc';
 import { EDITOR_NOT_IN_PREVIEW } from 'cc/env';
+import {registerGizmos} from 'db://cocos-gizmos/RegisterGizmos';
+import {SplinePositionerGizmos} from '../Editor/SplinePositionerGizmos';
 import { SplineContainer } from '../Core/SplineContainer';
 import { SplinePositionMode, toNormalizedDistance } from '../Core/SplinePosition';
 const {ccclass,property,menu,executeInEditMode}=_decorator;
@@ -10,6 +12,7 @@ Enum(SplinePositionMode);
 @ccclass('Splines.SplinePositioner')
 @menu('Splines/Spline Positioner')
 @executeInEditMode(true)
+@registerGizmos(SplinePositionerGizmos)
 export class SplinePositioner extends Component {
     @property({type:SplineContainer}) spline:SplineContainer|null=null;
     @property({type:Node,tooltip:'Node moved along spline; defaults to this component node.'}) target:Node|null=null;
@@ -53,16 +56,6 @@ export class SplinePositioner extends Component {
             target.setWorldRotation(Quat.multiply(new Quat(),frame,delta));
         }
         return true;
-    }
-    /** Selected-only placement preview using optional Cocos-Gizmos extension. */
-    public onDrawGizmosSelected():void {
-        const g=(globalThis as any).Gizmos3D;
-        const spline=this.getSpline();
-        if(!g?.drawSphere||!spline||spline.count<2)return;
-        const t=this.getProgress();
-        const center=spline.evaluateWorldPosition(t);
-        if(g.beginColor)g.beginColor(this.node,new Color(87,235,190,255));
-        g.drawSphere(this.node,center,0.13,false,8,6);
     }
     onEnable():void {
         if(EDITOR_NOT_IN_PREVIEW){if(this.previewInEditor)this.preview();return;}
