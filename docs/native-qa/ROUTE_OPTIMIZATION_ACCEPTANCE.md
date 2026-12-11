@@ -94,3 +94,16 @@ is lost. The last controller error is truncated to 512 characters. No ETA
 or path-distance progress is implied. RO12 (NOT RUN): poll in Play through
 initial suffix, repeat, traffic wait, retry, pause, final dwell and external
 command replacement; verify no Scene writes or extra route queries.
+
+## Inspector snapshot (RO13, NOT RUN)
+
+Select exactly one active SplineRouteController Node and expand Runtime
+Diagnostics. Click Refresh Runtime Snapshot. The panel shows the current
+scalar snapshot, not a continuously updating view. Repeat manually during
+travel, dwell, retry and pause. Selection/configuration changes or closing
+the panel discard in-flight results; duplicate clicks are ignored. No
+history operation, path search or runtime command is sent. If Creator
+runs Preview in a separate process and Scene IPC only accesses Edit Mode,
+the panel explicitly reports runtime unavailable; it does not fabricate a
+live snapshot from the edit clone. In that case inspect getItineraryTelemetry()
+from a runtime script. Native accessibility in Creator 3.8.8 is NOT RUN.

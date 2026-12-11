@@ -2963,6 +2963,16 @@ const methods={
                     dispatched?'Batch outcome unknown. Inspect the Scene before retrying: ':'')+String(error?.message||error)};
         }finally{populationBatchEditBusy=false;}
     },
+    async queryRouteRuntimeTelemetry(uuid){
+        try{
+            const matches=()=>typeof uuid==='string'&&uuid.length>0&&uuid.length<=128&&selected().length===1&&selected()[0]===uuid;
+            if(!matches())throw Error('Select one Route Controller.');
+            const r=await invokeScene('queryRouteRuntimeTelemetry',uuid);
+            if(!matches())throw Error('Selection changed; refresh again.');
+            if(r?.ok!==true)return {ok:false,error:String(r?.error||'Runtime Scene unavailable.').slice(0,512)};
+            return {ok:true,telemetry:require('./SplineRouteTelemetry').validateRouteTelemetry(r.telemetry)};
+        }catch(e){return {ok:false,error:String(e?.message||e).slice(0,512)};}
+    },
     async queryAuthoredItineraryOrder(uuid,directional=false,fixedOrder=false){
         try{if(selected().length!==1||selected()[0]!==uuid)throw Error('Select one Route Controller.');
             if(typeof directional!=='boolean'||typeof fixedOrder!=='boolean'||fixedOrder&&!directional)throw Error('Invalid itinerary optimization mode.');

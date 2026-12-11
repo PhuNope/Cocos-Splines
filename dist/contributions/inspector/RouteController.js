@@ -1,6 +1,8 @@
 'use strict';
 const {makeInspector}=require('./common');
 const base=makeInspector('routeController');
+const {formatRouteTelemetry}=require('../../SplineRouteTelemetry');
+const runtimeInitial='Read-only runtime snapshot. Refresh when the running Scene is accessible; separate Preview processes may not be accessible.';
 const initial='Optimize from the hypothetical Gizmo Preview Progress / Reverse. Compare Fixed Order keeps all authored rows (up to 128); reachable guides are paged, preview only.';
 const template=base.template+`
 <details class="spl-section" open><summary>Optimize authored waypoint order</summary>
@@ -13,8 +15,12 @@ const template=base.template+`
  <button type="button" class="spl-btn spl-route-next" disabled>Next 8 Legs</button></div>
  <div class="spl-route-page" role="status">No fixed-order guide.</div>
  <div class="spl-placement-results spl-route-results" role="status">${initial}</div>
+</details>
+<details class="spl-section"><summary>Runtime Diagnostics</summary>
+ <div class="spl-btns"><button type="button" class="spl-btn spl-route-runtime-refresh">Refresh Runtime Snapshot</button></div>
+ <div class="spl-placement-results spl-route-runtime-results" role="status">${runtimeInitial}</div>
 </details>`;
-const $={...base.$,optimize:'.spl-route-optimize',directions:'.spl-route-directions',fixed:'.spl-route-fixed',prev:'.spl-route-prev',next:'.spl-route-next',page:'.spl-route-page',apply:'.spl-route-apply',clear:'.spl-route-clear',results:'.spl-route-results'};
+const $={...base.$,optimize:'.spl-route-optimize',directions:'.spl-route-directions',fixed:'.spl-route-fixed',prev:'.spl-route-prev',next:'.spl-route-next',page:'.spl-route-page',apply:'.spl-route-apply',clear:'.spl-route-clear',results:'.spl-route-results',runtimeRefresh:'.spl-route-runtime-refresh',runtimeResults:'.spl-route-runtime-results'};
 function selection(){const ids=Editor.Selection.getSelected('node')||[];return ids.length===1?ids[0]:null;}
 function multi(dump){return [dump?.values,...Object.values(dump?.value||{}).map(v=>v?.values)].some(a=>Array.isArray(a)&&a.length>1);}
 function key(dump){return JSON.stringify([selection(),multi(dump),...['follower','waypoints','repeat','gizmoPreviewProgress','gizmoReverse'].map(k=>dump?.value?.[k]?.value??null)]);}
@@ -118,6 +124,9 @@ function validateGuideWindow(g,legCount,token){
     throw Error('Invalid fixed-order guide window.');
  return {...g};
 }
+function runtimeButtons(p){
+ p.$.runtimeRefresh.disabled=!p._splineDump||!selection()||multi(p._splineDump)||!!p._runtimeBusy;
+}
 function buttons(p){
  const off=!selection()||multi(p._splineDump)||!!p._routeBusy,g=p._routeGuide;
  p.$.optimize.disabled=p.$.directions.disabled=p.$.fixed.disabled=p.$.clear.disabled=off;
@@ -126,9 +135,21 @@ function buttons(p){
  p.$.page.textContent=g?'Guide page '+(g.page+1)+' / '+g.pageCount+' · Legs '+(g.firstLeg+1)+'–'+(g.lastLeg+1)+' / '+g.legCount+
     ' · Marker ticks are page-local. Enable Show Gizmos.':'No fixed-order guide.';
 }
-module.exports={...base,template,$,formatPlan,formatComparison,formatFixedComparison,validateGuideWindow,
- update(dump){base.update.call(this,dump);const k=key(dump);if(this._routeKey!==k){this._routeKey=k;this._routeEpoch=(this._routeEpoch||0)+1;this._routeToken=null;this._routeGuide=null;this.$.results.textContent=initial;}buttons(this);},
+module.exports={...base,template,$,formatPlan,formatComparison,formatFixedComparison,validateGuideWindow,formatRouteTelemetry,
+ update(dump){base.update.call(this,dump);const k=key(dump);if(this._routeKey!==k){this._routeKey=k;this._routeEpoch=(this._routeEpoch||0)+1;this._routeToken=null;this._routeGuide=null;this.$.results.textContent=initial;this._runtimeEpoch=(this._runtimeEpoch||0)+1;this.$.runtimeResults.textContent=runtimeInitial;}buttons(this);runtimeButtons(this);},
  ready(){base.ready.call(this);
+  this.$.runtimeRefresh.addEventListener('click',async()=>{
+   const uuid=selection(),k=key(this._splineDump);
+   if(!this._splineDump||!uuid||multi(this._splineDump)||this._runtimeBusy)return;
+   const epoch=this._runtimeEpoch=(this._runtimeEpoch||0)+1;
+   this._runtimeBusy=true;runtimeButtons(this);this.$.runtimeResults.textContent='Reading runtime snapshot…';
+   const current=()=>this._runtimeEpoch===epoch&&selection()===uuid&&key(this._splineDump)===k;
+   try{
+    const r=await Editor.Message.request('cocos-splines','query-route-runtime-telemetry',uuid);
+    if(current())this.$.runtimeResults.textContent=r?.ok===true?formatRouteTelemetry(r.telemetry):String(r?.error||'Runtime Scene unavailable.').slice(0,512);
+   }catch(e){if(current())this.$.runtimeResults.textContent=String(e?.message||e).slice(0,512);}
+   finally{this._runtimeBusy=false;runtimeButtons(this);}
+  });
   const run=async(action)=>{
    const uuid=selection(),k=key(this._splineDump),token=this._routeToken;
    if(!uuid||multi(this._splineDump)||this._routeBusy||action==='apply'&&!token)return;
@@ -164,5 +185,5 @@ module.exports={...base,template,$,formatPlan,formatComparison,formatFixedCompar
   this.$.apply.addEventListener('click',()=>run('apply'));
   this.$.clear.addEventListener('click',()=>run('clear'));
  },
- close(){this._routeEpoch=(this._routeEpoch||0)+1;this._routeToken=null;this._routeGuide=null;this._routeKey=null;base.close.call(this);}
+ close(){this._runtimeEpoch=(this._runtimeEpoch||0)+1;this._routeEpoch=(this._routeEpoch||0)+1;this._routeToken=null;this._routeGuide=null;this._routeKey=null;base.close.call(this);}
 };
