@@ -407,6 +407,59 @@ try{
    assert(r.startRoute(1));assert.equal(r.waypointIndex,1);assert.equal(r.waypointArrivalDirection,null);r.stopRoute();
   }
 
+  // Scalar telemetry must not query routes, scan authored rows or sample
+  // geometry. Partial first passes differ from full subsequent repeat passes.
+  {
+   const f=new SplineAnimate(),r=new SplineRouteController();r.follower=f;
+   r.waypoints=[w(a,.1,0),w(b,.4,2),w(a,.8,1)];r.repeat=true;r.maxRouteRetries=1;r.retryDelay=.5;
+   let q=r.getItineraryTelemetry();assert.equal(q.state,'idle');assert.equal(q.phase,null);
+   assert.equal(q.committedWaypointCount,0);assert.equal(q.remainingArrivalsThisPass,null);
+   r.onEnable();assert(r.getItineraryTelemetry().pendingStart);
+   assert(r.startRoute(1));q=r.getItineraryTelemetry();
+   assert.equal(q.firstPassWaypointCount,2);assert.equal(q.committedWaypointCount,3);
+   assert.equal(q.executionIndex,1);assert.equal(q.authoredWaypointIndex,1);assert.equal(q.targetProgress,.4);
+   assert.equal(q.remainingArrivalsThisPass,2);assert.equal(q.completedArrivals,0);assert.equal(q.arrivalCompletedPasses,0);
+   assert(q.ownsActiveCommand);assert(q.followerPlaying);assert.equal(q.travelDirection,1);
+   f.isWaitingForTraffic=true;const reads=f.inspections.length,commands=f.commands.length;
+   const authored=r.waypoints;r.waypoints=new Proxy([],{get(){throw Error('telemetry read authored rows');}});
+   Object.defineProperty(f,'currentProgress',{configurable:true,get(){throw Error('telemetry sampled pose');}});
+   for(let i=0;i<1024;i++){const sample=r.getItineraryTelemetry();assert(sample.waitingForTraffic);assert.equal(sample.authoredWaypointIndex,1);}
+   q.authoredWaypointIndex=99;assert.equal(r.getItineraryTelemetry().authoredWaypointIndex,1);
+   assert.equal(f.inspections.length,reads);assert.equal(f.commands.length,commands);
+   Object.defineProperty(f,'currentProgress',{configurable:true,writable:true,value:0});r.waypoints=authored;
+   f.isWaitingForTraffic=false;f.arrive();r.lateUpdate(0);r.lateUpdate(.5);q=r.getItineraryTelemetry();
+   assert.equal(q.phase,'dwelling');assert.equal(q.dwellRemainingSeconds,1.5);assert.equal(q.remainingArrivalsThisPass,1);
+   assert(r.pauseRoute());q=r.getItineraryTelemetry();assert.equal(q.state,'paused');assert.equal(q.phase,'dwelling');
+   assert.equal(q.dwellRemainingSeconds,1.5);assert(r.resumeRoute());r.lateUpdate(1.5);
+   f.arrive();r.lateUpdate(0);q=r.getItineraryTelemetry();
+   assert.equal(q.arrivalCompletedPasses,1);assert.equal(q.completedArrivals,2);assert.equal(q.remainingArrivalsThisPass,0);
+   r.lateUpdate(1);q=r.getItineraryTelemetry();assert.equal(q.executionIndex,0);assert.equal(q.remainingArrivalsThisPass,3);
+   for(let i=0;i<3;i++){f.arrive();r.lateUpdate(0);r.lateUpdate(2);}
+   q=r.getItineraryTelemetry();assert.equal(q.arrivalCompletedPasses,2);assert.equal(q.completedArrivals,5);
+   assert.equal(q.completedDirectionalCycles,0);
+   f.routeDestination=a; // next target is already a; change direction constraint instead
+   f.routeArrivalDirection=-1;q=r.getItineraryTelemetry();assert(!q.ownsActiveCommand);
+   assert.equal(q.followerPlaying,null);assert.equal(q.travelDirection,null);assert.equal(q.remainingArrivalsThisPass,null);
+   const cancels=f.cancels;r.lateUpdate(0);q=r.getItineraryTelemetry();assert.equal(q.state,'failed');
+   assert.equal(q.completedArrivals,5);assert.match(q.lastError,/externally/);assert.equal(f.cancels,cancels);
+   r.stopRoute();f.cancelRouteNavigation();q=r.getItineraryTelemetry();assert.equal(q.state,'idle');
+   assert.equal(q.firstPassWaypointCount,0);assert.equal(q.retryBudget,0);assert.equal(q.completedArrivals,0);
+   // Retry telemetry distinguishes a scheduled retry from an attempted one.
+   r.repeat=false;r.waypoints=[w(b)];b.unreachable=true;assert(r.startRoute());
+   q=r.getItineraryTelemetry();assert.equal(q.phase,'retrying');assert.equal(q.retryCount,0);assert.equal(q.retryRemainingSeconds,.5);
+   assert.equal(q.retryBudget,1);assert(r.pauseRoute());assert.equal(r.getItineraryTelemetry().retryRemainingSeconds,.5);
+   assert(r.resumeRoute());b.unreachable=false;r.lateUpdate(.5);assert.equal(r.getItineraryTelemetry().retryCount,1);
+   f.arrive();r.lateUpdate(0);r.lateUpdate(0);q=r.getItineraryTelemetry();
+   assert.equal(q.state,'completed');assert.equal(q.arrivalCompletedPasses,1);assert.equal(q.remainingArrivalsThisPass,null);
+   r.stopRoute();
+   // A prepared directional suffix retains its authored indices.
+   r.waypoints=[w(a),w(b),w(a)];const plan=r.prepareFixedOrderDirectionalItinerary(1);
+   assert.equal(r.startPreparedDirectionalItinerary(plan).status,'started');
+   q=r.getItineraryTelemetry();assert(q.directional);assert.equal(q.executionIndex,0);assert.equal(q.authoredWaypointIndex,1);
+   assert.equal(q.firstPassWaypointCount,2);assert.equal(q.committedWaypointCount,2);
+   assert.equal(q.requiredArrivalDirection,1);r.stopRoute();
+  }
+
   // Remaining preview reads the active committed order, not edited authored
   // rows, and never changes commands, retry clocks, dwell or traffic waits.
   {

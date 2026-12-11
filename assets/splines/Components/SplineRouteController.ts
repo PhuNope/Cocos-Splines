@@ -35,6 +35,34 @@ export interface RemainingItineraryPreview{
     requiredArrivalDirections:(1|-1|null)[];
     preview:ItineraryPreview<SplineContainer>;
 }
+/** Scalar-only observation of runtime execution. Counts describe arrivals,
+ * not elapsed time, distance traveled or completion of the final dwell. */
+export interface RouteItineraryTelemetry{
+    state:RouteControllerState;
+    phase:'traveling'|'dwelling'|'retrying'|null;
+    pendingStart:boolean;
+    ownsActiveCommand:boolean;
+    directional:boolean;
+    repeat:boolean;
+    committedWaypointCount:number;
+    firstPassWaypointCount:number;
+    executionIndex:number|null;
+    authoredWaypointIndex:number|null;
+    targetProgress:number|null;
+    requiredArrivalDirection:1|-1|null;
+    completedArrivals:number;
+    arrivalCompletedPasses:number;
+    completedDirectionalCycles:number;
+    remainingArrivalsThisPass:number|null;
+    dwellRemainingSeconds:number;
+    retryCount:number;
+    retryBudget:number;
+    retryRemainingSeconds:number;
+    waitingForTraffic:boolean;
+    followerPlaying:boolean|null;
+    travelDirection:1|-1|null;
+    lastError:string;
+}
 export type WaypointOrderApplyResult={status:'applied'|'unchanged'|'rejected';message:string;order:number[]};
 interface OrderSnapshot{
     follower:SplineAnimate;source:SplineContainer;progress:number;direction:1|-1;
@@ -107,6 +135,7 @@ export class SplineRouteController extends Component {
     private error='';
     private repeatSnapshot=false;
     private visited=0;
+    private firstPassCount=0;
     public get state():RouteControllerState{return this.stateValue;}
     public get waypointIndex():number{return this.executionOrder?.[this.index]??this.index;}
     /** Authored row indices in the committed one-pass directional itinerary. */
@@ -118,6 +147,26 @@ export class SplineRouteController extends Component {
     public get dwellRemaining():number{return this.remaining;}
     public get lastError():string{return this.error;}
     public get isWaitingForTraffic():boolean{return this.stateValue==='traveling'&&!!this.driven?.isWaitingForTraffic;}
+    /** Cheap scalar-only snapshot: no route queries, geometry reads, authored
+     * row scans, admission or commands. A terminal snapshot retains counters
+     * until stop or a new committed itinerary. Active fields require ownership. */
+    public getItineraryTelemetry():RouteItineraryTelemetry{
+        const state=this.stateValue,f=this.driven,w=this.itinerary[this.index];
+        const phase=state==='paused'?this.pausedFrom:state==='traveling'||state==='dwelling'||state==='retrying'?state:null;
+        const owned=!EDITOR_NOT_IN_PREVIEW&&phase!==null&&this.live(f)&&this.follower===f&&this.ownsCommand();
+        const count=this.itinerary.length,first=this.firstPassCount,visited=this.visited;
+        const passes=first>0&&count>0&&visited>=first?1+(this.repeatSnapshot?Math.floor((visited-first)/count):0):0;
+        return {state,phase,pendingStart:this.pendingStart,ownsActiveCommand:owned,directional:this.executionOrder!==null,
+            repeat:this.repeatSnapshot,committedWaypointCount:count,firstPassWaypointCount:first,
+            executionIndex:w?this.index:null,authoredWaypointIndex:w?this.waypointIndex:null,
+            targetProgress:w?w.progress:null,requiredArrivalDirection:w?.arrivalDirection??null,
+            completedArrivals:visited,arrivalCompletedPasses:passes,completedDirectionalCycles:this.completedDirectionalCycles,
+            remainingArrivalsThisPass:owned?Math.max(0,count-this.index-(phase==='dwelling'?1:0)):null,
+            dwellRemainingSeconds:phase==='dwelling'?this.remaining:0,retryCount:this.retryCount,retryBudget:this.retryBudget,
+            retryRemainingSeconds:phase==='retrying'?this.retryRemaining:0,
+            waitingForTraffic:owned&&!!f?.isWaitingForTraffic,followerPlaying:owned?!!f?.isPlaying:null,
+            travelDirection:owned?(f?.travelDirection??null):null,lastError:this.error.slice(0,512)};
+    }
     private live(f:SplineAnimate|null):f is SplineAnimate{
         return !!f&&f.enabled!==false&&f.node?.isValid!==false&&f.node?.activeInHierarchy!==false;
     }
@@ -482,7 +531,7 @@ export class SplineRouteController extends Component {
             const f=before.follower;
             if(!claimFollowerController(f,this))return rejected('Follower already controlled.');
             this.driven=f;this.itinerary=itinerary;this.executionOrder=[...order];this.index=-1;
-            this.visited=0;this.repeatSnapshot=before.repeat;this.retryBudget=this.maxRouteRetries;
+            this.visited=0;this.firstPassCount=itinerary.length;this.repeatSnapshot=before.repeat;this.retryBudget=this.maxRouteRetries;
             this.retryInterval=this.retryDelay;this.retryCount=0;this.retryRemaining=0;
             try{this.activate(0);}
             catch(error){this.fail(error);return rejected(String(error));}
@@ -548,7 +597,7 @@ export class SplineRouteController extends Component {
             const itinerary=Array.from(this.waypoints,w=>this.readWaypoint(w));
             if(this.requireReachableItinerary){const report=this.preview(f,itinerary,startIndex,this.repeat);if(report.status!=='reachable')throw Error(report.message);}
             this.retryBudget=this.maxRouteRetries;this.retryInterval=this.retryDelay;this.retryCount=0;this.retryRemaining=0;
-            this.itinerary=itinerary;this.executionOrder=null;this.index=-1;this.visited=0;this.repeatSnapshot=this.repeat;
+            this.itinerary=itinerary;this.executionOrder=null;this.index=-1;this.visited=0;this.firstPassCount=itinerary.length-startIndex;this.repeatSnapshot=this.repeat;
             if(!claimFollowerController(f,this))throw Error('Follower already controlled.');this.driven=f;this.activate(startIndex);return true;
         }catch(error){return this.fail(error);}
     }
@@ -575,7 +624,7 @@ export class SplineRouteController extends Component {
     }
     public stopRoute():void{
         this.clearAuthoredWaypointOrder();this.orderRecommendation=null;
-        this.pendingStart=false;this.release(!EDITOR_NOT_IN_PREVIEW);this.stateValue='idle';this.index=-1;this.remaining=0;this.error='';this.itinerary=[];this.executionOrder=null;this.repeatSnapshot=false;this.visited=0;this.retryCount=0;this.retryRemaining=0;
+        this.pendingStart=false;this.release(!EDITOR_NOT_IN_PREVIEW);this.stateValue='idle';this.index=-1;this.remaining=0;this.error='';this.itinerary=[];this.executionOrder=null;this.repeatSnapshot=false;this.visited=0;this.firstPassCount=0;this.retryCount=0;this.retryBudget=0;this.retryRemaining=0;
     }
     onEnable():void{this.clearAuthoredWaypointOrder();this.orderRecommendation=null;if(!EDITOR_NOT_IN_PREVIEW)this.pendingStart=this.playOnStart;}
     onDisable():void{this.stopRoute();}

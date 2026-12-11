@@ -77,3 +77,20 @@ not an ETA. Idle/completed/failed/unowned commands and stale pose are rejected.
 RO11 (NOT RUN): inspect during travel, signal wait, pause, dwell, retry and final
 dwell; verify state/clock/queue and authored rows are unchanged and all
 remaining directions match the committed plan.
+
+## Cheap runtime telemetry
+
+`route.getItineraryTelemetry()` returns a detached scalar-only snapshot,
+without querying the network, inspecting geometry, or scanning authored
+rows. Poll this instead of previewRemainingItinerary for routine monitoring.
+Execution index is zero-based within the committed storage; authored index
+is the original row index. An ordinary start at a nonzero index counts only
+that suffix in its first pass; subsequent repeat passes count the entire
+committed array. Arrival-completed passes count arrivals before final dwell
+completion, and are distinct from directional return cycles. Terminal
+counters/target are retained until stop or replacement by a committed
+itinerary. Live follower fields are null (traffic wait false) if ownership
+is lost. The last controller error is truncated to 512 characters. No ETA
+or path-distance progress is implied. RO12 (NOT RUN): poll in Play through
+initial suffix, repeat, traffic wait, retry, pause, final dwell and external
+command replacement; verify no Scene writes or extra route queries.
