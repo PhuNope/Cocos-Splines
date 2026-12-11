@@ -715,3 +715,5 @@ Route runtime evidence: see RO15–RO16 in [ROUTE_OPTIMIZATION_ACCEPTANCE.md](RO
 Route trace: `node docs/native-qa/analyze-route-trace.cjs TRACE.json` (RO17–RO18). Retained tick-clock estimates only; native NOT RUN.
 
 Trace viewer: `node docs/native-qa/view-route-trace.cjs TRACE.json > report.html` creates a standalone script-free offline report (RO19).
+
+Trace comparison: `node docs/native-qa/compare-route-traces.cjs BEFORE.json AFTER.json` (RO20). Descriptive equal-window deltas only; no native or performance verdict.

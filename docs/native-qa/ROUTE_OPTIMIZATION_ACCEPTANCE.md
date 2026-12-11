@@ -209,3 +209,17 @@ zero-time intervals remain inspectable. The timeline is a previous-sample
 hold estimate, not replay. Dropped prefix/unsampled tail are not drawn.
 RO19: open report generated from native trace, inspect linked samples and
 compare with raw trace/logs. Browser/native visual acceptance NOT RUN.
+
+## Offline trace comparison (RO20, NOT RUN natively)
+
+Run `node docs/native-qa/compare-route-traces.cjs BEFORE.json AFTER.json`.
+Both raw traces are independently validated and analyzed; both input hashes
+are reported. Per-mode retained seconds and shares, endpoint changes and
+observed net counter changes remain visible even for limited coverage.
+Arithmetic between-window deltas require stopped, positive, equal-duration
+windows without dropped samples, invalid ticks, recorder faults, counter
+decreases or observed configuration changes, and matching reported endpoint
+configuration. These are descriptive gates, not workload or identity proof.
+Exit 0 OBSERVED_WINDOWS_COMPARABLE, 1 LIMITED_OBSERVATIONS, 2 invalid input.
+No sample alignment, replay, performance regression verdict or native PASS.
+RO20: compare two native captures, inspect each timeline and review blockers.
