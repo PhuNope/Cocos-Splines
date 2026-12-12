@@ -83,6 +83,7 @@ export class SplineLengthMonitor extends Component {
     @property({type:[EventHandler]}) onCrossBelow:EventHandler[]=[];
     @property({type:[SplineLengthThreshold],tooltip:'Additional independent thresholds; unique IDs, up to 64 rows.'}) thresholds:SplineLengthThreshold[]=[];
     @property({tooltip:'Draw a selected-only length and threshold ruler in the Scene.'}) showGizmos=false;
+    @property({tooltip:'Show recorded runtime threshold baselines and latch markers on the selected ruler.'}) showHysteresisState=false;
     private readonly _thresholdCallbacks=new SplineEventCallbacks<SplineLengthThresholdEvent>();
     public AddOnThresholdCrossEvent(cb:SplineEventCallback<SplineLengthThresholdEvent>,target?:object|null):void{this._thresholdCallbacks.add(cb,target);}
     public RemoveOnThresholdCrossEvent(cb:SplineEventCallback<SplineLengthThresholdEvent>,target?:object|null):void{this._thresholdCallbacks.remove(cb,target);}

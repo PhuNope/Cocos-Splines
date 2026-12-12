@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add opt-in recorded runtime hysteresis baseline and latch markers to the selected Length Monitor ruler.
+
 - Add manual read-only Length Monitor runtime diagnostics Inspector snapshot with bounded scalar IPC and runtime Scene access guards.
 
 - Expose detached read-only Length Monitor baseline and hysteresis diagnostics without sampling geometry or consuming crossing events.

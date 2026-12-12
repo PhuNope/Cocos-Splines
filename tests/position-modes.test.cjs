@@ -289,6 +289,64 @@ try {
     globalThis.Gizmos3D={drawLine:true};assert.doesNotThrow(()=>monitor.onDrawGizmosSelected());
    }finally{globalThis.Gizmos3D=prev;monitor.onDestroy();}
   }
+  // Opt-in recorded hysteresis overlay is a runtime observation, not a
+  // crossing predictor. Current geometry and recorded samples can differ.
+  {
+   const {SplineLengthMonitor,SplineLengthThreshold,MAX_LENGTH_THRESHOLDS}=require(path.join(out,'Components','SplineLengthMonitor.js'));
+   const {buildLengthStateGuide}=require(path.join(out,'Editor','SplineLengthMonitorGizmos.js'));
+   const monitor=new SplineLengthMonitor();monitor.node=new Node('StateRuler');monitor.node.worldPosition=new Vec3(0,0,0);
+   const source={node:new Node('StateSource'),count:2,length:9};
+   monitor.spline=source;monitor.threshold=10;monitor.hysteresis=1;monitor.showGizmos=true;monitor.autoCheck=false;
+   const row=(id,threshold,hysteresis=0)=>Object.assign(new SplineLengthThreshold(),{id,threshold,hysteresis});
+   const off=row('disabled',99);off.enabled=false;
+   const zero=row('zero',10),high=row('high',12,1);
+   monitor.thresholds=[off,zero,high];monitor.onEnable();
+   source.length=10.5;monitor.checkNow();
+   const d=monitor.getLengthDiagnostics();
+   assert.equal(d.primary.sampleSide,'above');assert.equal(d.primary.latchedSide,'below');
+   source.length=7;
+   let plan=buildLengthStateGuide(7,10,1,monitor.thresholds,d);
+   assert.equal(plan.guide.extent,13);near(plan.guide.current,7/13);near(plan.baseline,10.5/13);
+   assert.deepEqual(plan.markers.map(m=>[m.row,m.side]),[[0,'below'],[1,null],[2,'below']]);
+   for(const m of plan.markers)near(m.baseline,10.5/13);
+   // Historical baseline beyond all current bands must extend the ruler.
+   source.length=30;monitor.checkNow();source.length=5;
+   plan=buildLengthStateGuide(5,10,1,monitor.thresholds,monitor.getLengthDiagnostics());
+   assert.equal(plan.guide.extent,30);near(plan.guide.current,5/30);near(plan.baseline,1);
+   assert.deepEqual(plan.markers.map(m=>m.side),['above',null,'above']);
+   const old=globalThis.Gizmos3D,draws=[],events=[];
+   monitor.AddOnChangedEvent(e=>events.push(e));monitor.AddOnCrossBelowEvent(e=>events.push(e));
+   try{
+    globalThis.Gizmos3D={beginColor(owner,color){this.color=color;},drawLine(owner,a,b){draws.push({a,b,color:this.color});}};
+    const color=(r,g,b)=>draws.filter(x=>x.color.r===r&&x.color.g===g&&x.color.b===b);
+    monitor.onDrawGizmosSelected();const baseCount=draws.length;
+    assert.equal(monitor.showHysteresisState,false);assert.equal(color(70,220,235).length,0);
+    monitor.showHysteresisState=true;draws.length=0;
+    const before=monitor.getLengthDiagnostics();
+    monitor.onDrawGizmosSelected();assert.equal(draws.length,baseCount+6);
+    assert.equal(color(70,220,235).length,5);assert.equal(color(215,220,230).length,1);
+    const cyan=color(70,220,235)[0];near(cyan.a.x,4);near(cyan.b.x,4);near(cyan.a.y,.47);
+    near(draws[1].b.x,4*5/30);
+    assert.deepEqual(monitor.getLengthDiagnostics(),before);assert.equal(events.length,0);
+    // Pending edits hide only the changed marker. Invalid list hides its
+    // additional markers, and edit mode retains the original ruler.
+    monitor.threshold=11;draws.length=0;monitor.onDrawGizmosSelected();
+    assert.equal(color(70,220,235).length,3);
+    monitor.thresholds=[zero,row('zero',11)];draws.length=0;monitor.onDrawGizmosSelected();
+    assert.equal(color(70,220,235).length,1);assert.equal(color(215,220,230).length,0);
+    monitor.thresholds=[off,zero,high];monitor.threshold=10;
+    env.EDITOR_NOT_IN_PREVIEW=true;
+    try{draws.length=0;monitor.onDrawGizmosSelected();assert.equal(draws.length,baseCount);assert.equal(color(70,220,235).length,0);}
+    finally{env.EDITOR_NOT_IN_PREVIEW=false;}
+    near(monitor.checkNow(),-25);assert.equal(events.length,2);
+    draws.length=0;monitor.onDrawGizmosSelected();assert.equal(color(245,120,145).length,4);
+    monitor.thresholds=Array.from({length:MAX_LENGTH_THRESHOLDS},(_,i)=>row(String(i),10,1));
+    monitor.reset();draws.length=0;monitor.onDrawGizmosSelected();
+    assert.equal(draws.length,4+65*5+1+65*2);
+    assert(draws.every(l=>[l.a.x,l.a.y,l.a.z,l.b.x,l.b.y,l.b.z].every(Number.isFinite)));
+    monitor.onDisable();draws.length=0;monitor.onDrawGizmosSelected();assert.equal(color(70,220,235).length,0);
+   }finally{globalThis.Gizmos3D=old;monitor.onDestroy();}
+  }
   // A configuration edit below tolerance resets the crossing baseline only,
   // not the ordinary change baseline. Test both false positives and missed
   // crossings at zero hysteresis, including invalid config recovery.
