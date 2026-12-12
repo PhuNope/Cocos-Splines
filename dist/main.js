@@ -2963,6 +2963,16 @@ const methods={
                     dispatched?'Batch outcome unknown. Inspect the Scene before retrying: ':'')+String(error?.message||error)};
         }finally{populationBatchEditBusy=false;}
     },
+    async queryLengthRuntimeDiagnostics(uuid){
+        try{
+            const matches=()=>typeof uuid==='string'&&uuid.length>0&&uuid.length<=128&&selected().length===1&&selected()[0]===uuid;
+            if(!matches())throw Error('Select one Length Monitor.');
+            const r=await invokeScene('queryLengthRuntimeDiagnostics',uuid);
+            if(!matches())throw Error('Selection changed; refresh again.');
+            if(r?.ok!==true)return {ok:false,error:String(r?.error||'Runtime Scene unavailable.').slice(0,512)};
+            return {ok:true,diagnostics:require('./SplineLengthDiagnostics').validateLengthDiagnostics(r.diagnostics)};
+        }catch(e){return {ok:false,error:String(e?.message||e).slice(0,512)};}
+    },
     async queryRouteRuntimeTelemetry(uuid){
         try{
             const matches=()=>typeof uuid==='string'&&uuid.length>0&&uuid.length<=128&&selected().length===1&&selected()[0]===uuid;

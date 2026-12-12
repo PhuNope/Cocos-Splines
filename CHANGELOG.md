@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add manual read-only Length Monitor runtime diagnostics Inspector snapshot with bounded scalar IPC and runtime Scene access guards.
+
 - Expose detached read-only Length Monitor baseline and hysteresis diagnostics without sampling geometry or consuming crossing events.
 
 - Fix Length Monitor primary threshold baseline after configuration edits below tolerance, preserve ordinary change reporting, and isolate LM02 Play-mode regression from Editor mocks.

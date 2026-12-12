@@ -373,6 +373,8 @@ try {
     baselineLength:9,latchedSide:'below',sampleSide:'below'});
    assert.deepEqual(d.thresholds.map(r=>[r.id,r.index,r.status,r.latchedSide,r.sampleSide]),[
     ['band',0,'ready','below','below'],['zero',1,'ready',null,'below'],['off',2,'disabled',null,null]]);
+   const validate=require('../dist/SplineLengthDiagnostics').validateLengthDiagnostics;
+   assert.deepEqual(validate(d),d);
    const readBefore=reads;length=10.5;
    for(let i=0;i<256;i++)assert.deepEqual(monitor.getLengthDiagnostics(),d);
    assert.equal(reads,readBefore);assert.equal(events.length,0);
@@ -380,6 +382,7 @@ try {
    d=monitor.getLengthDiagnostics();
    assert.equal(d.primary.latchedSide,'below');assert.equal(d.primary.sampleSide,'above');
    assert.equal(d.primary.baselineLength,10.5);assert.equal(d.thresholds[1].latchedSide,null);
+   assert.deepEqual(validate(d),d);
    d.primary.threshold=999;d.thresholds[0].id='bad';d.thresholds.pop();
    assert.equal(monitor.getLengthDiagnostics().primary.threshold,10);assert.equal(monitor.getLengthDiagnostics().thresholds.length,3);
    length=11;near(monitor.checkNow(),.5);assert.deepEqual(events,['zero above','primary above','band above']);
@@ -394,6 +397,7 @@ try {
    monitor.checkNow();assert.equal(monitor.getLengthDiagnostics().thresholds[2].status,'ready');
    monitor.thresholds=[a,row('band',2)];d=monitor.getLengthDiagnostics();
    assert.equal(d.additionalStatus,'invalid');assert.deepEqual(d.thresholds,[]);assert.equal(d.primary.status,'ready');
+   assert.deepEqual(validate(d),d);
    monitor.checkNow();monitor.thresholds=[a];assert.equal(monitor.getLengthDiagnostics().thresholds[0].status,'pending');
    monitor.threshold=NaN;d=monitor.getLengthDiagnostics();assert.equal(d.primary.status,'invalid');
    assert.equal(d.primary.threshold,null);assert.equal(d.primary.baselineLength,null);
@@ -412,7 +416,7 @@ try {
    monitor.enabled=true;monitor.onDisable();assert.equal(monitor.getLengthDiagnostics().baselineStatus,'pending');
    monitor.thresholds=Array.from({length:MAX_LENGTH_THRESHOLDS},(_,i)=>row(String(i),i));
    monitor.onEnable();d=monitor.getLengthDiagnostics();assert.equal(d.thresholds.length,MAX_LENGTH_THRESHOLDS);
-   assert.equal(d.thresholds.at(-1).index,63);
+   assert.equal(d.thresholds.at(-1).index,63);assert.deepEqual(validate(d),d);
    monitor.thresholds.push(row('overflow',1));assert.equal(monitor.getLengthDiagnostics().additionalStatus,'invalid');
    monitor.thresholds.pop();monitor.onDestroy();assert.equal(monitor.getLengthDiagnostics().lengthBaseline,null);
    assert.equal(monitor.getLengthDiagnostics().primary.status,'pending');
