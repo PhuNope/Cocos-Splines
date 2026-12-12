@@ -171,7 +171,7 @@ function restoreAuthoringComponentArrays(wrapperUuid,nodeUuid,type,arrays,spline
             targets=splineUuids.map(resolve);
             if(!targets.every(inside))throw Error('Junction target is outside authoring transaction wrapper.');
         }else if(splineUuids!==undefined)throw Error('Unexpected spline target table.');
-        require('./SplineJsonInterop').restorePortableArrays(node,type,arrays,require('cc'),classOf,targets);
+        require('./SplineJsonInterop').restorePortableArrays(node,type,arrays,require('cc'),classOf,targets,type==='Splines.SplineLengthMonitor'?30:29);
         return {ok:true};
     }catch(error){return {ok:false,error:String(error?.message||error)};}
 }
