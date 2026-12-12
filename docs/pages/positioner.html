@@ -7,7 +7,7 @@ if (hit) {
 }
 projector.AddOnProjectEvent(this.onProject, this);
 projector.AddOnEnterEvent(this.onEnter, this);
-projector.AddOnExitEvent(this.onExit, this);</code></pre><h2>Query trực tiếp từ Spline</h2><pre><code>const hit = spline.projectWorld(worldPoint, 128);
+projector.AddOnExitEvent(this.onExit, this);</code></pre><h2>Projection Range trong Inspector</h2><p>Bật Use Projection Range, nhập Range Start T và Range End T trong khoảng 0–1 (geometric T). Projector, Snap To Spline, On Project, proximity Enter/Exit và selected Gizmos đều dùng điểm gần nhất trong khoảng đó. Closed spline cho phép khoảng giảm qua seam. Khoảng sai, dữ liệu lỗi hoặc nguồn không hoạt động trả null, xóa lastProjection và reset proximity baseline, không tìm toàn spline hoặc phát event; Editor preview được khôi phục khi truy vấn range thất bại. Đổi nguồn/khoảng/mode rebaseline proximity, không tạo Enter/Exit giả. Tắt tùy chọn để dùng global projection như trước. Samples được giới hạn 16–1024 trong range mode. Đây là fixed range, chưa tự tracking hoặc reacquire. Field Scene/Prefab chưa kiểm chứng native; Projector chưa thuộc portable authoring group.</p><h2>Query trực tiếp từ Spline</h2><pre><code>const hit = spline.projectWorld(worldPoint, 128);
 // hit.t, hit.progress, hit.distance, hit.worldPosition, hit.squaredDistance</code></pre><h2>Giới hạn khoảng chiếu (Core API)</h2><pre><code>const hit = spline.projectWorldInRange(worldPoint, 0.25, 0.55, 128);
 // hit.t nằm trong khoảng geometric t đã chọn
 // Spline closed: 0.9 → 0.1 tìm qua seam

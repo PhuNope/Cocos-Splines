@@ -698,6 +698,65 @@ try {
    assert.equal(world.typed.length,8);
    }finally{cc.director=oldDirector;cc.js=oldJs;globalThis.Gizmos3D=oldGizmos;local.monitor.onDestroy();world.monitor.onDestroy();}
   }
+  // Bounded Projector uses the actual Container range method, never falls
+  // back to a global hit on invalid ranges, and rebaselines proximity on
+  // policy/source changes without fabricating enter/exit.
+  {
+   const {SplineProjector}=require(path.join(out,'Components','SplineProjector.js'));
+   const {SplineContainer}=require(path.join(out,'Core','SplineContainer.js'));
+   const p=new SplineProjector();p.node=new Node('RangeProjector');
+   const source=new Node('RangeSource'),target=new Node('RangeTarget');target.worldPosition=new Vec3(99,0,0);
+   p.sourceNode=source;p.projectedNode=target;p.notifyOnProject=true;p.enterExitRadius=2;
+   let globals=0,ranges=0,requested=0;
+   const spline={node:new Node('RangeRoad'),count:2,closed:false,length:10,distanceAtT:t=>10*t,
+    evaluateWorldPositionAtT:t=>new Vec3(10*t,0,0),
+    projectWorld(w){globals++;return {t:w.x/10,progress:w.x/10,distance:w.x,worldPosition:new Vec3(w.x,0,0),squaredDistance:w.y*w.y};},
+    projectWorldInRange(w,a,b,n){ranges++;requested=n;return SplineContainer.prototype.projectWorldInRange.call(this,w,a,b,n);}};
+   p.spline=spline;source.worldPosition=new Vec3(8,0,0);
+   const events=[],serial=[];
+   p.AddOnProjectEvent(e=>events.push('project'));p.AddOnEnterEvent(e=>events.push('enter'));p.AddOnExitEvent(e=>events.push('exit'));
+   p.onEnter=[e=>serial.push('enter')];p.onExit=[e=>serial.push('exit')];
+   assert.equal(p.useProjectionRange,false);near(p.projectNow().t,.8);assert.equal(globals,1);
+   p.useProjectionRange=true;p.rangeStartT=.2;p.rangeEndT=.4;
+   near(p.projectNow().t,.4);near(p.lastProjection.separation,4);assert.deepEqual(events,['project','project']);
+   source.worldPosition=new Vec3(5,0,0);near(p.projectNow().separation,1);assert.deepEqual(events.slice(-2),['enter','project']);
+   source.worldPosition=new Vec3(9,0,0);near(p.projectNow().separation,5);assert.deepEqual(events.slice(-2),['exit','project']);
+   assert.deepEqual(serial,['enter','exit']);assert.equal(globals,1);
+   const before=events.length;
+   p.rangeStartT=.9;p.rangeEndT=.1;assert.equal(p.projectNow(),null);assert.equal(p.lastProjection,null);
+   assert.equal(events.length,before);assert.equal(globals,1);
+   spline.closed=true;near(p.projectNow().t,.9);assert.equal(events.length,before+1);
+   p.rangeStartT=.3;p.rangeEndT=.3;near(p.projectNow().t,.3);
+   p.samples=100000;p.projectNow();assert.equal(requested,1024);
+   p.samples=NaN;assert.equal(p.projectNow(),null);p.samples=128;
+   const range=spline.projectWorldInRange;
+   spline.projectWorldInRange=()=>{throw Error('bad geometry');};assert.equal(p.projectNow(),null);
+   spline.projectWorldInRange=()=>({t:.7,progress:.7,distance:7,worldPosition:new Vec3(7,0,0),squaredDistance:0});
+   assert.equal(p.projectNow(),null);spline.projectWorldInRange=range;
+   p.rangeStartT=.2;p.rangeEndT=.4;source.worldPosition=new Vec3(3,0,0);p.projectNow();
+   const prior=p.lastProjection,count=events.length,old=globalThis.Gizmos3D,draws=[];
+   try{
+    globalThis.Gizmos3D={drawLine(owner,a,b){draws.push({a,b});},drawSphere(owner,point){draws.push({point});}};
+    source.worldPosition=new Vec3(9,0,0);p.onDrawGizmosSelected();
+    assert.equal(draws.length,2);near(draws[0].b.x,4);assert.equal(p.lastProjection,prior);assert.equal(events.length,count);
+    p.rangeEndT=NaN;p.onDrawGizmosSelected();assert.equal(draws.length,2);
+    p.rangeEndT=.4;p.projectNow();assert.deepEqual(events.slice(-2),['exit','project']);
+   }finally{globalThis.Gizmos3D=old;}
+   // Placement and preview restore with minimal deterministic frame mocks.
+   const qm=Quat.multiply,vt=Vec3.transformQuat;
+   Quat.multiply=out=>out;Vec3.transformQuat=(out,v)=>Object.assign(out,v);
+   spline.evaluateRotation=()=>new Quat();
+   try{
+    p.snapToSpline=true;p.splineOffset=new Vec3(0,2,0);p.projectNow();near(target.worldPosition.x,4);near(target.worldPosition.y,2);
+    target.worldPosition=new Vec3(99,0,0);p.previewInEditor=true;env.EDITOR_NOT_IN_PREVIEW=true;
+    const n=events.length;p.projectNow();near(target.worldPosition.x,4);assert.equal(events.length,n);
+    p.rangeEndT=NaN;assert.equal(p.projectNow(),null);near(target.worldPosition.x,99);
+   }finally{env.EDITOR_NOT_IN_PREVIEW=false;Quat.multiply=qm;Vec3.transformQuat=vt;}
+   p.snapToSpline=false;p.rangeEndT=.4;p.useProjectionRange=false;p.projectNow();assert.equal(globals,2);
+   assert(ranges>0);p.onDestroy();
+   const panel=require('../dist/contributions/inspector/Projector');
+   for(const field of ['useProjectionRange','rangeStartT','rangeEndT'])assert(panel.template.includes('spl-field-'+field));
+  }
   // Editor preview uses distance and does not dispatch gameplay events.
   env.EDITOR_NOT_IN_PREVIEW=true;
   const scrubbing=new SplineAnimate();scrubbing.node=new Node('Scrubber');scrubbing.target=new Node('PreviewCar');scrubbing.spline=a;

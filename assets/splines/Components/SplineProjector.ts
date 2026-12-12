@@ -27,6 +27,9 @@ export class SplineProjector extends Component {
     @property({type:Node,tooltip:'World position to project; default = this component node.'}) sourceNode:Node|null=null;
     @property({type:Node,tooltip:'Optional separate marker to snap to the nearest spline point.'}) projectedNode:Node|null=null;
     @property({min:16,max:1024,step:1,tooltip:'Coarse samples in WORLD space; refined near candidates. Increase for long looping curves.'}) samples=128;
+    @property({tooltip:'Restrict projection to an inclusive geometric T range.'}) useProjectionRange=false;
+    @property({range:[0,1,.001],slide:true,tooltip:'Start geometric T (not arc progress). Descending ranges require a closed spline.'}) rangeStartT=0;
+    @property({range:[0,1,.001],slide:true,tooltip:'End geometric T. Equal endpoints select a single point.'}) rangeEndT=1;
     @property({tooltip:'Continuously measure nearest point each frame. Call projectNow() manually otherwise.'}) autoProject=true;
     @property({tooltip:'Place Projected Node at closest point (or component node if Projected Node is empty).'}) snapToSpline=false;
     @property({tooltip:'Align the projected target along the nearest tangent.'}) alignToSpline=false;
@@ -49,16 +52,50 @@ export class SplineProjector extends Component {
     private _last:SplineProjectionEvent|null=null;
     private _inside=false;
     private _initialized=false;
+    private _rangeContext:{spline:SplineContainer;source:Node;start:number;end:number;closed:boolean}|null=null;
     private _savedNode:Node|null=null;
     private _savedPosition:Vec3|null=null;
     private _savedRotation:Quat|null=null;
     public get lastProjection():SplineProjectionEvent|null{return this._last;}
     public getSpline():SplineContainer|null{return this.spline||this.node.parent?.getComponent(SplineContainer)||this.getComponent(SplineContainer)||null;}
     private marker():Node{return this.projectedNode||this.node;}
+    /** Read-only range query, also used by the selected Gizmos drawer.
+     * No target movement, event, or proximity history mutation. */
+    public queryRangeProjection(spline:SplineContainer,worldPoint:Vec3):ReturnType<SplineContainer['projectWorldInRange']>|null{
+        try{
+            if(spline.count<2||spline.enabled===false||spline.node?.isValid===false||spline.node?.activeInHierarchy===false||
+               !Number.isFinite(this.samples)||![worldPoint.x,worldPoint.y,worldPoint.z].every(Number.isFinite))return null;
+            const a=this.rangeStartT,b=this.rangeEndT;
+            if(![a,b].every(t=>Number.isFinite(t)&&t>=0&&t<=1)||(a>b&&!spline.closed))return null;
+            const hit=spline.projectWorldInRange(worldPoint,a,b,Math.min(1024,Math.max(16,Math.floor(this.samples))));
+            if(!hit||!hit.worldPosition||![hit.t,hit.progress,hit.distance,hit.squaredDistance,
+                hit.worldPosition.x,hit.worldPosition.y,hit.worldPosition.z].every(Number.isFinite)||
+                hit.t<0||hit.t>1||hit.progress<0||hit.progress>1||hit.distance<0||hit.squaredDistance<0||
+                !(a<=b?hit.t>=a&&hit.t<=b:hit.t>=a||hit.t<=b))return null;
+            return hit;
+        }catch{return null;}
+    }
+    private rejectRangeProjection():null{
+        this._last=null;this._initialized=false;this._rangeContext=null;
+        if(EDITOR_NOT_IN_PREVIEW)this.restore();
+        return null;
+    }
     public projectNow():SplineProjectionEvent|null{
         const spline=this.getSpline(),source=this.sourceNode||this.node;
-        if(!spline||spline.count<2||!source.isValid)return null;
-        const result=spline.projectWorld(source.worldPosition,this.samples);
+        if(!this.useProjectionRange&&this._rangeContext){this._rangeContext=null;this._initialized=false;}
+        if(!spline||spline.count<2||!source.isValid)
+            return this.useProjectionRange?this.rejectRangeProjection():null;
+        let result:ReturnType<SplineContainer['projectWorld']>;
+        if(this.useProjectionRange){
+            if(source.activeInHierarchy===false)return this.rejectRangeProjection();
+            const hit=this.queryRangeProjection(spline,source.worldPosition);
+            if(!hit)return this.rejectRangeProjection();
+            const old=this._rangeContext;
+            if(!old||old.spline!==spline||old.source!==source||old.start!==this.rangeStartT||
+               old.end!==this.rangeEndT||old.closed!==spline.closed)this._initialized=false;
+            this._rangeContext={spline,source,start:this.rangeStartT,end:this.rangeEndT,closed:spline.closed};
+            result=hit;
+        }else result=spline.projectWorld(source.worldPosition,this.samples);
         const payload:SplineProjectionEvent={projector:this,spline,source,
             worldPosition:result.worldPosition,t:result.t,progress:result.progress,distance:result.distance,
             separation:Math.sqrt(Math.max(0,result.squaredDistance))};
@@ -92,7 +129,7 @@ export class SplineProjector extends Component {
         }
         return payload;
     }
-    onEnable():void{this._initialized=false;if(EDITOR_NOT_IN_PREVIEW){if(this.previewInEditor)this.projectNow();}else this.projectNow();}
+    onEnable():void{this._initialized=false;this._rangeContext=null;if(EDITOR_NOT_IN_PREVIEW){if(this.previewInEditor)this.projectNow();}else this.projectNow();}
     update():void{
         if(EDITOR_NOT_IN_PREVIEW){if(this.previewInEditor)this.projectNow();else this.restore();}
         else if(this.autoProject)this.projectNow();
@@ -104,6 +141,6 @@ export class SplineProjector extends Component {
         }
         this._savedNode=null;this._savedPosition=null;this._savedRotation=null;
     }
-    onDisable():void{if(EDITOR_NOT_IN_PREVIEW)this.restore();this._initialized=false;}
-    onDestroy():void{if(EDITOR_NOT_IN_PREVIEW)this.restore();this._projectCallbacks.clear();this._enterCallbacks.clear();this._exitCallbacks.clear();}
+    onDisable():void{if(EDITOR_NOT_IN_PREVIEW)this.restore();this._initialized=false;this._rangeContext=null;if(this.useProjectionRange)this._last=null;}
+    onDestroy():void{this.onDisable();this._projectCallbacks.clear();this._enterCallbacks.clear();this._exitCallbacks.clear();}
 }
