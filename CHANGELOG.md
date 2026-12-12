@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Run the installable Length Monitor example regression in CI and verify the nine-step Local/World threshold sequence against real monitor event dispatch (headless).
+
 - Page long fixed-order itinerary Gizmos in eight-leg windows with a bounded nonserialized plan cache and visible-leg revalidation.
 
 - Compare greedy and fixed-order directional itinerary plans in Inspector for up to 128 authored waypoints, including closure and per-leg diagnostics.

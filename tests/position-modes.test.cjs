@@ -408,6 +408,85 @@ try {
     assert.doesNotThrow(()=>marker.onDrawGizmosSelected());assert.doesNotThrow(()=>joint.onDrawGizmosSelected());
    }finally{globalThis.Gizmos3D=old3;globalThis.Gizmos2D=old2;}
   }
+  // LM02 integration: use the real monitor, world arc sampler and event
+  // dispatch with the installed V30 configuration. The straight source and
+  // affine matrix are independent analytic mocks, not native Creator.
+  {
+   const {SplineLengthMonitor,SplineLengthThreshold,SplineLengthSpace}=require(path.join(out,'Components','SplineLengthMonitor.js'));
+   const fixture=JSON.parse(fs.readFileSync(path.join(root,'examples/installable/LengthMonitor/PortableLengthMonitorV30.json'),'utf8'));
+   const record=fixture.roots[0].components[0],settings=record.settings;
+   const node=new Node('LM02 source');
+   node.worldMatrix={m00:1,m01:0,m02:0,m03:0,m04:0,m05:1,m06:0,m07:0,m08:0,m09:0,m10:1,m11:0,m12:0,m13:0,m14:0,m15:1};
+   let reads=0;
+   const source={node,length:10,segmentCount:1,samplesPerCurve:32,getRevision:()=> 'fixed',
+    evaluateWorldPosition:p=>{reads++;return new Vec3(6*p*node.worldMatrix.m00,8*p*node.worldMatrix.m05,0);}};
+   const make=space=>{
+    const monitor=new SplineLengthMonitor();monitor.node=new Node('LM02 '+space);
+    Object.assign(monitor,settings,{spline:source,lengthSpace:space,autoCheck:false});
+    monitor.thresholds=record.arrays.thresholds.map(row=>Object.assign(new SplineLengthThreshold(),row));
+    const typed=[],serialized=[];
+    const capture=(id,direction,e)=>({id,direction,current:e.current,previous:e.previous,delta:e.delta,space:e.space,lower:e.lowerThreshold,upper:e.upperThreshold});
+    monitor.AddOnCrossAboveEvent(e=>typed.push(capture('primary','above',e)));
+    monitor.AddOnCrossBelowEvent(e=>typed.push(capture('primary','below',e)));
+    monitor.AddOnThresholdCrossEvent(e=>typed.push(capture(e.id,e.direction,e)));
+    monitor.onCrossAbove=[e=>serialized.push(capture('primary','above',e))];
+    monitor.onCrossBelow=[e=>serialized.push(capture('primary','below',e))];
+    for(const row of monitor.thresholds){
+     row.onCrossAbove=[e=>serialized.push(capture(row.id,'above',e))];
+     row.onCrossBelow=[e=>serialized.push(capture(row.id,'below',e))];
+    }
+    monitor.onEnable();
+    return {monitor,typed,serialized,capture};
+   };
+   const local=make(SplineLengthSpace.Local),world=make(SplineLengthSpace.World);
+   const steps=[
+    [1,1,[]],[2,.5,[]],[2.2,.5,['primary:above']],[2,.5,[]],[1.8,.5,[]],
+    [1.6,.5,['primary:below']],[3,.5,['primary:above','high:above']],
+    [.5,.5,['primary:below','low:below','high:below']],[1,1,['low:above']],
+   ];
+   const bands={primary:[11,13],low:[7.5,8.5],high:[15,17]};
+   let previous=10;
+   for(const [x,y,expected] of steps){
+    node.worldMatrix.m00=x;node.worldMatrix.m05=y;
+    const length=Math.hypot(6*x,8*y),before=world.typed.length,eventStart=world.monitor.node.events.length;
+    near(local.monitor.measureLength(),10);near(world.monitor.measureLength(),length);
+    const afterMeasure=reads;
+    assert.equal(local.monitor.checkNow(),0);
+    near(world.monitor.checkNow(),length-previous);
+    assert.equal(reads,afterMeasure,'read-only measurement and check share cached world arc');
+    const actual=world.typed.slice(before);
+    assert.deepEqual(actual.map(e=>e.id+':'+e.direction),expected);
+    assert.deepEqual(world.serialized.slice(before),actual,'EventHandler parity');
+    const nodeCross=world.monitor.node.events.slice(eventStart).flatMap(({name,payload:e})=>{
+     if(name==='spline-length-above'||name==='spline-length-below')return [world.capture('primary',name.endsWith('above')?'above':'below',e)];
+     if(name==='spline-length-threshold-cross')return [world.capture(e.id,e.direction,e)];
+     return [];
+    });
+    assert.deepEqual(nodeCross,actual,'Node event parity and dispatch order');
+    for(const e of actual){
+     near(e.current,length);near(e.delta,length-e.previous);
+     assert.equal(e.space,SplineLengthSpace.World);
+     assert.deepEqual([e.lower,e.upper],bands[e.id]);
+     if(e.id==='primary')near(e.previous,previous);
+    }
+    assert.equal(world.monitor.checkNow(),0,'duplicate poll cannot emit a crossing');
+    assert.equal(world.typed.length,before+expected.length);
+    previous=length;
+   }
+   assert.equal(world.typed.length,8);
+   assert.deepEqual(local.typed,[]);assert.deepEqual(local.serialized,[]);assert.deepEqual(local.monitor.node.events,[]);
+   // A source change in Edit Mode updates baseline without gameplay dispatch.
+   const n=world.monitor.node.events.length;
+   env.EDITOR_NOT_IN_PREVIEW=true;
+   try{node.worldMatrix.m00=3;near(world.monitor.checkNow(),Math.hypot(18,8)-10);}
+   finally{env.EDITOR_NOT_IN_PREVIEW=false;}
+   assert.equal(world.typed.length,8);assert.equal(world.monitor.node.events.length,n);
+   assert.equal(world.monitor.checkNow(),0,'Editor baseline already consumed');
+   world.monitor.onDisable();node.worldMatrix.m00=1;world.monitor.onEnable();
+   assert.equal(world.monitor.checkNow(),0,'re-enable baselines without dispatch');
+   assert.equal(world.typed.length,8);
+   local.monitor.onDestroy();world.monitor.onDestroy();
+  }
   trigger.onDisable();junction.onDisable();
  }finally {Module._load=original;}
  console.log('POSITION MODES PASS: arc LUT inverse, t vs distance, clamp, Trigger/Junction routing, Animate seek/start/preview.');
