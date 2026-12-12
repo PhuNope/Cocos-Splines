@@ -15,7 +15,8 @@ export class SplineProjectorGizmos{
             const world=source.worldPosition;
             if(!finiteGizmoPoint(world)||!Number.isFinite(c.samples))return;
             const from=copyGizmoPoint(world);
-            const hit=c.useProjectionRange?c.queryRangeProjection(s,copyGizmoPoint(from)):
+            const hit=c.continuousTracking?c.queryTrackingProjection(s,source,copyGizmoPoint(from)):
+                c.useProjectionRange?c.queryRangeProjection(s,copyGizmoPoint(from)):
                 s.projectWorld(copyGizmoPoint(from),Math.min(1024,Math.max(16,Math.floor(c.samples))));
             if(!hit||!finiteGizmoPoint(hit.worldPosition))return;
             const to=copyGizmoPoint(hit.worldPosition);

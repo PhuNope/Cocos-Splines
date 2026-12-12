@@ -757,6 +757,75 @@ try {
    const panel=require('../dist/contributions/inspector/Projector');
    for(const field of ['useProjectionRange','rangeStartT','rangeEndT'])assert(panel.template.includes('spl-field-'+field));
   }
+  // Continuous tracking: bounded moving geometric window, independent of
+  // mutable event payloads and read-only Gizmos. No automatic global fallback.
+  {
+   const {projectionTrackingWindow:window}=require(path.join(out,'Core','SplineProjectionMath.js'));
+   const {SplineProjector}=require(path.join(out,'Components','SplineProjector.js'));
+   const {SplineContainer}=require(path.join(out,'Core','SplineContainer.js'));
+   assert.deepEqual(window(0,.1,false),{startT:0,endT:.1});
+   assert.deepEqual(window(1,.1,false),{startT:.9,endT:1});
+   assert.deepEqual(window(.5,.5,true),{startT:0,endT:1});
+   near(window(.98,.05,true).endT,.03);near(window(.02,.05,true).startT,.97);
+   for(const args of [[NaN,.1,false],[.5,0,false],[.5,.51,true],[-1,.1,true]])
+    assert.throws(()=>window(...args),/tracking window/);
+   const p=new SplineProjector();p.node=new Node('TrackingProjector');p.sourceNode=new Node('TrackingSource');
+   let fail=false,globalCalls=0,windows=[];
+   const line=t=>new Vec3(10*t,0,0),circle=t=>new Vec3(Math.cos(2*Math.PI*t),Math.sin(2*Math.PI*t),0);
+   const figure=t=>new Vec3(Math.sin(2*Math.PI*t),Math.sin(4*Math.PI*t),0);
+   let curve=figure;
+   const spline={node:new Node('TrackingRoad'),count:2,closed:false,reversed:false,length:10,distanceAtT:t=>10*t,
+    evaluateWorldPositionAtT:t=>curve(t),projectWorld(){globalCalls++;return {t:0,progress:0,distance:0,worldPosition:new Vec3(),squaredDistance:0};},
+    projectWorldInRange(w,a,b,n){windows.push([a,b]);if(fail)throw Error('invalid geometry');return SplineContainer.prototype.projectWorldInRange.call(this,w,a,b,n);}};
+   p.spline=spline;p.continuousTracking=true;p.trackingSeedT=.45;p.trackingHalfWidthT=.08;
+   p.useProjectionRange=true;p.rangeStartT=.8;p.rangeEndT=.9;p.notifyOnProject=true;
+   const events=[];p.AddOnProjectEvent(e=>events.push(e.t));
+   const at=t=>{p.sourceNode.worldPosition=curve(t);return p.projectNow();};
+   for(const t of [.45,.48,.5,.52,.55])near(at(t).t,t,1e-6);
+   assert.equal(globalCalls,0);assert.equal(events.length,5);
+   near(windows[0][0],.37);near(windows[0][1],.53);
+   // Mutating lastProjection cannot move the internal tracking anchor.
+   p.lastProjection.t=.99;
+   p.sourceNode.worldPosition=curve(.58);
+   const before=events.length;
+   const old=globalThis.Gizmos3D,draws=[];
+   try{
+    globalThis.Gizmos3D={drawLine(owner,a,b){draws.push(b);},drawSphere(){}};
+    for(let j=0;j<3;j++)p.onDrawGizmosSelected();
+    assert.equal(draws.length,3);assert.equal(events.length,before);
+    for(const q of draws)near(q.x,curve(.58).x,1e-5);
+    near(windows.at(-1)[0],.47,1e-6);
+    fail=true;assert.equal(p.projectNow(),null);assert.equal(p.lastProjection,null);
+    assert.equal(events.length,before);fail=false;
+    near(p.projectNow().t,.58,1e-6);near(windows.at(-1)[0],.47,1e-6);
+    // Changed config reseeds, even on a different valid branch.
+    p.trackingSeedT=.1;near(at(.1).t,.1,1e-6);
+    p.trackingSeedT=.45;near(at(.45).t,.45,1e-6);
+    p.resetProjectionTracking();assert.equal(p.lastProjection,null);
+    near(at(.51).t,.51,1e-6);near(windows.at(-1)[0],.37);
+    // Closed seam in both directions, with topology context reset.
+    curve=circle;spline.closed=true;p.trackingSeedT=.96;p.trackingHalfWidthT=.08;
+    for(const t of [.96,.99,.02,.05,.99,.96])near(at(t).t,t,1e-6);
+    assert(windows.some(([a,b])=>a>b));
+    // Same source/geometry context keeps T; count/reversal or source
+    // identity changes reseed. Open windows clamp at endpoints.
+    curve=line;spline.closed=false;p.trackingSeedT=.2;p.trackingHalfWidthT=.1;
+    near(at(.29).t,.29,1e-6);near(at(.38).t,.38,1e-6);
+    spline.reversed=true;near(at(.2).t,.2,1e-6);
+    near(at(.29).t,.29,1e-6);spline.count=3;near(at(.2).t,.2,1e-6);
+    near(at(.29).t,.29,1e-6);p.sourceNode=new Node('Other');near(at(.2).t,.2,1e-6);
+    p.trackingHalfWidthT=NaN;const n=events.length;assert.equal(at(.2),null);assert.equal(events.length,n);
+    p.trackingHalfWidthT=.1;near(at(.2).t,.2,1e-6);
+    p.onDisable();assert.equal(p.lastProjection,null);near(at(.2).t,.2,1e-6);
+    env.EDITOR_NOT_IN_PREVIEW=true;
+    try{const k=events.length;near(at(.29).t,.29,1e-6);assert.equal(events.length,k);}
+    finally{env.EDITOR_NOT_IN_PREVIEW=false;}
+    near(at(.2).t,.2,1e-6);near(windows.at(-1)[0],.1,1e-6);
+    p.continuousTracking=false;p.useProjectionRange=false;p.projectNow();assert.equal(globalCalls,1);
+   }finally{globalThis.Gizmos3D=old;p.onDestroy();}
+   const panel=require('../dist/contributions/inspector/Projector');
+   for(const field of ['continuousTracking','trackingSeedT','trackingHalfWidthT'])assert(panel.template.includes('spl-field-'+field));
+  }
   // Editor preview uses distance and does not dispatch gameplay events.
   env.EDITOR_NOT_IN_PREVIEW=true;
   const scrubbing=new SplineAnimate();scrubbing.node=new Node('Scrubber');scrubbing.target=new Node('PreviewCar');scrubbing.spline=a;

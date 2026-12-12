@@ -3,6 +3,7 @@ import { EDITOR_NOT_IN_PREVIEW } from 'cc/env';
 import {registerGizmos} from 'db://cocos-gizmos/RegisterGizmos';
 import {SplineProjectorGizmos} from '../Editor/SplineProjectorGizmos';
 import { SplineContainer } from '../Core/SplineContainer';
+import {projectionTrackingWindow} from '../Core/SplineProjectionMath';
 import { SplineEventCallbacks, type SplineEventCallback } from '../Core/SplineEventCallbacks';
 const {ccclass,property,menu,executeInEditMode}=_decorator;
 export interface SplineProjectionEvent {
@@ -14,6 +15,10 @@ export interface SplineProjectionEvent {
     progress:number;
     distance:number;
     separation:number;
+}
+interface TrackingContext{
+    spline:SplineContainer;source:Node;seed:number;halfWidth:number;closed:boolean;reversed:boolean;count:number;
+    editor:boolean;anchor:number;
 }
 /** Closest-point projector inspired by Dreamteck SplineProjector.
  * Works with transformed, 2D and non-uniformly scaled curves; does not edit knots.
@@ -30,6 +35,9 @@ export class SplineProjector extends Component {
     @property({tooltip:'Restrict projection to an inclusive geometric T range.'}) useProjectionRange=false;
     @property({range:[0,1,.001],slide:true,tooltip:'Start geometric T (not arc progress). Descending ranges require a closed spline.'}) rangeStartT=0;
     @property({range:[0,1,.001],slide:true,tooltip:'End geometric T. Equal endpoints select a single point.'}) rangeEndT=1;
+    @property({tooltip:'Track near the previous geometric T. Overrides fixed projection range.'}) continuousTracking=false;
+    @property({range:[0,1,.001],slide:true,tooltip:'Initial geometric T for tracking, not arc progress.'}) trackingSeedT=0;
+    @property({range:[.001,.5,.001],slide:true,tooltip:'Search half-width in geometric T around the last accepted hit.'}) trackingHalfWidthT=.05;
     @property({tooltip:'Continuously measure nearest point each frame. Call projectNow() manually otherwise.'}) autoProject=true;
     @property({tooltip:'Place Projected Node at closest point (or component node if Projected Node is empty).'}) snapToSpline=false;
     @property({tooltip:'Align the projected target along the nearest tangent.'}) alignToSpline=false;
@@ -52,6 +60,7 @@ export class SplineProjector extends Component {
     private _last:SplineProjectionEvent|null=null;
     private _inside=false;
     private _initialized=false;
+    private _tracking:TrackingContext|null=null;
     private _rangeContext:{spline:SplineContainer;source:Node;start:number;end:number;closed:boolean}|null=null;
     private _savedNode:Node|null=null;
     private _savedPosition:Vec3|null=null;
@@ -62,10 +71,12 @@ export class SplineProjector extends Component {
     /** Read-only range query, also used by the selected Gizmos drawer.
      * No target movement, event, or proximity history mutation. */
     public queryRangeProjection(spline:SplineContainer,worldPoint:Vec3):ReturnType<SplineContainer['projectWorldInRange']>|null{
+        return this.queryBoundedProjection(spline,worldPoint,this.rangeStartT,this.rangeEndT);
+    }
+    private queryBoundedProjection(spline:SplineContainer,worldPoint:Vec3,a:number,b:number):ReturnType<SplineContainer['projectWorldInRange']>|null{
         try{
             if(spline.count<2||spline.enabled===false||spline.node?.isValid===false||spline.node?.activeInHierarchy===false||
                !Number.isFinite(this.samples)||![worldPoint.x,worldPoint.y,worldPoint.z].every(Number.isFinite))return null;
-            const a=this.rangeStartT,b=this.rangeEndT;
             if(![a,b].every(t=>Number.isFinite(t)&&t>=0&&t<=1)||(a>b&&!spline.closed))return null;
             const hit=spline.projectWorldInRange(worldPoint,a,b,Math.min(1024,Math.max(16,Math.floor(this.samples))));
             if(!hit||!hit.worldPosition||![hit.t,hit.progress,hit.distance,hit.squaredDistance,
@@ -75,6 +86,26 @@ export class SplineProjector extends Component {
             return hit;
         }catch{return null;}
     }
+    private trackingContext(spline:SplineContainer,source:Node):TrackingContext{
+        const old=this._tracking,seed=this.trackingSeedT,halfWidth=this.trackingHalfWidthT,
+            closed=spline.closed,reversed=spline.reversed,count=spline.count,editor=EDITOR_NOT_IN_PREVIEW;
+        if(old&&old.spline===spline&&old.source===source&&old.seed===seed&&old.halfWidth===halfWidth&&
+           old.closed===closed&&old.reversed===reversed&&old.count===count&&old.editor===editor)return old;
+        return {spline,source,seed,halfWidth,closed,reversed,count,editor,anchor:seed};
+    }
+    /** Read-only candidate from the next tracking window. Does not advance the anchor. */
+    public queryTrackingProjection(spline:SplineContainer,source:Node,worldPoint:Vec3):ReturnType<SplineContainer['projectWorldInRange']>|null{
+        try{
+            const c=this.trackingContext(spline,source);
+            const w=projectionTrackingWindow(c.anchor,c.halfWidth,c.closed);
+            return this.queryBoundedProjection(spline,worldPoint,w.startT,w.endT);
+        }catch{return null;}
+    }
+    /** Explicit reseed on next evaluation, without sampling, moving or dispatching. */
+    public resetProjectionTracking():void{
+        this._tracking=null;this._rangeContext=null;this._initialized=false;this._last=null;
+        if(EDITOR_NOT_IN_PREVIEW)this.restore();
+    }
     private rejectRangeProjection():null{
         this._last=null;this._initialized=false;this._rangeContext=null;
         if(EDITOR_NOT_IN_PREVIEW)this.restore();
@@ -82,11 +113,22 @@ export class SplineProjector extends Component {
     }
     public projectNow():SplineProjectionEvent|null{
         const spline=this.getSpline(),source=this.sourceNode||this.node;
+        if(!this.continuousTracking&&this._tracking){this._tracking=null;this._initialized=false;}
         if(!this.useProjectionRange&&this._rangeContext){this._rangeContext=null;this._initialized=false;}
         if(!spline||spline.count<2||!source.isValid)
-            return this.useProjectionRange?this.rejectRangeProjection():null;
+            return this.useProjectionRange||this.continuousTracking?this.rejectRangeProjection():null;
         let result:ReturnType<SplineContainer['projectWorld']>;
-        if(this.useProjectionRange){
+        if(this.continuousTracking){
+            if(this._rangeContext){this._rangeContext=null;this._initialized=false;}
+            if(source.activeInHierarchy===false)return this.rejectRangeProjection();
+            const context=this.trackingContext(spline,source);
+            // A changed context invalidates old history even if its first query fails.
+            if(context!==this._tracking){this._tracking=context;this._initialized=false;}
+            const hit=this.queryTrackingProjection(spline,source,source.worldPosition);
+            if(!hit)return this.rejectRangeProjection();
+            this._tracking={...context,anchor:hit.t};
+            result=hit;
+        }else if(this.useProjectionRange){
             if(source.activeInHierarchy===false)return this.rejectRangeProjection();
             const hit=this.queryRangeProjection(spline,source.worldPosition);
             if(!hit)return this.rejectRangeProjection();
@@ -129,9 +171,9 @@ export class SplineProjector extends Component {
         }
         return payload;
     }
-    onEnable():void{this._initialized=false;this._rangeContext=null;if(EDITOR_NOT_IN_PREVIEW){if(this.previewInEditor)this.projectNow();}else this.projectNow();}
+    onEnable():void{this._initialized=false;this._rangeContext=null;this._tracking=null;if(EDITOR_NOT_IN_PREVIEW){if(this.previewInEditor)this.projectNow();}else this.projectNow();}
     update():void{
-        if(EDITOR_NOT_IN_PREVIEW){if(this.previewInEditor)this.projectNow();else this.restore();}
+        if(EDITOR_NOT_IN_PREVIEW){if(this.previewInEditor)this.projectNow();else{this.restore();if(this._tracking)this.resetProjectionTracking();}}
         else if(this.autoProject)this.projectNow();
     }
     public restore():void{
@@ -141,6 +183,6 @@ export class SplineProjector extends Component {
         }
         this._savedNode=null;this._savedPosition=null;this._savedRotation=null;
     }
-    onDisable():void{if(EDITOR_NOT_IN_PREVIEW)this.restore();this._initialized=false;this._rangeContext=null;if(this.useProjectionRange)this._last=null;}
+    onDisable():void{if(EDITOR_NOT_IN_PREVIEW)this.restore();this._initialized=false;this._rangeContext=null;this._tracking=null;if(this.useProjectionRange||this.continuousTracking)this._last=null;}
     onDestroy():void{this.onDisable();this._projectCallbacks.clear();this._enterCallbacks.clear();this._exitCallbacks.clear();}
 }

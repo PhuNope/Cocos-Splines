@@ -82,3 +82,14 @@ export function closestParameterInRange(
     if(best===null)throw Error('Projection unavailable.');
     return best;
 }
+
+/** Symmetric geometric T window; width is twice halfWidth before clipping.
+ * Closed curves wrap at the seam. A half-width of .5 covers a full loop. */
+export function projectionTrackingWindow(anchor:number,halfWidth:number,closed:boolean):{startT:number;endT:number}{
+    if(!Number.isFinite(anchor)||anchor<0||anchor>1||!Number.isFinite(halfWidth)||
+       halfWidth<=0||halfWidth>.5||typeof closed!=='boolean')throw Error('Invalid projection tracking window.');
+    if(!closed)return {startT:Math.max(0,anchor-halfWidth),endT:Math.min(1,anchor+halfWidth)};
+    if(halfWidth===.5)return {startT:0,endT:1};
+    const a=anchor-halfWidth,b=anchor+halfWidth;
+    return {startT:a<0?a+1:a,endT:b>1?b-1:b};
+}

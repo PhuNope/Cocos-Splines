@@ -64,7 +64,7 @@ const configs={
   path2d:{title:'Spline 2D Path',groups:[{title:'Spline & appearance',fields:['spline','lineWidth','strokeColor','stepsPerCurve','rebuildOnChange']}]},
   deform:{title:'Spline Mesh Deform',groups:[{title:'Source mesh',fields:['spline','useNoiseLayers','sourceMesh','material']},{title:'Deform axis & distribution',fields:['axis','mode','repeatLayout','repeatCount','tileLength','flipFaces','widthScale','heightScale','rangeMode','startProgress','endProgress','startDistance','endDistance']},{title:'UV & rebuild',fields:['uvMode','uvTilesPerUnit','rebuildOnChange','showMeshGizmos','gizmoEdgeLimit']}]},
   positioner:{title:'Spline Positioner',groups:[{title:'Source & target',fields:['spline','target']},{title:'Placement',fields:['positionMode','progress','distance','followTarget','followDistance','wrapClosed','splineOffset','alignToSpline','rotationOffset']},{title:'Preview & runtime',fields:['followOnUpdate','previewInEditor']}]},
-  projector:{title:'Spline Projector',groups:[{title:'Source & projection',fields:['spline','sourceNode','projectedNode','samples','autoProject','snapToSpline','alignToSpline','splineOffset']},{title:'Projection range (opt-in)',fields:['useProjectionRange','rangeStartT','rangeEndT']},{title:'Proximity events',fields:['enterExitRadius','notifyOnProject','onProject','onEnter','onExit']},{title:'Editor preview',fields:['previewInEditor']}]},
+  projector:{title:'Spline Projector',groups:[{title:'Source & projection',fields:['spline','sourceNode','projectedNode','samples','autoProject','snapToSpline','alignToSpline','splineOffset']},{title:'Projection range (opt-in)',fields:['useProjectionRange','rangeStartT','rangeEndT']},{title:'Continuous tracking (overrides range)',fields:['continuousTracking','trackingSeedT','trackingHalfWidthT']},{title:'Proximity events',fields:['enterExitRadius','notifyOnProject','onProject','onEnter','onExit']},{title:'Editor preview',fields:['previewInEditor']}]},
   length:{title:'Spline Length Monitor',groups:[{title:'Length check',fields:['spline','lengthSpace','threshold','hysteresis','tolerance','autoCheck']},{title:'Additional thresholds',fields:['thresholds']},{title:'Gizmos',fields:['showGizmos','showHysteresisState']},{title:'Events',fields:['onChanged','onGrowing','onShrinking','onCrossAbove','onCrossBelow']}]},
   animate:{title:'Spline Animate' ,groups:[
     {title:'Spline source',fields:['spline','target','modifiers','worldOffset','splineOffset','constantSpeedWithOffset']},
@@ -281,7 +281,8 @@ function makeInspector(type){
         // are assigned. Hiding the ui-prop does not reset its serialized value.
         if((type==='positioner')&&field==='progress'&&Number(v('positionMode'))===1)return false;
         if((type==='positioner')&&field==='distance'&&Number(v('positionMode'))!==1)return false;
-        if(type==='projector'&&['rangeStartT','rangeEndT'].includes(field)&&v('useProjectionRange')===false)return false;
+        if(type==='projector'&&['rangeStartT','rangeEndT'].includes(field)&&(v('useProjectionRange')===false||v('continuousTracking')===true))return false;
+        if(type==='projector'&&['trackingSeedT','trackingHalfWidthT'].includes(field)&&v('continuousTracking')===false)return false;
         if(type==='projector'&&['alignToSpline','splineOffset'].includes(field)&&!v('snapToSpline'))return false;
         if(type==='noise'&&['gizmoSamples','showSourceGizmos','showDisplacementGizmos'].includes(field)&&v('showGizmos')===false)return false;
         if(type==='modifiers'){
