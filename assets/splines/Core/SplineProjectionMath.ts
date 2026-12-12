@@ -37,3 +37,48 @@ export function closestParameter(
     }
     return best;
 }
+
+/** Explicit geometric parameter range, not normalized arc distance.
+ * Descending endpoints wrap across the seam only when closed is true.
+ * Equal endpoints select one point; [0,1] is the full curve. */
+export function closestParameterInRange(
+    sample:(t:number)=>ProjectionVector,point:ProjectionVector,
+    startT:number,endT:number,closed=false,steps=128,
+):ProjectionResult{
+    if(!point||![point.x,point.y,point.z].every(Number.isFinite))throw Error('Invalid projection point.');
+    if(![startT,endT].every(t=>Number.isFinite(t)&&t>=0&&t<=1)||
+       typeof closed!=='boolean'||(!closed&&startT>endT))throw Error('Invalid projection parameter range.');
+    const target={x:point.x,y:point.y,z:point.z};
+    const pieces:readonly (readonly [number,number])[]=startT<=endT?[[startT,endT]]:[[startT,1],[0,endT]];
+    const budget=Math.max(16,Math.min(4096,Math.floor(Number.isFinite(steps)?steps:128)));
+    const span=pieces.reduce((sum,[a,b])=>sum+b-a,0);
+    let best:ProjectionResult|null=null;
+    const consider=(t:number,d:number)=>{
+        if(!Number.isFinite(d))throw Error('Invalid projection distance.');
+        // Strict comparison preserves traversal order for exact ties.
+        if(best===null||d<best.squaredDistance)best={t,squaredDistance:d};
+    };
+    const checked=(t:number):ProjectionVector=>{
+        const p=sample(t);
+        if(!p||![p.x,p.y,p.z].every(Number.isFinite))throw Error('Invalid projection sample.');
+        return p;
+    };
+    const distance=(t:number)=>{
+        const p=checked(t),dx=p.x-target.x,dy=p.y-target.y,dz=p.z-target.z;
+        return dx*dx+dy*dy+dz*dz;
+    };
+    // The sum of coarse divisions is bounded by budget (minimum eight per
+    // nondegenerate piece). Refine each side of the seam independently.
+    const firstSpan=pieces[0][1]-pieces[0][0];
+    const firstSteps=pieces.length===1?budget:Math.max(8,Math.min(budget-8,Math.round(budget*(span>0?firstSpan/span:0))));
+    for(let i=0;i<pieces.length;i++){
+        const [a,b]=pieces[i],map=(u:number)=>u===0?a:u===1?b:Math.max(a,Math.min(b,a+(b-a)*u));
+        consider(a,distance(a));
+        if(a===b)continue;
+        const hit=closestParameter(u=>checked(map(u)),target,i===0?firstSteps:budget-firstSteps);
+        consider(map(hit.t),hit.squaredDistance);
+        consider(b,distance(b));
+    }
+    if(best===null)throw Error('Projection unavailable.');
+    return best;
+}

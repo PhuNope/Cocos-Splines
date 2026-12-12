@@ -8,7 +8,7 @@ import type {AffineLinearMetric,PiecewiseDeviationBound,PiecewiseChordOptions,Pi
 import type {ProximityPrimitive} from './SplineProximityShapes';
 import { registerGizmos } from 'db://cocos-gizmos/RegisterGizmos';
 import { SplineContainerGizmos } from '../Editor/SplineContainerGizmos';
-import { closestParameter } from './SplineProjectionMath';
+import { closestParameter, closestParameterInRange } from './SplineProjectionMath';
 const {ccclass,property,menu,executeInEditMode}= _decorator;
 export enum SplineDimension { Space3D=0, XY2D=1, XZ2D=2 }
 Enum(SplineDimension);
@@ -263,6 +263,20 @@ export class SplineContainer extends Component {
         const distance=this.distanceAtT(hit.t);
         return {t:hit.t,progress:this.length>1e-8?distance/this.length:0,distance,
             worldPosition:this.evaluateWorldPositionAtT(hit.t),squaredDistance:hit.squaredDistance};
+    }
+    /** Approximate closest point restricted to geometric t, inclusive.
+     * Descending endpoints wrap only on closed splines; equal endpoints
+     * select a point. Distance/progress remain spline-local arc coordinates. */
+    public projectWorldInRange(worldPoint:Vec3,startT:number,endT:number,steps=128):{
+        t:number;progress:number;distance:number;worldPosition:Vec3;squaredDistance:number;
+    }{
+        if(this.count<2)throw Error('Projection requires at least two knots.');
+        const hit=closestParameterInRange(t=>this.evaluateWorldPositionAtT(t),worldPoint,startT,endT,this.closed,steps);
+        const distance=this.distanceAtT(hit.t),length=this.length;
+        const worldPosition=this.evaluateWorldPositionAtT(hit.t);
+        if(![distance,length,worldPosition.x,worldPosition.y,worldPosition.z].every(Number.isFinite)||distance<0||length<0)
+            throw Error('Invalid projection result.');
+        return {t:hit.t,progress:length>1e-8?distance/length:0,distance,worldPosition,squaredDistance:hit.squaredDistance};
     }
     public nearestWorldT(worldPoint:Vec3,steps=128):number{return this.projectWorld(worldPoint,steps).t;}
     public evaluatePosition(t:number,uniform=true,out=new Vec3()):Vec3{

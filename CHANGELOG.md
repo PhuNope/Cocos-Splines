@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add explicit geometric parameter-range world projection API, including closed seam search, without changing existing global projection defaults.
+
 - Add integrated Length Monitor diagnostics QA across the real runtime, Scene IPC, Inspector formatter and registered ruler Gizmos for the installed nine-step V30 example.
 
 - Add opt-in recorded runtime hysteresis baseline and latch markers to the selected Length Monitor ruler.

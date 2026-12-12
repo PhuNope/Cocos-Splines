@@ -33,6 +33,42 @@ try {
  near(toNormalizedDistance({length:0,distanceAtT:()=>0},Mode.Distance,0,1),0);
  assert.deepEqual(toNormalizedRange(spline,Mode.Distance,0,1,5,15),[.25,.75]);
  assert.deepEqual(toNormalizedRange(spline,Mode.SplineT,.5,1,0,0),[.25,1]);
+ // Bounded world projection: geometric t, explicit closed seam and no
+ // accidental global fallback on malformed ranges.
+ {
+  const {closestParameter,closestParameterInRange}=require(path.join(out,'Core','SplineProjectionMath.js'));
+  const point=(x,y=0,z=0)=>({x,y,z}),sample=t=>point(20*t,3*t,0);
+  const query=point(15,0,0);
+  const expected=300/409;
+  const global=closestParameter(sample,query,128),full=closestParameterInRange(sample,query,0,1,false,128);
+  near(full.t,expected,1e-6);near(full.t,global.t,1e-6);
+  near(closestParameterInRange(sample,query,.1,.4).t,.4);
+  near(closestParameterInRange(sample,query,.8,.95).t,.8);
+  near(closestParameterInRange(sample,query,.3,.3).t,.3);
+  // Figure-eight crossing at 0, .5 and 1; restrict to the desired branch.
+  const figure=t=>point(Math.sin(2*Math.PI*t),Math.sin(4*Math.PI*t));
+  near(closestParameterInRange(figure,point(0),.35,.65).t,.5,1e-6);
+  near(closestParameterInRange(figure,point(0),.8,1).t,1,1e-6);
+  const circle=t=>point(3*Math.cos(2*Math.PI*t),2*Math.sin(2*Math.PI*t));
+  for(const t of [.96,.04]){
+   const visited=[];
+   const hit=closestParameterInRange(u=>{visited.push(u);return circle(u);},circle(t),.9,.1,true,128);
+   near(hit.t,t,1e-6);assert(visited.every(u=>u>=.9||u<=.1));
+  }
+  const tie=closestParameterInRange(()=>point(1),point(0),.8,.2,true);
+  assert.equal(tie.t,.8);
+  assert.equal(closestParameterInRange(()=>point(1),point(0),1,0,true).t,1);
+  for(const [a,b,closed] of [[.9,.1,false],[-.1,.4,false],[0,1.01,true],[NaN,.1,true],[0,Infinity,false]])
+   assert.throws(()=>closestParameterInRange(sample,query,a,b,closed),/range/);
+  assert.throws(()=>closestParameterInRange(sample,point(NaN),0,1),/point/);
+  assert.throws(()=>closestParameterInRange(()=>point(Infinity),query,0,1),/sample/);
+  const reused=point(0);
+  const reusedHit=closestParameterInRange(t=>Object.assign(reused,point(t*20,t*3)),query,0,1);
+  near(reusedHit.t,expected,1e-6);
+  let calls=0;
+  closestParameterInRange(t=>{calls++;return circle(t);},circle(.99),.6,.4,true,1e9);
+  assert(calls<5500,'bounded coarse plus refinement work');
+ }
  // Runtime integration (decorators are no-ops, movement uses a deterministic path).
  class Vec3 {
   constructor(x=0,y=0,z=0){Object.assign(this,{x,y,z});}
@@ -56,6 +92,19 @@ try {
  const original=Module._load;
  Module._load=function(name,parent,isMain){if(name==='cc')return cc;if(name==='cc/env')return env;return original.call(this,name,parent,isMain);};
  try {
+  // Invoke actual Container method with analytic world sampler and independent
+  // local distance conversion. No native transform or geometry claim.
+  {
+   const {SplineContainer}=require(path.join(out,'Core','SplineContainer.js'));
+   const source={count:2,closed:false,length:10,distanceAtT:t=>10*t*t,
+    evaluateWorldPositionAtT:t=>new Vec3(20*t,3*t,0)};
+   const project=(a,b)=>SplineContainer.prototype.projectWorldInRange.call(source,new Vec3(15,0,0),a,b);
+   const hit=project(.1,.4);near(hit.t,.4);near(hit.distance,1.6);near(hit.progress,.16);
+   near(hit.worldPosition.x,8);near(hit.worldPosition.y,1.2);near(hit.squaredDistance,49+1.44);
+   assert.throws(()=>project(.8,.2),/range/);
+   source.closed=true;const seam=project(.8,.2);near(seam.t,.8);
+   source.count=1;assert.throws(()=>project(0,1),/two knots/);
+  }
   const {SplineAnimate,LoopMode,Easing,JunctionMode}=require(path.join(out,'Components','SplineAnimate.js'));
   const {SplineTrigger}=require(path.join(out,'Components','SplineTrigger.js'));
   const {SplineJunction,SplineJunctionLink}=require(path.join(out,'Components','SplineJunction.js'));
