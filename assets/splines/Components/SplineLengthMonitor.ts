@@ -1,5 +1,7 @@
 import { _decorator, Component, Enum, EventHandler } from 'cc';
 import { EDITOR_NOT_IN_PREVIEW } from 'cc/env';
+import {registerGizmos} from 'db://cocos-gizmos/RegisterGizmos';
+import {SplineLengthMonitorGizmos} from '../Editor/SplineLengthMonitorGizmos';
 import { SplineContainer } from '../Core/SplineContainer';
 import { SplineEventCallbacks, type SplineEventCallback } from '../Core/SplineEventCallbacks';
 import {buildWorldArcLength} from '../Core/SplineWorldArcLength';
@@ -43,6 +45,7 @@ function thresholdDirection(config:ThresholdConfig,above:boolean,previous:number
 @ccclass('Splines.SplineLengthMonitor')
 @menu('Splines/Spline Length Monitor')
 @executeInEditMode(true)
+@registerGizmos(SplineLengthMonitorGizmos)
 export class SplineLengthMonitor extends Component {
     @property({type:SplineContainer}) spline:SplineContainer|null=null;
     @property({type:Enum(SplineLengthSpace),tooltip:'Local (default) or sampled World length including parent transforms.'}) lengthSpace:SplineLengthSpace=SplineLengthSpace.Local;
@@ -56,6 +59,7 @@ export class SplineLengthMonitor extends Component {
     @property({type:[EventHandler]}) onCrossAbove:EventHandler[]=[];
     @property({type:[EventHandler]}) onCrossBelow:EventHandler[]=[];
     @property({type:[SplineLengthThreshold],tooltip:'Additional independent thresholds; unique IDs, up to 64 rows.'}) thresholds:SplineLengthThreshold[]=[];
+    @property({tooltip:'Draw a selected-only length and threshold ruler in the Scene.'}) showGizmos=false;
     private readonly _thresholdCallbacks=new SplineEventCallbacks<SplineLengthThresholdEvent>();
     public AddOnThresholdCrossEvent(cb:SplineEventCallback<SplineLengthThresholdEvent>,target?:object|null):void{this._thresholdCallbacks.add(cb,target);}
     public RemoveOnThresholdCrossEvent(cb:SplineEventCallback<SplineLengthThresholdEvent>,target?:object|null):void{this._thresholdCallbacks.remove(cb,target);}

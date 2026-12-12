@@ -242,6 +242,53 @@ try {
    monitor.onDisable();source.length=0;monitor.onEnable();at(20);assert.equal(events.length,count+2);
    monitor.onDestroy();
   }
+  // Length ruler is a total-length diagnostic, never a follower coordinate.
+  // Uses actual monitor metric, independent of threshold event state.
+  {
+   const {SplineLengthMonitor,SplineLengthThreshold,SplineLengthSpace}=require(path.join(out,'Components','SplineLengthMonitor.js'));
+   const {buildLengthGuide}=require(path.join(out,'Editor','SplineLengthMonitorGizmos.js'));
+   const row=(id,threshold,hysteresis=0)=>Object.assign(new SplineLengthThreshold(),{id,threshold,hysteresis});
+   const a=row('long',20,2),b=row('short',4,6),disabled=row('off',1000);disabled.enabled=false;
+   const plan=buildLengthGuide(10,10,1,[a,b,disabled]);
+   assert.equal(plan.extent,22);near(plan.current,10/22);
+   assert.deepEqual(plan.rows.map(r=>r.id),[null,'long','short']);
+   near(plan.rows[1].upper,1);near(plan.rows[2].lower,0);
+   assert.deepEqual(buildLengthGuide(0,0,0,[]),{extent:1,current:0,rows:[{id:null,threshold:0,lower:0,upper:0}]});
+   assert.equal(buildLengthGuide(10,10,1,[a,row('long',8)]).rows.length,1);
+   assert.equal(buildLengthGuide(10,10,1,Array.from({length:65},(_,j)=>row(String(j),1))).rows.length,1);
+   assert.equal(buildLengthGuide(10,NaN,1,[a]).rows.length,1);
+   assert.throws(()=>buildLengthGuide(NaN,10,1,[]));
+   const monitor=new SplineLengthMonitor();monitor.node=new Node('Ruler');monitor.node.worldPosition=new Vec3(3,4,5);
+   const sourceNode=new Node('RulerSource');
+   sourceNode.worldMatrix={m00:2,m01:0,m02:0,m03:0,m04:0,m05:1,m06:0,m07:0,m08:0,m09:0,m10:1,m11:0,m12:0,m13:0,m14:0,m15:1};
+   let reads=0,revision=0,invalid=false;
+   const source={node:sourceNode,count:2,length:10,segmentCount:1,samplesPerCurve:32,getRevision:()=>String(revision),
+    evaluateWorldPosition:p=>{reads++;return new Vec3(invalid?NaN:p*10*sourceNode.worldMatrix.m00,0,0);}};
+   monitor.spline=source;monitor.threshold=10;monitor.hysteresis=1;monitor.thresholds=[a,b,disabled];monitor.onEnable();
+   const prev=globalThis.Gizmos3D,draws=[],events=[];
+   monitor.AddOnChangedEvent(e=>events.push(e));monitor.AddOnThresholdCrossEvent(e=>events.push(e));
+   try{
+    globalThis.Gizmos3D={beginColor(owner,color){assert.equal(owner,monitor.node);this.color=color;},
+     drawLine(owner,a,b){draws.push({a,b,color:this.color});}};
+    monitor.onDrawGizmosSelected();assert.equal(draws.length,0);
+    monitor.showGizmos=true;monitor.onDrawGizmosSelected();
+    assert.equal(draws.length,19);assert.equal(reads,0);
+    near(draws[1].b.x,3+4*10/22);near(draws[1].b.y,4.36);
+    assert.deepEqual(monitor.node.worldPosition,new Vec3(3,4,5));
+    monitor.lengthSpace=SplineLengthSpace.World;draws.length=0;monitor.onDrawGizmosSelected();
+    near(draws[1].b.x,3+4*20/22);assert(reads>0);const sampled=reads;
+    for(let j=0;j<10;j++)monitor.onDrawGizmosSelected();assert.equal(reads,sampled);
+    assert.equal(events.length,0);assert.equal(monitor.node.events.length,0);
+    assert.equal(monitor.checkNow(),0,'draw must not consume metric-change baseline');
+    sourceNode.worldMatrix.m00=2.5;
+    monitor.onDrawGizmosSelected();near(monitor.checkNow(),5);assert(events.length>0,'draw must not consume length change');
+    const count=draws.length;invalid=true;revision++;monitor.onDrawGizmosSelected();assert.equal(draws.length,count);
+    invalid=false;revision++;monitor.enabled=false;monitor.onDrawGizmosSelected();assert.equal(draws.length,count);monitor.enabled=true;
+    sourceNode.activeInHierarchy=false;monitor.onDrawGizmosSelected();assert.equal(draws.length,count);sourceNode.activeInHierarchy=true;
+    monitor.node.worldPosition.x=NaN;monitor.onDrawGizmosSelected();assert.equal(draws.length,count);
+    globalThis.Gizmos3D={drawLine:true};assert.doesNotThrow(()=>monitor.onDrawGizmosSelected());
+   }finally{globalThis.Gizmos3D=prev;monitor.onDestroy();}
+  }
   // Editor preview uses distance and does not dispatch gameplay events.
   env.EDITOR_NOT_IN_PREVIEW=true;
   const scrubbing=new SplineAnimate();scrubbing.node=new Node('Scrubber');scrubbing.target=new Node('PreviewCar');scrubbing.spline=a;
