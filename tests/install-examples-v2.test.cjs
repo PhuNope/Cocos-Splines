@@ -50,6 +50,19 @@ try {
  assert(JSON.parse(fs.readFileSync(path.join(root,'tests/tsconfig.docs-examples.json'),'utf8')).include.includes('../examples/installable/Noise/NoiseRendererExample.ts'));
  assert(fs.readFileSync(path.join(first.folder,'Noise/NoiseRendererExample.md'),'utf8').includes('NR01–NR10 (NOT RUN)'));
  require('./noise-renderer-example-v2.test.cjs');
+ for(const name of ['LengthMonitorExample.ts','PortableLengthMonitorV30.json','LengthMonitorSetup.md']){
+  const rel='LengthMonitor/'+name;
+  assert(EXAMPLE_FILES.some(([target,source])=>target===rel&&source==='examples/installable/'+rel));
+  assert.deepEqual(fs.readFileSync(path.join(first.folder,rel)),fs.readFileSync(path.join(root,'examples/installable',rel)));
+ }
+ const lengthExample=path.join(first.folder,'LengthMonitor/LengthMonitorExample.ts');
+ const editedLength=fs.readFileSync(lengthExample,'utf8')+'\n// project-owned length edit\n';
+ fs.writeFileSync(lengthExample,editedLength);fs.writeFileSync(lengthExample+'.meta','{"uuid":"length-project-owned"}');
+ assert.equal(installSplineExamples({projectPath:project,extensionRoot:root}).updated,0);
+ assert.equal(fs.readFileSync(lengthExample,'utf8'),editedLength);
+ assert.equal(fs.readFileSync(lengthExample+'.meta','utf8'),'{"uuid":"length-project-owned"}');
+ assert(JSON.parse(fs.readFileSync(path.join(root,'tests/tsconfig.docs-examples.json'),'utf8')).include.includes('../examples/installable/LengthMonitor/LengthMonitorExample.ts'));
+ require('./length-monitor-example-v2.test.cjs');
  assert(fs.readFileSync(path.join(first.folder,'Route/RouteControllerSetup.ts'),'utf8').includes('SplineRouteController'));
  assert(fs.readFileSync(path.join(first.folder,'Group/GroupControllerSetup.ts'),'utf8').includes('SplineGroupController'));
  assert(fs.readFileSync(path.join(first.folder,'Speed/SpeedProfileSetup.ts'),'utf8').includes('SplineSpeedProfile'));

@@ -135,6 +135,9 @@ assert.deepEqual(pkg.contributions.messages['join-junction-links']?.methods,['jo
 checkRel('examples/installable/ExampleGallery.ts');
 checkRel('examples/installable/README.md');
 checkRel('examples/installable/CREATE_GALLERY_IN_SCENE.md');
+checkRel('examples/installable/LengthMonitor/LengthMonitorExample.ts');
+checkRel('examples/installable/LengthMonitor/PortableLengthMonitorV30.json');
+checkRel('examples/installable/LengthMonitor/LengthMonitorSetup.md');
 checkRel('examples/installable/Performance/NativeFrameWindow.ts');
 checkRel('examples/installable/Performance/NativeProfilingSetup.ts');
 checkRel('examples/installable/Performance/NATIVE_QA.md');

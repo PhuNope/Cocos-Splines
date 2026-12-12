@@ -1,0 +1,177 @@
+{
+  "format": "cocos-splines/authoring-group",
+  "version": 30,
+  "space": "parent-local",
+  "roots": [
+    {
+      "name": "Length 6-8-10",
+      "kind": "spline",
+      "authoring": {
+        "format": "cocos-splines/authoring",
+        "version": 1,
+        "space": "container-local",
+        "dimension": 0,
+        "closed": false,
+        "reversed": false,
+        "samplesPerCurve": 32,
+        "localTransform": {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "knots": [
+          {
+            "localTransform": {
+              "position": [
+                0,
+                0,
+                0
+              ],
+              "rotation": [
+                0,
+                0,
+                0,
+                1
+              ],
+              "scale": [
+                1,
+                1,
+                1
+              ]
+            },
+            "mode": 4,
+            "tension": 0.3333333333333333,
+            "tangentsInKnotSpace": false,
+            "tangentIn": [
+              0,
+              0,
+              0
+            ],
+            "tangentOut": [
+              2,
+              2.6666666666666665,
+              0
+            ],
+            "editTangentHandles": false,
+            "handleIn": null,
+            "handleOut": null,
+            "resolved": {
+              "position": [
+                0,
+                0,
+                0
+              ],
+              "tangentIn": [
+                0,
+                0,
+                0
+              ],
+              "tangentOut": [
+                2,
+                2.6666666666666665,
+                0
+              ]
+            }
+          },
+          {
+            "localTransform": {
+              "position": [
+                6,
+                8,
+                0
+              ],
+              "rotation": [
+                0,
+                0,
+                0,
+                1
+              ],
+              "scale": [
+                1,
+                1,
+                1
+              ]
+            },
+            "mode": 4,
+            "tension": 0.3333333333333333,
+            "tangentsInKnotSpace": false,
+            "tangentIn": [
+              -2,
+              -2.6666666666666665,
+              0
+            ],
+            "tangentOut": [
+              0,
+              0,
+              0
+            ],
+            "editTangentHandles": false,
+            "handleIn": null,
+            "handleOut": null,
+            "resolved": {
+              "position": [
+                6,
+                8,
+                0
+              ],
+              "tangentIn": [
+                -2,
+                -2.6666666666666665,
+                0
+              ],
+              "tangentOut": [
+                0,
+                0,
+                0
+              ]
+            }
+          }
+        ]
+      },
+      "children": [],
+      "components": [
+        {
+          "type": "Splines.SplineLengthMonitor",
+          "enabled": true,
+          "settings": {
+            "threshold": 12,
+            "tolerance": 0.001,
+            "autoCheck": true,
+            "lengthSpace": 1,
+            "hysteresis": 1
+          },
+          "arrays": {
+            "thresholds": [
+              {
+                "id": "low",
+                "enabled": true,
+                "threshold": 8,
+                "hysteresis": 0.5
+              },
+              {
+                "id": "high",
+                "enabled": true,
+                "threshold": 16,
+                "hysteresis": 1
+              }
+            ]
+          },
+          "splineIndex": null
+        }
+      ]
+    }
+  ]
+}
