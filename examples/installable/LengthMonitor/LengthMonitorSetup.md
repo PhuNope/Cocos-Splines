@@ -26,7 +26,7 @@ Primary = 12 ± 1, low = 8 ± .5, high = 16 ± 1. Local emits no crossings. The 
 
 Open PortableLengthMonitorV30.json in a text editor. In Spline Container Inspector → Spline Authoring Group JSON, paste it and import. Use an identity parent. The imported spline has a same-node World Length Monitor (length 10) with the three thresholds above. Enable Show Gizmos manually (visual preference outside V30). Change the spline Node scale to (2,.5,1) and compare the World ruler with Local. In Edit Mode no gameplay events should fire. Export V30, compare settings/rows and round-trip; V29 must reject nonzero hysteresis/rows. EventHandler arrays are empty, so no scene reference remapping is required.
 
-## Native acceptance LM01–LM08 (NOT RUN)
+## Native acceptance LM01–LM09 (NOT RUN)
 
 | Case | Expected |
 | --- | --- |
@@ -38,5 +38,6 @@ Open PortableLengthMonitorV30.json in a text editor. In Spline Container Inspect
 | LM06 | Save/reopen scene and Prefab, check thresholds/mode/Gizmos. |
 | LM07 | Export/import V30, reject V29 without partial mutation, Undo/Redo. |
 | LM08 | Reinstall examples, preserve customized copies and .meta UUIDs. |
+| LM09 | In Play script, read getLengthDiagnostics() between checks; verify baseline stays recorded, sampleSide and latchedSide can differ inside a positive band, and next check still emits expected crossings. Change mode/config and verify pending before check. |
 
-Headless tests cover schema, runtime math and installation; this checklist is not native certification.
+Headless tests cover schema, runtime math, diagnostics and installation; this checklist is not native certification.

@@ -349,6 +349,74 @@ try {
    assert.deepEqual(primary,[['below',2,0,-2]]);assert.deepEqual(extra,primary);
    monitor.onDestroy();
   }
+  // Read-only Length Monitor diagnostics: inspect recorded baselines without
+  // reading geometry or changing the next crossing. Positive-band latch and
+  // zero-band sample relation are distinct.
+  {
+   const {SplineLengthMonitor,SplineLengthThreshold,SplineLengthSpace,MAX_LENGTH_THRESHOLDS}=require(path.join(out,'Components','SplineLengthMonitor.js'));
+   const monitor=new SplineLengthMonitor();monitor.node=new Node('LengthDiagnostics');
+   let length=9,reads=0;
+   const source={node:new Node('Source'),get length(){reads++;return length;},
+    getRevision(){throw Error('diagnostics must not query revision');}};
+   const row=(id,threshold,hysteresis=0)=>Object.assign(new SplineLengthThreshold(),{id,threshold,hysteresis});
+   const a=row('band',10,1),b=row('zero',10),off=row('off',4);off.enabled=false;
+   monitor.spline=source;monitor.threshold=10;monitor.hysteresis=1;monitor.thresholds=[a,b,off];monitor.autoCheck=false;
+   const events=[];monitor.AddOnCrossAboveEvent(e=>events.push('primary above'));
+   monitor.AddOnThresholdCrossEvent(e=>events.push(e.id+' '+e.direction));
+   assert.equal(monitor.getLengthDiagnostics().baselineStatus,'pending');
+   assert.equal(reads,0);
+   monitor.onEnable();
+   let d=monitor.getLengthDiagnostics();
+   assert.equal(d.baselineStatus,'ready');assert.equal(d.lengthBaseline,9);
+   assert.equal(d.autoCheck,false);assert.equal(d.space,SplineLengthSpace.Local);
+   assert.deepEqual(d.primary,{id:null,index:null,status:'ready',threshold:10,hysteresis:1,lowerThreshold:9,upperThreshold:11,
+    baselineLength:9,latchedSide:'below',sampleSide:'below'});
+   assert.deepEqual(d.thresholds.map(r=>[r.id,r.index,r.status,r.latchedSide,r.sampleSide]),[
+    ['band',0,'ready','below','below'],['zero',1,'ready',null,'below'],['off',2,'disabled',null,null]]);
+   const readBefore=reads;length=10.5;
+   for(let i=0;i<256;i++)assert.deepEqual(monitor.getLengthDiagnostics(),d);
+   assert.equal(reads,readBefore);assert.equal(events.length,0);
+   near(monitor.checkNow(),1.5);assert.deepEqual(events,['zero above']);
+   d=monitor.getLengthDiagnostics();
+   assert.equal(d.primary.latchedSide,'below');assert.equal(d.primary.sampleSide,'above');
+   assert.equal(d.primary.baselineLength,10.5);assert.equal(d.thresholds[1].latchedSide,null);
+   d.primary.threshold=999;d.thresholds[0].id='bad';d.thresholds.pop();
+   assert.equal(monitor.getLengthDiagnostics().primary.threshold,10);assert.equal(monitor.getLengthDiagnostics().thresholds.length,3);
+   length=11;near(monitor.checkNow(),.5);assert.deepEqual(events,['zero above','primary above','band above']);
+   monitor.thresholds=[b,a,off];d=monitor.getLengthDiagnostics();
+   assert.equal(d.thresholds[1].index,1);assert.equal(d.thresholds[1].latchedSide,'above');
+   a.threshold=12;assert.equal(monitor.getLengthDiagnostics().thresholds[1].status,'pending');
+   assert.equal(monitor.getLengthDiagnostics().thresholds[1].baselineLength,null);
+   monitor.threshold=12;assert.equal(monitor.getLengthDiagnostics().primary.status,'pending');
+   assert.equal(monitor.checkNow(),0);assert.equal(monitor.getLengthDiagnostics().primary.baselineLength,11);
+   assert.equal(monitor.getLengthDiagnostics().thresholds[1].latchedSide,'below');
+   off.enabled=true;assert.equal(monitor.getLengthDiagnostics().thresholds[2].status,'pending');
+   monitor.checkNow();assert.equal(monitor.getLengthDiagnostics().thresholds[2].status,'ready');
+   monitor.thresholds=[a,row('band',2)];d=monitor.getLengthDiagnostics();
+   assert.equal(d.additionalStatus,'invalid');assert.deepEqual(d.thresholds,[]);assert.equal(d.primary.status,'ready');
+   monitor.checkNow();monitor.thresholds=[a];assert.equal(monitor.getLengthDiagnostics().thresholds[0].status,'pending');
+   monitor.threshold=NaN;d=monitor.getLengthDiagnostics();assert.equal(d.primary.status,'invalid');
+   assert.equal(d.primary.threshold,null);assert.equal(d.primary.baselineLength,null);
+   monitor.threshold=10;monitor.hysteresis=0;monitor.tolerance=NaN;monitor.checkNow();
+   d=monitor.getLengthDiagnostics();assert.equal(d.effectiveTolerance,.001);assert.equal(d.primary.latchedSide,null);
+   length=10;monitor.checkNow();assert.equal(monitor.getLengthDiagnostics().primary.sampleSide,'equal');
+   monitor.lengthSpace=SplineLengthSpace.World;d=monitor.getLengthDiagnostics();
+   assert.equal(d.baselineStatus,'pending');assert.equal(d.lengthBaseline,null);assert.equal(d.primary.status,'pending');
+   monitor.lengthSpace=99;assert.equal(monitor.getLengthDiagnostics().space,null);
+   assert.equal(monitor.getLengthDiagnostics().baselineStatus,'unavailable');
+   monitor.lengthSpace=SplineLengthSpace.Local;
+   monitor.spline={node:new Node('New'),length:3};assert.equal(monitor.getLengthDiagnostics().baselineStatus,'pending');
+   monitor.checkNow();assert.equal(monitor.getLengthDiagnostics().lengthBaseline,3);
+   monitor.spline.enabled=false;assert.equal(monitor.getLengthDiagnostics().baselineStatus,'unavailable');
+   monitor.spline.enabled=true;monitor.enabled=false;assert.equal(monitor.getLengthDiagnostics().baselineStatus,'inactive');
+   monitor.enabled=true;monitor.onDisable();assert.equal(monitor.getLengthDiagnostics().baselineStatus,'pending');
+   monitor.thresholds=Array.from({length:MAX_LENGTH_THRESHOLDS},(_,i)=>row(String(i),i));
+   monitor.onEnable();d=monitor.getLengthDiagnostics();assert.equal(d.thresholds.length,MAX_LENGTH_THRESHOLDS);
+   assert.equal(d.thresholds.at(-1).index,63);
+   monitor.thresholds.push(row('overflow',1));assert.equal(monitor.getLengthDiagnostics().additionalStatus,'invalid');
+   monitor.thresholds.pop();monitor.onDestroy();assert.equal(monitor.getLengthDiagnostics().lengthBaseline,null);
+   assert.equal(monitor.getLengthDiagnostics().primary.status,'pending');
+  }
   // LM02 integration: use the real monitor, world arc sampler and event
   // dispatch with the installed V30 configuration. The straight source and
   // affine matrix are independent analytic mocks, not native Creator.
