@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add integrated Length Monitor diagnostics QA across the real runtime, Scene IPC, Inspector formatter and registered ruler Gizmos for the installed nine-step V30 example.
+
 - Add opt-in recorded runtime hysteresis baseline and latch markers to the selected Length Monitor ruler.
 
 - Add manual read-only Length Monitor runtime diagnostics Inspector snapshot with bounded scalar IPC and runtime Scene access guards.

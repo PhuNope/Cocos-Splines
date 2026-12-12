@@ -490,7 +490,7 @@ try {
    const node=new Node('LM02 source');
    node.worldMatrix={m00:1,m01:0,m02:0,m03:0,m04:0,m05:1,m06:0,m07:0,m08:0,m09:0,m10:1,m11:0,m12:0,m13:0,m14:0,m15:1};
    let reads=0;
-   const source={node,length:10,segmentCount:1,samplesPerCurve:32,getRevision:()=> 'fixed',
+   const source={node,count:2,length:10,segmentCount:1,samplesPerCurve:32,getRevision:()=> 'fixed',
     evaluateWorldPosition:p=>{reads++;return new Vec3(6*p*node.worldMatrix.m00,8*p*node.worldMatrix.m05,0);}};
    const make=space=>{
     const monitor=new SplineLengthMonitor();monitor.node=new Node('LM02 '+space);
@@ -511,18 +511,82 @@ try {
     return {monitor,typed,serialized,capture};
    };
    const local=make(SplineLengthSpace.Local),world=make(SplineLengthSpace.World);
+   // Same real monitor instance feeds Scene IPC, Inspector formatter and
+   // registered Gizmos drawer. Only Cocos Node/matrix/backend are mocks.
+   const {validateLengthDiagnostics,formatLengthDiagnostics}=require('../dist/SplineLengthDiagnostics');
+   const lengthPanel=require('../dist/contributions/inspector/LengthMonitor');
+   const scene=require('../dist/scene').methods;
+   const oldDirector=cc.director,oldJs=cc.js,oldGizmos=globalThis.Gizmos3D;
+   const draws=[];
+   for(const {monitor} of [local,world]){
+    monitor.node.children=[];monitor.node.components=[monitor];
+    monitor.showGizmos=true;monitor.showHysteresisState=true;
+   }
+   cc.director={getScene:()=>({uuid:'LM02 scene',children:[local.monitor.node,world.monitor.node]})};
+   cc.js={getClassName:c=>c instanceof SplineLengthMonitor?'Splines.SplineLengthMonitor':'unknown'};
+   globalThis.Gizmos3D={beginColor(owner,color){this.color=color;},drawLine(owner,a,b){draws.push({owner,a,b,color:this.color});}};
+   try{
    const steps=[
     [1,1,[]],[2,.5,[]],[2.2,.5,['primary:above']],[2,.5,[]],[1.8,.5,[]],
     [1.6,.5,['primary:below']],[3,.5,['primary:above','high:above']],
     [.5,.5,['primary:below','low:below','high:below']],[1,1,['low:above']],
    ];
    const bands={primary:[11,13],low:[7.5,8.5],high:[15,17]};
-   let previous=10;
+   // Explicit independent oracle, not the runtime threshold algorithm.
+   const latchOracle=[
+    ['below','above','below'],['below','above','below'],['above','above','below'],
+    ['above','above','below'],['above','above','below'],['below','above','below'],
+    ['above','above','above'],['below','below','below'],['below','above','below'],
+   ];
+   const rgb=(line,r,g,b)=>line.color.r===r&&line.color.g===g&&line.color.b===b;
+   const verifyObservation=(monitor,measured,baseline,latches)=>{
+    const eventCount=monitor.node.events.length,readCount=reads;
+    const diagnostics=monitor.getLengthDiagnostics();
+    const result=scene.queryLengthRuntimeDiagnostics(monitor.node.uuid);
+    assert.deepEqual(result,{ok:true,diagnostics});
+    assert.deepEqual(validateLengthDiagnostics(result.diagnostics),diagnostics);
+    assert.equal(reads,readCount,'diagnostics and Scene query must not read geometry');
+    const formatted=lengthPanel.formatLengthDiagnostics(result.diagnostics);
+    assert.equal(formatted,formatLengthDiagnostics(diagnostics));
+    assert(formatted.includes('Length baseline: '+String(diagnostics.lengthBaseline)));
+    const rows=[diagnostics.primary,...diagnostics.thresholds];
+    assert.equal(diagnostics.baselineStatus,'ready');near(diagnostics.lengthBaseline,baseline);
+    assert.deepEqual(rows.map(r=>r.latchedSide),latches);
+    for(const [i,r] of rows.entries()){
+     assert.equal(r.status,'ready');near(r.baselineLength,baseline);
+     assert.equal(r.sampleSide,r.baselineLength===r.threshold?'equal':r.baselineLength>r.threshold?'above':'below');
+     assert(formatted.includes('Sample: '+r.sampleSide+' · Latch: '+latches[i]));
+    }
+    draws.length=0;monitor.onDrawGizmosSelected();
+    assert.equal(reads,readCount,'ruler must reuse the measured world arc cache');
+    assert.equal(draws.length,26,'three positive-band rows plus baseline and six chevron strokes');
+    assert(draws.every(l=>l.owner===monitor.node&&[l.a.x,l.a.y,l.a.z,l.b.x,l.b.y,l.b.z].every(Number.isFinite)));
+    const extent=Math.max(measured,baseline,17),x=4*baseline/extent;
+    near(draws[1].b.x,4*measured/extent);
+    const baselineTick=draws.find(l=>rgb(l,70,220,235)&&Math.abs(l.a.y-.47)<1e-6);
+    assert(baselineTick);near(baselineTick.a.x,x);near(baselineTick.b.x,x);
+    for(let i=0;i<3;i++){
+     const y=.1-i*.24,above=latches[i]==='above';
+     const color=above?[70,220,235]:[245,120,145];
+     const tip=above?y-.105:y-.17,edge=above?y-.17:y-.105;
+     const strokes=draws.filter(l=>rgb(l,...color)&&
+       ((Math.abs(l.a.y-edge)<1e-6&&Math.abs(l.b.y-tip)<1e-6)||
+        (Math.abs(l.a.y-tip)<1e-6&&Math.abs(l.b.y-edge)<1e-6)));
+     assert.equal(strokes.length,2,'row '+i+' latch shape/color');
+     near(strokes[0].b.x,x);near(strokes[1].a.x,x);
+    }
+    assert.deepEqual(monitor.getLengthDiagnostics(),diagnostics,'read and draw do not change baseline');
+    assert.equal(monitor.node.events.length,eventCount);
+   };
+   let previous=10,previousLatches=latchOracle[0],stepIndex=0;
    for(const [x,y,expected] of steps){
     node.worldMatrix.m00=x;node.worldMatrix.m05=y;
     const length=Math.hypot(6*x,8*y),before=world.typed.length,eventStart=world.monitor.node.events.length;
     near(local.monitor.measureLength(),10);near(world.monitor.measureLength(),length);
     const afterMeasure=reads;
+    verifyObservation(local.monitor,10,10,latchOracle[0]);
+    verifyObservation(world.monitor,length,previous,previousLatches);
+    assert.equal(world.typed.length,before,'pre-check observations do not consume crossings');
     assert.equal(local.monitor.checkNow(),0);
     near(world.monitor.checkNow(),length-previous);
     assert.equal(reads,afterMeasure,'read-only measurement and check share cached world arc');
@@ -543,21 +607,47 @@ try {
     }
     assert.equal(world.monitor.checkNow(),0,'duplicate poll cannot emit a crossing');
     assert.equal(world.typed.length,before+expected.length);
-    previous=length;
+    verifyObservation(world.monitor,length,length,latchOracle[stepIndex]);
+    verifyObservation(local.monitor,10,10,latchOracle[0]);
+    assert.equal(world.typed.length,before+expected.length);
+    previous=length;previousLatches=latchOracle[stepIndex++];
    }
+   assert.equal(world.typed.length,8);assert.equal(stepIndex,9);
+   // A config change leaves a recorded ordinary baseline, but hides only
+   // the pending row marker until the real runtime check processes it.
+   world.monitor.threshold=13;
+   const pending=scene.queryLengthRuntimeDiagnostics(world.monitor.node.uuid);
+   assert.equal(pending.ok,true);assert.equal(pending.diagnostics.primary.status,'pending');
+   assert.match(lengthPanel.formatLengthDiagnostics(pending.diagnostics),/Primary · pending/);
+   draws.length=0;world.monitor.onDrawGizmosSelected();assert.equal(draws.length,24);
+   assert.equal(world.typed.length,8);
+   world.monitor.threshold=12;
+   // An invalid additional list is suppressed by both views, not the primary.
+   const originalRows=world.monitor.thresholds;
+   world.monitor.thresholds=[originalRows[0],originalRows[0]];
+   const invalid=scene.queryLengthRuntimeDiagnostics(world.monitor.node.uuid);
+   assert.equal(invalid.ok,true);assert.equal(invalid.diagnostics.additionalStatus,'invalid');
+   assert.match(lengthPanel.formatLengthDiagnostics(invalid.diagnostics),/invalid list/);
+   draws.length=0;world.monitor.onDrawGizmosSelected();assert.equal(draws.length,12);
+   world.monitor.thresholds=originalRows;
    assert.equal(world.typed.length,8);
    assert.deepEqual(local.typed,[]);assert.deepEqual(local.serialized,[]);assert.deepEqual(local.monitor.node.events,[]);
    // A source change in Edit Mode updates baseline without gameplay dispatch.
    const n=world.monitor.node.events.length;
    env.EDITOR_NOT_IN_PREVIEW=true;
-   try{node.worldMatrix.m00=3;near(world.monitor.checkNow(),Math.hypot(18,8)-10);}
+   try{
+    assert.equal(scene.queryLengthRuntimeDiagnostics(world.monitor.node.uuid).ok,false);
+    node.worldMatrix.m00=3;near(world.monitor.checkNow(),Math.hypot(18,8)-10);
+    draws.length=0;world.monitor.onDrawGizmosSelected();
+    assert.equal(draws.length,19,'Edit Mode shows ordinary ruler only');
+   }
    finally{env.EDITOR_NOT_IN_PREVIEW=false;}
    assert.equal(world.typed.length,8);assert.equal(world.monitor.node.events.length,n);
    assert.equal(world.monitor.checkNow(),0,'Editor baseline already consumed');
    world.monitor.onDisable();node.worldMatrix.m00=1;world.monitor.onEnable();
    assert.equal(world.monitor.checkNow(),0,'re-enable baselines without dispatch');
    assert.equal(world.typed.length,8);
-   local.monitor.onDestroy();world.monitor.onDestroy();
+   }finally{cc.director=oldDirector;cc.js=oldJs;globalThis.Gizmos3D=oldGizmos;local.monitor.onDestroy();world.monitor.onDestroy();}
   }
   // Editor preview uses distance and does not dispatch gameplay events.
   env.EDITOR_NOT_IN_PREVIEW=true;
