@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Fix Length Monitor primary threshold baseline after configuration edits below tolerance, preserve ordinary change reporting, and isolate LM02 Play-mode regression from Editor mocks.
+
 - Run the installable Length Monitor example regression in CI and verify the nine-step Local/World threshold sequence against real monitor event dispatch (headless).
 
 - Page long fixed-order itinerary Gizmos in eight-leg windows with a bounded nonserialized plan cache and visible-leg revalidation.
