@@ -4,7 +4,7 @@ import {registerGizmos} from 'db://cocos-gizmos/RegisterGizmos';
 import {SplinePositionerGizmos} from '../Editor/SplinePositionerGizmos';
 import { SplineContainer } from '../Core/SplineContainer';
 import { SplinePositionMode, toNormalizedDistance } from '../Core/SplinePosition';
-import {queryBoundedProjection,resolveTrackingContext,decideTracking} from '../Core/SplineProjectionPolicy';
+import {queryBoundedProjection,resolveTrackingContext,decideTracking,describeProjectionSearchWindow} from '../Core/SplineProjectionPolicy';
 import type {TrackingContext,SplineProjectionTrackingOutcome,TrackingHit} from '../Core/SplineProjectionPolicy';
 const {ccclass,property,menu,executeInEditMode}=_decorator;
 Enum(SplinePositionMode);
@@ -42,11 +42,21 @@ export class SplinePositioner extends Component {
     private _savedPosition:Vec3|null=null;
     private _savedRotation:Quat|null=null;
     private _lastKey='';
+    @property({tooltip:'Draw the selected local projection search window and tracking anchor.'}) showProjectionRangeGizmos=false;
     private _tracking:TrackingContext|null=null;
     private _trackingOutcome:SplineProjectionTrackingOutcome='idle';
     public get lastTrackingOutcome():SplineProjectionTrackingOutcome{return this.continuousTracking?this._trackingOutcome:'idle';}
     public resetProjectionTracking():void{this._tracking=null;this._trackingOutcome='idle';this._lastKey='';}
     public getSpline():SplineContainer|null{return this.spline||this.node.parent?.getComponent(SplineContainer)||this.getComponent(SplineContainer)||null;}
+    /** Read-only next local window; does not query or advance tracking. */
+    public getProjectionSearchWindow(){
+        const spline=this.getSpline(),source=this.followTarget;
+        if(!spline||spline.count<2||spline.enabled===false||spline.node?.isValid===false||
+           spline.node?.activeInHierarchy===false||!source?.isValid||source.activeInHierarchy===false||
+           (!this.continuousTracking&&!this.useProjectionRange))return null;
+        const context=this.continuousTracking?resolveTrackingContext(this._tracking,spline,source,this.trackingSeedT,this.trackingHalfWidthT,EDITOR_NOT_IN_PREVIEW):null;
+        return describeProjectionSearchWindow(spline,context,this.rangeStartT,this.rangeEndT);
+    }
     /** Read-only candidate arc progress; NaN means an opt-in follow query failed. */
     public getProgress():number{return this.resolveProgress(false);}
     private resolveProgress(commit:boolean):number{

@@ -1,6 +1,6 @@
 import {Color} from 'cc';
 import type {SplinePositioner} from '../Components/SplinePositioner';
-import {activeGizmoNode,activeGizmoSpline,validGizmoProgress,finiteGizmoPoint,copyGizmoPoint,getGizmoBackend} from './SplineGizmoUtils';
+import {activeGizmoNode,activeGizmoSpline,validGizmoProgress,finiteGizmoPoint,copyGizmoPoint,getGizmoBackend,drawProjectionSearchWindow} from './SplineGizmoUtils';
 /** Selected-only centerline placement preview. No placement/preview commands. */
 export class SplinePositionerGizmos{
     constructor(public readonly component:SplinePositioner){}
@@ -11,6 +11,7 @@ export class SplinePositionerGizmos{
             if(!g||c.enabled===false||!activeGizmoNode(c.node))return;
             const s=c.getSpline();
             if(!activeGizmoSpline(s))return;
+            if(c.showProjectionRangeGizmos)drawProjectionSearchWindow(c.node,s,c.getProjectionSearchWindow());
             const progress=c.getProgress();
             if(!validGizmoProgress(progress))return;
             const point=s.evaluateWorldPosition(progress);

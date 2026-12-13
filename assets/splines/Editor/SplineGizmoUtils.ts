@@ -1,5 +1,6 @@
-import {Vec3} from 'cc';
-import type {Color,Node} from 'cc';
+import {Vec3,Color} from 'cc';
+import type {Node} from 'cc';
+import type {ProjectionSearchWindow} from '../Core/SplineProjectionPolicy';
 import type {SplineContainer} from '../Core/SplineContainer';
 
 /** Editor-only guards. Missing backends and malformed geometry are
@@ -32,4 +33,32 @@ export function getGizmoBackend<K extends keyof GizmoMethods>(
         dimension==='2D'?'Gizmos2D':'Gizmos3D'];
     if(!g||!required.every(k=>typeof g[k]==='function'))return null;
     return g as Backend<K>;
+}
+
+/** Stage bounded copied points before drawing; no connector across a seam. */
+export function drawProjectionSearchWindow(owner:Node,spline:SplineContainer,w:ProjectionSearchWindow|null):void{
+    const g=getGizmoBackend('3D',['drawLine','drawSphere']);
+    if(!g||!w)return;
+    try{
+        const {startT:a,endT:b,anchorT}=w;
+        if(![a,b].every(validGizmoProgress)||(a>b&&!spline.closed)||
+            (anchorT!==null&&!validGizmoProgress(anchorT)))return;
+        const pieces=a<=b?[[a,b]]:[[a,1],[0,b]];
+        const sample=(t:number)=>{
+            const p=spline.evaluateWorldPositionAtT(t);
+            if(!finiteGizmoPoint(p))throw Error('Invalid projection guide sample.');
+            return copyGizmoPoint(p);
+        };
+        const lines:Vec3[][]=[],endpoints:Vec3[]=[];
+        for(const [start,end] of pieces){
+            const n=start===end?0:32;
+            const points=Array.from({length:n+1},(_,i)=>sample(i===n?end:start+(end-start)*i/n));
+            lines.push(points);endpoints.push(points[0]);if(n)endpoints.push(points[n]);
+        }
+        const anchor=anchorT===null?null:sample(anchorT);
+        g.beginColor?.(owner,new Color(70,210,130,255));
+        for(const points of lines)for(let i=1;i<points.length;i++)g.drawLine(owner,points[i-1],points[i]);
+        for(const p of endpoints)g.drawSphere(owner,p,.09,false,8,6);
+        if(anchor){g.beginColor?.(owner,new Color(65,180,255,255));g.drawSphere(owner,anchor,.12,false,8,6);}
+    }catch{/* Optional guide only. */}
 }

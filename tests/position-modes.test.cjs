@@ -949,6 +949,41 @@ try {
    const panel=require('../dist/contributions/inspector/Positioner');
    for(const field of ['projectionSamples','useProjectionRange','rangeStartT','rangeEndT','continuousTracking','trackingSeedT','trackingHalfWidthT','trackingMaxSeparation','trackingAutoReacquire'])assert(panel.template.includes('spl-field-'+field));
   }
+  // Shared projection guide: bounded seam split, no tracking mutation.
+  {
+   const {SplineProjector}=require(path.join(out,'Components','SplineProjector.js'));
+   const {SplinePositioner}=require(path.join(out,'Components','SplinePositioner.js'));
+   const {drawProjectionSearchWindow}=require(path.join(out,'Editor','SplineGizmoUtils.js'));
+   const p=new SplineProjector();p.node=new Node('GuideProjector');
+   const s=new SplinePositioner();s.node=new Node('GuidePositioner');s.followTarget=p.node;
+   const visited=[],lines=[],spheres=[],old=globalThis.Gizmos3D;
+   const spline={node:new Node('GuideRoad'),count:2,closed:true,reversed:false,length:1,
+    evaluateWorldPositionAtT(t){visited.push(t);return new Vec3(t,0,0);},
+    projectWorldInRange(){throw Error('No valid hit');}};
+   for(const c of [p,s]){c.spline=spline;c.continuousTracking=true;c.trackingSeedT=.95;c.trackingHalfWidthT=.1;}
+   try{
+    globalThis.Gizmos3D={drawLine(owner,a,b){lines.push([a,b]);},drawSphere(owner,a){spheres.push(a);}};
+    const w=p.getProjectionSearchWindow();assert.deepEqual(s.getProjectionSearchWindow(),w);
+    near(w.startT,.85);near(w.endT,.05);near(w.anchorT,.95);
+    assert.equal(visited.length,0);
+    drawProjectionSearchWindow(p.node,spline,w);
+    assert.equal(lines.length,64);assert.equal(spheres.length,5);
+    assert(visited.every(t=>t>=w.startT||t<=w.endT));
+    assert(lines.every(([a,b])=>Math.abs(b.x-a.x)<.01));
+    assert.equal(p.lastTrackingOutcome,'idle');assert.equal(s.lastTrackingOutcome,'idle');
+    assert.deepEqual(p.getProjectionSearchWindow(),w);
+    lines.length=spheres.length=visited.length=0;
+    p.continuousTracking=false;p.useProjectionRange=true;p.rangeStartT=.3;p.rangeEndT=.3;
+    drawProjectionSearchWindow(p.node,spline,p.getProjectionSearchWindow());
+    assert.equal(lines.length,0);assert.equal(spheres.length,1);near(spheres[0].x,.3);
+    assert.equal(p.showProjectionRangeGizmos,false);p.showProjectionRangeGizmos=true;
+    p.onDrawGizmosSelected();assert.equal(spheres.length,2);
+    s.showProjectionRangeGizmos=true;lines.length=spheres.length=0;
+    s.onDrawGizmosSelected();assert.equal(lines.length,64);assert.equal(spheres.length,5);
+    s.followTarget=null;assert.equal(s.getProjectionSearchWindow(),null);
+    p.rangeStartT=NaN;assert.equal(p.getProjectionSearchWindow(),null);
+   }finally{globalThis.Gizmos3D=old;p.onDestroy();s.onDestroy();}
+  }
   // Editor preview uses distance and does not dispatch gameplay events.
   env.EDITOR_NOT_IN_PREVIEW=true;
   const scrubbing=new SplineAnimate();scrubbing.node=new Node('Scrubber');scrubbing.target=new Node('PreviewCar');scrubbing.spline=a;

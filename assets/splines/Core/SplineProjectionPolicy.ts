@@ -47,3 +47,14 @@ export function decideTracking(c:TrackingContext,worldPoint:Vec3,samples:number,
             {outcome:'reacquired',hit:global}:{outcome:'lost',hit:null};
     }catch{return {outcome:'invalid',hit:null};}
 }
+
+/** Detached next local search descriptor, not a measurement. */
+export interface ProjectionSearchWindow{startT:number;endT:number;anchorT:number|null}
+export function describeProjectionSearchWindow(spline:SplineContainer,context:TrackingContext|null,
+    startT:number,endT:number):ProjectionSearchWindow|null{
+    try{
+        if(context)return {...projectionTrackingWindow(context.anchor,context.halfWidth,context.closed),anchorT:context.anchor};
+        if(![startT,endT].every(t=>Number.isFinite(t)&&t>=0&&t<=1)||(startT>endT&&!spline.closed))return null;
+        return {startT,endT,anchorT:null};
+    }catch{return null;}
+}

@@ -1,6 +1,6 @@
 import {Color} from 'cc';
 import type {SplineProjector} from '../Components/SplineProjector';
-import {activeGizmoNode,activeGizmoSpline,finiteGizmoPoint,copyGizmoPoint,getGizmoBackend} from './SplineGizmoUtils';
+import {activeGizmoNode,activeGizmoSpline,finiteGizmoPoint,copyGizmoPoint,getGizmoBackend,drawProjectionSearchWindow} from './SplineGizmoUtils';
 /** Selected-only projection guide. Never calls projectNow (which can
  * update lastProjection, move a target or dispatch gameplay events). */
 export class SplineProjectorGizmos{
@@ -12,6 +12,7 @@ export class SplineProjectorGizmos{
             if(!g||c.enabled===false||!activeGizmoNode(c.node))return;
             const s=c.getSpline(),source=c.sourceNode||c.node;
             if(!activeGizmoSpline(s)||!activeGizmoNode(source))return;
+            if(c.showProjectionRangeGizmos)drawProjectionSearchWindow(c.node,s,c.getProjectionSearchWindow());
             const world=source.worldPosition;
             if(!finiteGizmoPoint(world)||!Number.isFinite(c.samples))return;
             const from=copyGizmoPoint(world);

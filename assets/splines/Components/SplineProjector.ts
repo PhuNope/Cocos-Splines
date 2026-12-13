@@ -3,7 +3,7 @@ import { EDITOR_NOT_IN_PREVIEW } from 'cc/env';
 import {registerGizmos} from 'db://cocos-gizmos/RegisterGizmos';
 import {SplineProjectorGizmos} from '../Editor/SplineProjectorGizmos';
 import { SplineContainer } from '../Core/SplineContainer';
-import {queryBoundedProjection,resolveTrackingContext,decideTracking} from '../Core/SplineProjectionPolicy';
+import {queryBoundedProjection,resolveTrackingContext,decideTracking,describeProjectionSearchWindow} from '../Core/SplineProjectionPolicy';
 import type {TrackingContext,TrackingHit,TrackingDecision,SplineProjectionTrackingOutcome} from '../Core/SplineProjectionPolicy';
 export type {SplineProjectionTrackingOutcome} from '../Core/SplineProjectionPolicy';
 import { SplineEventCallbacks, type SplineEventCallback } from '../Core/SplineEventCallbacks';
@@ -60,6 +60,7 @@ export class SplineProjector extends Component {
     private _last:SplineProjectionEvent|null=null;
     private _inside=false;
     private _initialized=false;
+    @property({tooltip:'Draw the selected local projection search window and tracking anchor.'}) showProjectionRangeGizmos=false;
     private _tracking:TrackingContext|null=null;
     private _trackingOutcome:SplineProjectionTrackingOutcome='idle';
     /** Outcome of the last tracking evaluation, not a fresh query. */
@@ -75,6 +76,15 @@ export class SplineProjector extends Component {
      * No target movement, event, or proximity history mutation. */
     public queryRangeProjection(spline:SplineContainer,worldPoint:Vec3):ReturnType<SplineContainer['projectWorldInRange']>|null{
         return queryBoundedProjection(spline,worldPoint,this.rangeStartT,this.rangeEndT,this.samples);
+    }
+    /** Read-only next local window; does not query or advance tracking. */
+    public getProjectionSearchWindow(){
+        const spline=this.getSpline(),source=this.sourceNode||this.node;
+        if(!spline||spline.count<2||spline.enabled===false||spline.node?.isValid===false||
+           spline.node?.activeInHierarchy===false||!source?.isValid||source.activeInHierarchy===false||
+           (!this.continuousTracking&&!this.useProjectionRange))return null;
+        const context=this.continuousTracking?this.trackingContext(spline,source):null;
+        return describeProjectionSearchWindow(spline,context,this.rangeStartT,this.rangeEndT);
     }
     private trackingContext(spline:SplineContainer,source:Node):TrackingContext{
         return resolveTrackingContext(this._tracking,spline,source,this.trackingSeedT,this.trackingHalfWidthT,EDITOR_NOT_IN_PREVIEW);
