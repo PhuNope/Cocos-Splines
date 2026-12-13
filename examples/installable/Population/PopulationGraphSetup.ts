@@ -12,8 +12,8 @@ export class CocosSplinesPopulationGraphExampleV2 extends Component {
     @property({type:SplineObjectController}) controller:SplineObjectController|null=null;
     @property({type:JsonAsset}) graph:JsonAsset|null=null;
     @property({type:[Prefab]}) prefabs:Prefab[]=[];
-    @property({type:[Collider]}) surfaces:Collider[]=[];
-    @property({type:[Collider]}) obstacles:Collider[]=[];
+    @property({type:[typeof Collider==='function'?Collider:Component]}) surfaces:Collider[]=[];
+    @property({type:[typeof Collider==='function'?Collider:Component]}) obstacles:Collider[]=[];
     @property applyOnStart=true;
     start():void{if(this.applyOnStart)this.configure();}
     public configure():number{

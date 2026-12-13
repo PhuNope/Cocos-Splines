@@ -8,7 +8,7 @@ export class SplineGraphColliderBinding {
     private target:MeshCollider|null=null;
     private mesh:Mesh|null=null;
     public validate(node:Node,target:MeshCollider):void{
-        if(!(target instanceof MeshCollider)||target.node!==node||node.isValid===false)
+        if(typeof MeshCollider!=='function'||!(target instanceof MeshCollider)||target.node!==node||node.isValid===false)
             throw Error('Graph Collider requires a MeshCollider on the renderer Node.');
         if(target.convex!==false||!target.center||
            target.center.x!==0||target.center.y!==0||target.center.z!==0)
@@ -16,7 +16,7 @@ export class SplineGraphColliderBinding {
         // Conservative static-only policy: no RigidBody on the node or parents.
         let depth=0;
         for(let n:Node|null=node;n;n=n.parent){
-            if(++depth>128||n.getComponent(RigidBody))
+            if(++depth>128||typeof RigidBody!=='function'||n.getComponent(RigidBody))
                 throw Error('Graph Collider requires static geometry without a RigidBody on the Node or parents.');
         }
         if(target.mesh!=null&&!(target===this.target&&target.mesh===this.mesh))

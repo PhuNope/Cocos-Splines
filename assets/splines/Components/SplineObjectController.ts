@@ -170,7 +170,7 @@ export class SplineObjectController extends Component {
     peerOccupancyClearance=0;
     @property({tooltip:'Opt-in explicit Collider avoidance using conservative World AABB bounds.'})
     avoidObstacleColliders=false;
-    @property({type:[Collider],tooltip:'Only these assigned active Colliders are considered (max 64). Not a Physics overlap query.'})
+    @property({type:[typeof Collider==='function'?Collider:Component],tooltip:'Only these assigned active Colliders are considered (max 64). Not a Physics overlap query.'})
     obstacleColliders:Collider[]=[];
     @property({min:0,max:10000,tooltip:'World-unit radius around each candidate center kept clear of assigned Collider World AABBs.'})
     obstacleClearance=0;
@@ -184,7 +184,7 @@ export class SplineObjectController extends Component {
     useMeshColliderBVH=false;
     @property({tooltip:'Opt-in: drop prefab centers onto explicitly assigned Physics 3D Collider/TerrainCollider surfaces.'})
     conformToSurface=false;
-    @property({type:[Collider],tooltip:'1–64 explicit target 3D Colliders including TerrainCollider. Other raycast hits are ignored.'})
+    @property({type:[typeof Collider==='function'?Collider:Component],tooltip:'1–64 explicit target 3D Colliders including TerrainCollider. Other raycast hits are ignored.'})
     surfaceColliders:Collider[]=[];
     @property({min:0,max:10000,tooltip:'Start vertical DOWN ray this many World units above the original candidate center.'})
     surfaceRayHeight=10;
@@ -284,15 +284,15 @@ export class SplineObjectController extends Component {
                 throw Error('Prefab hierarchy is invalid, cyclic or too large for automatic bounds.');
             seen.add(node);
             const radii:number[]=[];
-            for(const collider of node.getComponents(Collider)){
-                if(collider instanceof BoxCollider)
+            for(const collider of (typeof Collider==='function'?node.getComponents(Collider):[])){
+                if(typeof BoxCollider==='function'&&collider instanceof BoxCollider)
                     radii.push(prefabBoxRadius(collider.center,collider.size));
                 else if(typeof SphereCollider==='function'&&collider instanceof SphereCollider)
                     radii.push(prefabSphereRadius(collider.center,collider.radius));
-                else if(collider instanceof CapsuleCollider)
+                else if(typeof CapsuleCollider==='function'&&collider instanceof CapsuleCollider)
                     radii.push(prefabCapsuleRadius(collider.center,collider.radius,
                         collider.cylinderHeight));
-                else if(collider instanceof MeshCollider){
+                else if(typeof MeshCollider==='function'&&collider instanceof MeshCollider){
                     const mesh=collider.mesh;
                     if(!mesh)throw Error('Prefab MeshCollider is missing its Mesh bounds.');
                     radii.push(prefabMeshAabbRadius(mesh.minPosition,mesh.maxPosition)+

@@ -8,6 +8,8 @@ const root=path.resolve(__dirname,'..');
 const forbidden=new Set(['Number','Boolean','String','Array','Object','Function','BigInt','Symbol','number','boolean','string','undefined','null']);
 const valueTypes=new Set(['Vec2','Vec3','Vec4','Quat','Color','Mat3','Mat4','Size','Rect']);
 const errors=[],types=new Map();
+const optionalPhysicsTypes=new Set(['Collider','MeshCollider','BoxCollider','SphereCollider','CapsuleCollider','TerrainCollider','RigidBody','PhysicsMaterial','Constraint','ConstantForce']);
+const physicsMetadata=new Map();
 let files=0,properties=0;
 function inspect(file,source){
  const src=ts.createSourceFile(file,source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TS);
@@ -28,6 +30,15 @@ function inspect(file,source){
      if(ts.isArrayLiteralExpression(node)){
       if(node.elements.length!==1)issue(d,field+': array metadata must contain exactly one element type.');
       for(const element of node.elements)check(element);
+     }else if(optionalPhysicsTypes.has(node.getText(src).replace(/^cc\./,''))){
+      issue(d,field+': optional Physics 3D constructor requires a safe Component metadata fallback.');
+     }else if(ts.isConditionalExpression(node)){
+      const name=node.whenTrue.getText(src);
+      if(optionalPhysicsTypes.has(name)){
+       const expected="typeof "+name+"==='function'?"+name+":Component";
+       if(node.getText(src).replace(/\s/g,'')!==expected.replace(/\s/g,''))issue(d,field+': use a checked Physics 3D constructor or Component fallback.');
+       else physicsMetadata.set(file+'#'+field,{name,expression:node.getText(src),array:ts.isArrayLiteralExpression(explicit)});
+      }
      }else if(forbidden.has(node.getText(src))||/^cc\.(Number|Boolean|String|Array|Object|Function)$/.test(node.getText(src)))
       issue(d,field+': use Cocos CCFloat/CCInteger/CCBoolean/CCString instead of '+node.getText(src));
     };
@@ -79,6 +90,33 @@ for(const [key,expected] of [
  ['docs/examples/TrainRouteConsist.ts#playOnStart','CCBoolean'],
 ])assert.equal(types.get(key),expected,key);
 assert.equal(snippet,2,'Both Train code samples must be audited');
+const physicsFields=[
+ ['assets/splines/Components/SplineAnimate.ts#proximityCollider','Collider',false],
+ ['assets/splines/Components/SplineObjectController.ts#obstacleColliders','Collider',true],
+ ['assets/splines/Components/SplineObjectController.ts#surfaceColliders','Collider',true],
+ ['assets/splines/Components/SplineGeometryGraphRenderer.ts#colliderTarget','MeshCollider',false],
+ ['assets/splines/Components/SplineGeometryGraphRenderer.ts#conformColliders','Collider',true],
+ ['examples/installable/Population/PopulationGraphSetup.ts#surfaces','Collider',true],
+ ['examples/installable/Population/PopulationGraphSetup.ts#obstacles','Collider',true],
+];
+const vm=require('node:vm');
+class Component{};class Collider extends Component{};class MeshCollider extends Collider{};
+for(const [key,name,array] of physicsFields){
+ const m=physicsMetadata.get(key);assert(m,key);assert.equal(m.name,name);assert.equal(m.array,array);
+ const expression=array?'['+m.expression+']':m.expression;
+ for(const ctor of [undefined,{},name==='Collider'?Collider:MeshCollider]){
+  const value=vm.runInNewContext(expression,{Component,[name]:ctor});
+  assert.equal(array?value[0]:value,typeof ctor==='function'?ctor:Component,key);
+ }
+}
+const optionalBefore=errors.length;
+inspect('physics-metadata-fixture.ts',`class Test {
+ @property({type:Collider}) bad:Collider|null=null;
+ @property({type:[MeshCollider]}) badArray:MeshCollider[]=[];
+ @property({type:typeof Collider==='function'?Collider:Component}) good:Collider|null=null;
+}`);
+assert.equal(errors.length-optionalBefore,2,'Raw optional constructor metadata must fail');
+errors.length=optionalBefore;
 // Synthetic cases ensure the new guard catches both decorator syntaxes but
 // preserves required array metadata and nullable reference metadata.
 const saved=properties,errorsBefore=errors.length;

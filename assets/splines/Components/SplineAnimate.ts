@@ -179,7 +179,7 @@ export class SplineAnimate extends Component {
     proximityUseCapsule=false;
     @property({tooltip:'Preview opt-in: use a static World triangle BVH from a readable non-convex 3D MeshCollider.'})
     proximityUseMeshCollider=false;
-    @property({type:Collider,tooltip:'Optional Cocos Physics 3D Collider on Target or a child.'})
+    @property({type:typeof Collider==='function'?Collider:Component,tooltip:'Optional Cocos Physics 3D Collider on Target or a child.'})
     proximityCollider:Collider|null=null;
     @property({min:0,tooltip:'Additional world clearance between follower proximity spheres.'})
     proximitySafetyGap=.2;
@@ -301,7 +301,7 @@ export class SplineAnimate extends Component {
         if(!this.proximityUseColliderBounds)return {radius:fallback,valid:false};
         const target=this.target||this.node;
         try{
-            const collider=this.proximityCollider||(target&&Collider?
+            const collider=this.proximityCollider||(target&&typeof Collider==='function'?
                 target.getComponent(Collider):null);
             if(!collider||!collider.enabled||collider.node?.isValid===false)
                 return {radius:fallback,valid:false};
@@ -804,7 +804,7 @@ export class SplineAnimate extends Component {
     /** Match rigid Target-relative shape and descendant local transforms. */
     private rotatingColliderWitness(target:Node):RotatingColliderWitness|null{
         if(!this.proximityUseColliderBounds)return null;
-        const collider=this.proximityCollider||target.getComponent(Collider);
+        const collider=this.proximityCollider||(typeof Collider==='function'?target.getComponent(Collider):null);
         if(!collider||!collider.node||!collider.enabled||collider.isValid===false||target.isValid===false)return null;
         const chain:Node[]=[],localValues:number[]=[];
         let node:Node|null=collider.node;
@@ -828,14 +828,14 @@ export class SplineAnimate extends Component {
             return [a+w*tx+y*tz-z*ty,b+w*ty+z*tx-x*tz,c+w*tz+x*ty-y*tx];
         };
         let values:number[],meshAsset:Mesh|undefined,meshHash:number|undefined;
-        if(state.obb&&collider instanceof BoxCollider){
+        if(state.obb&&typeof BoxCollider==='function'&&collider instanceof BoxCollider){
             const b=state.obb;
             values=[1,...local(b.center,true),b.half.x,b.half.y,b.half.z,
                 ...b.axes.flatMap(axis=>local(axis,false))];
-        }else if(state.capsule&&collider instanceof CapsuleCollider){
+        }else if(state.capsule&&typeof CapsuleCollider==='function'&&collider instanceof CapsuleCollider){
             const c=state.capsule;
             values=[2,...local(c.a,true),...local(c.b,true),c.radius];
-        }else if(state.mesh&&collider instanceof MeshCollider&&this.proximityUseMeshCollider){
+        }else if(state.mesh&&typeof MeshCollider==='function'&&collider instanceof MeshCollider&&this.proximityUseMeshCollider){
             const asset=collider.mesh,m=collider.node.worldMatrix,c=collider.center;
             const cache=this._meshColliderCache;
             if(!asset||!asset.allowDataAccess||asset.isValid===false||collider.convex||!m||!c||
@@ -2616,11 +2616,11 @@ export class SplineAnimate extends Component {
                 !this.proximityUseColliderBounds||this.proximityUseBoxObb===this.proximityUseCapsule||
                 target.isValid===false||target.activeInHierarchy===false)
                 return reject('geometry-settings');
-            const collider=this.proximityCollider||target.getComponent(Collider);
+            const collider=this.proximityCollider||(typeof Collider==='function'?target.getComponent(Collider):null);
             if(!collider||!collider.enabled||collider.isValid===false||
                 !collider.node||collider.node.activeInHierarchy===false||
-                (this.proximityUseBoxObb&&!(collider instanceof BoxCollider))||
-                (this.proximityUseCapsule&&!(collider instanceof CapsuleCollider)))
+                (this.proximityUseBoxObb&&(typeof BoxCollider!=='function'||!(collider instanceof BoxCollider)))||
+                (this.proximityUseCapsule&&(typeof CapsuleCollider!=='function'||!(collider instanceof CapsuleCollider))))
                 return reject('collider');
             const chain=(node:Node):Node[]|null=>{
                 const nodes:Node[]=[];
@@ -2661,11 +2661,11 @@ export class SplineAnimate extends Component {
                 const m=n.worldMatrix;
                 values.push(m.m00,m.m01,m.m02,m.m04,m.m05,m.m06,m.m08,m.m09,m.m10,m.m12,m.m13,m.m14);
             }
-            const center=collider instanceof BoxCollider||collider instanceof CapsuleCollider?collider.center:null;
+            const center=(typeof BoxCollider==='function'&&collider instanceof BoxCollider)||(typeof CapsuleCollider==='function'&&collider instanceof CapsuleCollider)?collider.center:null;
             if(!center)return reject('collider');
             values.push(center.x,center.y,center.z);
-            if(collider instanceof BoxCollider)values.push(collider.size.x,collider.size.y,collider.size.z);
-            else if(collider instanceof CapsuleCollider)values.push(collider.radius,collider.cylinderHeight,collider.direction);
+            if(typeof BoxCollider==='function'&&collider instanceof BoxCollider)values.push(collider.size.x,collider.size.y,collider.size.z);
+            else if(typeof CapsuleCollider==='function'&&collider instanceof CapsuleCollider)values.push(collider.radius,collider.cylinderHeight,collider.direction);
             if(!values.every(Number.isFinite))return reject('numeric-range');
             return Object.freeze({status:'eligible' as const,alignment,localShape,
                 owner:this,spline,target,collider,fromProgress,toProgress,direction:dir,

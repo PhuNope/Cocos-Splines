@@ -142,7 +142,7 @@ export class SplineGeometryGraphRenderer extends Component {
 
     @property({tooltip:'Generate a separate static triangle collider in Preview/runtime only.'})
     generateCollider=false;
-    @property({type:MeshCollider,tooltip:'Empty non-convex MeshCollider on this Node, with zero center and no RigidBody.'})
+    @property({type:typeof MeshCollider==='function'?MeshCollider:Component,tooltip:'Empty non-convex MeshCollider on this Node, with zero center and no RigidBody.'})
     colliderTarget:MeshCollider|null=null;
 
     @property({type:CCBoolean,tooltip:'Emit tangent XYZW for normal maps. Requires valid indexed UVs.'})
@@ -205,7 +205,7 @@ export class SplineGeometryGraphRenderer extends Component {
         if(id===undefined){id=++this._nextColliderId;this._colliderIds.set(c,id);}
         let body=false,depth=0;
         for(let n:typeof this.node|null=this.node;n;n=n.parent){
-            if(++depth>128||n.getComponent(RigidBody)){body=true;break;}
+            if(++depth>128||(typeof RigidBody==='function'&&n.getComponent(RigidBody))){body=true;break;}
         }
         return [id,c.node===this.node,c.node?.isValid,c.convex,c.center?.x,c.center?.y,c.center?.z,
             !!c.mesh&&!this._collision.isBoundTo(c),body];
@@ -221,7 +221,7 @@ export class SplineGeometryGraphRenderer extends Component {
     private _renderedMaterialGroups:GraphMaterialGroup[]=[];
     private _revision='';
     private _lastAttempt='';
-    @property({type:[Collider],tooltip:'Explicit Conform Path targets (1–64 active 3D Colliders).'})
+    @property({type:[typeof Collider==='function'?Collider:Component],tooltip:'Explicit Conform Path targets (1–64 active 3D Colliders).'})
     conformColliders:Collider[]=[];
     private _conformRevision=0;
     private _conformTargetIds=new WeakMap<Collider,number>();
