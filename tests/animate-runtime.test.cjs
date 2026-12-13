@@ -2155,16 +2155,22 @@ try {
       missing.junctionMode=JunctionMode.FirstOther;missing.junctionOffsetBlendDistance=1;
       missing.enableTrafficCapacity=false;missing.update(.25);assert(missing.isWaitingForTraffic);
       assert.equal(missing.currentSpline,laneRoad);assert.equal(missing.currentLaneId,0);
+      assert.equal(missing.mappedJunctionWaitDiagnostic.reason,'missing-mapping');
+      const diagnostic=missing.mappedJunctionWaitDiagnostic;diagnostic.reason='signal';
+      assert.equal(missing.mappedJunctionWaitDiagnostic.reason,'missing-mapping');
       const reachCount=laneReaches;missing.update(.25);assert.equal(laneReaches,reachCount);
       lj.laneMappings.push({entryIndex:0,exitIndex:1,fromLane:0,toLane:0});
       missing.update(.25);assert.equal(missing.currentSpline,laneDest);assert.equal(missing.currentLaneId,0);assert.equal(laneReaches,reachCount);
+      assert.equal(missing.mappedJunctionWaitDiagnostic,null);
       missing.onDisable();
       // Invalid source layout and missing blend fail closed.
       const mismatch=laneFollower(.46,0);mismatch.junctionMode=JunctionMode.FirstOther;
-      mismatch.junctionOffsetBlendDistance=1;mismatch.update(.25);assert(mismatch.isWaitingForTraffic);assert.equal(mismatch.currentSpline,laneRoad);mismatch.onDisable();
+      mismatch.junctionOffsetBlendDistance=1;mismatch.update(.25);assert(mismatch.isWaitingForTraffic);assert.equal(mismatch.currentSpline,laneRoad);
+      assert.equal(mismatch.mappedJunctionWaitDiagnostic.reason,'layout-mismatch');mismatch.onDisable();
       const noBlend=laneFollower(.46,0);noBlend.laneCount=3;noBlend.setCurrentSpline(laneRoad,.46);
       noBlend.junctionMode=JunctionMode.FirstOther;noBlend.junctionOffsetBlendDistance=0;noBlend.update(.25);
-      assert(noBlend.isWaitingForTraffic);assert.equal(noBlend.currentSpline,laneRoad);noBlend.onDisable();
+      assert(noBlend.isWaitingForTraffic);assert.equal(noBlend.currentSpline,laneRoad);
+      assert.equal(noBlend.mappedJunctionWaitDiagnostic.reason,'blend-required');noBlend.onDisable();
       // A mapped wait cannot fall through to a legacy lane transfer when
       // authoring changes at the reached marker. Queue removal is not a
       // source reservation release; restoring the exact links permits retry.
@@ -2173,10 +2179,12 @@ try {
       guarded.junctionMode=JunctionMode.FirstOther;guarded.enableTrafficCapacity=true;
       guarded.junctionOffsetBlendDistance=1;guarded.update(.25);
       assert(guarded.isWaitingForTraffic);assert.equal(guarded.trafficQueuePosition,1);
+      assert.equal(guarded.mappedJunctionWaitDiagnostic.reason,'signal');
       const guardedReach=laneReaches,guardedSwitch=laneSwitches,guardedProgress=guarded.currentProgress;
       const held=()=>{
         guarded.update(.25);assert(guarded.isWaitingForTraffic);assert(guarded.isLaneChangeBlocked);
         assert.equal(guarded.currentSpline,laneRoad);near(guarded.currentProgress,guardedProgress);
+        assert.equal(guarded.mappedJunctionWaitDiagnostic.reason,'stale-wait');
         assert.equal(guarded.currentLaneId,2);assert.equal(guarded.currentLaneCount,3);
         assert.equal(guarded.trafficQueuePosition,0);assert.equal(guarded.trafficReservation,null);
         assert.equal(splineHeadwayRegistry.get(guarded).track,laneRoad);
@@ -2273,16 +2281,23 @@ try {
       near(active.laneChangeProgress,.25);
       assert.equal(splineHeadwayRegistry.get(active).secondaryLaneId,1);
       assert.equal(active.trafficReservation,null);
+      assert.equal(controller.mappedJunctionWaitDiagnostic.reason,'secondary-headway');
+      assert.equal(controller.mappedJunctionWaitDiagnostic.secondaryLane,1);
       splineHeadwayRegistry.remove(blocked);
       lj.laneMappings[1].toLane=0;active.update(.25);
       assert(active.isWaitingForTraffic);near(active.laneChangeProgress,.25);
+      assert.equal(active.mappedJunctionWaitDiagnostic.reason,'invalid-active-pair');
       lj.laneMappings[1].toLane=1;lj.setTrafficSignal(1,JunctionTrafficSignal.Red);
       active.update(.25);assert.equal(active.trafficQueuePosition,1);
+      assert.equal(controller.mappedJunctionWaitDiagnostic.reason,'signal');
+      assert.equal(controller.mappedJunctionWaitDiagnostic.queuePosition,1);
+      assert(controller.isBlocked);
       lj.setTrafficSignal(1,JunctionTrafficSignal.Green);
       active.update(.25);controller.lateUpdate(.25);
       assert.equal(active.currentSpline,laneDest);assert.equal(active.currentLaneCount,2);
       assert.equal(active.currentLaneWidth,4);assert.equal(active.laneChangeRevision,revision);
       near(active.laneChangeProgress,.25);assert.equal(controller.state,'changing');
+      assert.equal(controller.mappedJunctionWaitDiagnostic,null);
       assert.equal(splineHeadwayRegistry.get(active).laneId,0);
       assert.equal(splineHeadwayRegistry.get(active).secondaryLaneId,1);
       assert(active.trafficReservation);

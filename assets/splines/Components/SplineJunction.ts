@@ -75,7 +75,7 @@ export class SplineJunction extends Component {
     static readonly active=new Set<SplineJunction>();
     @property({type:[SplineJunctionLink],tooltip:'At least two links. Each link supports normalized arc Progress, Distance units or Spline t.'})
     connections:SplineJunctionLink[]=[];
-    @property({tooltip:'Opt-in directed lane mappings for physical lane followers. Selected Gizmos show mapped, merged and uncovered lanes.'})
+    @property({tooltip:'Directed lane mapping for physical followers; select Junction to inspect Gizmos.'})
     enableLaneMapping=false;
     @property({type:[SplineJunctionLaneMapping],tooltip:'Explicit directed mappings. Review indices after reordering Connections; no reverse fallback.'})
     laneMappings:SplineJunctionLaneMapping[]=[];

@@ -44,7 +44,14 @@ export class SplineLaneChanger extends Component{
         const pair=c.follower.laneCommandEndpoints;
         return pair?(c.returning?pair.from:pair.to):null;
     }
-    public get isBlocked():boolean{return this.stateValue==='waiting'||!!this.command?.follower.isLaneChangeBlocked;}
+    /** Read-only Junction rejection observed by the controlled follower. */
+    public get mappedJunctionWaitDiagnostic(){
+        const c=this.command;
+        return c&&c.follower===this.follower&&owners.get(c.follower)===this&&
+            c.follower.laneChangeRevision===c.revision?c.follower.mappedJunctionWaitDiagnostic:null;
+    }
+    public get isBlocked():boolean{return this.stateValue==='waiting'||!!this.command?.follower.isLaneChangeBlocked||
+        !!this.mappedJunctionWaitDiagnostic;}
     private live(f:SplineAnimate|null):f is SplineAnimate{
         return !!f&&f.enabled!==false&&f.node?.isValid!==false&&f.node?.activeInHierarchy!==false&&
             !!f.currentSpline&&f.currentSpline.enabled!==false&&f.currentSpline.node?.isValid!==false&&

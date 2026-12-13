@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Expose mapped follower wait reasons and LaneChanger diagnostics; shorten Junction tooltip to satisfy Inspector compact-copy checks.
+
 - Add selected Junction Lane Mapping authoring reports and bounded 3D mapping/merge/uncovered/invalid Gizmos.
 
 - Preserve blocked status on lane cancellation during Junction wait/blend and publish the mapped Switch pose before callbacks; cover returning commands over successive shifted/reversed lane maps.

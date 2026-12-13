@@ -41,6 +41,15 @@ export interface SplineBoundaryEvent {
 export interface SplineRouteArrivalEvent extends SplineBoundaryEvent {
     stopped:boolean;
 }
+export type MappedJunctionBlockReason=
+    'unsupported-settings'|'invalid-destination'|'invalid-mapping'|'missing-mapping'|
+    'layout-mismatch'|'primary-headway'|'secondary-headway'|'invalid-active-pair'|
+    'missing-secondary-mapping'|'invalid-geometry'|'blend-required'|'proximity'|
+    'invalid-traffic-settings'|'signal'|'capacity'|'queue'|'stale-wait';
+export interface MappedJunctionWaitDiagnostic {
+    reason:MappedJunctionBlockReason;entryIndex:number;exitIndex:number;progress:number;
+    primaryLane:number;secondaryLane:number|null;queuePosition:number;
+}
 type MappedJunctionAdmission=JunctionLaneTransfer&{transition?:ActiveJunctionLanePlan};
 interface PhysicalJunctionStop {
     junction:SplineJunction;entryIndex:number;exitIndex:number;link:SplineJunctionLink;progress:number;
@@ -238,6 +247,7 @@ export class SplineAnimate extends Component {
     public get routeNavigationError():string{return this._routeNavigationError;}
     private _headwayBlocked=false;
     private _proximityBlocked=false;
+    private mappedBlockReason:MappedJunctionBlockReason|null=null;
     private _trafficWait:{junction:SplineJunction;entryIndex:number;exitIndex:number;
         link:SplineJunctionLink;source:SplineContainer;progress:number;direction:Direction;laneTransfer?:boolean;
         mappedWitness?:{entry:SplineJunctionLink;exitSpline:SplineContainer;exitProgress:number};physicalRoute?:boolean;physicalManual?:boolean;physicalRoundRobin?:boolean}|null=null;
@@ -545,6 +555,15 @@ export class SplineAnimate extends Component {
         const wait=this._trafficWait;
         return wait?Math.max(0,splineTrafficGate.queuePosition(
             this,wait.junction,wait.exitIndex)+1):0;
+    }
+    /** Last observed mapped admission rejection, not a live clearance query.
+     * Returns a detached snapshot only while a mapped marker remains held. */
+    public get mappedJunctionWaitDiagnostic():MappedJunctionWaitDiagnostic|null{
+        const wait=this._trafficWait,reason=this.mappedBlockReason;
+        if(!wait?.mappedWitness||!reason)return null;
+        return {reason,entryIndex:wait.entryIndex,exitIndex:wait.exitIndex,progress:wait.progress,
+            primaryLane:this.currentLaneId,secondaryLane:this.reservedSecondaryLaneId,
+            queuePosition:this.trafficQueuePosition};
     }
     /** Managed slot held on the last admitted Junction exit, if any. */
     public get trafficReservation():{junction:SplineJunction;exitIndex:number}|null{
@@ -992,6 +1011,7 @@ export class SplineAnimate extends Component {
         // An active lane-change command owns its own blocked state.
         if(this._trafficWait?.mappedWitness&&!this.laneTransition)this.laneChangeHeld=false;
         this._trafficWait=null;
+        this.mappedBlockReason=null;
         splineTrafficGate.cancelWait(this);
     }
     private clearTraffic():void{
@@ -1072,46 +1092,52 @@ export class SplineAnimate extends Component {
      * registry or authored settings. Unsupported configurations hold at entry. */
     private mappedJunctionTransfer(junction:SplineJunction,entryIndex:number,
         destination:{index:number;link:SplineJunctionLink},source:SplineContainer,progress:number):MappedJunctionAdmission|null{
+        const reject=(reason:MappedJunctionBlockReason):null=>{
+            this.mappedBlockReason=reason;return null;
+        };
         if(this.enablePhysicalMotion||!this.enableHeadway||!this.enableProximityAvoidance||
            this.proximityUseColliderBounds||!Number.isFinite(this.headwayWorldGap)||this.headwayWorldGap<0||
            !Number.isFinite(this.proximityRadius)||this.proximityRadius<=0||this.proximityRadius>100||
            !Number.isFinite(this.proximitySafetyGap)||this.proximitySafetyGap<0||this.proximitySafetyGap>100||
-           !Number.isInteger(this.proximitySweepSamples)||this.proximitySweepSamples<2||this.proximitySweepSamples>64)return null;
+           !Number.isInteger(this.proximitySweepSamples)||this.proximitySweepSamples<2||this.proximitySweepSamples>64)return reject('unsupported-settings');
         try{
             const s=destination.link.spline;
             if(!s||s.count<2||s.enabled===false||s.node?.isValid===false||s.node?.activeInHierarchy===false||
                (this.target||this.node).isValid===false||(this.target||this.node)===s.node||junction.connections[entryIndex]?.spline!==source||
-               junction.connections[destination.index]!==destination.link)return null;
+               junction.connections[destination.index]!==destination.link)return reject('invalid-destination');
             const result=junction.queryLaneMapping(entryIndex,destination.index,this.currentLaneId);
-            if(result.status!=='mapped')return null;
+            if(result.status!=='mapped')return reject(result.status==='invalid'?'invalid-mapping':'missing-mapping');
             const t=result.transfer;
-            if(t.sourceLayout.laneCount!==this.currentLaneCount||t.sourceLayout.laneWidth!==this.currentLaneWidth)return null;
+            if(t.sourceLayout.laneCount!==this.currentLaneCount||t.sourceLayout.laneWidth!==this.currentLaneWidth)return reject('layout-mismatch');
             const p=destination.link.getProgress();
-            if(!Number.isFinite(p)||p<0||p>1)return null;
+            if(!Number.isFinite(p)||p<0||p>1)return reject('invalid-geometry');
             const arc=headwayWorldArc(s);
-            if(!splineHeadwayRegistry.laneClear(this,s,p,arc,!!s.closed,t.toLane,this.headwayWorldGap))return null;
+            if(!splineHeadwayRegistry.laneClear(this,s,p,arc,!!s.closed,t.toLane,this.headwayWorldGap))return reject('primary-headway');
             const change=this.laneTransition;
             let transition:ActiveJunctionLanePlan|undefined;
             if(change){
-                if(change.spline!==source||!this.laneChangeContextValid(s))return null;
+                if(change.spline!==source||!this.laneChangeContextValid(s))return reject('invalid-active-pair');
                 const secondary=junction.queryLaneMapping(entryIndex,destination.index,change.to);
-                if(secondary.status!=='mapped')return null;
+                if(secondary.status!=='mapped')return reject(secondary.status==='invalid'?'invalid-mapping':'missing-secondary-mapping');
                 const plan=planActiveLaneTransfer(t,secondary.transfer,change);
-                if(!plan||!splineHeadwayRegistry.laneClear(this,s,p,arc,!!s.closed,
-                    secondary.transfer.toLane,this.headwayWorldGap))return null;
+                if(!plan)return reject('invalid-active-pair');
+                if(!splineHeadwayRegistry.laneClear(this,s,p,arc,!!s.closed,
+                    secondary.transfer.toLane,this.headwayWorldGap))return reject('secondary-headway');
                 transition=plan;
             }
             const entry=this.blendedWorldPosition(source,progress),exit=this.pathWorldPosition(s,p,transition?.offset??t.toOffset);
             const gap=Math.hypot(entry.x-exit.x,entry.y-exit.y,entry.z-exit.z);
-            if(!Number.isFinite(gap)||(gap>1e-6&&!(this.junctionOffsetBlendDistance>0&&Number.isFinite(this.junctionOffsetBlendDistance))))return null;
+            if(!Number.isFinite(gap))return reject('invalid-geometry');
+            if(gap>1e-6&&!(this.junctionOffsetBlendDistance>0&&Number.isFinite(this.junctionOffsetBlendDistance)))return reject('blend-required');
             if(splineProximityRegistry.limit(this,u=>new Vec3(entry.x+(exit.x-entry.x)*u,
                 entry.y+(exit.y-entry.y)*u,entry.z+(exit.z-entry.z)*u),
-                this.proximityRadius,this.proximitySafetyGap,this.proximitySweepSamples).limited)return null;
+                this.proximityRadius,this.proximitySafetyGap,this.proximitySweepSamples).limited)return reject('proximity');
             return transition?{...t,transition}:t;
-        }catch{return null;}
+        }catch{return reject('invalid-geometry');}
     }
     private admitJunctionTransfer(junction:SplineJunction,entryIndex:number,destination:{index:number;link:SplineJunctionLink},
         source:SplineContainer,progress:number):false|{mapping:MappedJunctionAdmission|null}{
+        this.mappedBlockReason=null;
         const mapped=junction.enableLaneMapping&&this.enableLanePlacement;
         const mapping=mapped?this.mappedJunctionTransfer(junction,entryIndex,destination,source,progress):null;
         if(mapped?!mapping:!this.laneTransferClear(source,progress,destination.link)){
@@ -1125,10 +1151,18 @@ export class SplineAnimate extends Component {
                 trafficSignal!==JunctionTrafficSignal.Yellow)){
                 // Invalid authoring must not retain a FIFO position or
                 // acquire a destination slot. Preserve the previous slot.
+                this.mappedBlockReason='invalid-traffic-settings';
                 splineTrafficGate.cancelWait(this);this.laneChangeHeld=true;return false;
             }
         }
-        if(!this.admitTraffic(junction,destination))return false;
+        if(!this.admitTraffic(junction,destination)){
+            if(mapped){
+                const {maxFollowers,trafficSignal}=destination.link;
+                this.mappedBlockReason=trafficSignal!==JunctionTrafficSignal.Green?'signal':
+                    maxFollowers>0&&splineTrafficGate.count(junction,destination.index)>=maxFollowers?'capacity':'queue';
+            }
+            return false;
+        }
         return {mapping};
     }
     private commitJunctionSwitch(junction:SplineJunction,entryIndex:number,
@@ -1205,6 +1239,7 @@ export class SplineAnimate extends Component {
                     exit.getProgress()===witness.exitProgress;
             }catch{/* Invalid authored geometry remains held. */}
             if(!valid){
+                this.mappedBlockReason='stale-wait';
                 splineTrafficGate.cancelWait(this);this.laneChangeHeld=true;return true;
             }
         }
@@ -1235,6 +1270,7 @@ export class SplineAnimate extends Component {
         if(!link?.spline||link.spline.enabled===false||link.spline.node?.isValid===false||
             (this.junctionMode!==JunctionMode.ShortestRoute&&link!==wait.link)){
             if(wait.mappedWitness){
+                this.mappedBlockReason='invalid-destination';
                 splineTrafficGate.cancelWait(this);this.laneChangeHeld=true;return true;
             }
             this.cancelTrafficWait();return false;
