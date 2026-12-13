@@ -2282,7 +2282,7 @@ const methods={
     },
     async exportSplineAuthoringGroupJSON(includeComponents=false){
         try{
-            if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–30.');
+            if(typeof includeComponents!=='boolean'&&![3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31].includes(includeComponents))throw Error('Portable component option must be Boolean or 3–31.');
             const ids=selected().slice();
             const r=await invokeScene('querySplineAuthoringGroup',ids,includeComponents);
             if(!r?.ok)throw Error(r?.error||'Cannot capture authoring group.');
@@ -2392,6 +2392,7 @@ const methods={
                 await writePortableComponents(id,n.components||[],guard,created,data.version);
                 if(data.version>=4)for(const c of n.components){
                     if(c.splineIndex!==null)pendingReferences.push({id,type:c.type,index:c.splineIndex});
+                    if(c.nodeBindings)for(const [field,index] of Object.entries(c.nodeBindings))if(index!==null)pendingReferences.push({id,type:c.type,index,field,nodeBinding:true});
                     if(c.type==='cc.TerrainCollider')pendingTerrainColliderAssets.push({id,uuid:c.terrainUuid});
                     else if(c.terrainUuid)pendingTerrainAssets.push({id,uuid:c.terrainUuid});
                     if(c.type==='cc.MeshRenderer')pendingMaterialSources.push({id,meshUuid:c.meshUuid,materialUuids:c.materialUuids});
@@ -2438,7 +2439,7 @@ const methods={
             // Resolve after every target exists, including forward and self references.
             for(const binding of pendingReferences){
                 guard();
-                const result=await invokeScene('restoreAuthoringSplineReference',created,binding.id,binding.type,splineRoots[binding.index],...(binding.field?[binding.field]:[]));
+                const result=await invokeScene('restoreAuthoringSplineReference',created,binding.id,binding.type,(binding.nodeBinding?nodeRoots:splineRoots)[binding.index],...(binding.field?[binding.field]:[]));
                 if(!result?.ok)throw Error(result?.error||'Cannot restore internal spline reference.');
             }
             for(const binding of pendingJunctions){

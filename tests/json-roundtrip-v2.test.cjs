@@ -1109,6 +1109,45 @@ assert.deepEqual(fresh30.thresholds.map(r=>[r.id,r.enabled,r.threshold,r.hystere
 assert.throws(()=>restorePortableArrays({components:[fresh30]},monitor.type,thresholdRecord30.arrays,cc30,classOfRecord,undefined,30),/empty new/);
 const unchanged30={kind:monitor.type,thresholds:[]};assert.throws(()=>restorePortableArrays({components:[unchanged30]},monitor.type,thresholdRecord30.arrays,{...cc30,js:{getClassByName:()=>null}},classOfRecord,undefined,30),/unavailable/);assert.deepEqual(unchanged30.thresholds,[]);
 const mismatch30=JSON.parse(groupV30Text);record29(mismatch30).arrays.thresholds.reverse();assert.throws(()=>assertAuthoringGroupParity(groupV30,mismatch30),/typed array readback mismatch/);
+// V31 projection settings and internal Node bindings, no runtime state.
+const projector31='Splines.SplineProjector',positioner31='Splines.SplinePositioner';
+const settings31={useProjectionRange:true,rangeStartT:.2,rangeEndT:.4,continuousTracking:true,trackingSeedT:.3,
+ trackingHalfWidthT:.075,trackingMaxSeparation:2,trackingAutoReacquire:true,showProjectionRangeGizmos:true,
+ alignToSpline:false,splineOffset:{x:0,y:1,z:0},previewInEditor:false};
+const source31={...asTransform(nodeTransform),name:'Projection Source V31',parent:root,children:[],components:[]};
+const marker31={...asTransform(nodeTransform),name:'Projection Marker V31',parent:root,children:[],components:[]};
+const projectorComp31={kind:projector31,enabled:true,spline:null,...settings31,samples:128,autoProject:true,snapToSpline:true,
+ enterExitRadius:1,notifyOnProject:false,onProject:[],onEnter:[],onExit:[],sourceNode:source31,projectedNode:marker31,_tracking:{anchor:.9}};
+const positionerComp31={kind:positioner31,enabled:false,spline:otherRoot.components.find(c=>c.kind==='Splines.SplineContainer'),...settings31,
+ projectionSamples:64,positionMode:0,progress:.5,distance:0,followDistance:-2,wrapClosed:true,rotationOffset:{x:0,y:0,z:0},
+ followOnUpdate:true,target:marker31,followTarget:source31};
+root.components.push(projectorComp31,positionerComp31);root.children.push(source31,marker31);
+const groupV31=captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,31),groupV31Text=serializeSplineAuthoringGroupJSON(groupV31);
+const records31=model=>{const rows=[];const walk=n=>{rows.push(...n.components.filter(c=>[projector31,positioner31].includes(c.type)));n.children.forEach(walk);};model.roots.forEach(walk);return rows;};
+const [pr31,ps31]=records31(groupV31);assert.equal(pr31.type,projector31);assert.equal(ps31.type,positioner31);
+assert.equal(pr31.nodeBindings.sourceNode,ps31.nodeBindings.followTarget);assert.equal(pr31.nodeBindings.projectedNode,ps31.nodeBindings.target);
+assert.notEqual(pr31.nodeBindings.sourceNode,pr31.nodeBindings.projectedNode);
+assert.equal(ps31.splineIndex,1);assert.equal(ps31.settings.followDistance,-2);assert.equal(pr31.settings.trackingSeedT,.3);
+assert(!groupV31Text.includes('_tracking'));assert(assertAuthoringGroupParity(groupV31,parseSplineAuthoringGroupJSON(groupV31Text)));
+assert.deepEqual(collectPortableAssetReferences(groupV31),collectPortableAssetReferences(groupV30));
+assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,30),/V31/);
+projectorComp31.onProject=[{}];assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,31),/must be empty/);projectorComp31.onProject=[];
+projectorComp31.sourceNode={isValid:true};assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,31),/outside/);projectorComp31.sourceNode=source31;
+projectorComp31.previewInEditor=true;assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,31),/preview disabled/);projectorComp31.previewInEditor=false;
+for(const edit of [c=>c.settings.trackingHalfWidthT=0,c=>c.settings.trackingMaxSeparation=-1,c=>c.settings.previewInEditor=true,
+ c=>c.settings.trackingSeedT=2,c=>c.nodeBindings.sourceNode=127,c=>delete c.nodeBindings.projectedNode,c=>c.settings._tracking={anchor:.8}]){
+ const bad=JSON.parse(groupV31Text);edit(records31(bad)[0]);assert.throws(()=>parseSplineAuthoringGroupJSON(JSON.stringify(bad)));
+}
+const changed31=JSON.parse(groupV31Text);const changedPr=records31(changed31)[0];
+[changedPr.nodeBindings.sourceNode,changedPr.nodeBindings.projectedNode]=[changedPr.nodeBindings.projectedNode,changedPr.nodeBindings.sourceNode];
+assert.throws(()=>assertAuthoringGroupParity(groupV31,changed31),/Node binding readback mismatch/);
+const newOwner31={kind:projector31,sourceNode:null,projectedNode:null};
+assert(restorePortableSplineReference({components:[newOwner31]},source31,projector31,classOfRecord,'sourceNode'));
+assert.equal(newOwner31.sourceNode,source31);
+assert.throws(()=>restorePortableSplineReference({components:[newOwner31]},marker31,projector31,classOfRecord,'sourceNode'),/empty/);
+assert.throws(()=>restorePortableSplineReference({components:[newOwner31]},marker31,projector31,classOfRecord,'target'),/Unsupported/);
+root.components=root.components.filter(c=>c!==projectorComp31&&c!==positionerComp31);
+root.children=root.children.filter(n=>n!==source31&&n!==marker31);
 delete monitorComp.hysteresis;delete monitorComp.thresholds;
 const default30=captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,30);
 assert.equal(record29(default30).settings.hysteresis,0);assert.deepEqual(record29(default30).arrays.thresholds,[]);
@@ -1205,7 +1244,7 @@ global.Editor={
      if(payload.method==='querySpline')return {found:true,rootUuid:'source',parentUuid:'parent',knots:[]};
      if(payload.method==='queryJsonGeometry')return {ok:true,...scene};
      if(payload.method==='querySplineAuthoringGroup'){
-       const model=JSON.parse(payload.args[1]===30?groupV30Text:payload.args[1]===29?groupV29Text:payload.args[1]===28?groupV28Text:payload.args[1]===27?groupV27Text:payload.args[1]===26?groupV26Text:payload.args[1]===25?groupV25Text:payload.args[1]===24?groupV24Text:payload.args[1]===23?groupV23Text:payload.args[1]===22?groupV22Text:payload.args[1]===21?groupV21Text:payload.args[1]===20?groupV20Text:payload.args[1]===19?groupV19Text:payload.args[1]===18?groupV18Text:payload.args[1]===17?groupV17Text:payload.args[1]===16?groupV16Text:payload.args[1]===15?(mappedReadback?JSON.stringify(mappedGroup):groupV15Text):payload.args[1]===14?groupV14Text:payload.args[1]===13?groupV13Text:payload.args[1]===12?groupV12Text:payload.args[1]===11?groupV11Text:payload.args[1]===10?groupV10Text:payload.args[1]===9?groupV9Text:payload.args[1]===8?groupV8Text:payload.args[1]===7?groupV7Text:payload.args[1]===6?groupV6Text:payload.args[1]===5?groupV5Text:payload.args[1]===4?groupV4Text:payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
+       const model=JSON.parse(payload.args[1]===31?groupV31Text:payload.args[1]===30?groupV30Text:payload.args[1]===29?groupV29Text:payload.args[1]===28?groupV28Text:payload.args[1]===27?groupV27Text:payload.args[1]===26?groupV26Text:payload.args[1]===25?groupV25Text:payload.args[1]===24?groupV24Text:payload.args[1]===23?groupV23Text:payload.args[1]===22?groupV22Text:payload.args[1]===21?groupV21Text:payload.args[1]===20?groupV20Text:payload.args[1]===19?groupV19Text:payload.args[1]===18?groupV18Text:payload.args[1]===17?groupV17Text:payload.args[1]===16?groupV16Text:payload.args[1]===15?(mappedReadback?JSON.stringify(mappedGroup):groupV15Text):payload.args[1]===14?groupV14Text:payload.args[1]===13?groupV13Text:payload.args[1]===12?groupV12Text:payload.args[1]===11?groupV11Text:payload.args[1]===10?groupV10Text:payload.args[1]===9?groupV9Text:payload.args[1]===8?groupV8Text:payload.args[1]===7?groupV7Text:payload.args[1]===6?groupV6Text:payload.args[1]===5?groupV5Text:payload.args[1]===4?groupV4Text:payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
        if(lengthReadback30&&model.version===30)record29(model).arrays.thresholds.reverse();
        if(lengthReadback29&&model.version===29)record29(model).settings.lengthSpace=0;
        if(benderSceneFailure28==='parity'&&model.version===28)find26(model,'Bender V28').components[0].benderHierarchy.nodes[1].active=true;
@@ -1256,7 +1295,7 @@ global.Editor={
    }
    if(method==='query-node'&&portableByNode.has(payload)){
      return {__comps__:[{type:'Splines.SplineContainer',value:{}},...portableByNode.get(payload).map(type=>{
-       const value=Object.fromEntries(portableComponentFields(type,30).filter(f=>!lengthMissing29||f.key!=='lengthSpace').map(f=>[f.key,{type:f.dumpType}]));
+       const value=Object.fromEntries(portableComponentFields(type,31).filter(f=>!lengthMissing29||f.key!=='lengthSpace').map(f=>[f.key,{type:f.dumpType}]));
        value.enabled={type:'Boolean'};return {type,value};
      })]};
    }
@@ -1719,7 +1758,16 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
   result=await methods.importSplineAuthoringGroupJSON(groupV30Text);assert.equal(result.ok,false);assert.equal(removed,removed30+1);assert.equal(snapshots,shots30+1);lengthReadback30=false;
   selected=['source'];failTypedRestore=true;
   result=await methods.importSplineAuthoringGroupJSON(groupV30Text);assert.equal(result.ok,false);assert.equal(removed,removed30+2);assert.equal(snapshots,shots30+1);failTypedRestore=false;
-  await require('./authoring-asset-package-integration.cjs')([groupText,groupV2Text,groupV3Text,groupV4Text,groupV5Text,groupV6Text,groupV7Text,groupV8Text,groupV9Text,groupV10Text,groupV11Text,groupV12Text,groupV13Text,groupV14Text,groupV15Text,groupV16Text,groupV17Text,groupV18Text,groupV19Text,groupV20Text,groupV21Text,groupV22Text,groupV23Text,groupV24Text,groupV25Text,groupV26Text,groupV27Text,groupV28Text,groupV29Text,groupV30Text]);
+  selected=['source'];const start31=commands.length,shots31=snapshots,removed31=removed;
+  result=await methods.exportSplineAuthoringGroupJSON(31);assert(result.ok,result.error);assert.equal(result.json,groupV31Text);
+  result=await methods.importSplineAuthoringGroupJSON(groupV31Text);assert(result.ok,result.error);assert.equal(snapshots,shots31+1);
+  const calls31=commands.slice(start31).filter(c=>c.payload?.method==='restoreAuthoringSplineReference');
+  const binding31=(type,field)=>calls31.find(c=>c.payload.args[2]===type&&c.payload.args[4]===field);
+  assert.equal(binding31(projector31,'sourceNode').payload.args[3],binding31(positioner31,'followTarget').payload.args[3]);
+  assert.equal(binding31(projector31,'projectedNode').payload.args[3],binding31(positioner31,'target').payload.args[3]);
+  selected=['source'];failReferenceRestore=true;
+  result=await methods.importSplineAuthoringGroupJSON(groupV31Text);assert.equal(result.ok,false);assert.equal(removed,removed31+1);assert.equal(snapshots,shots31+1);failReferenceRestore=false;
+  await require('./authoring-asset-package-integration.cjs')([groupText,groupV2Text,groupV3Text,groupV4Text,groupV5Text,groupV6Text,groupV7Text,groupV8Text,groupV9Text,groupV10Text,groupV11Text,groupV12Text,groupV13Text,groupV14Text,groupV15Text,groupV16Text,groupV17Text,groupV18Text,groupV19Text,groupV20Text,groupV21Text,groupV22Text,groupV23Text,groupV24Text,groupV25Text,groupV26Text,groupV27Text,groupV28Text,groupV29Text,groupV30Text,groupV31Text]);
   const cfg=require('../package.json').contributions.messages;
   assert.deepEqual(cfg['inspect-spline-authoring-group-assets'].methods,['inspectSplineAuthoringGroupAssets']);
   assert.deepEqual(cfg['import-spline-authoring-group-json'].methods,['importSplineAuthoringGroupJSON']);
@@ -1743,7 +1791,7 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
   assert(panel.template.includes('value="27"'),'Inspector missing V27 option');
   assert(panel.template.includes('value="28"'),'Inspector missing V28 option');
   assert(panel.template.includes('value="29"'),'Inspector missing V29 option');
-  assert(panel.template.includes('value="30"'),'Inspector missing V30 option');
+  assert(panel.template.includes('value="30"'),'Inspector missing V30 option');assert(panel.template.includes('value="31"'),'Inspector missing V31 option');
   const examplePath=path.resolve(__dirname,'../examples/installable/ObjectBender/PortableBenderV28.json');
   const example28=parseSplineAuthoringGroupJSON(require('node:fs').readFileSync(examplePath,'utf8'));
   assert.equal(example28.version,28);assert.deepEqual(groupAuthoringStats(example28),{nodes:6,splines:1,knots:3,components:1});

@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add V31 portable Projector and Positioner settings and internal Node bindings with strict validation and transactional readback.
+
 - Visualize rejected local tracking candidates, accepted reacquisition and Positioner follow-distance connectors without committing runtime state.
 
 - Add opt-in selected local projection window and anchor Gizmos to Projector and Positioner.
