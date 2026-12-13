@@ -159,3 +159,37 @@ export function planActiveLaneTransfer(primary:JunctionLaneTransfer,secondary:Ju
         return {from:primary.toLane,to:secondary.toLane,start,end,offset:laneChangeOffset(start,end,change.elapsed,change.duration)};
     }catch{return null;}
 }
+
+/** Authoring-only snapshot: merge means multiple source lanes on the same
+ * directed connection pair share a destination. An uncovered lane has no
+ * outgoing row to ANY exit; sparse tables are allowed, not invalid. */
+export interface JunctionLaneDiagnosticRow extends JunctionLaneTransfer {merge:boolean}
+export interface JunctionLaneCoverage {entryIndex:number;fromLane:number;offset:number}
+export interface JunctionLaneReport {
+    rows:JunctionLaneDiagnosticRow[];
+    uncovered:JunctionLaneCoverage[];
+}
+export function inspectJunctionLaneMap(layouts:readonly JunctionLaneLayout[],
+    rows:readonly JunctionLaneMapping[],compiled=compileJunctionLaneMap(layouts,rows)):JunctionLaneReport{
+    const incoming=new Map<string,number>(),outgoing=new Set<string>();
+    const mergeKey=(r:JunctionLaneMapping)=>r.entryIndex+':'+r.exitIndex+':'+r.toLane;
+    for(const row of rows){
+        const k=mergeKey(row);
+        incoming.set(k,(incoming.get(k)??0)+1);
+        outgoing.add(row.entryIndex+':'+row.fromLane);
+    }
+    const mapped=rows.map(row=>{
+        const transfer=compiled.resolve(row.entryIndex,row.exitIndex,row.fromLane);
+        if(!transfer)throw Error('Invalid lane diagnostic row.');
+        return {...transfer,merge:(incoming.get(mergeKey(row))??0)>1};
+    });
+    const uncovered:JunctionLaneCoverage[]=[];
+    for(let entryIndex=0;entryIndex<layouts.length;entryIndex++){
+        const layout=layouts[entryIndex];
+        for(let fromLane=0;fromLane<layout.laneCount;fromLane++){
+            if(!outgoing.has(entryIndex+':'+fromLane))
+                uncovered.push({entryIndex,fromLane,offset:laneLateralOffset({enabled:true,laneId:fromLane,...layout})});
+        }
+    }
+    return {rows:mapped,uncovered};
+}

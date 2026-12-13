@@ -2407,6 +2407,34 @@ try {
       }
       second.onDisable();
       lx.laneCount=2;
+      // Selected authoring diagnostics are detached and never touch traffic.
+      lj.laneMappings=[{entryIndex:0,exitIndex:1,fromLane:0,toLane:0},
+          {entryIndex:0,exitIndex:1,fromLane:1,toLane:0}];
+      const report=lj.inspectLaneMapping();
+      assert.equal(report.status,'valid');assert(report.rows.every(row=>row.merge));
+      assert.deepEqual(report.uncovered.map(row=>[row.entryIndex,row.fromLane]),[[0,2],[1,0],[1,1]]);
+      report.rows[0].toLane=1;assert.equal(lj.laneMappings[0].toLane,0);
+      const backend=globalThis.Gizmos3D,draws=[];let color;
+      const gateSnapshot=splineTrafficGate.getTelemetry();
+      globalThis.Gizmos3D={beginColor:(owner,c)=>{color=[c.r,c.g,c.b];},
+          drawLine:(owner,a,b)=>draws.push({color,a,b}),
+          drawSphere:(owner,p)=>draws.push({color,p})};
+      try{
+        lj.onDrawGizmosSelected();
+        assert.equal(draws.filter(x=>x.a&&x.color[0]===255&&x.color[1]===180).length,2);
+        assert.equal(draws.filter(x=>x.p&&x.color[0]===245&&x.color[1]===95).length,3);
+        lj.laneMappings[1].toLane=1;draws.length=0;lj.onDrawGizmosSelected();
+        assert.equal(draws.filter(x=>x.a&&x.color[0]===75).length,2);
+        lj.laneMappings.push({...lj.laneMappings[0]});
+        assert.equal(lj.inspectLaneMapping().status,'invalid');
+        draws.length=0;lj.onDrawGizmosSelected();
+        assert(draws.some(x=>x.p&&x.color[0]===245&&x.color[1]===80));
+        assert(!draws.some(x=>x.a&&x.color[0]===75));
+        lj.enableLaneMapping=false;assert.equal(lj.inspectLaneMapping().status,'disabled');
+        draws.length=0;lj.onDrawGizmosSelected();
+        assert(draws.every(x=>x.color[0]===250));
+        assert.deepEqual(splineTrafficGate.getTelemetry(),gateSnapshot);
+      }finally{globalThis.Gizmos3D=backend;}
       lj.enableLaneMapping=false;lj.laneMappings=[];le.laneCount=2;lx.laneWidth=3.5;lx.maxFollowers=0;
     }
     lj.onDisable();

@@ -4,7 +4,7 @@ const assert=require('node:assert/strict'),cp=require('node:child_process'),
 const root=path.resolve(__dirname,'..'),tmp=fs.mkdtempSync(path.join(os.tmpdir(),'spline-lane-proximity-'));
 try{
  cp.execFileSync('tsc',['-p',path.join(root,'tsconfig.runtime.json'),'--noEmit','false','--outDir',tmp],{stdio:'pipe'});
- const {laneLateralOffset,laneChangeOffset,buildLaneSweepSampler,compileJunctionLaneMap,planActiveLaneTransfer}=require(path.join(tmp,'Core/SplineLaneLayout.js'));
+ const {laneLateralOffset,laneChangeOffset,buildLaneSweepSampler,compileJunctionLaneMap,planActiveLaneTransfer,inspectJunctionLaneMap}=require(path.join(tmp,'Core/SplineLaneLayout.js'));
  const {SplineHeadwayRegistry}=require(path.join(tmp,'Core/SplineHeadway.js'));
  const {SplineProximityRegistry,planSplineProximity}=
    require(path.join(tmp,'Core/SplineProximity.js'));
@@ -88,6 +88,22 @@ try{
    assert.equal(planActiveLaneTransfer(a,b,{...change,...patch}),null);
   assert.deepEqual(planActiveLaneTransfer(b,a,{from:1,to:0,start:0,end:-3.5,elapsed:.5,duration:1,returning:false}),
    {from:1,to:0,start:2,end:-2,offset:0});
+ }
+ // Authoring report: directed merges, uncovered lanes and detached data.
+ {
+  const layouts=[{laneCount:3,laneWidth:3.5},{laneCount:2,laneWidth:4},{laneCount:1,laneWidth:2}];
+  const rows=[{entryIndex:0,exitIndex:1,fromLane:0,toLane:0},
+    {entryIndex:0,exitIndex:1,fromLane:1,toLane:0},
+    {entryIndex:2,exitIndex:1,fromLane:0,toLane:0}];
+  const report=inspectJunctionLaneMap(layouts,rows);
+  assert.deepEqual(report.rows.map(r=>r.merge),[true,true,false]);
+  assert.deepEqual(report.uncovered.map(r=>[r.entryIndex,r.fromLane]),[[0,2],[1,0],[1,1]]);
+  near(report.uncovered[0].offset,3.5);
+  report.rows[0].destinationLayout.laneWidth=99;report.rows[0].toLane=1;
+  assert.equal(inspectJunctionLaneMap(layouts,rows).rows[0].destinationLayout.laneWidth,4);
+  assert.equal(rows[0].toLane,0);
+  assert.throws(()=>inspectJunctionLaneMap(layouts,[...rows,rows[0]]),/Duplicate/);
+  assert.equal(inspectJunctionLaneMap(layouts,[]).uncovered.length,6);
  }
  const seam=buildLaneSweepSampler([{from:.9,to:1,seconds:.1},{from:0,to:.2,seconds:.2}],.2,.4);
  near(seam(0),.9);near(seam(.125),.95);near(seam(.25),0);near(seam(.5),.1);near(seam(.9),.2);

@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add selected Junction Lane Mapping authoring reports and bounded 3D mapping/merge/uncovered/invalid Gizmos.
+
 - Preserve blocked status on lane cancellation during Junction wait/blend and publish the mapped Switch pose before callbacks; cover returning commands over successive shifted/reversed lane maps.
 
 - Remap active adjacent lane IDs across Junctions and synchronize LaneChanger command endpoints through transfer and completion.

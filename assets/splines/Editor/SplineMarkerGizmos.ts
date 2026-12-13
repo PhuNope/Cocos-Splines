@@ -1,4 +1,4 @@
-import {Color} from 'cc';
+import {Color,Vec3,Quat} from 'cc';
 import type {Node} from 'cc';
 import type {SplineContainer} from '../Core/SplineContainer';
 import type {SplineJunction} from '../Components/SplineJunction';
@@ -22,6 +22,52 @@ function drawMarker(owner:Node,s:SplineContainer|null,readProgress:()=>number,st
     else if(g3){g3.beginColor(owner,style.color);g3.drawSphere(owner,copyGizmoPoint(to),style.radius,false,style.segments,style.rings);g3.drawLine(owner,from,to);}
 }
 
+/** Selected-only, bounded diagnostic drawing. Straight lane connectors
+ * are authored relationships, not collision-free trajectories. */
+function drawLaneMapping(c:SplineJunction):void{
+    const backend=getGizmoBackend('3D',['beginColor','drawLine','drawSphere']);
+    if(!backend||!c.enableLaneMapping)return;
+    const report=c.inspectLaneMapping();
+    if(report.status==='disabled')return;
+    if(report.status==='invalid'){
+        const origin=c.node.worldPosition;
+        if(finiteGizmoPoint(origin)){
+            backend.beginColor(c.node,new Color(245,80,90,255));
+            backend.drawSphere(c.node,copyGizmoPoint(origin),.24,false,8,6);
+        }
+        return;
+    }
+    const sample=(index:number,offset:number):Vec3|null=>{
+        const link=c.connections[index],s=link?.spline;
+        if(!activeGizmoSpline(s))return null;
+        const p=link.getProgress();
+        if(!validGizmoProgress(p))return null;
+        const center=s.evaluateWorldPosition(p);
+        if(!finiteGizmoPoint(center))return null;
+        const rotation=Quat.multiply(new Quat(),s.node.worldRotation,s.evaluateRotation(p));
+        const delta=Vec3.transformQuat(new Vec3(),new Vec3(offset,0,0),rotation);
+        const point=Vec3.add(new Vec3(),center,delta);
+        return finiteGizmoPoint(point)?copyGizmoPoint(point):null;
+    };
+    // Budget applies only to drawing, not report validation/coverage.
+    for(const row of report.rows.slice(0,256)){
+        try{
+            const from=sample(row.entryIndex,row.fromOffset),to=sample(row.exitIndex,row.toOffset);
+            if(!from||!to)continue;
+            backend.beginColor(c.node,row.merge?new Color(255,180,65,255):new Color(75,225,135,255));
+            backend.drawLine(c.node,from,to);
+            backend.drawSphere(c.node,to,.095,false,8,6);
+        }catch{/* Stale frame: omit this connector. */}
+    }
+    for(const lane of report.uncovered.slice(0,256)){
+        try{
+            const p=sample(lane.entryIndex,lane.offset);if(!p)continue;
+            backend.beginColor(c.node,new Color(245,95,115,255));
+            backend.drawSphere(c.node,p,.12,false,8,6);
+        }catch{/* Stale frame: omit this lane. */}
+    }
+}
+
 export class SplineJunctionGizmos{
     constructor(public readonly component:SplineJunction){}
     onDrawGizmosSelected():void{
@@ -35,6 +81,7 @@ export class SplineJunctionGizmos{
                 if(link)drawMarker(c.node,link.spline,()=>link.getProgress(),style);
             }catch{/* One stale link must not suppress other valid markers. */}
         }
+        try{drawLaneMapping(c);}catch{/* Diagnostics never affect authoring. */}
     }
 }
 

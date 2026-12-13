@@ -8,8 +8,8 @@ import { SplineContainer } from '../Core/SplineContainer';
 import { SplinePositionMode, toNormalizedDistance } from '../Core/SplinePosition';
 import type { SplineAnimate } from './SplineAnimate';
 import type { Direction } from '../Core/SplineTraversal';
-import {compileJunctionLaneMap} from '../Core/SplineLaneLayout';
-import type {JunctionLaneMap,JunctionLaneTransfer} from '../Core/SplineLaneLayout';
+import {compileJunctionLaneMap,inspectJunctionLaneMap} from '../Core/SplineLaneLayout';
+import type {JunctionLaneMap,JunctionLaneTransfer,JunctionLaneReport} from '../Core/SplineLaneLayout';
 const {ccclass,property,menu}= _decorator;
 
 export enum JunctionExitDirection { Preserve=0, Forward=1, Backward=2 }
@@ -55,6 +55,9 @@ export type JunctionLaneMappingValidation=
 export type JunctionLaneMappingQuery=
     {status:'disabled'}|{status:'unmapped'}|{status:'mapped';transfer:JunctionLaneTransfer}|{status:'invalid';error:string};
 
+export type JunctionLaneMappingReport=
+    {status:'disabled'}|{status:'invalid';error:string}|({status:'valid'}&JunctionLaneReport);
+
 export interface JunctionEvent {
     junction:SplineJunction;follower:SplineAnimate;target:import('cc').Node;
     entryIndex:number;exitIndex:number;spline:SplineContainer;progress:number;direction:Direction;
@@ -72,7 +75,7 @@ export class SplineJunction extends Component {
     static readonly active=new Set<SplineJunction>();
     @property({type:[SplineJunctionLink],tooltip:'At least two links. Each link supports normalized arc Progress, Distance units or Spline t.'})
     connections:SplineJunctionLink[]=[];
-    @property({tooltip:'Opt-in authoring preview for directed lane mappings. Followers do not consume these mappings yet.'})
+    @property({tooltip:'Opt-in directed lane mappings for physical lane followers. Selected Gizmos show mapped, merged and uncovered lanes.'})
     enableLaneMapping=false;
     @property({type:[SplineJunctionLaneMapping],tooltip:'Explicit directed mappings. Review indices after reordering Connections; no reverse fallback.'})
     laneMappings:SplineJunctionLaneMapping[]=[];
@@ -93,6 +96,14 @@ export class SplineJunction extends Component {
         try{
             this.compileLaneMapping();
             return {status:'valid',connections:this.connections.length,rows:this.laneMappings.length};
+        }catch(e){return {status:'invalid',error:e instanceof Error?e.message:String(e)};}
+    }
+    /** Fresh authoring report. No routing, admission, scene or follower writes. */
+    public inspectLaneMapping():JunctionLaneMappingReport{
+        if(!this.enableLaneMapping)return {status:'disabled'};
+        try{
+            const compiled=this.compileLaneMapping();
+            return {status:'valid',...inspectJunctionLaneMap(this.connections,this.laneMappings,compiled)};
         }catch(e){return {status:'invalid',error:e instanceof Error?e.message:String(e)};}
     }
     /** Read-only fresh snapshot. No picking, traffic admission or follower writes. */
