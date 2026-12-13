@@ -16,6 +16,9 @@ export interface SplineProjectionEvent {
     distance:number;
     separation:number;
 }
+export type SplineProjectionTrackingOutcome='idle'|'tracked'|'lost'|'reacquired'|'invalid';
+type TrackingHit=ReturnType<SplineContainer['projectWorldInRange']>;
+type TrackingDecision={outcome:'tracked'|'reacquired';hit:TrackingHit}|{outcome:'lost'|'invalid';hit:null};
 interface TrackingContext{
     spline:SplineContainer;source:Node;seed:number;halfWidth:number;closed:boolean;reversed:boolean;count:number;
     editor:boolean;anchor:number;
@@ -38,6 +41,8 @@ export class SplineProjector extends Component {
     @property({tooltip:'Track near the previous geometric T. Overrides fixed projection range.'}) continuousTracking=false;
     @property({range:[0,1,.001],slide:true,tooltip:'Initial geometric T for tracking, not arc progress.'}) trackingSeedT=0;
     @property({range:[.001,.5,.001],slide:true,tooltip:'Search half-width in geometric T around the last accepted hit.'}) trackingHalfWidthT=.05;
+    @property({min:0,tooltip:'Maximum accepted world separation in tracking mode. Zero disables loss detection.'}) trackingMaxSeparation=0;
+    @property({tooltip:'Try one full-spline query when a valid local hit exceeds the tracking distance limit.'}) trackingAutoReacquire=false;
     @property({tooltip:'Continuously measure nearest point each frame. Call projectNow() manually otherwise.'}) autoProject=true;
     @property({tooltip:'Place Projected Node at closest point (or component node if Projected Node is empty).'}) snapToSpline=false;
     @property({tooltip:'Align the projected target along the nearest tangent.'}) alignToSpline=false;
@@ -61,6 +66,9 @@ export class SplineProjector extends Component {
     private _inside=false;
     private _initialized=false;
     private _tracking:TrackingContext|null=null;
+    private _trackingOutcome:SplineProjectionTrackingOutcome='idle';
+    /** Outcome of the last tracking evaluation, not a fresh query. */
+    public get lastTrackingOutcome():SplineProjectionTrackingOutcome{return this.continuousTracking?this._trackingOutcome:'idle';}
     private _rangeContext:{spline:SplineContainer;source:Node;start:number;end:number;closed:boolean}|null=null;
     private _savedNode:Node|null=null;
     private _savedPosition:Vec3|null=null;
@@ -93,27 +101,46 @@ export class SplineProjector extends Component {
            old.closed===closed&&old.reversed===reversed&&old.count===count&&old.editor===editor)return old;
         return {spline,source,seed,halfWidth,closed,reversed,count,editor,anchor:seed};
     }
-    /** Read-only candidate from the next tracking window. Does not advance the anchor. */
-    public queryTrackingProjection(spline:SplineContainer,source:Node,worldPoint:Vec3):ReturnType<SplineContainer['projectWorldInRange']>|null{
+    /** Same decision for gameplay and preview; no history writes here. */
+    private decideTracking(c:TrackingContext,worldPoint:Vec3):TrackingDecision{
         try{
-            const c=this.trackingContext(spline,source);
+            const limit=this.trackingMaxSeparation;
+            if(!Number.isFinite(limit)||limit<0||typeof this.trackingAutoReacquire!=='boolean')
+                return {outcome:'invalid',hit:null};
             const w=projectionTrackingWindow(c.anchor,c.halfWidth,c.closed);
-            return this.queryBoundedProjection(spline,worldPoint,w.startT,w.endT);
-        }catch{return null;}
+            const local=this.queryBoundedProjection(c.spline,worldPoint,w.startT,w.endT);
+            if(!local)return {outcome:'invalid',hit:null};
+            if(limit===0||Math.sqrt(local.squaredDistance)<=limit)return {outcome:'tracked',hit:local};
+            // An invalid local sample is not evidence of distance loss.
+            // Never hide malformed geometry with a fallback. Full-window
+            // searches already cover the entire spline; don't repeat them.
+            if(!this.trackingAutoReacquire||(w.startT===0&&w.endT===1))
+                return {outcome:'lost',hit:null};
+            const global=this.queryBoundedProjection(c.spline,worldPoint,0,1);
+            if(!global)return {outcome:'invalid',hit:null};
+            return Math.sqrt(global.squaredDistance)<=limit?
+                {outcome:'reacquired',hit:global}:{outcome:'lost',hit:null};
+        }catch{return {outcome:'invalid',hit:null};}
+    }
+    /** Read-only next candidate, including optional reacquisition. No anchor/outcome/event changes. */
+    public queryTrackingProjection(spline:SplineContainer,source:Node,worldPoint:Vec3):TrackingHit|null{
+        try{return this.decideTracking(this.trackingContext(spline,source),worldPoint).hit;}
+        catch{return null;}
     }
     /** Explicit reseed on next evaluation, without sampling, moving or dispatching. */
     public resetProjectionTracking():void{
-        this._tracking=null;this._rangeContext=null;this._initialized=false;this._last=null;
+        this._tracking=null;this._trackingOutcome='idle';this._rangeContext=null;this._initialized=false;this._last=null;
         if(EDITOR_NOT_IN_PREVIEW)this.restore();
     }
-    private rejectRangeProjection():null{
+    private rejectRangeProjection(outcome:'lost'|'invalid'='invalid'):null{
+        if(this.continuousTracking)this._trackingOutcome=outcome;
         this._last=null;this._initialized=false;this._rangeContext=null;
         if(EDITOR_NOT_IN_PREVIEW)this.restore();
         return null;
     }
     public projectNow():SplineProjectionEvent|null{
         const spline=this.getSpline(),source=this.sourceNode||this.node;
-        if(!this.continuousTracking&&this._tracking){this._tracking=null;this._initialized=false;}
+        if(!this.continuousTracking&&this._tracking){this._tracking=null;this._trackingOutcome='idle';this._initialized=false;}
         if(!this.useProjectionRange&&this._rangeContext){this._rangeContext=null;this._initialized=false;}
         if(!spline||spline.count<2||!source.isValid)
             return this.useProjectionRange||this.continuousTracking?this.rejectRangeProjection():null;
@@ -124,10 +151,14 @@ export class SplineProjector extends Component {
             const context=this.trackingContext(spline,source);
             // A changed context invalidates old history even if its first query fails.
             if(context!==this._tracking){this._tracking=context;this._initialized=false;}
-            const hit=this.queryTrackingProjection(spline,source,source.worldPosition);
-            if(!hit)return this.rejectRangeProjection();
-            this._tracking={...context,anchor:hit.t};
-            result=hit;
+            const decision=this.decideTracking(context,source.worldPosition);
+            if(decision.outcome==='lost'||decision.outcome==='invalid')return this.rejectRangeProjection(decision.outcome);
+            // Reacquisition can jump branches even in one tick. Proximity
+            // must start a new baseline instead of fabricating a crossing.
+            if(decision.outcome==='reacquired')this._initialized=false;
+            this._tracking={...context,anchor:decision.hit.t};
+            this._trackingOutcome=decision.outcome;
+            result=decision.hit;
         }else if(this.useProjectionRange){
             if(source.activeInHierarchy===false)return this.rejectRangeProjection();
             const hit=this.queryRangeProjection(spline,source.worldPosition);
@@ -171,7 +202,7 @@ export class SplineProjector extends Component {
         }
         return payload;
     }
-    onEnable():void{this._initialized=false;this._rangeContext=null;this._tracking=null;if(EDITOR_NOT_IN_PREVIEW){if(this.previewInEditor)this.projectNow();}else this.projectNow();}
+    onEnable():void{this._initialized=false;this._rangeContext=null;this._tracking=null;this._trackingOutcome='idle';if(EDITOR_NOT_IN_PREVIEW){if(this.previewInEditor)this.projectNow();}else this.projectNow();}
     update():void{
         if(EDITOR_NOT_IN_PREVIEW){if(this.previewInEditor)this.projectNow();else{this.restore();if(this._tracking)this.resetProjectionTracking();}}
         else if(this.autoProject)this.projectNow();
@@ -183,6 +214,6 @@ export class SplineProjector extends Component {
         }
         this._savedNode=null;this._savedPosition=null;this._savedRotation=null;
     }
-    onDisable():void{if(EDITOR_NOT_IN_PREVIEW)this.restore();this._initialized=false;this._rangeContext=null;this._tracking=null;if(this.useProjectionRange||this.continuousTracking)this._last=null;}
+    onDisable():void{if(EDITOR_NOT_IN_PREVIEW)this.restore();this._initialized=false;this._rangeContext=null;this._tracking=null;this._trackingOutcome='idle';if(this.useProjectionRange||this.continuousTracking)this._last=null;}
     onDestroy():void{this.onDisable();this._projectCallbacks.clear();this._enterCallbacks.clear();this._exitCallbacks.clear();}
 }

@@ -826,6 +826,81 @@ try {
    const panel=require('../dist/contributions/inspector/Projector');
    for(const field of ['continuousTracking','trackingSeedT','trackingHalfWidthT'])assert(panel.template.includes('spl-field-'+field));
   }
+  // Tracking loss and bounded reacquisition: the local window remains
+  // anchored when a hit is too far; only explicit opt-in may search all T.
+  {
+   const {SplineProjector}=require(path.join(out,'Components','SplineProjector.js'));
+   const {SplineContainer}=require(path.join(out,'Core','SplineContainer.js'));
+   const p=new SplineProjector();p.node=new Node('LossProjector');p.sourceNode=new Node('LossSource');
+   const target=new Node('LossMarker');p.projectedNode=target;
+   const queries=[],events=[],serial=[];
+   let failLocal=false,failFull=false,globalCalls=0;
+   const spline={node:new Node('LossRoad'),count:2,closed:false,reversed:false,length:16,distanceAtT:t=>16*t,
+    evaluateWorldPositionAtT:t=>new Vec3(16*t,0,0),evaluateRotation:()=>new Quat(),
+    projectWorld(){globalCalls++;throw Error('Legacy global projection must not run');},
+    projectWorldInRange(w,a,b,n){const full=a===0&&b===1;queries.push([a,b,n]);
+     if(full?failFull:failLocal)throw Error('bad geometry');
+     return SplineContainer.prototype.projectWorldInRange.call(this,w,a,b,n);}};
+   p.spline=spline;p.continuousTracking=true;p.trackingSeedT=.25;p.trackingHalfWidthT=.125;
+   p.notifyOnProject=true;p.enterExitRadius=.5;
+   p.AddOnProjectEvent(e=>events.push('project'));p.AddOnEnterEvent(e=>events.push('enter'));p.AddOnExitEvent(e=>events.push('exit'));
+   p.onProject=[()=>serial.push('project')];p.onEnter=[()=>serial.push('enter')];p.onExit=[()=>serial.push('exit')];
+   const at=(x,y=0)=>{p.sourceNode.worldPosition=new Vec3(x,y,0);return p.projectNow();};
+   const fullCount=()=>queries.filter(q=>q[0]===0&&q[1]===1).length;
+   assert.equal(p.trackingMaxSeparation,0);assert.equal(p.trackingAutoReacquire,false);
+   assert.equal(p.lastTrackingOutcome,'idle');near(at(4).t,.25);
+   // Default threshold zero preserves the old edge-clamping behavior.
+   near(at(12).t,.375);assert.equal(p.lastTrackingOutcome,'tracked');assert.equal(fullCount(),0);
+   p.resetProjectionTracking();assert.equal(p.lastTrackingOutcome,'idle');
+   p.trackingMaxSeparation=1;near(at(4,1).separation,1);assert.equal(p.lastTrackingOutcome,'tracked');
+   const qm=Quat.multiply,vt=Vec3.transformQuat;
+   Quat.multiply=out=>out;Vec3.transformQuat=(out,v)=>Object.assign(out,v);
+   const old=globalThis.Gizmos3D,draws=[];
+   try{
+    p.snapToSpline=true;near(at(4).t,.25);near(target.worldPosition.x,4);
+    const n=events.length,nodeCount=p.node.events.length;
+    assert.equal(at(12),null);assert.equal(p.lastTrackingOutcome,'lost');assert.equal(p.lastProjection,null);
+    assert.equal(at(12),null);near(target.worldPosition.x,4);
+    assert.equal(events.length,n);assert.equal(p.node.events.length,nodeCount);assert.equal(fullCount(),0);
+    near(queries.at(-1)[0],.125);near(queries.at(-1)[1],.375);
+    // Read-only candidate and Gizmos use the same policy but cannot commit it.
+    p.trackingAutoReacquire=true;
+    globalThis.Gizmos3D={drawLine(owner,a,b){draws.push(b);},drawSphere(){}};
+    p.onDrawGizmosSelected();assert.equal(draws.length,1);near(draws[0].x,12,1e-5);
+    assert.equal(p.lastTrackingOutcome,'lost');assert.equal(p.lastProjection,null);
+    assert.equal(events.length,n);near(target.worldPosition.x,4);
+    const b=fullCount();near(at(12).t,.75,1e-6);
+    assert.equal(fullCount(),b+1);assert.equal(p.lastTrackingOutcome,'reacquired');
+    near(target.worldPosition.x,12,1e-5);assert.deepEqual(events.slice(n),['project']);
+    near(at(13).t,.8125,1e-6);assert.equal(p.lastTrackingOutcome,'tracked');
+    assert.equal(fullCount(),b+1);
+    // Same-tick reacquisition suppresses fake proximity transitions.
+    near(at(13,.75).separation,.75,1e-6);assert.equal(events.at(-2),'exit');
+    const beforeJump=events.length;near(at(2).t,.125,1e-6);
+    assert.equal(p.lastTrackingOutcome,'reacquired');assert.deepEqual(events.slice(beforeJump),['project']);
+    const beforeLoss=events.length,fullBefore=fullCount();
+    assert.equal(at(15,3),null);assert.equal(p.lastTrackingOutcome,'lost');
+    assert.equal(fullCount(),fullBefore+1);assert.equal(events.length,beforeLoss);near(target.worldPosition.x,2,1e-5);
+    // Malformed local geometry is not distance loss; no whole-spline query.
+    failLocal=true;const f0=fullCount();assert.equal(at(12),null);assert.equal(p.lastTrackingOutcome,'invalid');
+    assert.equal(fullCount(),f0);failLocal=false;failFull=true;
+    assert.equal(at(12),null);assert.equal(p.lastTrackingOutcome,'invalid');assert.equal(fullCount(),f0+1);
+    failFull=false;near(at(2).t,.125,1e-6);assert.equal(p.lastTrackingOutcome,'tracked');
+    // Turning fallback off retains normal local recovery and same anchor.
+    p.trackingAutoReacquire=false;assert.equal(at(14),null);near(at(2).t,.125,1e-6);
+    p.trackingMaxSeparation=NaN;const badCount=queries.length;
+    assert.equal(at(2),null);assert.equal(p.lastTrackingOutcome,'invalid');assert.equal(queries.length,badCount);
+    p.trackingMaxSeparation=1;p.trackingAutoReacquire=true;p.trackingSeedT=.5;p.trackingHalfWidthT=.5;
+    const fullWindow=fullCount();assert.equal(at(8,2),null);assert.equal(p.lastTrackingOutcome,'lost');
+    assert.equal(fullCount(),fullWindow+1,'no duplicate whole-spline fallback');
+    p.trackingHalfWidthT=.125;p.trackingSeedT=.25;p.trackingMaxSeparation=0;
+    const disabledFull=fullCount();near(at(12).t,.375);assert.equal(fullCount(),disabledFull);
+    assert.equal(globalCalls,0);assert.deepEqual(serial,events);
+    p.onDisable();assert.equal(p.lastTrackingOutcome,'idle');assert.equal(p.lastProjection,null);
+   }finally{globalThis.Gizmos3D=old;Quat.multiply=qm;Vec3.transformQuat=vt;p.onDestroy();}
+   const panel=require('../dist/contributions/inspector/Projector');
+   for(const field of ['trackingMaxSeparation','trackingAutoReacquire'])assert(panel.template.includes('spl-field-'+field));
+  }
   // Editor preview uses distance and does not dispatch gameplay events.
   env.EDITOR_NOT_IN_PREVIEW=true;
   const scrubbing=new SplineAnimate();scrubbing.node=new Node('Scrubber');scrubbing.target=new Node('PreviewCar');scrubbing.spline=a;

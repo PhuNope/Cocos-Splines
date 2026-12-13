@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add opt-in world-distance tracking loss detection and single-query automatic reacquisition with recorded outcomes and proximity rebaselining.
+
 - Add opt-in continuous geometric-T projection tracking with seam-aware moving windows, explicit reset and read-only candidate Gizmos.
 
 - Add opt-in fixed projection range to SplineProjector, Inspector and selected hit Gizmos with fail-closed range queries and proximity rebaselining.
