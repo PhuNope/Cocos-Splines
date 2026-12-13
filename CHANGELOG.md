@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add bounded pure lane-aware network route search; fix V32 round-trip fixture hierarchy.
+
 - Add Portable Authoring V32 for Junction lane layouts and directed mappings with typed restoration and legacy loss guards.
 
 - Expose mapped follower wait reasons and LaneChanger diagnostics; shorten Junction tooltip to satisfy Inspector compact-copy checks.

@@ -1,4 +1,5 @@
 import {worldArcDistanceAt,type WorldArcSample} from './SplineWorldArcLength';
+import {compileJunctionLaneMap,laneLateralOffset,type JunctionLaneLayout,type JunctionLaneMapping,type JunctionLaneMap} from './SplineLaneLayout';
 
 /** Deterministic, direction-aware shortest path over SplineJunction links.
  *
@@ -20,10 +21,17 @@ export interface NetworkLink {
     exitDirection?:0|1|2;
     world?:{x:number;y:number;z:number};
 }
-export interface NetworkJunction {id:string;links:readonly NetworkLink[]}
+export interface NetworkLaneState extends JunctionLaneLayout {laneId:number}
+/** Layouts retain authored connection indices; graph links may be filtered. */
+export interface NetworkLaneTable {layouts:readonly JunctionLaneLayout[];rows:readonly JunctionLaneMapping[]}
+export interface NetworkJunction {id:string;links:readonly NetworkLink[];laneTable?:NetworkLaneTable}
 export interface NetworkAnchor {splineId:string;progress:number}
 export interface NetworkRouteOptions {
     startDirection?:NetworkDirection;
+    /** Opt-in settled lane search. Goal accepts any lane unless constrained.
+     * No implicit lateral changes; legacy Junctions preserve layout and ID. */
+    startLane?:NetworkLaneState;
+    goalLaneId?:number;
     /** Optional first-arrival direction constraint (preview/planning only). */
     goalDirection?:NetworkDirection;
     /** Default local preserves existing projects. World uses sampled true world arc. */
@@ -43,10 +51,13 @@ export interface NetworkSwitch {
     fromSplineId:string;toSplineId:string;
     fromProgress:number;toProgress:number;
     direction:NetworkDirection;distance:0;
+    /** Present only for lane-aware search. */
+    fromLane?:NetworkLaneState;toLane?:NetworkLaneState;
 }
 export type NetworkRouteStep=NetworkTravel|NetworkSwitch;
 export interface NetworkRoute {
     steps:NetworkRouteStep[];distance:number;cost:number;switchCount:number;
+    arrivalLane?:NetworkLaneState;
 }
 type Edge={to:number;cost:number;step:NetworkRouteStep};
 type State={splineId:string;progress:number;direction:NetworkDirection};
@@ -108,6 +119,12 @@ export function findNetworkRoute(
        (options.startDirection!==undefined&&options.startDirection!==1&&options.startDirection!==-1)||
        (options.goalDirection!==undefined&&options.goalDirection!==1&&options.goalDirection!==-1))
         throw Error('Invalid Network route options.');
+    if(options.startLane!==undefined){
+        if(!options.startLane)throw Error('Invalid Network start lane.');
+        laneLateralOffset({enabled:true,...options.startLane});
+    }
+    if(options.goalLaneId!==undefined&&(!options.startLane||!Number.isInteger(options.goalLaneId)||
+        options.goalLaneId<0||options.goalLaneId>31))throw Error('Invalid Network goal lane.');
     const excluded=new Set<string>();
     const excludedList=options.excludedExits??[];
     if(!Array.isArray(excludedList)||excludedList.length>2048)
@@ -257,6 +274,19 @@ export function findNetworkRoute(
         :'T:'+e.step.splineId+':'+e.step.toProgress;
     for(const edges of adj)edges.sort((a,b)=>a.cost-b.cost||
         edgeKey(a).localeCompare(edgeKey(b))||a.to-b.to);
+    if(options.startLane){
+        const tables=new Map<string,JunctionLaneMap>();
+        for(const j of orderedJunctions){
+            if(j.laneTable!==undefined){
+                const {layouts,rows}=j.laneTable;
+                tables.set(j.id,compileJunctionLaneMap(layouts,rows));
+                if(j.links.some(l=>l.linkIndex>=layouts.length))throw Error('Invalid Network lane link index.');
+            }
+        }
+        const starts=(options.startDirection?[options.startDirection]:[1,-1]) as NetworkDirection[];
+        return findLaneRoute(adj,state,tables,starts.map(dir=>get(start.splineId,start.progress,dir)),
+            new Set([get(goal.splineId,goal.progress,1),get(goal.splineId,goal.progress,-1)]),options,options.startLane);
+    }
     const dist=new Array<number>(state.length).fill(Infinity),
           changes=new Array<number>(state.length).fill(Infinity),
           prev=new Array<{id:number;edge:Edge}|undefined>(state.length);
@@ -298,4 +328,74 @@ export function findNetworkRoute(
     const steps=reversed.reverse();
     return {steps,distance:steps.reduce((n,s)=>n+s.distance,0),
         cost:dist[finish],switchCount:changes[finish]};
+}
+
+/** Product-state Dijkstra over the bounded centerline graph and detached
+ * lane layouts. Discover only reachable states; never allocate every possible
+ * lane/width combination upfront. An invalid table cannot silently become legacy. */
+function findLaneRoute(adj:readonly Edge[][],states:readonly State[],
+    tables:ReadonlyMap<string,JunctionLaneMap>,starts:readonly number[],destinations:ReadonlySet<number>,
+    options:NetworkRouteOptions,startLane:NetworkLaneState):NetworkRoute|null{
+    type LaneNode={base:number;lane:NetworkLaneState;cost:number;switches:number;previous?:{id:number;step:NetworkRouteStep}};
+    const nodes:LaneNode[]=[],ids=new Map<string,number>(),heap=new Heap();
+    let examined=0;
+    const copy=(l:NetworkLaneState):NetworkLaneState=>({laneId:l.laneId,laneCount:l.laneCount,laneWidth:l.laneWidth});
+    const locate=(base:number,lane:NetworkLaneState)=>{
+        const key=JSON.stringify([base,lane.laneId,lane.laneCount,lane.laneWidth]);
+        let id=ids.get(key);
+        if(id===undefined){
+            if(nodes.length>=32768)throw Error('Network exceeds 32768 reachable lane states.');
+            id=nodes.length;ids.set(key,id);
+            nodes.push({base,lane:copy(lane),cost:Infinity,switches:Infinity});
+        }
+        return id;
+    };
+    for(const base of starts){
+        const id=locate(base,startLane),node=nodes[id];node.cost=0;node.switches=0;
+        heap.push({id,cost:0,switches:0});
+    }
+    while(heap.length){
+        const item=heap.pop()!,node=nodes[item.id];
+        if(item.cost>node.cost+EPS||item.switches!==node.switches)continue;
+        if(destinations.has(node.base)){
+            if((options.goalDirection===undefined||states[node.base].direction===options.goalDirection)&&
+                (options.goalLaneId===undefined||node.lane.laneId===options.goalLaneId)){
+                const steps:NetworkRouteStep[]=[];
+                let cursor=item.id;
+                for(let i=0;i<=nodes.length;i++){
+                    const prev=nodes[cursor].previous;if(!prev)break;
+                    steps.push(prev.step);cursor=prev.id;
+                    if(i===nodes.length)throw Error('Network lane route contains a cycle.');
+                }
+                steps.reverse();
+                return {steps,distance:steps.reduce((n,s)=>n+s.distance,0),cost:node.cost,
+                    switchCount:node.switches,arrivalLane:copy(node.lane)};
+            }
+            continue;
+        }
+        for(const e of adj[node.base]){
+            if(++examined>262144)throw Error('Network exceeds 262144 lane edge checks.');
+            let lane=node.lane,step=e.step;
+            if(step.kind==='switch'){
+                const table=tables.get(step.junctionId);
+                if(table){
+                    // A layout mismatch or an ID outside the authored source
+                    // layout is not a traversable edge, even at a shared marker.
+                    let transfer;
+                    try{transfer=table.resolve(step.entryIndex,step.exitIndex,lane.laneId);}catch{continue;}
+                    if(!transfer||transfer.sourceLayout.laneCount!==lane.laneCount||
+                        transfer.sourceLayout.laneWidth!==lane.laneWidth)continue;
+                    lane={...transfer.destinationLayout,laneId:transfer.toLane};
+                }
+                step={...step,fromLane:copy(node.lane),toLane:copy(lane)};
+            }
+            const cost=node.cost+e.cost,switches=node.switches+(step.kind==='switch'?1:0);
+            const id=locate(e.to,lane),next=nodes[id];
+            if(cost<next.cost-EPS||(Math.abs(cost-next.cost)<=EPS&&switches<next.switches)){
+                next.cost=cost;next.switches=switches;next.previous={id:item.id,step};
+                heap.push({id,cost,switches});
+            }
+        }
+    }
+    return null;
 }

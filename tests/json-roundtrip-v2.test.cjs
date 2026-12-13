@@ -1136,6 +1136,7 @@ const groupV31=captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,31),
 // V32 captures the complete directed lane table, including disabled drafts.
 class LaneMapping{constructor(){Object.assign(this,{kind:'Splines.SplineJunctionLaneMapping',entryIndex:0,exitIndex:1,fromLane:0,toLane:0});}}
 constructors['Splines.SplineJunctionLaneMapping']=LaneMapping;
+groupNode.children.unshift(junctionNode);
 junctionComp.enableLaneMapping=true;linkA.laneCount=3;linkA.laneWidth=4;
 junctionComp.laneMappings=[new LaneMapping(),Object.assign(new LaneMapping(),{fromLane:2,toLane:1}),
  Object.assign(new LaneMapping(),{entryIndex:1,exitIndex:0,fromLane:1,toLane:2})];
@@ -1165,6 +1166,7 @@ assert.deepEqual(fresh32.connections.map(l=>l.spline),[freshB,freshA,freshB]);
 assert.equal(fresh32.connections[0].laneWidth,4);
 assert.equal(fresh32.laneMappings[1].fromLane,2);
 junctionComp.laneMappings=[];linkA.laneCount=2;linkA.laneWidth=3.5;
+groupNode.children.shift();
 const records31=model=>{const rows=[];const walk=n=>{rows.push(...n.components.filter(c=>[projector31,positioner31].includes(c.type)));n.children.forEach(walk);};model.roots.forEach(walk);return rows;};
 const [pr31,ps31]=records31(groupV31);assert.equal(pr31.type,projector31);assert.equal(ps31.type,positioner31);
 assert.equal(pr31.nodeBindings.sourceNode,ps31.nodeBindings.followTarget);assert.equal(pr31.nodeBindings.projectedNode,ps31.nodeBindings.target);

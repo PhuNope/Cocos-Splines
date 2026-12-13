@@ -25,6 +25,33 @@ try{
  // Deterministic even when input order differs.
  const permuted=findNetworkRoute([...S].reverse(),[...J].reverse(),anchor('A',.2),anchor('C',.95),{startDirection:1});
  assert.deepEqual(permuted,route);
+ // Lane-aware route must carry the mapped layout through intermediate
+ // splines, not merely filter the first exit or collapse states by spline.
+ {
+  const layout=(laneCount,laneWidth)=>({laneCount,laneWidth});
+  const row=(entryIndex,exitIndex,fromLane,toLane)=>({entryIndex,exitIndex,fromLane,toLane});
+  const L=[spline('A',10),spline('B',10),spline('C',10),spline('D',10)];
+  const junctions=[
+   {id:'short',links:[link('A',.2,0),link('D',.8,1)],laneTable:{layouts:[layout(3,3),layout(2,4)],rows:[row(0,1,0,0)]}},
+   {id:'first',links:[link('A',.4,0),link('B',.1,1)],laneTable:{layouts:[layout(3,3),layout(4,4)],rows:[row(0,1,1,2),row(0,1,2,2)]}},
+   {id:'second',links:[link('B',.5,0),link('D',.4,1)],laneTable:{layouts:[layout(4,4),layout(2,5)],rows:[row(0,1,2,1)]}},
+  ];
+  const options={startDirection:1,startLane:{laneCount:3,laneWidth:3,laneId:1}};
+  const start=anchor('A',0),goal=anchor('D',.9);
+  assert.equal(findNetworkRoute(L,junctions,start,goal,{startDirection:1}).steps.find(x=>x.kind==='switch').junctionId,'short');
+  const route=findNetworkRoute(L,junctions,start,goal,options);
+  assert(route);assert.deepEqual(route.steps.filter(x=>x.kind==='switch').map(x=>[x.junctionId,x.fromLane.laneId,x.toLane.laneId]),[['first',1,2],['second',2,1]]);
+  assert.deepEqual(route.arrivalLane,{laneCount:2,laneWidth:5,laneId:1});
+  assert.deepEqual(findNetworkRoute([...L].reverse(),[...junctions].reverse(),start,goal,options),route);
+  assert.equal(findNetworkRoute(L,junctions,start,goal,{...options,goalLaneId:0}),null);
+  assert.equal(findNetworkRoute(L,junctions,start,goal,{...options,startLane:{...options.startLane,laneWidth:9}}),null);
+  assert.equal(findNetworkRoute(L,junctions,anchor('D',.9),anchor('A',0),{startDirection:-1,startLane:route.arrivalLane}),null);
+  assert(findNetworkRoute(L,junctions,start,goal,{...options,startLane:{...options.startLane,laneId:2}}));
+  const legacy=[{id:'legacy',links:[link('A',.4,0),link('C',0,1)]}];
+  assert.deepEqual(findNetworkRoute(L,legacy,start,anchor('C',1),options).arrivalLane,options.startLane);
+  assert.throws(()=>findNetworkRoute(L,junctions,start,goal,{...options,startLane:{...options.startLane,laneId:3}}),/lane layout/);
+  route.arrivalLane.laneId=99;assert.equal(findNetworkRoute(L,junctions,start,goal,options).arrivalLane.laneId,1);
+ }
  // A forward-only follower cannot jump backwards to reach a marker it passed.
  assert.equal(findNetworkRoute(S,J,anchor('A',.8),anchor('C',.95),{startDirection:1}),null);
  assert.equal(findNetworkRoute(S,J,anchor('A',.8),anchor('C',.95),{startDirection:-1}),
