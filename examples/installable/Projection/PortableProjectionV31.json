@@ -1,0 +1,401 @@
+{
+  "format": "cocos-splines/authoring-group",
+  "version": 31,
+  "space": "parent-local",
+  "roots": [
+    {
+      "name": "Projection Crossing",
+      "kind": "spline",
+      "authoring": {
+        "format": "cocos-splines/authoring",
+        "version": 1,
+        "space": "container-local",
+        "dimension": 0,
+        "closed": false,
+        "reversed": false,
+        "samplesPerCurve": 32,
+        "localTransform": {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "knots": [
+          {
+            "localTransform": {
+              "position": [
+                -4,
+                -4,
+                0
+              ],
+              "rotation": [
+                0,
+                0,
+                0,
+                1
+              ],
+              "scale": [
+                1,
+                1,
+                1
+              ]
+            },
+            "mode": 4,
+            "tension": 0.3333333333333333,
+            "tangentsInKnotSpace": false,
+            "tangentIn": [
+              0,
+              0,
+              0
+            ],
+            "tangentOut": [
+              2.6666666666666665,
+              2.6666666666666665,
+              0
+            ],
+            "editTangentHandles": false,
+            "handleIn": null,
+            "handleOut": null,
+            "resolved": {
+              "position": [
+                -4,
+                -4,
+                0
+              ],
+              "tangentIn": [
+                0,
+                0,
+                0
+              ],
+              "tangentOut": [
+                2.6666666666666665,
+                2.6666666666666665,
+                0
+              ]
+            }
+          },
+          {
+            "localTransform": {
+              "position": [
+                4,
+                4,
+                0
+              ],
+              "rotation": [
+                0,
+                0,
+                0,
+                1
+              ],
+              "scale": [
+                1,
+                1,
+                1
+              ]
+            },
+            "mode": 4,
+            "tension": 0.3333333333333333,
+            "tangentsInKnotSpace": false,
+            "tangentIn": [
+              -2.6666666666666665,
+              -2.6666666666666665,
+              0
+            ],
+            "tangentOut": [
+              -2.6666666666666665,
+              0,
+              0
+            ],
+            "editTangentHandles": false,
+            "handleIn": null,
+            "handleOut": null,
+            "resolved": {
+              "position": [
+                4,
+                4,
+                0
+              ],
+              "tangentIn": [
+                -2.6666666666666665,
+                -2.6666666666666665,
+                0
+              ],
+              "tangentOut": [
+                -2.6666666666666665,
+                0,
+                0
+              ]
+            }
+          },
+          {
+            "localTransform": {
+              "position": [
+                -4,
+                4,
+                0
+              ],
+              "rotation": [
+                0,
+                0,
+                0,
+                1
+              ],
+              "scale": [
+                1,
+                1,
+                1
+              ]
+            },
+            "mode": 4,
+            "tension": 0.3333333333333333,
+            "tangentsInKnotSpace": false,
+            "tangentIn": [
+              2.6666666666666665,
+              0,
+              0
+            ],
+            "tangentOut": [
+              2.6666666666666665,
+              -2.6666666666666665,
+              0
+            ],
+            "editTangentHandles": false,
+            "handleIn": null,
+            "handleOut": null,
+            "resolved": {
+              "position": [
+                -4,
+                4,
+                0
+              ],
+              "tangentIn": [
+                2.6666666666666665,
+                0,
+                0
+              ],
+              "tangentOut": [
+                2.6666666666666665,
+                -2.6666666666666665,
+                0
+              ]
+            }
+          },
+          {
+            "localTransform": {
+              "position": [
+                4,
+                -4,
+                0
+              ],
+              "rotation": [
+                0,
+                0,
+                0,
+                1
+              ],
+              "scale": [
+                1,
+                1,
+                1
+              ]
+            },
+            "mode": 4,
+            "tension": 0.3333333333333333,
+            "tangentsInKnotSpace": false,
+            "tangentIn": [
+              -2.6666666666666665,
+              2.6666666666666665,
+              0
+            ],
+            "tangentOut": [
+              0,
+              0,
+              0
+            ],
+            "editTangentHandles": false,
+            "handleIn": null,
+            "handleOut": null,
+            "resolved": {
+              "position": [
+                4,
+                -4,
+                0
+              ],
+              "tangentIn": [
+                -2.6666666666666665,
+                2.6666666666666665,
+                0
+              ],
+              "tangentOut": [
+                0,
+                0,
+                0
+              ]
+            }
+          }
+        ]
+      },
+      "children": [
+        {
+          "name": "Source",
+          "kind": "group",
+          "localTransform": {
+            "position": [
+              -1.12,
+              -1.12,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1,
+              1,
+              1
+            ]
+          },
+          "children": [],
+          "components": []
+        },
+        {
+          "name": "Projection Marker",
+          "kind": "group",
+          "localTransform": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1,
+              1,
+              1
+            ]
+          },
+          "children": [],
+          "components": []
+        },
+        {
+          "name": "Follow Marker",
+          "kind": "group",
+          "localTransform": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1,
+              1,
+              1
+            ]
+          },
+          "children": [],
+          "components": []
+        }
+      ],
+      "components": [
+        {
+          "type": "Splines.SplineProjector",
+          "enabled": true,
+          "settings": {
+            "useProjectionRange": false,
+            "rangeStartT": 0,
+            "rangeEndT": 1,
+            "continuousTracking": true,
+            "trackingSeedT": 0.12,
+            "trackingHalfWidthT": 0.08,
+            "trackingMaxSeparation": 0.5,
+            "trackingAutoReacquire": false,
+            "showProjectionRangeGizmos": true,
+            "alignToSpline": false,
+            "splineOffset": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            },
+            "previewInEditor": false,
+            "samples": 128,
+            "autoProject": true,
+            "snapToSpline": true,
+            "enterExitRadius": 0,
+            "notifyOnProject": false
+          },
+          "nodeBindings": {
+            "sourceNode": 1,
+            "projectedNode": 2
+          },
+          "arrays": {},
+          "splineIndex": null
+        },
+        {
+          "type": "Splines.SplinePositioner",
+          "enabled": true,
+          "settings": {
+            "useProjectionRange": false,
+            "rangeStartT": 0,
+            "rangeEndT": 1,
+            "continuousTracking": true,
+            "trackingSeedT": 0.12,
+            "trackingHalfWidthT": 0.08,
+            "trackingMaxSeparation": 0.5,
+            "trackingAutoReacquire": false,
+            "showProjectionRangeGizmos": true,
+            "alignToSpline": false,
+            "splineOffset": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            },
+            "previewInEditor": false,
+            "projectionSamples": 128,
+            "positionMode": 0,
+            "progress": 0,
+            "distance": 0,
+            "followDistance": 1,
+            "wrapClosed": true,
+            "rotationOffset": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            },
+            "followOnUpdate": true
+          },
+          "nodeBindings": {
+            "target": 3,
+            "followTarget": 1
+          },
+          "arrays": {},
+          "splineIndex": null
+        }
+      ]
+    }
+  ]
+}

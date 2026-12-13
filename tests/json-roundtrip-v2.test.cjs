@@ -1705,7 +1705,7 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
   selected=['source'];const exportNext28=next,exportShots28=snapshots;
   result=await methods.exportSplineAuthoringGroupJSON(28);assert(result.ok,result.error);assert.equal(result.json,groupV28Text);assert.equal(next,exportNext28);assert.equal(snapshots,exportShots28);
   benderAssetFailure28='missing';result=await methods.exportSplineAuthoringGroupJSON(28);assert.equal(result.ok,false);assert.match(result.error,/Required Object Bender Source Mesh asset missing/);benderAssetFailure28='';
-  result=await methods.exportSplineAuthoringGroupJSON(31);assert.equal(result.ok,false);assert.equal(next,exportNext28);
+  result=await methods.exportSplineAuthoringGroupJSON(32);assert.equal(result.ok,false);assert.equal(next,exportNext28);
   selected=['source'];const before28=next,shots28=snapshots,removed28=removed,start28=commands.length;
   result=await methods.importSplineAuthoringGroupJSON(groupV28Text);assert(result.ok,result.error);assert.equal(snapshots,shots28+1);assert.equal(removed,removed28);
   const calls28=commands.slice(start28),created28=calls28.filter(c=>c.method==='create-node');

@@ -63,6 +63,19 @@ try {
  assert.equal(fs.readFileSync(lengthExample+'.meta','utf8'),'{"uuid":"length-project-owned"}');
  assert(JSON.parse(fs.readFileSync(path.join(root,'tests/tsconfig.docs-examples.json'),'utf8')).include.includes('../examples/installable/LengthMonitor/LengthMonitorExample.ts'));
  require('./length-monitor-example-v2.test.cjs');
+ for(const name of ["ProjectionTrackingExample.ts","PortableProjectionV31.json","ProjectionTrackingSetup.md"]){
+  const rel='Projection/'+name;
+  assert(EXAMPLE_FILES.some(([target,source])=>target===rel&&source==='examples/installable/'+rel));
+  assert.deepEqual(fs.readFileSync(path.join(first.folder,rel)),fs.readFileSync(path.join(root,'examples/installable',rel)));
+ }
+ const projectionExample=path.join(first.folder,'Projection/ProjectionTrackingExample.ts');
+ const editedProjection=fs.readFileSync(projectionExample,'utf8')+'\n// project-owned projection edit\n';
+ fs.writeFileSync(projectionExample,editedProjection);fs.writeFileSync(projectionExample+'.meta','{"uuid":"projection-project-owned"}');
+ assert.equal(installSplineExamples({projectPath:project,extensionRoot:root}).updated,0);
+ assert.equal(fs.readFileSync(projectionExample,'utf8'),editedProjection);
+ assert.equal(fs.readFileSync(projectionExample+'.meta','utf8'),'{"uuid":"projection-project-owned"}');
+ assert(JSON.parse(fs.readFileSync(path.join(root,'tests/tsconfig.docs-examples.json'),'utf8')).include.includes('../examples/installable/Projection/ProjectionTrackingExample.ts'));
+ require('./projection-tracking-example-v2.test.cjs');
  assert(fs.readFileSync(path.join(first.folder,'Route/RouteControllerSetup.ts'),'utf8').includes('SplineRouteController'));
  assert(fs.readFileSync(path.join(first.folder,'Group/GroupControllerSetup.ts'),'utf8').includes('SplineGroupController'));
  assert(fs.readFileSync(path.join(first.folder,'Speed/SpeedProfileSetup.ts'),'utf8').includes('SplineSpeedProfile'));

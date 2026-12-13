@@ -302,3 +302,5 @@ In Edit Mode, **Compare Fixed Order** compares the sequential greedy plan with o
 With Show Gizmos enabled, Compare Fixed Order also caches a reachable recommendation for paged display. Previous / Next 8 Legs selects one window; the page label shows the global leg range. Only visible legs are revalidated at redraw, not the global optimum; over-budget or stale pages are suppressed. No Apply token or runtime movement.
 
 **Length Monitor:** standalone runtime Local/World scale comparison and V30 authoring fixture in `LengthMonitor/`. Attach `CocosSplinesLengthMonitorExampleV2` to an identity Node in Play; follow `LengthMonitorSetup.md` for the nine-step event oracle and native checklist. No Gallery enum change. Native NOT RUN.
+
+**Projection Tracking:** standalone Play-mode crossing/teleport/loss/reacquisition and follow-offset demo plus V31 portable fixture in `Projection/`. Attach `CocosSplinesProjectionTrackingExampleV2` to an identity Node; see `ProjectionTrackingSetup.md` for PT01–PT08 (NOT RUN). Separate marker Nodes; no Physics dependency or Gallery enum change.

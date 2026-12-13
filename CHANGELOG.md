@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add installable Projection Tracking demo and V31 fixture; update stale unsupported-schema regression to reject V32.
+
 - Add V31 portable Projector and Positioner settings and internal Node bindings with strict validation and transactional readback.
 
 - Visualize rejected local tracking candidates, accepted reacquisition and Positioner follow-distance connectors without committing runtime state.

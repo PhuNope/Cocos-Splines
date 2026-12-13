@@ -24,6 +24,7 @@
     "../examples/installable/Train/DynamicTrainExample.ts",
     "../examples/installable/Noise/NoiseRendererExample.ts",
     "../examples/installable/LengthMonitor/LengthMonitorExample.ts",
+    "../examples/installable/Projection/ProjectionTrackingExample.ts",
     "../examples/installable/Route/RouteControllerSetup.ts",
     "../examples/installable/Group/GroupControllerSetup.ts",
     "../examples/installable/Speed/SpeedProfileSetup.ts",
