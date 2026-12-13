@@ -975,6 +975,9 @@ export class SplineAnimate extends Component {
         });
     }
     private cancelTrafficWait():void{
+        // A cancelled mapped wait is no longer a lane admission hold.
+        // An active lane-change command owns its own blocked state.
+        if(this._trafficWait?.mappedWitness&&!this.laneTransition)this.laneChangeHeld=false;
         this._trafficWait=null;
         splineTrafficGate.cancelWait(this);
     }
@@ -1090,6 +1093,17 @@ export class SplineAnimate extends Component {
         if(mapped?!mapping:!this.laneTransferClear(source,progress,destination.link)){
             splineTrafficGate.cancelWait(this);this.laneChangeHeld=true;return false;
         }
+        if(mapped&&this.enableTrafficCapacity){
+            const {maxFollowers,trafficSignal}=destination.link;
+            if(!Number.isInteger(maxFollowers)||maxFollowers<0||maxFollowers>4096||
+               !Number.isInteger(this.trafficPriority)||this.trafficPriority<0||this.trafficPriority>10||
+               (trafficSignal!==JunctionTrafficSignal.Green&&trafficSignal!==JunctionTrafficSignal.Red&&
+                trafficSignal!==JunctionTrafficSignal.Yellow)){
+                // Invalid authoring must not retain a FIFO position or
+                // acquire a destination slot. Preserve the previous slot.
+                splineTrafficGate.cancelWait(this);this.laneChangeHeld=true;return false;
+            }
+        }
         if(!this.admitTraffic(junction,destination))return false;
         return {mapping};
     }
@@ -1141,16 +1155,18 @@ export class SplineAnimate extends Component {
         // Keep the source occupancy; explicit seek/restart can abandon it.
         if(wait.mappedWitness){
             const witness=wait.mappedWitness;
-            const entry=wait.junction.connections[wait.entryIndex];
-            const exit=wait.junction.connections[wait.exitIndex];
             let valid=false;
             try{
+                const entry=wait.junction.connections[wait.entryIndex];
+                const exit=wait.junction.connections[wait.exitIndex];
                 valid=this.enableLanePlacement&&wait.junction.enableLaneMapping&&
                     !!wait.junction.enabled&&SplineJunction.active.has(wait.junction)&&
                     this.source()===wait.source&&this._travelDirection===wait.direction&&
                     entry===witness.entry&&entry.spline===wait.source&&
                     Number.isFinite(entry.getProgress())&&Math.abs(entry.getProgress()-wait.progress)<=1e-6&&
                     exit===wait.link&&exit.spline===witness.exitSpline&&
+                    witness.exitSpline.enabled!==false&&witness.exitSpline.count>=2&&
+                    witness.exitSpline.node?.isValid!==false&&witness.exitSpline.node?.activeInHierarchy!==false&&
                     exit.getProgress()===witness.exitProgress;
             }catch{/* Invalid authored geometry remains held. */}
             if(!valid){
@@ -1183,6 +1199,9 @@ export class SplineAnimate extends Component {
         const link=wait.junction.connections[exitIndex];
         if(!link?.spline||link.spline.enabled===false||link.spline.node?.isValid===false||
             (this.junctionMode!==JunctionMode.ShortestRoute&&link!==wait.link)){
+            if(wait.mappedWitness){
+                splineTrafficGate.cancelWait(this);this.laneChangeHeld=true;return true;
+            }
             this.cancelTrafficWait();return false;
         }
         let destination={index:exitIndex,link};

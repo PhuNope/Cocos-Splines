@@ -2194,6 +2194,68 @@ try {
       assert(!guarded.isWaitingForTraffic);assert(!guarded.isLaneChangeBlocked);
       assert.equal(laneReaches,guardedReach);assert.equal(laneSwitches,guardedSwitch+1);
       guarded.onDisable();
+      // A previous real TrafficGate reservation survives all rejected
+      // mapped admissions; invalid settings lose FIFO priority, not occupancy.
+      const previousGate=new SplineJunction();previousGate.node=new Node('mapped-previous-gate');
+      const queued=laneFollower(.46,2);queued.laneCount=3;queued.setCurrentSpline(laneRoad,.46);
+      queued.junctionMode=JunctionMode.FirstOther;queued.enableTrafficCapacity=true;
+      queued.junctionOffsetBlendDistance=1;
+      assert(splineTrafficGate.move(queued,previousGate,0,1));
+      lj.setTrafficSignal(1,JunctionTrafficSignal.Red);queued.update(.25);
+      assert.equal(queued.trafficQueuePosition,1);
+      const queuedReach=laneReaches,queuedSwitch=laneSwitches;
+      const rejectEdit=(object,key,value)=>{
+        const original=object[key];object[key]=value;
+        try{
+          queued.update(.25);
+          assert(queued.isWaitingForTraffic);assert(queued.isLaneChangeBlocked);
+          assert.equal(queued.currentSpline,laneRoad);near(queued.currentProgress,.5);
+          assert.equal(queued.trafficQueuePosition,0);
+          assert.equal(splineTrafficGate.waiting(lj,1),0);
+          assert.equal(splineTrafficGate.count(lj,1),0);
+          assert.equal(splineTrafficGate.count(previousGate,0),1);
+          assert.equal(queued.trafficReservation.junction,previousGate);
+          assert.equal(splineHeadwayRegistry.get(queued).track,laneRoad);
+          assert.equal(splineHeadwayRegistry.get(queued).laneId,2);
+          assert.equal(laneReaches,queuedReach);assert.equal(laneSwitches,queuedSwitch);
+        }finally{object[key]=original;}
+        queued.update(.25);
+        assert(queued.isWaitingForTraffic);assert.equal(queued.trafficQueuePosition,1);
+      };
+      rejectEdit(laneDest,'enabled',false);
+      rejectEdit(laneDest,'count',1);
+      rejectEdit(laneDest.node,'isValid',false);
+      rejectEdit(lx,'maxFollowers',-1);
+      rejectEdit(queued,'trafficPriority',11);
+      rejectEdit(lx,'trafficSignal',99);
+      lj.setTrafficSignal(1,JunctionTrafficSignal.Green);queued.update(.25);
+      assert.equal(queued.currentSpline,laneDest);assert.equal(queued.currentLaneId,1);
+      assert.equal(splineTrafficGate.count(previousGate,0),0);
+      assert.equal(splineTrafficGate.count(lj,1),1);
+      assert.equal(queued.trafficReservation.junction,lj);
+      assert.equal(laneReaches,queuedReach);assert.equal(laneSwitches,queuedSwitch+1);
+      queued.onSplinePoolRelease();
+      assert.equal(queued.trafficReservation,null);assert.equal(splineTrafficGate.count(lj,1),0);
+      assert.equal(splineHeadwayRegistry.get(queued),null);assert.equal(splineProximityRegistry.get(queued),null);
+      assert.equal(queued.currentLaneCount,3);assert.equal(queued.currentLaneId,2);
+      assert(!queued.isWaitingForTraffic&&!queued.isLaneChangeBlocked);
+      queued.onDisable();
+      // Reverse abandons the mapped wait without releasing the prior slot;
+      // a subsequent explicit seek does release it.
+      const reverse=laneFollower(.46,2);reverse.laneCount=3;reverse.setCurrentSpline(laneRoad,.46);
+      reverse.junctionMode=JunctionMode.FirstOther;reverse.enableTrafficCapacity=true;
+      reverse.junctionOffsetBlendDistance=1;
+      assert(splineTrafficGate.move(reverse,previousGate,0,1));
+      lj.setTrafficSignal(1,JunctionTrafficSignal.Red);reverse.update(.25);
+      lx.maxFollowers=-1;reverse.update(.25);assert(reverse.isLaneChangeBlocked);
+      reverse.reverseTravel();
+      assert(!reverse.isWaitingForTraffic&&!reverse.isLaneChangeBlocked);
+      assert.equal(splineTrafficGate.count(previousGate,0),1);
+      assert.equal(splineTrafficGate.waiting(lj,1),0);
+      reverse.seek(.25);assert.equal(reverse.trafficReservation,null);
+      assert.equal(splineTrafficGate.count(previousGate,0),0);
+      reverse.onDisable();lx.maxFollowers=1;
+      lj.setTrafficSignal(1,JunctionTrafficSignal.Green);
       lj.enableLaneMapping=false;lj.laneMappings=[];le.laneCount=2;lx.laneWidth=3.5;lx.maxFollowers=0;
     }
     lj.onDisable();

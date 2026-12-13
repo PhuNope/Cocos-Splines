@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Retain mapped waits on invalid destination state; discard invalid traffic FIFO requests without releasing the previous slot, and clear cancelled mapped wait holds.
+
 - Guard mapped Junction waits against disabled mapping/placement and replaced, retargeted or moved links; preserve source occupancy and require fresh admission.
 
 - Integrate settled physical-lane follower Junction mapping with effective runtime layouts, destination clearance, traffic retry and offset blend.
