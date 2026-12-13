@@ -31,7 +31,7 @@ class MockTracking extends Component{
 class SplineProjector extends MockTracking{projectNow(){return this.evaluate(this.sourceNode);}}
 class SplinePositioner extends MockTracking{applyPosition(){return this.evaluate(this.followTarget)!==null;}}
 const cc={_decorator:{ccclass:()=>c=>c,property:()=>()=>{}},Component,Node,Vec3};
-const modules={SplineContainer:{SplineContainer},SplineKnot:{SplineKnot,TangentMode:{Linear:4}},SplineProjector:{SplineProjector},SplinePositioner:{SplinePositioner}};
+const modules={SplineContainer:{SplineContainer},SplineKnot:{SplineKnot,TangentMode:{Broken:4}},SplineProjector:{SplineProjector},SplinePositioner:{SplinePositioner}};
 const compiled=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS,experimentalDecorators:true},reportDiagnostics:true});
 assert.equal(compiled.diagnostics.length,0);
 let editor=true;const out={exports:{}};
@@ -43,6 +43,10 @@ try{
  demo.start();demo.start();assert.equal(demo.lastError,'');assert.equal(demo.node.children.length,2);
  const owned=demo.node.children[1],s=owned.children[0].component;
  assert(s.refreshed);assert.equal(s.node.children.length,4);
+ for(const [i,n] of s.node.children.entries()){
+  const k=root.authoring.knots[i];assert.equal(n.component.mode,k.mode);
+  for(const field of ['tangentIn','tangentOut'])assert.deepEqual([n.component[field].x,n.component[field].y,n.component[field].z],k[field]);
+ }
  const projector=owned.children.find(n=>n.name==='Projector').component,positioner=owned.children.find(n=>n.name==='Positioner').component;
  assert.equal(projector.spline,s);assert.equal(positioner.spline,s);assert.equal(projector.sourceNode,positioner.followTarget);
  assert.notEqual(projector.projectedNode,positioner.target);assert.equal(projector.autoProject,false);assert.equal(positioner.followOnUpdate,false);

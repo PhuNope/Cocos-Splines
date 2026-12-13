@@ -1021,6 +1021,85 @@ try {
     near(p.getProjectionSearchWindow().anchorT,.75,1e-6);
    }finally{globalThis.Gizmos3D=old;p.onDestroy();s.onDestroy();}
   }
+  // PT integration: parse the shipped V31 fixture, restore references with
+  // the real interop binder, run real Projector/Positioner and Bezier/arc math.
+  // Only the engine Node/TRS/frame layer is mocked; independent polyline oracle.
+  {
+   const {SplineProjector}=require(path.join(out,'Components','SplineProjector.js'));
+   const {SplinePositioner}=require(path.join(out,'Components','SplinePositioner.js'));
+   const {SplineContainer}=require(path.join(out,'Core','SplineContainer.js'));
+   const interop=require('../src/SplineJsonInterop');
+   const fixture=interop.parseSplineAuthoringGroupJSON(fs.readFileSync(path.join(root,'examples/installable/Projection/PortableProjectionV31.json'),'utf8'));
+   const row=fixture.roots[0],auth=row.authoring,points=auth.knots.map(k=>k.localTransform.position);
+   const vec=a=>new Vec3(...a),plain=a=>math.v(...a);
+   const lut=math.buildArcLUT(auth.knots.map(k=>({position:plain(k.localTransform.position),
+      tangentIn:plain(k.tangentIn),tangentOut:plain(k.tangentOut),mode:k.mode,tension:k.tension})),auth.closed,auth.samplesPerCurve);
+   const lens=points.slice(1).map((p,i)=>Math.hypot(...p.map((v,j)=>v-points[i][j])));
+   const total=lens.reduce((a,b)=>a+b,0);near(lut.total,total);
+   const pointAt=t=>{const i=Math.min(2,Math.floor(t*3)),u=t*3-i;return vec(points[i].map((a,j)=>a+(points[i+1][j]-a)*u));};
+   const distanceAt=t=>{const i=Math.min(2,Math.floor(t*3));return lens.slice(0,i).reduce((a,b)=>a+b,0)+lens[i]*(t*3-i);};
+   const atDistance=d=>{let i=0;d=Math.max(0,Math.min(total,d));while(i<2&&d>lens[i])d-=lens[i++];return pointAt((i+d/lens[i])/3);};
+   const nearVec=(a,b,eps=1e-4)=>{near(a.x,b.x,eps);near(a.y,b.y,eps);near(a.z,b.z,eps);};
+   const fromMath=p=>new Vec3(p.x,p.y,p.z);
+   const nodes=[new Node(row.name),...row.children.map(n=>new Node(n.name))];
+   const queries=[];
+   const spline={node:nodes[0],count:auth.knots.length,closed:auth.closed,reversed:auth.reversed,length:lut.total,
+    distanceAtT:t=>math.distanceAtParameter(lut,t),evaluateWorldPositionAtT:t=>fromMath(math.sample(lut.knots,auth.closed,t).position),
+    evaluateWorldPosition:p=>fromMath(math.sampleNormalizedDistance(lut,p).position),evaluateRotation:()=>new Quat(),
+    projectWorld(){throw Error('Unexpected legacy global projection');},
+    projectWorldInRange(w,a,b,n){queries.push([a,b]);return SplineContainer.prototype.projectWorldInRange.call(this,w,a,b,n);}};
+   const p=new SplineProjector(),f=new SplinePositioner();
+   p.node=f.node=nodes[0];nodes[0].components=[p,f];
+   const classOf=c=>c===p?'Splines.SplineProjector':c===f?'Splines.SplinePositioner':'unknown';
+   for(const c of [p,f]){
+    const record=row.components.find(r=>r.type===classOf(c));c.spline=spline;c.enabled=record.enabled;
+    for(const [key,value] of Object.entries(record.settings))c[key]=typeof value==='object'?new Vec3(value.x,value.y,value.z):value;
+    for(const [field,index] of Object.entries(record.nodeBindings))if(index!==null)
+     assert(interop.restorePortableSplineReference(nodes[0],nodes[index],record.type,classOf,field));
+   }
+   assert.equal(p.sourceNode,f.followTarget);assert.notEqual(p.projectedNode,f.target);
+   assert.equal(p.projectedNode,nodes[2]);assert.equal(f.target,nodes[3]);
+   p.notifyOnProject=true;
+   const events=[];p.AddOnProjectEvent(e=>events.push(e.t));
+   const qm=Quat.multiply,vt=Vec3.transformQuat,old=globalThis.Gizmos3D;
+   Quat.multiply=out=>out;Vec3.transformQuat=(out,v)=>Object.assign(out,v);
+   const steps=[[.12,false,'tracked'],[1/6,false,'tracked'],[.2,false,'tracked'],[.95,false,'lost'],[.95,true,'reacquired'],[.9,true,'tracked'],[.85,true,'tracked']];
+   let previous=.12,accepted=0;
+   try{
+    globalThis.Gizmos3D={beginColor(){},drawLine(){},drawSphere(){}};
+    for(const [t,reacquire,expected] of steps){
+     const world=pointAt(t);nearVec(spline.evaluateWorldPositionAtT(t),world);
+     nodes[1].setWorldPosition(world);p.trackingAutoReacquire=f.trackingAutoReacquire=reacquire;
+     const pp=nodes[2].worldPosition.clone(),fp=nodes[3].worldPosition.clone(),n=events.length;
+     const beforeP=p.lastTrackingOutcome,beforeF=f.lastTrackingOutcome;
+     const windows=[p.getProjectionSearchWindow(),f.getProjectionSearchWindow()];
+     for(const w of windows)near(w.anchorT,previous,1e-5);
+     // Inspect before committing: same decision and no mutation or extra fallback.
+     queries.length=0;const pd=p.queryTrackingDecision(spline,nodes[1],world),fd=f.queryFollowProjectionGuide();
+     assert.equal(pd.outcome,expected);assert.equal(fd.decision.outcome,expected);
+     assert.equal(queries.length,expected==='reacquired'?4:2);
+     p.onDrawGizmosSelected();f.onDrawGizmosSelected();
+     assert.equal(events.length,n);assert.equal(p.lastTrackingOutcome,beforeP);assert.equal(f.lastTrackingOutcome,beforeF);
+     assert.deepEqual(p.getProjectionSearchWindow(),windows[0]);assert.deepEqual(f.getProjectionSearchWindow(),windows[1]);
+     nearVec(nodes[2].worldPosition,pp);nearVec(nodes[3].worldPosition,fp);
+     queries.length=0;const hit=p.projectNow(),ok=f.applyPosition();
+     assert.equal(p.lastTrackingOutcome,expected);assert.equal(f.lastTrackingOutcome,expected);
+     assert.equal(queries.length,expected==='reacquired'?4:2);
+     if(expected==='lost'){
+      assert.equal(hit,null);assert.equal(ok,false);assert.equal(p.lastProjection,null);
+      assert.equal(events.length,n);nearVec(nodes[2].worldPosition,pp);nearVec(nodes[3].worldPosition,fp);
+     }else{
+      assert(hit&&ok);near(hit.t,t,1e-6);near(hit.distance,distanceAt(t),1e-4);
+      nearVec(nodes[2].worldPosition,world);nearVec(nodes[3].worldPosition,atDistance(distanceAt(t)+1));
+      assert.equal(events.length,++accepted);previous=t;
+     }
+     for(const c of [p,f])near(c.getProjectionSearchWindow().anchorT,previous,1e-5);
+    }
+    assert.equal(accepted,6);assert.equal(nodes[0].events.filter(e=>e.name==='spline-project').length,6);
+    p.resetProjectionTracking();f.resetProjectionTracking();
+    for(const c of [p,f]){assert.equal(c.lastTrackingOutcome,'idle');near(c.getProjectionSearchWindow().anchorT,.12);}
+   }finally{globalThis.Gizmos3D=old;Quat.multiply=qm;Vec3.transformQuat=vt;p.onDestroy();f.onDestroy();}
+  }
   // Editor preview uses distance and does not dispatch gameplay events.
   env.EDITOR_NOT_IN_PREVIEW=true;
   const scrubbing=new SplineAnimate();scrubbing.node=new Node('Scrubber');scrubbing.target=new Node('PreviewCar');scrubbing.spline=a;

@@ -12,7 +12,7 @@ Install via **Cocos Splines → Install Examples**. Attach `CocosSplinesProjecti
 | 5 | .90 | on | tracked |
 | 6 | .85 | on | tracked |
 
-The open four-knot linear path crosses itself at T=1/6 and 5/6. Seed .12, half-width .08 and max world separation .5; follow offset +1 local unit. One step per interval, no replay. Check Console for [ProjectionExample]; lastError must remain empty. Nonidentity host transforms can change the world separation oracle.
+The open four-knot path uses Broken handles at one third of each edge, matching the portable fixture with linear geometric T. It crosses itself at T=1/6 and 5/6. Seed .12, half-width .08 and max world separation .5; follow offset +1 local unit. One step per interval, no replay. Check Console for [ProjectionExample]; lastError must remain empty. Nonidentity host transforms can change the world separation oracle.
 
 ## Manual portable fixture
 
@@ -31,4 +31,4 @@ Select a Spline Container in an editable Scene, open Spline Authoring Group JSON
 | PT07 | Save/reopen, Undo/Redo and V31 re-export preserve values and references. |
 | PT08 | Disable/destroy demo and leave Play; no duplicate owned runtime tree or Physics warnings. |
 
-Headless test validates fixture and scripted orchestration; actual engine geometry, native display and lifecycle require Creator 3.8.8 verification.
+Headless tests validate fixture, scripted orchestration and an integrated run of the real projection components, interop binding helper and Bezier/arc math against an independent polyline oracle. Cocos Node/TRS/frame and Gizmos backend remain mocks; native display, serialization and lifecycle require Creator 3.8.8 verification.

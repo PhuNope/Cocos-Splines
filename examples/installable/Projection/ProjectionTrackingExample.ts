@@ -38,13 +38,18 @@ export class CocosSplinesProjectionTrackingExampleV2 extends Component{
             const root=new Node('Projection Tracking Example (runtime)');root.active=false;this.root=root;root.setParent(this.node);
             const s=this.child(root,'Crossing Spline').addComponent(SplineContainer);this.spline=s;
             for(const [i,[x,y]] of POINTS.entries()){
-                const k=this.child(s.node,'Knot '+i,new Vec3(x,y,0)).addComponent(SplineKnot);k.mode=TangentMode.Linear;
+                const k=this.child(s.node,'Knot '+i,new Vec3(x,y,0)).addComponent(SplineKnot);
+                // Match the portable fixture exactly: broken handles at 1/3
+                // of each edge yield linear geometric T, not eased linear mode.
+                const prev=POINTS[Math.max(0,i-1)],next=POINTS[Math.min(POINTS.length-1,i+1)];
+                k.mode=TangentMode.Broken;k.tangentIn=new Vec3((prev[0]-x)/3,(prev[1]-y)/3,0);
+                k.tangentOut=new Vec3((next[0]-x)/3,(next[1]-y)/3,0);
             }
             s.refresh();
             const source=this.child(root,'Source');this.source=source;
             source.setWorldPosition(s.evaluateWorldPositionAtT(STEPS[0].t));
             const p=this.child(root,'Projector').addComponent(SplineProjector);this.projector=p;
-            p.spline=s;p.sourceNode=source;p.projectedNode=this.child(root,'Projection Marker');p.snapToSpline=true;p.autoProject=false;
+            p.spline=s;p.sourceNode=source;p.projectedNode=this.child(root,'Projection Marker');p.snapToSpline=true;p.autoProject=false;p.alignToSpline=false;
             const f=this.child(root,'Positioner').addComponent(SplinePositioner);this.positioner=f;
             f.spline=s;f.followTarget=source;f.target=this.child(root,'Follow Marker');f.followDistance=1;f.followOnUpdate=false;f.alignToSpline=false;
             for(const c of [p,f]){

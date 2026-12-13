@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Fix V31 Editor component mock registration and add fixture-backed Projection integration QA with matching demo tangent parameterization and Node readback rollback.
+
 - Add installable Projection Tracking demo and V31 fixture; update stale unsupported-schema regression to reject V32.
 
 - Add V31 portable Projector and Positioner settings and internal Node bindings with strict validation and transactional readback.
