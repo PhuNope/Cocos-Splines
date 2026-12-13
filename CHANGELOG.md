@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Visualize rejected local tracking candidates, accepted reacquisition and Positioner follow-distance connectors without committing runtime state.
+
 - Add opt-in selected local projection window and anchor Gizmos to Projector and Positioner.
 
 - Guard optional Physics 3D Collider decorator metadata and direct constructor calls when Creator feature cropping removes Physics 3D, including installed Population Graph setup.

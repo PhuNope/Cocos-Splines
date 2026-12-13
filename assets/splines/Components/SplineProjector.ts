@@ -94,8 +94,12 @@ export class SplineProjector extends Component {
     }
     /** Read-only next candidate, including optional reacquisition. No anchor/outcome/event changes. */
     public queryTrackingProjection(spline:SplineContainer,source:Node,worldPoint:Vec3):TrackingHit|null{
-        try{return this.decideTracking(this.trackingContext(spline,source),worldPoint).hit;}
-        catch{return null;}
+        return this.queryTrackingDecision(spline,source,worldPoint).hit;
+    }
+    /** Candidate for diagnostics, not the last committed tracking outcome. */
+    public queryTrackingDecision(spline:SplineContainer,source:Node,worldPoint:Vec3):TrackingDecision{
+        try{return this.decideTracking(this.trackingContext(spline,source),worldPoint);}
+        catch{return {outcome:'invalid',hit:null};}
     }
     /** Explicit reseed on next evaluation, without sampling, moving or dispatching. */
     public resetProjectionTracking():void{

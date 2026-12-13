@@ -1,6 +1,6 @@
 import {Vec3,Color} from 'cc';
 import type {Node} from 'cc';
-import type {ProjectionSearchWindow} from '../Core/SplineProjectionPolicy';
+import type {ProjectionSearchWindow,TrackingDecision} from '../Core/SplineProjectionPolicy';
 import type {SplineContainer} from '../Core/SplineContainer';
 
 /** Editor-only guards. Missing backends and malformed geometry are
@@ -61,4 +61,27 @@ export function drawProjectionSearchWindow(owner:Node,spline:SplineContainer,w:P
         for(const p of endpoints)g.drawSphere(owner,p,.09,false,8,6);
         if(anchor){g.beginColor?.(owner,new Color(65,180,255,255));g.drawSphere(owner,anchor,.12,false,8,6);}
     }catch{/* Optional guide only. */}
+}
+
+/** Draw the current read-only decision, not a committed tracking event.
+ * Red shows the rejected LOCAL candidate even if a global search also failed.
+ * Violet shows an accepted full-range reacquisition. Invalid data draws nothing. */
+export function drawProjectionCandidate(owner:Node,source:Vec3,decision:TrackingDecision,placement?:Vec3):void{
+    const g=getGizmoBackend('3D',['drawLine','drawSphere']);
+    if(!g||!finiteGizmoPoint(source)||decision.outcome==='invalid')return;
+    const hit=decision.outcome==='lost'?decision.rejectedLocal:decision.hit;
+    if(!finiteGizmoPoint(hit.worldPosition))return;
+    const from=copyGizmoPoint(source),to=copyGizmoPoint(hit.worldPosition);
+    const color=decision.outcome==='lost'?new Color(245,95,115,255):
+        decision.outcome==='reacquired'?new Color(195,120,255,255):new Color(255,180,65,255);
+    if(typeof g.beginColor==='function')g.beginColor(owner,color);
+    g.drawLine(owner,from,to);g.drawSphere(owner,to,.14,false,8,6);
+    if(decision.hit&&finiteGizmoPoint(placement)){
+        const end=copyGizmoPoint(placement);
+        if(end.x!==to.x||end.y!==to.y||end.z!==to.z){
+            // Straight visual connector, not an arc-distance measurement.
+            if(typeof g.beginColor==='function')g.beginColor(owner,new Color(87,235,190,255));
+            g.drawLine(owner,copyGizmoPoint(to),end);
+        }
+    }
 }

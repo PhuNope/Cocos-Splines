@@ -6,7 +6,7 @@ export type SplineProjectionTrackingOutcome='idle'|'tracked'|'lost'|'reacquired'
 export type TrackingHit=ReturnType<SplineContainer['projectWorldInRange']>;
 export type TrackingDecision=
     {outcome:'tracked';hit:TrackingHit}|{outcome:'reacquired';hit:TrackingHit}|
-    {outcome:'lost';hit:null}|{outcome:'invalid';hit:null};
+    {outcome:'lost';hit:null;rejectedLocal:TrackingHit}|{outcome:'invalid';hit:null};
 export interface TrackingContext{
     spline:SplineContainer;source:Node;seed:number;halfWidth:number;closed:boolean;reversed:boolean;count:number;
     editor:boolean;anchor:number;
@@ -40,11 +40,11 @@ export function decideTracking(c:TrackingContext,worldPoint:Vec3,samples:number,
         const local=queryBoundedProjection(c.spline,worldPoint,w.startT,w.endT,samples);
         if(!local)return {outcome:'invalid',hit:null};
         if(limit===0||Math.sqrt(local.squaredDistance)<=limit)return {outcome:'tracked',hit:local};
-        if(!autoReacquire||(w.startT===0&&w.endT===1))return {outcome:'lost',hit:null};
+        if(!autoReacquire||(w.startT===0&&w.endT===1))return {outcome:'lost',hit:null,rejectedLocal:local};
         const global=queryBoundedProjection(c.spline,worldPoint,0,1,samples);
         if(!global)return {outcome:'invalid',hit:null};
         return Math.sqrt(global.squaredDistance)<=limit?
-            {outcome:'reacquired',hit:global}:{outcome:'lost',hit:null};
+            {outcome:'reacquired',hit:global}:{outcome:'lost',hit:null,rejectedLocal:local};
     }catch{return {outcome:'invalid',hit:null};}
 }
 

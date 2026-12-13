@@ -5,7 +5,7 @@ import {SplinePositionerGizmos} from '../Editor/SplinePositionerGizmos';
 import { SplineContainer } from '../Core/SplineContainer';
 import { SplinePositionMode, toNormalizedDistance } from '../Core/SplinePosition';
 import {queryBoundedProjection,resolveTrackingContext,decideTracking,describeProjectionSearchWindow} from '../Core/SplineProjectionPolicy';
-import type {TrackingContext,SplineProjectionTrackingOutcome,TrackingHit} from '../Core/SplineProjectionPolicy';
+import type {TrackingContext,SplineProjectionTrackingOutcome,TrackingHit,TrackingDecision} from '../Core/SplineProjectionPolicy';
 const {ccclass,property,menu,executeInEditMode}=_decorator;
 Enum(SplinePositionMode);
 /** Dreamteck-inspired non-animated placement. No follower clock or junction switching.
@@ -83,17 +83,40 @@ export class SplinePositioner extends Component {
             }else projected=queryBoundedProjection(spline,source.worldPosition,this.rangeStartT,this.rangeEndT,this.projectionSamples);
             if(!projected)return reject();
         }else projected=spline.projectWorld(source.worldPosition);
-        const length=spline.length;
-        if(bounded&&(!Number.isFinite(length)||length<0||!Number.isFinite(this.followDistance)))return reject();
-        let result=0;
-        if(length>1e-8){
-            let d=projected.distance+this.followDistance;
-            if(bounded&&!Number.isFinite(d))return reject();
-            if(this.wrapClosed&&spline.closed)d=((d%length)+length)%length;
-            result=Math.max(0,Math.min(1,d/length));
-        }
+        const result=this.followProgress(spline,projected,bounded);
+        if(bounded&&!Number.isFinite(result))return reject();
         if(commit&&context){this._tracking={...context,anchor:projected.t};this._trackingOutcome=outcome;}
         return result;
+    }
+    private followProgress(spline:SplineContainer,projected:TrackingHit,bounded:boolean):number{
+        const length=spline.length;
+        if(bounded&&(!Number.isFinite(length)||length<0||!Number.isFinite(this.followDistance)))return NaN;
+        if(length<=1e-8||!(length>1e-8))return 0;
+        let d=projected.distance+this.followDistance;
+        if(bounded&&!Number.isFinite(d))return NaN;
+        if(this.wrapClosed&&spline.closed)d=((d%length)+length)%length;
+        return Math.max(0,Math.min(1,d/length));
+    }
+    /** One read-only opt-in query for selected Gizmos; progress includes local
+     * follow offset, but the decision's hit is the un-offset projection. */
+    public queryFollowProjectionGuide():{decision:TrackingDecision;progress:number}{
+        const invalid=():{decision:TrackingDecision;progress:number}=>({decision:{outcome:'invalid',hit:null},progress:NaN});
+        try{
+            const spline=this.getSpline(),source=this.followTarget;
+            if(!spline||!source?.isValid||source.activeInHierarchy===false||
+               (!this.continuousTracking&&!this.useProjectionRange))return invalid();
+            let decision:TrackingDecision;
+            if(this.continuousTracking){
+                const context=resolveTrackingContext(this._tracking,spline,source,this.trackingSeedT,this.trackingHalfWidthT,EDITOR_NOT_IN_PREVIEW);
+                decision=decideTracking(context,source.worldPosition,this.projectionSamples,this.trackingMaxSeparation,this.trackingAutoReacquire);
+            }else{
+                const hit=queryBoundedProjection(spline,source.worldPosition,this.rangeStartT,this.rangeEndT,this.projectionSamples);
+                decision=hit?{outcome:'tracked',hit}:{outcome:'invalid',hit:null};
+            }
+            if(!decision.hit)return {decision,progress:NaN};
+            const progress=this.followProgress(spline,decision.hit,true);
+            return Number.isFinite(progress)?{decision,progress}:invalid();
+        }catch{return invalid();}
     }
     private resetProjectionTrackingState():void{this._tracking=null;this._trackingOutcome='idle';}
     /** Updates Target transform; in Editor call only with preview enabled or explicitly from code. */

@@ -984,6 +984,43 @@ try {
     p.rangeStartT=NaN;assert.equal(p.getProjectionSearchWindow(),null);
    }finally{globalThis.Gizmos3D=old;p.onDestroy();s.onDestroy();}
   }
+  // Selected tracking decision guide: red rejected local candidate,
+  // violet reacquisition, green follow-offset connector; no commits.
+  {
+   const {SplineProjector}=require(path.join(out,'Components','SplineProjector.js'));
+   const {SplinePositioner}=require(path.join(out,'Components','SplinePositioner.js'));
+   const {SplineContainer}=require(path.join(out,'Core','SplineContainer.js'));
+   const p=new SplineProjector();p.node=new Node('DecisionProjector');
+   const s=new SplinePositioner();s.node=new Node('DecisionPositioner');s.followTarget=p.node;
+   const q=[],draws=[],old=globalThis.Gizmos3D;
+   let fail=false;
+   const spline={node:new Node('DecisionRoad'),count:2,closed:false,reversed:false,length:16,
+    distanceAtT:t=>16*t,evaluateWorldPositionAtT:t=>new Vec3(16*t,0,0),
+    evaluateWorldPosition:t=>new Vec3(16*t,0,0),
+    projectWorldInRange(w,a,b,n){q.push([a,b]);if(fail)throw Error('invalid geometry');return SplineContainer.prototype.projectWorldInRange.call(this,w,a,b,n);}};
+   for(const c of [p,s]){c.spline=spline;c.continuousTracking=true;c.trackingSeedT=.25;c.trackingHalfWidthT=.125;
+    c.trackingMaxSeparation=1;c.showProjectionRangeGizmos=true;}
+   p.node.worldPosition=new Vec3(12,0,0);s.followDistance=1;
+   const rgb=(l,r,g,b)=>l.color.r===r&&l.color.g===g&&l.color.b===b;
+   try{
+    globalThis.Gizmos3D={beginColor(owner,color){this.color=color;},drawLine(owner,a,b){draws.push({a,b,color:this.color});},drawSphere(){}};
+    for(const c of [p,s]){
+     draws.length=q.length=0;c.onDrawGizmosSelected();assert.equal(q.length,1);
+     const red=draws.filter(l=>rgb(l,245,95,115));assert.equal(red.length,1);near(red[0].a.x,12);near(red[0].b.x,6);
+     assert.equal(c.lastTrackingOutcome,'idle');near(c.getProjectionSearchWindow().anchorT,.25);
+     c.trackingAutoReacquire=true;draws.length=q.length=0;c.onDrawGizmosSelected();assert.equal(q.length,2);
+     const violet=draws.filter(l=>rgb(l,195,120,255));assert.equal(violet.length,1);near(violet[0].b.x,12,1e-5);
+     assert.equal(c.lastTrackingOutcome,'idle');near(c.getProjectionSearchWindow().anchorT,.25);
+     const offset=draws.filter(l=>rgb(l,87,235,190));assert.equal(offset.length,c===s?1:0);
+     if(c===s){near(offset[0].a.x,12,1e-5);near(offset[0].b.x,13,1e-5);}
+     fail=true;draws.length=q.length=0;c.onDrawGizmosSelected();assert.equal(q.length,1);
+     assert.equal(draws.length,32,'only local window when invalid');fail=false;
+    }
+    assert.equal(p.lastProjection,null);assert.equal(p.node.events.length,0);
+    near(p.projectNow().t,.75,1e-6);assert.equal(p.lastTrackingOutcome,'reacquired');
+    near(p.getProjectionSearchWindow().anchorT,.75,1e-6);
+   }finally{globalThis.Gizmos3D=old;p.onDestroy();s.onDestroy();}
+  }
   // Editor preview uses distance and does not dispatch gameplay events.
   env.EDITOR_NOT_IN_PREVIEW=true;
   const scrubbing=new SplineAnimate();scrubbing.node=new Node('Scrubber');scrubbing.target=new Node('PreviewCar');scrubbing.spline=a;
