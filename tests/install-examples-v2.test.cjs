@@ -76,6 +76,18 @@ try {
  assert.equal(fs.readFileSync(projectionExample+'.meta','utf8'),'{"uuid":"projection-project-owned"}');
  assert(JSON.parse(fs.readFileSync(path.join(root,'tests/tsconfig.docs-examples.json'),'utf8')).include.includes('../examples/installable/Projection/ProjectionTrackingExample.ts'));
  require('./projection-tracking-example-v2.test.cjs');
+ for(const name of ["LaneMappingExample.ts","PortableLaneMappingV32.json","LaneMappingSetup.md"]){
+   const rel='Traffic/'+name;
+   assert(EXAMPLE_FILES.some(([target,source])=>target===rel&&source==='examples/installable/'+rel));
+   assert.deepEqual(fs.readFileSync(path.join(first.folder,rel)),fs.readFileSync(path.join(root,'examples/installable',rel)));
+ }
+ assert(JSON.parse(fs.readFileSync(path.join(root,'tests/tsconfig.docs-examples.json'),'utf8')).include.includes('../examples/installable/Traffic/LaneMappingExample.ts'));
+ const mappingPath=path.join(first.folder,'Traffic/LaneMappingExample.ts'),editedMapping=fs.readFileSync(mappingPath,'utf8')+'\n// project-owned mapping edit\n';
+ fs.writeFileSync(mappingPath,editedMapping);fs.writeFileSync(mappingPath+'.meta','{"uuid":"lane-project-owned"}');
+ assert.equal(installSplineExamples({projectPath:project,extensionRoot:root}).updated,0);
+ assert.equal(fs.readFileSync(mappingPath,'utf8'),editedMapping);
+ assert.equal(fs.readFileSync(mappingPath+'.meta','utf8'),'{"uuid":"lane-project-owned"}');
+ require('./lane-mapping-example-v2.test.cjs');
  assert(fs.readFileSync(path.join(first.folder,'Route/RouteControllerSetup.ts'),'utf8').includes('SplineRouteController'));
  assert(fs.readFileSync(path.join(first.folder,'Group/GroupControllerSetup.ts'),'utf8').includes('SplineGroupController'));
  assert(fs.readFileSync(path.join(first.folder,'Speed/SpeedProfileSetup.ts'),'utf8').includes('SplineSpeedProfile'));

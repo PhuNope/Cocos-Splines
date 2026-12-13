@@ -1,0 +1,582 @@
+{
+  "format": "cocos-splines/authoring-group",
+  "version": 32,
+  "space": "parent-local",
+  "roots": [
+    {
+      "name": "A - 3 lanes",
+      "kind": "spline",
+      "authoring": {
+        "format": "cocos-splines/authoring",
+        "version": 1,
+        "space": "container-local",
+        "dimension": 0,
+        "closed": false,
+        "reversed": false,
+        "samplesPerCurve": 32,
+        "localTransform": {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "knots": [
+          {
+            "localTransform": {
+              "position": [
+                0,
+                0,
+                0
+              ],
+              "rotation": [
+                0,
+                0,
+                0,
+                1
+              ],
+              "scale": [
+                1,
+                1,
+                1
+              ]
+            },
+            "mode": 4,
+            "tension": 0.3333333333333333,
+            "tangentsInKnotSpace": false,
+            "tangentIn": [
+              0,
+              0,
+              0
+            ],
+            "tangentOut": [
+              0,
+              0,
+              3.3333333333333335
+            ],
+            "editTangentHandles": false,
+            "handleIn": null,
+            "handleOut": null,
+            "resolved": {
+              "position": [
+                0,
+                0,
+                0
+              ],
+              "tangentIn": [
+                0,
+                0,
+                0
+              ],
+              "tangentOut": [
+                0,
+                0,
+                3.3333333333333335
+              ]
+            }
+          },
+          {
+            "localTransform": {
+              "position": [
+                0,
+                0,
+                10
+              ],
+              "rotation": [
+                0,
+                0,
+                0,
+                1
+              ],
+              "scale": [
+                1,
+                1,
+                1
+              ]
+            },
+            "mode": 4,
+            "tension": 0.3333333333333333,
+            "tangentsInKnotSpace": false,
+            "tangentIn": [
+              0,
+              0,
+              -3.3333333333333335
+            ],
+            "tangentOut": [
+              0,
+              0,
+              0
+            ],
+            "editTangentHandles": false,
+            "handleIn": null,
+            "handleOut": null,
+            "resolved": {
+              "position": [
+                0,
+                0,
+                10
+              ],
+              "tangentIn": [
+                0,
+                0,
+                -3.3333333333333335
+              ],
+              "tangentOut": [
+                0,
+                0,
+                0
+              ]
+            }
+          }
+        ]
+      },
+      "children": [],
+      "components": []
+    },
+    {
+      "name": "B - 4 lanes",
+      "kind": "spline",
+      "authoring": {
+        "format": "cocos-splines/authoring",
+        "version": 1,
+        "space": "container-local",
+        "dimension": 0,
+        "closed": false,
+        "reversed": false,
+        "samplesPerCurve": 32,
+        "localTransform": {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "knots": [
+          {
+            "localTransform": {
+              "position": [
+                0,
+                0,
+                5
+              ],
+              "rotation": [
+                0,
+                0,
+                0,
+                1
+              ],
+              "scale": [
+                1,
+                1,
+                1
+              ]
+            },
+            "mode": 4,
+            "tension": 0.3333333333333333,
+            "tangentsInKnotSpace": false,
+            "tangentIn": [
+              0,
+              0,
+              0
+            ],
+            "tangentOut": [
+              0,
+              0,
+              3.3333333333333335
+            ],
+            "editTangentHandles": false,
+            "handleIn": null,
+            "handleOut": null,
+            "resolved": {
+              "position": [
+                0,
+                0,
+                5
+              ],
+              "tangentIn": [
+                0,
+                0,
+                0
+              ],
+              "tangentOut": [
+                0,
+                0,
+                3.3333333333333335
+              ]
+            }
+          },
+          {
+            "localTransform": {
+              "position": [
+                0,
+                0,
+                15
+              ],
+              "rotation": [
+                0,
+                0,
+                0,
+                1
+              ],
+              "scale": [
+                1,
+                1,
+                1
+              ]
+            },
+            "mode": 4,
+            "tension": 0.3333333333333333,
+            "tangentsInKnotSpace": false,
+            "tangentIn": [
+              0,
+              0,
+              -3.3333333333333335
+            ],
+            "tangentOut": [
+              0,
+              0,
+              0
+            ],
+            "editTangentHandles": false,
+            "handleIn": null,
+            "handleOut": null,
+            "resolved": {
+              "position": [
+                0,
+                0,
+                15
+              ],
+              "tangentIn": [
+                0,
+                0,
+                -3.3333333333333335
+              ],
+              "tangentOut": [
+                0,
+                0,
+                0
+              ]
+            }
+          }
+        ]
+      },
+      "children": [],
+      "components": []
+    },
+    {
+      "name": "C - 2 lanes",
+      "kind": "spline",
+      "authoring": {
+        "format": "cocos-splines/authoring",
+        "version": 1,
+        "space": "container-local",
+        "dimension": 0,
+        "closed": false,
+        "reversed": false,
+        "samplesPerCurve": 32,
+        "localTransform": {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "knots": [
+          {
+            "localTransform": {
+              "position": [
+                0,
+                0,
+                10
+              ],
+              "rotation": [
+                0,
+                0,
+                0,
+                1
+              ],
+              "scale": [
+                1,
+                1,
+                1
+              ]
+            },
+            "mode": 4,
+            "tension": 0.3333333333333333,
+            "tangentsInKnotSpace": false,
+            "tangentIn": [
+              0,
+              0,
+              0
+            ],
+            "tangentOut": [
+              0,
+              0,
+              3.3333333333333335
+            ],
+            "editTangentHandles": false,
+            "handleIn": null,
+            "handleOut": null,
+            "resolved": {
+              "position": [
+                0,
+                0,
+                10
+              ],
+              "tangentIn": [
+                0,
+                0,
+                0
+              ],
+              "tangentOut": [
+                0,
+                0,
+                3.3333333333333335
+              ]
+            }
+          },
+          {
+            "localTransform": {
+              "position": [
+                0,
+                0,
+                20
+              ],
+              "rotation": [
+                0,
+                0,
+                0,
+                1
+              ],
+              "scale": [
+                1,
+                1,
+                1
+              ]
+            },
+            "mode": 4,
+            "tension": 0.3333333333333333,
+            "tangentsInKnotSpace": false,
+            "tangentIn": [
+              0,
+              0,
+              -3.3333333333333335
+            ],
+            "tangentOut": [
+              0,
+              0,
+              0
+            ],
+            "editTangentHandles": false,
+            "handleIn": null,
+            "handleOut": null,
+            "resolved": {
+              "position": [
+                0,
+                0,
+                20
+              ],
+              "tangentIn": [
+                0,
+                0,
+                -3.3333333333333335
+              ],
+              "tangentOut": [
+                0,
+                0,
+                0
+              ]
+            }
+          }
+        ]
+      },
+      "children": [],
+      "components": []
+    },
+    {
+      "name": "J1 - shift and merge",
+      "kind": "group",
+      "localTransform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "children": [],
+      "components": [
+        {
+          "type": "Splines.SplineJunction",
+          "enabled": true,
+          "settings": {
+            "enableLaneMapping": true
+          },
+          "arrays": {
+            "connections": [
+              {
+                "splineIndex": 0,
+                "positionMode": 0,
+                "progress": 0.5,
+                "distance": 0,
+                "maxFollowers": 0,
+                "trafficSignal": 0,
+                "exitDirection": 0,
+                "laneCount": 3,
+                "laneWidth": 3.5
+              },
+              {
+                "splineIndex": 1,
+                "positionMode": 0,
+                "progress": 0,
+                "distance": 0,
+                "maxFollowers": 1,
+                "trafficSignal": 0,
+                "exitDirection": 0,
+                "laneCount": 4,
+                "laneWidth": 4
+              }
+            ],
+            "laneMappings": [
+              {
+                "entryIndex": 0,
+                "exitIndex": 1,
+                "fromLane": 0,
+                "toLane": 2
+              },
+              {
+                "entryIndex": 0,
+                "exitIndex": 1,
+                "fromLane": 1,
+                "toLane": 3
+              },
+              {
+                "entryIndex": 0,
+                "exitIndex": 1,
+                "fromLane": 2,
+                "toLane": 3
+              }
+            ]
+          },
+          "splineIndex": null
+        }
+      ]
+    },
+    {
+      "name": "J2 - reverse pair",
+      "kind": "group",
+      "localTransform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "children": [],
+      "components": [
+        {
+          "type": "Splines.SplineJunction",
+          "enabled": true,
+          "settings": {
+            "enableLaneMapping": true
+          },
+          "arrays": {
+            "connections": [
+              {
+                "splineIndex": 1,
+                "positionMode": 0,
+                "progress": 0.5,
+                "distance": 0,
+                "maxFollowers": 0,
+                "trafficSignal": 0,
+                "exitDirection": 0,
+                "laneCount": 4,
+                "laneWidth": 4
+              },
+              {
+                "splineIndex": 2,
+                "positionMode": 0,
+                "progress": 0,
+                "distance": 0,
+                "maxFollowers": 1,
+                "trafficSignal": 0,
+                "exitDirection": 0,
+                "laneCount": 2,
+                "laneWidth": 3
+              }
+            ],
+            "laneMappings": [
+              {
+                "entryIndex": 0,
+                "exitIndex": 1,
+                "fromLane": 2,
+                "toLane": 1
+              },
+              {
+                "entryIndex": 0,
+                "exitIndex": 1,
+                "fromLane": 3,
+                "toLane": 0
+              }
+            ]
+          },
+          "splineIndex": null
+        }
+      ]
+    }
+  ]
+}

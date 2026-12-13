@@ -71,6 +71,10 @@ To inspect/edit the actual Graph interactively, add a persistent **Splines → P
 
 The gallery creates nodes only in **Play mode**; the generated nodes are ephemeral and not saved in your scene. To save editable examples permanently, use the extension's menu/Inspector actions to create spline nodes in Edit Mode and reconstruct the chosen setup.
 
+## Lane Mapping runtime and Portable V32 example
+
+Install **Traffic/LaneMappingExample.ts**, add `CocosSplinesLaneMappingExampleV2` to an empty scene node and Play. Switch Active Pair to compare active remap with settled merge, observe red/green admission and two waypoint routing in the Console. Import **Traffic/PortableLaneMappingV32.json** separately in Edit Mode to inspect mapping Gizmos and test V32 round-trip. See **Traffic/LaneMappingSetup.md** (LM01–LM10, native NOT RUN). No Gallery enum change.
+
 ## Additional feature-specific scripts
 
 These scripts demonstrate serialized-component workflows where you provide references in the Inspector:

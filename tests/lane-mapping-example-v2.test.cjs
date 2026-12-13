@@ -1,0 +1,17 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),ts=require('typescript');
+const dir=path.join(__dirname,'../examples/installable/Traffic');
+const interop=require('../src/SplineJsonInterop');
+const text=fs.readFileSync(path.join(dir,'PortableLaneMappingV32.json'),'utf8');
+const model=interop.parseSplineAuthoringGroupJSON(text);
+assert.equal(model.version,32);assert.equal(model.roots.length,5);
+assert(interop.assertAuthoringGroupParity(model,interop.parseSplineAuthoringGroupJSON(interop.serializeSplineAuthoringGroupJSON(model))));
+assert.deepEqual(interop.collectPortableAssetReferences(model),[]);
+const junctions=model.roots.filter(n=>n.kind==='group').map(n=>n.components[0]);
+assert.deepEqual(junctions.map(c=>c.arrays.connections.map(l=>[l.splineIndex,l.laneCount,l.laneWidth])),[[[0,3,3.5],[1,4,4]],[[1,4,4],[2,2,3]]]);
+assert.deepEqual(junctions.map(c=>c.arrays.laneMappings.map(l=>[l.fromLane,l.toLane])),[[[0,2],[1,3],[2,3]],[[2,1],[3,0]]]);
+const source=fs.readFileSync(path.join(dir,'LaneMappingExample.ts'),'utf8');
+const result=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS,experimentalDecorators:true},reportDiagnostics:true});
+assert.equal(result.diagnostics.length,0);
+assert(fs.readFileSync(path.join(dir,'LaneMappingSetup.md'),'utf8').includes('LM01–LM10 (NOT RUN)'));
+console.log('LANE MAPPING EXAMPLE PASS: V32 fixture round-trip, layouts, directed maps, script transpile and native checklist (not native execution).');

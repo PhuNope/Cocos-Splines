@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Install Lane Mapping runtime example, Portable V32 fixture and native acceptance checklist.
+
 - Propagate effective lane state through itinerary previews, optimization, repeat closure and route guide revalidation.
 
 - Use effective lane state in follower ShortestRoute, conservatively plan active adjacent pairs and retain mapped waits on route loss.
