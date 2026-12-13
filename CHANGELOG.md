@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Share checked projection tracking policy between Projector and Positioner Follow Target, fix strict TypeScript tracking result narrowing, and add opt-in follow range/reacquisition.
+
 - Add opt-in world-distance tracking loss detection and single-query automatic reacquisition with recorded outcomes and proximity rebaselining.
 
 - Add opt-in continuous geometric-T projection tracking with seam-aware moving windows, explicit reset and read-only candidate Gizmos.

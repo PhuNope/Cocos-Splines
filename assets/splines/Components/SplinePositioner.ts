@@ -4,6 +4,8 @@ import {registerGizmos} from 'db://cocos-gizmos/RegisterGizmos';
 import {SplinePositionerGizmos} from '../Editor/SplinePositionerGizmos';
 import { SplineContainer } from '../Core/SplineContainer';
 import { SplinePositionMode, toNormalizedDistance } from '../Core/SplinePosition';
+import {queryBoundedProjection,resolveTrackingContext,decideTracking} from '../Core/SplineProjectionPolicy';
+import type {TrackingContext,SplineProjectionTrackingOutcome,TrackingHit} from '../Core/SplineProjectionPolicy';
 const {ccclass,property,menu,executeInEditMode}=_decorator;
 Enum(SplinePositionMode);
 /** Dreamteck-inspired non-animated placement. No follower clock or junction switching.
@@ -20,6 +22,15 @@ export class SplinePositioner extends Component {
     @property({range:[0,1,0.001],slide:true,tooltip:'Normalized arc fraction, or Bezier t with SplineT mode.'}) progress=0;
     @property({min:0,tooltip:'Absolute spline-local distance; used only in Distance mode.'}) distance=0;
     @property({type:Node,tooltip:'Optional object whose nearest spline position is followed.'}) followTarget:Node|null=null;
+    @property({min:16,max:1024,step:1,tooltip:'Coarse samples for opt-in follow projection.'}) projectionSamples=128;
+    @property({tooltip:'Restrict Follow Target projection to an inclusive geometric T range.'}) useProjectionRange=false;
+    @property({range:[0,1,.001],slide:true,tooltip:'Start geometric T; descending ranges require a closed spline.'}) rangeStartT=0;
+    @property({range:[0,1,.001],slide:true,tooltip:'End geometric T; equal endpoints select one point.'}) rangeEndT=1;
+    @property({tooltip:'Track Follow Target near the previous T. Overrides fixed projection range.'}) continuousTracking=false;
+    @property({range:[0,1,.001],slide:true,tooltip:'Initial geometric T for tracking.'}) trackingSeedT=0;
+    @property({range:[.001,.5,.001],slide:true,tooltip:'Search half-width in geometric T around the last accepted hit.'}) trackingHalfWidthT=.05;
+    @property({min:0,tooltip:'Maximum accepted world separation. Zero disables loss detection.'}) trackingMaxSeparation=0;
+    @property({tooltip:'Try one full-spline query when a valid local hit exceeds the tracking distance limit.'}) trackingAutoReacquire=false;
     @property({tooltip:'Offset in spline-local arc units from Follow Target projection (not world units).'}) followDistance=0;
     @property({tooltip:'Wrap followDistance at the end of closed splines.'}) wrapClosed=true;
     @property({tooltip:'Offset in spline frame (X right, Y up, Z forward), in world units.'}) splineOffset=new Vec3();
@@ -31,22 +42,56 @@ export class SplinePositioner extends Component {
     private _savedPosition:Vec3|null=null;
     private _savedRotation:Quat|null=null;
     private _lastKey='';
+    private _tracking:TrackingContext|null=null;
+    private _trackingOutcome:SplineProjectionTrackingOutcome='idle';
+    public get lastTrackingOutcome():SplineProjectionTrackingOutcome{return this.continuousTracking?this._trackingOutcome:'idle';}
+    public resetProjectionTracking():void{this._tracking=null;this._trackingOutcome='idle';this._lastKey='';}
     public getSpline():SplineContainer|null{return this.spline||this.node.parent?.getComponent(SplineContainer)||this.getComponent(SplineContainer)||null;}
-    /** Current normalized ARC progress. followTarget, when assigned, overrides entered position/distance. */
-    public getProgress():number {
-        const spline=this.getSpline();if(!spline||spline.count<2)return 0;
-        if(!this.followTarget||!this.followTarget.isValid)return toNormalizedDistance(spline,this.positionMode,this.progress,this.distance);
-        const projected=spline.projectWorld(this.followTarget.worldPosition);
-        const length=spline.length;if(length<=1e-8)return 0;
-        let d=projected.distance+this.followDistance;
-        if(this.wrapClosed&&spline.closed)d=((d%length)+length)%length;
-        return Math.max(0,Math.min(1,d/length));
+    /** Read-only candidate arc progress; NaN means an opt-in follow query failed. */
+    public getProgress():number{return this.resolveProgress(false);}
+    private resolveProgress(commit:boolean):number{
+        const spline=this.getSpline(),source=this.followTarget,tracking=this.continuousTracking;
+        const bounded=tracking||this.useProjectionRange;
+        if(commit&&(!tracking||!source))this.resetProjectionTrackingState();
+        const reject=(outcome:'lost'|'invalid'='invalid')=>{
+            if(commit&&tracking&&source)this._trackingOutcome=outcome;
+            return NaN;
+        };
+        if(!spline||spline.count<2)return bounded&&source?reject():0;
+        if(!source)return toNormalizedDistance(spline,this.positionMode,this.progress,this.distance);
+        if(!source.isValid)return bounded?reject():toNormalizedDistance(spline,this.positionMode,this.progress,this.distance);
+        let projected:TrackingHit|null,context:TrackingContext|null=null;
+        let outcome:SplineProjectionTrackingOutcome='idle';
+        if(bounded){
+            if(source.activeInHierarchy===false)return reject();
+            if(tracking){
+                context=resolveTrackingContext(this._tracking,spline,source,this.trackingSeedT,this.trackingHalfWidthT,EDITOR_NOT_IN_PREVIEW);
+                if(commit)this._tracking=context;
+                const decision=decideTracking(context,source.worldPosition,this.projectionSamples,this.trackingMaxSeparation,this.trackingAutoReacquire);
+                if(decision.hit===null)return reject(decision.outcome);
+                projected=decision.hit;outcome=decision.outcome;
+            }else projected=queryBoundedProjection(spline,source.worldPosition,this.rangeStartT,this.rangeEndT,this.projectionSamples);
+            if(!projected)return reject();
+        }else projected=spline.projectWorld(source.worldPosition);
+        const length=spline.length;
+        if(bounded&&(!Number.isFinite(length)||length<0||!Number.isFinite(this.followDistance)))return reject();
+        let result=0;
+        if(length>1e-8){
+            let d=projected.distance+this.followDistance;
+            if(bounded&&!Number.isFinite(d))return reject();
+            if(this.wrapClosed&&spline.closed)d=((d%length)+length)%length;
+            result=Math.max(0,Math.min(1,d/length));
+        }
+        if(commit&&context){this._tracking={...context,anchor:projected.t};this._trackingOutcome=outcome;}
+        return result;
     }
+    private resetProjectionTrackingState():void{this._tracking=null;this._trackingOutcome='idle';}
     /** Updates Target transform; in Editor call only with preview enabled or explicitly from code. */
     public applyPosition():boolean {
         const spline=this.getSpline(),target=this.target||this.node;
         if(!spline||spline.count<2||!target.isValid||target===spline.node)return false;
-        const progress=this.getProgress();
+        const progress=this.resolveProgress(true);
+        if(!Number.isFinite(progress))return false;
         const frame=Quat.multiply(new Quat(),spline.node.worldRotation,spline.evaluateRotation(progress));
         const offset=Vec3.transformQuat(new Vec3(),this.splineOffset,frame);
         const point=spline.evaluateWorldPosition(progress);Vec3.add(point,point,offset);
@@ -58,16 +103,18 @@ export class SplinePositioner extends Component {
         return true;
     }
     onEnable():void {
+        this.resetProjectionTracking();
         if(EDITOR_NOT_IN_PREVIEW){if(this.previewInEditor)this.preview();return;}
         this.applyPosition();
     }
     update():void {
         if(!EDITOR_NOT_IN_PREVIEW){if(this.followOnUpdate)this.applyPosition();return;}
-        if(!this.previewInEditor){this.restore();return;}
+        if(!this.previewInEditor){this.restore();this.resetProjectionTrackingState();return;}
         const spline=this.getSpline();
         const key=JSON.stringify([spline?.getRevision(),spline?.node.worldMatrix,this.target?.uuid,
-            this.followTarget?.worldPosition,this.positionMode,this.progress,this.distance,this.followDistance,
-            this.splineOffset,this.rotationOffset,this.alignToSpline]);
+            this.followTarget?.uuid,this.followTarget?.worldPosition,this.positionMode,this.progress,this.distance,this.followDistance,this.wrapClosed,
+            this.useProjectionRange,this.rangeStartT,this.rangeEndT,this.continuousTracking,this.trackingSeedT,this.trackingHalfWidthT,
+            this.projectionSamples,this.trackingMaxSeparation,this.trackingAutoReacquire,this.splineOffset,this.rotationOffset,this.alignToSpline]);
         if(key!==this._lastKey)this.preview();
     }
     public preview():boolean {
@@ -82,8 +129,9 @@ export class SplinePositioner extends Component {
         const ok=this.applyPosition();
         const spline=this.getSpline();
         this._lastKey=JSON.stringify([spline?.getRevision(),spline?.node.worldMatrix,this.target?.uuid,
-            this.followTarget?.worldPosition,this.positionMode,this.progress,this.distance,this.followDistance,
-            this.splineOffset,this.rotationOffset,this.alignToSpline]);
+            this.followTarget?.uuid,this.followTarget?.worldPosition,this.positionMode,this.progress,this.distance,this.followDistance,this.wrapClosed,
+            this.useProjectionRange,this.rangeStartT,this.rangeEndT,this.continuousTracking,this.trackingSeedT,this.trackingHalfWidthT,
+            this.projectionSamples,this.trackingMaxSeparation,this.trackingAutoReacquire,this.splineOffset,this.rotationOffset,this.alignToSpline]);
         if(!ok)this.restore();
         return ok;
     }
@@ -94,6 +142,6 @@ export class SplinePositioner extends Component {
         }
         this._previewNode=null;this._savedPosition=null;this._savedRotation=null;this._lastKey='';
     }
-    onDisable():void {if(EDITOR_NOT_IN_PREVIEW)this.restore();}
-    onDestroy():void {if(EDITOR_NOT_IN_PREVIEW)this.restore();}
+    onDisable():void {if(EDITOR_NOT_IN_PREVIEW)this.restore();this.resetProjectionTracking();}
+    onDestroy():void {this.onDisable();}
 }

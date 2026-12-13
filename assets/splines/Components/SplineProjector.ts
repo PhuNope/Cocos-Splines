@@ -3,7 +3,9 @@ import { EDITOR_NOT_IN_PREVIEW } from 'cc/env';
 import {registerGizmos} from 'db://cocos-gizmos/RegisterGizmos';
 import {SplineProjectorGizmos} from '../Editor/SplineProjectorGizmos';
 import { SplineContainer } from '../Core/SplineContainer';
-import {projectionTrackingWindow} from '../Core/SplineProjectionMath';
+import {queryBoundedProjection,resolveTrackingContext,decideTracking} from '../Core/SplineProjectionPolicy';
+import type {TrackingContext,TrackingHit,TrackingDecision,SplineProjectionTrackingOutcome} from '../Core/SplineProjectionPolicy';
+export type {SplineProjectionTrackingOutcome} from '../Core/SplineProjectionPolicy';
 import { SplineEventCallbacks, type SplineEventCallback } from '../Core/SplineEventCallbacks';
 const {ccclass,property,menu,executeInEditMode}=_decorator;
 export interface SplineProjectionEvent {
@@ -15,13 +17,6 @@ export interface SplineProjectionEvent {
     progress:number;
     distance:number;
     separation:number;
-}
-export type SplineProjectionTrackingOutcome='idle'|'tracked'|'lost'|'reacquired'|'invalid';
-type TrackingHit=ReturnType<SplineContainer['projectWorldInRange']>;
-type TrackingDecision={outcome:'tracked'|'reacquired';hit:TrackingHit}|{outcome:'lost'|'invalid';hit:null};
-interface TrackingContext{
-    spline:SplineContainer;source:Node;seed:number;halfWidth:number;closed:boolean;reversed:boolean;count:number;
-    editor:boolean;anchor:number;
 }
 /** Closest-point projector inspired by Dreamteck SplineProjector.
  * Works with transformed, 2D and non-uniformly scaled curves; does not edit knots.
@@ -79,48 +74,13 @@ export class SplineProjector extends Component {
     /** Read-only range query, also used by the selected Gizmos drawer.
      * No target movement, event, or proximity history mutation. */
     public queryRangeProjection(spline:SplineContainer,worldPoint:Vec3):ReturnType<SplineContainer['projectWorldInRange']>|null{
-        return this.queryBoundedProjection(spline,worldPoint,this.rangeStartT,this.rangeEndT);
-    }
-    private queryBoundedProjection(spline:SplineContainer,worldPoint:Vec3,a:number,b:number):ReturnType<SplineContainer['projectWorldInRange']>|null{
-        try{
-            if(spline.count<2||spline.enabled===false||spline.node?.isValid===false||spline.node?.activeInHierarchy===false||
-               !Number.isFinite(this.samples)||![worldPoint.x,worldPoint.y,worldPoint.z].every(Number.isFinite))return null;
-            if(![a,b].every(t=>Number.isFinite(t)&&t>=0&&t<=1)||(a>b&&!spline.closed))return null;
-            const hit=spline.projectWorldInRange(worldPoint,a,b,Math.min(1024,Math.max(16,Math.floor(this.samples))));
-            if(!hit||!hit.worldPosition||![hit.t,hit.progress,hit.distance,hit.squaredDistance,
-                hit.worldPosition.x,hit.worldPosition.y,hit.worldPosition.z].every(Number.isFinite)||
-                hit.t<0||hit.t>1||hit.progress<0||hit.progress>1||hit.distance<0||hit.squaredDistance<0||
-                !(a<=b?hit.t>=a&&hit.t<=b:hit.t>=a||hit.t<=b))return null;
-            return hit;
-        }catch{return null;}
+        return queryBoundedProjection(spline,worldPoint,this.rangeStartT,this.rangeEndT,this.samples);
     }
     private trackingContext(spline:SplineContainer,source:Node):TrackingContext{
-        const old=this._tracking,seed=this.trackingSeedT,halfWidth=this.trackingHalfWidthT,
-            closed=spline.closed,reversed=spline.reversed,count=spline.count,editor=EDITOR_NOT_IN_PREVIEW;
-        if(old&&old.spline===spline&&old.source===source&&old.seed===seed&&old.halfWidth===halfWidth&&
-           old.closed===closed&&old.reversed===reversed&&old.count===count&&old.editor===editor)return old;
-        return {spline,source,seed,halfWidth,closed,reversed,count,editor,anchor:seed};
+        return resolveTrackingContext(this._tracking,spline,source,this.trackingSeedT,this.trackingHalfWidthT,EDITOR_NOT_IN_PREVIEW);
     }
-    /** Same decision for gameplay and preview; no history writes here. */
     private decideTracking(c:TrackingContext,worldPoint:Vec3):TrackingDecision{
-        try{
-            const limit=this.trackingMaxSeparation;
-            if(!Number.isFinite(limit)||limit<0||typeof this.trackingAutoReacquire!=='boolean')
-                return {outcome:'invalid',hit:null};
-            const w=projectionTrackingWindow(c.anchor,c.halfWidth,c.closed);
-            const local=this.queryBoundedProjection(c.spline,worldPoint,w.startT,w.endT);
-            if(!local)return {outcome:'invalid',hit:null};
-            if(limit===0||Math.sqrt(local.squaredDistance)<=limit)return {outcome:'tracked',hit:local};
-            // An invalid local sample is not evidence of distance loss.
-            // Never hide malformed geometry with a fallback. Full-window
-            // searches already cover the entire spline; don't repeat them.
-            if(!this.trackingAutoReacquire||(w.startT===0&&w.endT===1))
-                return {outcome:'lost',hit:null};
-            const global=this.queryBoundedProjection(c.spline,worldPoint,0,1);
-            if(!global)return {outcome:'invalid',hit:null};
-            return Math.sqrt(global.squaredDistance)<=limit?
-                {outcome:'reacquired',hit:global}:{outcome:'lost',hit:null};
-        }catch{return {outcome:'invalid',hit:null};}
+        return decideTracking(c,worldPoint,this.samples,this.trackingMaxSeparation,this.trackingAutoReacquire);
     }
     /** Read-only next candidate, including optional reacquisition. No anchor/outcome/event changes. */
     public queryTrackingProjection(spline:SplineContainer,source:Node,worldPoint:Vec3):TrackingHit|null{
@@ -152,7 +112,7 @@ export class SplineProjector extends Component {
             // A changed context invalidates old history even if its first query fails.
             if(context!==this._tracking){this._tracking=context;this._initialized=false;}
             const decision=this.decideTracking(context,source.worldPosition);
-            if(decision.outcome==='lost'||decision.outcome==='invalid')return this.rejectRangeProjection(decision.outcome);
+            if(decision.hit===null)return this.rejectRangeProjection(decision.outcome);
             // Reacquisition can jump branches even in one tick. Proximity
             // must start a new baseline instead of fabricating a crossing.
             if(decision.outcome==='reacquired')this._initialized=false;

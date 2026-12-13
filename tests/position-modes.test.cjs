@@ -901,6 +901,54 @@ try {
    const panel=require('../dist/contributions/inspector/Projector');
    for(const field of ['trackingMaxSeparation','trackingAutoReacquire'])assert(panel.template.includes('spl-field-'+field));
   }
+  // Positioner uses the shared checked projection policy. Read-only
+  // getProgress/Gizmos must not advance the follow tracking anchor.
+  {
+   const {SplinePositioner}=require(path.join(out,'Components','SplinePositioner.js'));
+   const {SplineContainer}=require(path.join(out,'Core','SplineContainer.js'));
+   const p=new SplinePositioner();p.node=new Node('FollowPositioner');p.target=new Node('FollowMarker');
+   p.followTarget=new Node('FollowSource');p.alignToSpline=false;
+   const q=[],spline={node:new Node('FollowRoad'),count:2,closed:false,reversed:false,length:16,
+    distanceAtT:t=>16*t,evaluateWorldPositionAtT:t=>new Vec3(16*t,0,0),
+    evaluateWorldPosition:t=>new Vec3(16*t,0,0),evaluateRotation:()=>new Quat(),getRevision:()=> 'fixed',
+    projectWorld(w){q.push('global');const t=w.x/16;return {t,progress:t,distance:w.x,worldPosition:new Vec3(w.x,0,0),squaredDistance:w.y*w.y};},
+    projectWorldInRange(w,a,b,n){q.push([a,b,n]);return SplineContainer.prototype.projectWorldInRange.call(this,w,a,b,n);}};
+   p.spline=spline;p.followDistance=1;
+   const qm=Quat.multiply,vt=Vec3.transformQuat,old=globalThis.Gizmos3D,draws=[];
+   Quat.multiply=out=>out;Vec3.transformQuat=(out,v)=>Object.assign(out,v);
+   const source=(x,y=0)=>{p.followTarget.worldPosition=new Vec3(x,y,0);};
+   try{
+    source(12);assert(p.applyPosition());near(p.target.worldPosition.x,13);assert.deepEqual(q,['global']);
+    p.useProjectionRange=true;p.rangeStartT=.125;p.rangeEndT=.375;assert(p.applyPosition());near(p.target.worldPosition.x,7);
+    p.rangeEndT=NaN;assert.equal(p.applyPosition(),false);near(p.target.worldPosition.x,7);
+    assert(Number.isNaN(p.getProgress()));
+    p.continuousTracking=true;p.trackingSeedT=.25;p.trackingHalfWidthT=.125;p.trackingMaxSeparation=1;
+    source(4);assert(p.applyPosition());near(p.target.worldPosition.x,5);assert.equal(p.lastTrackingOutcome,'tracked');
+    source(12);assert.equal(p.applyPosition(),false);assert.equal(p.lastTrackingOutcome,'lost');near(p.target.worldPosition.x,5);
+    p.trackingAutoReacquire=true;globalThis.Gizmos3D={drawSphere(owner,v){draws.push(v);}};
+    near(p.getProgress(),13/16,1e-6);p.onDrawGizmosSelected();near(draws[0].x,13,1e-5);
+    assert.equal(p.lastTrackingOutcome,'lost');near(p.target.worldPosition.x,5);
+    assert(p.applyPosition());assert.equal(p.lastTrackingOutcome,'reacquired');near(p.target.worldPosition.x,13,1e-5);
+    source(13);assert(p.applyPosition());assert.equal(p.lastTrackingOutcome,'tracked');near(p.target.worldPosition.x,14,1e-5);
+    near(q.at(-1)[0],.625,1e-6);
+    p.followDistance=NaN;assert.equal(p.applyPosition(),false);near(p.target.worldPosition.x,14,1e-5);
+    p.followDistance=1;p.followTarget.isValid=false;assert.equal(p.applyPosition(),false);near(p.target.worldPosition.x,14,1e-5);
+    p.followTarget.isValid=true;
+    p.resetProjectionTracking();assert.equal(p.lastTrackingOutcome,'idle');
+    source(4);assert(p.applyPosition());near(p.target.worldPosition.x,5);
+    // The tracking anchor is the un-offset projection, never placement T.
+    source(5);assert(p.applyPosition());near(q.at(-1)[0],.125);near(p.target.worldPosition.x,6,1e-5);
+    // Editor restores the original pose on loss without changing the policy.
+    env.EDITOR_NOT_IN_PREVIEW=true;p.previewInEditor=true;p.trackingAutoReacquire=false;
+    p.target.worldPosition=new Vec3(99,0,0);source(4);assert(p.preview());near(p.target.worldPosition.x,5);
+    source(15);assert.equal(p.preview(),false);near(p.target.worldPosition.x,99);
+    assert.equal(p.lastTrackingOutcome,'lost');
+    env.EDITOR_NOT_IN_PREVIEW=false;p.onDisable();assert.equal(p.lastTrackingOutcome,'idle');
+    p.followTarget=null;p.positionMode=Mode.NormalizedDistance;p.progress=.5;assert(p.applyPosition());near(p.target.worldPosition.x,8);
+   }finally{env.EDITOR_NOT_IN_PREVIEW=false;Quat.multiply=qm;Vec3.transformQuat=vt;globalThis.Gizmos3D=old;p.onDestroy();}
+   const panel=require('../dist/contributions/inspector/Positioner');
+   for(const field of ['projectionSamples','useProjectionRange','rangeStartT','rangeEndT','continuousTracking','trackingSeedT','trackingHalfWidthT','trackingMaxSeparation','trackingAutoReacquire'])assert(panel.template.includes('spl-field-'+field));
+  }
   // Editor preview uses distance and does not dispatch gameplay events.
   env.EDITOR_NOT_IN_PREVIEW=true;
   const scrubbing=new SplineAnimate();scrubbing.node=new Node('Scrubber');scrubbing.target=new Node('PreviewCar');scrubbing.spline=a;
