@@ -4,7 +4,7 @@ const assert=require('node:assert/strict'),cp=require('node:child_process'),
 const root=path.resolve(__dirname,'..'),tmp=fs.mkdtempSync(path.join(os.tmpdir(),'spline-lane-proximity-'));
 try{
  cp.execFileSync('tsc',['-p',path.join(root,'tsconfig.runtime.json'),'--noEmit','false','--outDir',tmp],{stdio:'pipe'});
- const {laneLateralOffset,laneChangeOffset,buildLaneSweepSampler}=require(path.join(tmp,'Core/SplineLaneLayout.js'));
+ const {laneLateralOffset,laneChangeOffset,buildLaneSweepSampler,compileJunctionLaneMap}=require(path.join(tmp,'Core/SplineLaneLayout.js'));
  const {SplineHeadwayRegistry}=require(path.join(tmp,'Core/SplineHeadway.js'));
  const {SplineProximityRegistry,planSplineProximity}=
    require(path.join(tmp,'Core/SplineProximity.js'));
@@ -18,6 +18,51 @@ try{
  near(laneChangeOffset(-2,2,0,1),-2);near(laneChangeOffset(-2,2,.5,1),0);near(laneChangeOffset(-2,2,1,1),2);
  assert(laneChangeOffset(0,1,.1,1)<.1);
  assert.throws(()=>laneChangeOffset(0,1,0,0),/Invalid/);
+ // Directed mapping supports lane-count/width changes, explicit merges,
+ // reverse pairs, sparse routes and immutable snapshots.
+ {
+  const layouts=[{laneCount:3,laneWidth:3.5},{laneCount:2,laneWidth:4},{laneCount:1,laneWidth:2}];
+  const rows=[
+   {entryIndex:0,exitIndex:1,fromLane:0,toLane:0},
+   {entryIndex:0,exitIndex:1,fromLane:1,toLane:0},
+   {entryIndex:0,exitIndex:1,fromLane:2,toLane:1},
+   {entryIndex:1,exitIndex:0,fromLane:0,toLane:2},
+   {entryIndex:0,exitIndex:2,fromLane:1,toLane:0}
+  ];
+  const compiled=compileJunctionLaneMap(layouts,rows);
+  const left=compiled.resolve(0,1,0),middle=compiled.resolve(0,1,1),right=compiled.resolve(0,1,2);
+  assert.equal(left.toLane,0);assert.equal(middle.toLane,0);assert.equal(right.toLane,1);
+  near(left.fromOffset,-3.5);near(left.toOffset,-2);near(middle.fromOffset,0);near(right.toOffset,2);
+  near(compiled.resolve(0,2,1).toOffset,0);
+  assert.equal(compiled.resolve(1,0,0).toLane,2,'reverse pair is authored independently');
+  assert.equal(compiled.resolve(1,0,1),null);assert.equal(compiled.resolve(0,2,2),null);
+  assert.equal(compiled.resolve(2,0,0),null);
+  layouts[0].laneCount=1;rows[0].toLane=1;left.destinationLayout.laneWidth=99;left.toLane=1;
+  assert.equal(compiled.resolve(0,1,0).toLane,0);near(compiled.resolve(0,1,0).toOffset,-2);
+  assert.equal(compiled.resolve(0,1,2).sourceLayout.laneCount,3);
+  for(const query of [[0,0,0],[-1,1,0],[0,3,0],[0,1,3],[0,1,.5],[0,1,NaN]])
+   assert.throws(()=>compiled.resolve(...query),/Invalid|distinct/);
+  const pair=[{laneCount:2,laneWidth:3},{laneCount:1,laneWidth:4}],row={entryIndex:0,exitIndex:1,fromLane:0,toLane:0};
+  assert.equal(compileJunctionLaneMap(pair,[]).resolve(0,1,0),null);
+  assert.throws(()=>compileJunctionLaneMap(pair,[row,{...row}]),/Duplicate/);
+  for(const patch of [{entryIndex:1},{exitIndex:2},{fromLane:2},{toLane:1},{fromLane:NaN},{exitIndex:.5}])
+   assert.throws(()=>compileJunctionLaneMap(pair,[{...row,...patch}]),/Invalid|distinct/);
+  for(const layout of [{laneCount:0,laneWidth:3},{laneCount:33,laneWidth:3},{laneCount:2,laneWidth:0},{laneCount:2,laneWidth:Infinity}])
+   assert.throws(()=>compileJunctionLaneMap([layout,pair[1]],[]),/Invalid/);
+  assert.throws(()=>compileJunctionLaneMap([pair[0]],[]),/size/);
+  assert.throws(()=>compileJunctionLaneMap(Array(33).fill(pair[0]),[]),/size/);
+  assert.throws(()=>compileJunctionLaneMap(pair,Array(1025).fill(row)),/size/);
+  assert.throws(()=>compileJunctionLaneMap(Array(2),[]),/Invalid/);
+  assert.throws(()=>compileJunctionLaneMap(pair,Array(1)),/Invalid/);
+  // Full 32-lane table in both directions is deterministic and row order independent.
+  const wide=[{laneCount:32,laneWidth:100},{laneCount:32,laneWidth:.05}];
+  const all=Array.from({length:32},(_,i)=>({entryIndex:0,exitIndex:1,fromLane:i,toLane:31-i}));
+  const forward=compileJunctionLaneMap(wide,all),reordered=compileJunctionLaneMap(wide,[...all].reverse());
+  for(let i=0;i<32;i++){
+   assert.deepEqual(forward.resolve(0,1,i),reordered.resolve(0,1,i));
+   assert.equal(forward.resolve(0,1,i).toLane,31-i);
+  }
+ }
  const seam=buildLaneSweepSampler([{from:.9,to:1,seconds:.1},{from:0,to:.2,seconds:.2}],.2,.4);
  near(seam(0),.9);near(seam(.125),.95);near(seam(.25),0);near(seam(.5),.1);near(seam(.9),.2);
  const reverse=buildLaneSweepSampler([{from:.1,to:0,seconds:.1},{from:0,to:.1,seconds:.1}],.1,.2);

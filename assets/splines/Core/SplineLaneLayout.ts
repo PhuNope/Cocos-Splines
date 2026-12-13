@@ -55,3 +55,72 @@ export function buildLaneSweepSampler(legs:readonly LaneSweepLeg[],finalProgress
         return leg.from+(leg.to-leg.from)*t;
     };
 }
+
+/** Lane IDs use the spline frame X axis, not the direction of travel.
+ * Layouts are ordered by serialized Junction connection index. */
+export interface JunctionLaneLayout {
+    laneCount:number;
+    laneWidth:number;
+}
+export interface JunctionLaneMapping {
+    entryIndex:number;
+    exitIndex:number;
+    fromLane:number;
+    toLane:number;
+}
+export interface JunctionLaneTransfer extends JunctionLaneMapping {
+    sourceLayout:JunctionLaneLayout;
+    destinationLayout:JunctionLaneLayout;
+    fromOffset:number;
+    toOffset:number;
+}
+export interface JunctionLaneMap {
+    /** Missing explicit mapping returns null. Invalid query throws.
+     * No implicit reverse, nearest-lane or identity fallback. */
+    resolve(entryIndex:number,exitIndex:number,fromLane:number):JunctionLaneTransfer|null;
+}
+/** Validate and snapshot one directed junction mapping table.
+ * Multiple incoming lanes may merge into one destination lane. Admission
+ * and clearance remain the caller's responsibility. Offsets are scalar
+ * frame-X values in each spline, not a world-space displacement vector.
+ * No engine, serialized state, traffic registry or follower mutation. */
+export function compileJunctionLaneMap(layouts:readonly JunctionLaneLayout[],
+    rows:readonly JunctionLaneMapping[]):JunctionLaneMap{
+    if(!Array.isArray(layouts)||layouts.length<2||layouts.length>32||
+        !Array.isArray(rows)||rows.length>1024)
+        throw Error('Invalid junction lane map size.');
+    const snapshot:JunctionLaneLayout[]=Array.from(layouts,layout=>{
+        if(!layout)throw Error('Invalid junction lane layout.');
+        const {laneCount,laneWidth}=layout;
+        laneLateralOffset({enabled:true,laneId:0,laneCount,laneWidth});
+        return {laneCount,laneWidth};
+    });
+    const connection=(index:number)=>{
+        if(!Number.isInteger(index)||index<0||index>=snapshot.length)
+            throw Error('Invalid junction lane connection index.');
+        return snapshot[index];
+    };
+    const key=(entryIndex:number,exitIndex:number,fromLane:number)=>entryIndex+':'+exitIndex+':'+fromLane;
+    const table=new Map<string,JunctionLaneTransfer>();
+    for(const row of rows){
+        if(!row)throw Error('Invalid junction lane mapping row.');
+        const {entryIndex,exitIndex,fromLane,toLane}=row;
+        const sourceLayout=connection(entryIndex),destinationLayout=connection(exitIndex);
+        if(entryIndex===exitIndex)throw Error('Junction lane mapping requires distinct connections.');
+        const fromOffset=laneLateralOffset({enabled:true,laneId:fromLane,...sourceLayout});
+        const toOffset=laneLateralOffset({enabled:true,laneId:toLane,...destinationLayout});
+        const id=key(entryIndex,exitIndex,fromLane);
+        if(table.has(id))throw Error('Duplicate junction lane mapping.');
+        table.set(id,{entryIndex,exitIndex,fromLane,toLane,sourceLayout,destinationLayout,fromOffset,toOffset});
+    }
+    return {
+        resolve(entryIndex:number,exitIndex:number,fromLane:number):JunctionLaneTransfer|null{
+            const source=connection(entryIndex);connection(exitIndex);
+            if(entryIndex===exitIndex)throw Error('Junction lane mapping requires distinct connections.');
+            laneLateralOffset({enabled:true,laneId:fromLane,...source});
+            const hit=table.get(key(entryIndex,exitIndex,fromLane));
+            // Detached result: consumers cannot mutate the compiled table.
+            return hit?{...hit,sourceLayout:{...hit.sourceLayout},destinationLayout:{...hit.destinationLayout}}:null;
+        }
+    };
+}

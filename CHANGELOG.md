@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add pure directed Junction lane mapping table compiler with explicit per-connection layouts, merge support and detached validated lookup results (Core preview only).
+
 - Add manual step/restart controls and disable/re-enable cleanup to the Projection Tracking example.
 
 - Fix V31 Editor component mock registration and add fixture-backed Projection integration QA with matching demo tangent parameterization and Node readback rollback.
