@@ -2483,6 +2483,47 @@ try {
       assert.equal(pairFollower.currentSpline,laneDest);assert.equal(pairFollower.currentLaneId,1);
       assert.equal(pairFollower.reservedSecondaryLaneId,0);
       pairFollower.onDisable();
+      // Two settled lanes merge into the same exit. Gate admission remains
+      // independent from geometric clearance, cancellation and arrival.
+      lj.laneMappings=[{entryIndex:0,exitIndex:1,fromLane:2,toLane:1},
+        {entryIndex:0,exitIndex:1,fromLane:0,toLane:1}];
+      lj.setTrafficSignal(1,JunctionTrafficSignal.Red);
+      const lead=laneFollower(.46,2),tail=laneFollower(.40,0);
+      for(const f of [lead,tail]){
+        f.laneCount=3;f.setCurrentSpline(laneRoad,f===lead?.46:.40);
+        f.enableTrafficCapacity=true;f.junctionOffsetBlendDistance=1;
+        f.followRouteTo(laneDest,f===lead?.30:.60,true);
+      }
+      try{
+        lead.update(.25);tail.update(.25);tail.update(.25);
+        assert(lead.isWaitingForTraffic&&tail.isWaitingForTraffic);
+        assert.equal(lead.trafficQueuePosition,1);assert.equal(tail.trafficQueuePosition,2);
+        assert.equal(splineTrafficGate.count(lj,1),0);
+        lj.setTrafficSignal(1,JunctionTrafficSignal.Green);
+        // Tail ticks first; FIFO must still preserve the leading request.
+        tail.update(.25);assert(tail.isWaitingForTraffic);assert.equal(tail.trafficQueuePosition,2);
+        lead.update(.25);assert.equal(lead.currentSpline,laneDest);
+        for(let i=0;i<8&&!lead.routeArrived;i++)lead.update(.25);
+        assert(lead.routeArrived);near(lead.currentProgress,.30);
+        tail.update(.25);assert(tail.isWaitingForTraffic);
+        assert.equal(tail.mappedJunctionWaitDiagnostic.reason,'capacity');
+        assert.equal(splineTrafficGate.count(lj,1),1);
+        assert.equal(tail.trafficQueuePosition,1);
+        tail.cancelRouteNavigation();assert.equal(splineTrafficGate.waiting(lj,1),0);
+        assert.equal(splineTrafficGate.count(lj,1),1);
+        tail.followRouteTo(laneDest,.60,true);tail.update(.25);
+        assert(tail.isWaitingForTraffic);assert.equal(tail.trafficQueuePosition,1);
+        lead.onDisable();assert.equal(splineTrafficGate.count(lj,1),0);
+        tail.update(.25);assert.equal(tail.currentSpline,laneDest);
+        assert.equal(tail.currentLaneId,1);assert.equal(splineTrafficGate.count(lj,1),1);
+        assert.equal(splineTrafficGate.waiting(lj,1),0);
+      }finally{lead.onDisable();tail.onDisable();}
+      for(const f of [lead,tail]){
+        assert.equal(splineTrafficGate.reservation(f),null);
+        assert.equal(splineHeadwayRegistry.get(f),null);
+        assert.equal(splineProximityRegistry.get(f),null);
+      }
+      assert.equal(splineTrafficGate.count(lj,1),0);assert.equal(splineTrafficGate.waiting(lj,1),0);
       lj.enableLaneMapping=false;lj.laneMappings=[];le.laneCount=2;lx.laneWidth=3.5;lx.maxFollowers=0;
     }
     lj.onDisable();

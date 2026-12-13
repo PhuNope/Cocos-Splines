@@ -123,3 +123,7 @@ Broadphase evidence review now validates v2 owner-completion traces and raw timi
 Native broadphase budget review supports paired same-config v2 reports with mandatory scheduler P95/P99, completion and never-served tolerances, mixed recovery guards and trace parity. Operator device metadata and thresholds required; native NOT RUN, no release approval.
 
 Broadphase native acceptance matrix assembles nine raw performance budget cases per owner count and ten operator observations, with build/environment/clock alignment and duplicate evidence checks. Run separately for 64/256/1024 owners on each intended device; all native checks remain NOT RUN. A ready evidence package is only eligible for manual review, not release approval.
+
+## Lane Mapping readiness (5.10f2a)
+
+Portable V32, lane-aware route adapter, active pair follower and itinerary phases have passed CI through b85d6bb (49107550412). Standalone Lane Mapping example adds native LM01–LM10 handoff; new merge peer and owned marker assets demonstrate capacity without changing runtime policy. Offline integration adds real follower FIFO/merge contention, cancellation, admission and reservation cleanup. Prior example CI 49121827915 typecheck/build/structure PASS, regression pending at review. New CI pending. Native Creator 3.8.8 LM01–LM10 NOT RUN; no global deadlock or collision-free guarantee, no release approval. Native sample should record actual build SHA, engine and device, each case result and observed gate state before release consideration.

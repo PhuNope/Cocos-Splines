@@ -2,7 +2,7 @@
 
 Installed from **Extension → Cocos Splines → Install Examples**.
 
-These are **project-owned scripts** (not linked to the extension package). You can edit or remove them freely. Re-running Install Examples skips existing files except known, byte-identical legacy Gallery and Train scripts. It never overwrites user changes or existing .meta UUIDs. The installer does not create a Scene. It copies a dependency-free test Prefab asset for the Population benchmark; Creator imports it and assigns project-owned metadata. Create your own empty scene first.
+These are **project-owned scripts** (not linked to the extension package). You can edit or remove them freely. Re-running Install Examples skips existing files except known, byte-identical legacy Gallery, Train and Lane Mapping example files. It never overwrites user changes or existing .meta UUIDs. The installer does not create a Scene. It copies a dependency-free test Prefab asset for the Population benchmark; Creator imports it and assigns project-owned metadata. Create your own empty scene first.
 
 ## Cocos Creator 3.8.8 Train script fix
 

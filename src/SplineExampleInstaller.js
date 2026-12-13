@@ -25,6 +25,8 @@ const PRISTINE_SCRIPT_BLOBS=new Map([
  ['GeometryGraph/NativeLodCameraProbe.ts',new Set(['00dd10479e1cc5ebbb829a1c3671a3e526faca2b'])],
  ['Train/TrainSingleSpline.ts',new Set(['edd3be59b98d47141cdb32c49d5f80a8b75eea97'])],
  ['Train/TrainRouteConsist.ts',new Set(['f7cb7685267cc507857ee05f9d0eee23f06c9cf2'])],
+ ['Traffic/LaneMappingExample.ts',new Set(['3a8f3bb3e406d0a525b007e9acc95e0be7dae4bb'])],
+ ['Traffic/LaneMappingSetup.md',new Set(['77415534bcf4978395e4b080db0644e2a219dd48'])],
 ]);
 /** Hash the exact bytes of previously bundled scripts; user-edited files
  * must never be rewritten, and the existing Creator .meta UUID is preserved.

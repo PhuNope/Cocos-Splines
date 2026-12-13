@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add settled merge-peer capacity demo, optional colored markers and FIFO/cancellation/cleanup integration regression.
+
 - Install Lane Mapping runtime example, Portable V32 fixture and native acceptance checklist.
 
 - Propagate effective lane state through itinerary previews, optimization, repeat closure and route guide revalidation.
