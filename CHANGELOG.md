@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Allow active adjacent identity-lane mapping through Junctions with explicit pair clearance, preserved lateral phase and command revision under width/count changes.
+
 - Retain mapped waits on invalid destination state; discard invalid traffic FIFO requests without releasing the previous slot, and clear cancelled mapped wait holds.
 
 - Guard mapped Junction waits against disabled mapping/placement and replaced, retargeted or moved links; preserve source occupancy and require fresh admission.

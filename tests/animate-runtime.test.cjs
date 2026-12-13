@@ -2256,6 +2256,41 @@ try {
       assert.equal(splineTrafficGate.count(previousGate,0),0);
       reverse.onDisable();lx.maxFollowers=1;
       lj.setTrafficSignal(1,JunctionTrafficSignal.Green);
+      // Active identity mapping supports different lane widths/counts,
+      // but requires explicit mappings and clearance for both reserved IDs.
+      lj.laneMappings=[{entryIndex:0,exitIndex:1,fromLane:0,toLane:0},
+          {entryIndex:0,exitIndex:1,fromLane:1,toLane:1}];
+      const active=laneFollower(.40,0);active.laneCount=3;active.setCurrentSpline(laneRoad,.40);
+      active.junctionMode=JunctionMode.FirstOther;active.enableTrafficCapacity=true;
+      active.junctionOffsetBlendDistance=.5;
+      const controller=new SplineLaneChanger();controller.node=new Node('mapped-active-controller');controller.follower=active;
+      assert(controller.request(1));const revision=active.laneChangeRevision;
+      active.update(.25);controller.lateUpdate(.25);
+      near(active.laneChangeProgress,.25);
+      const blocked={};splineHeadwayRegistry.set(blocked,laneDest,.02,1,1);
+      active.update(.25);controller.lateUpdate(.25);
+      assert(active.isWaitingForTraffic);assert.equal(active.currentSpline,laneRoad);
+      near(active.laneChangeProgress,.25);
+      assert.equal(splineHeadwayRegistry.get(active).secondaryLaneId,1);
+      assert.equal(active.trafficReservation,null);
+      splineHeadwayRegistry.remove(blocked);
+      lj.laneMappings[1].toLane=0;active.update(.25);
+      assert(active.isWaitingForTraffic);near(active.laneChangeProgress,.25);
+      lj.laneMappings[1].toLane=1;lj.setTrafficSignal(1,JunctionTrafficSignal.Red);
+      active.update(.25);assert.equal(active.trafficQueuePosition,1);
+      lj.setTrafficSignal(1,JunctionTrafficSignal.Green);
+      active.update(.25);controller.lateUpdate(.25);
+      assert.equal(active.currentSpline,laneDest);assert.equal(active.currentLaneCount,2);
+      assert.equal(active.currentLaneWidth,4);assert.equal(active.laneChangeRevision,revision);
+      near(active.laneChangeProgress,.25);assert.equal(controller.state,'changing');
+      assert.equal(splineHeadwayRegistry.get(active).laneId,0);
+      assert.equal(splineHeadwayRegistry.get(active).secondaryLaneId,1);
+      assert(active.trafficReservation);
+      for(let i=0;i<8&&active.isChangingLane;i++){active.update(.25);controller.lateUpdate(.25);}
+      assert.equal(controller.state,'completed');assert.equal(active.currentLaneId,1);
+      near(active.currentLateralOffset,2);
+      assert.equal(splineHeadwayRegistry.get(active).secondaryLaneId,undefined);
+      active.onDisable();controller.onDisable();
       lj.enableLaneMapping=false;lj.laneMappings=[];le.laneCount=2;lx.laneWidth=3.5;lx.maxFollowers=0;
     }
     lj.onDisable();

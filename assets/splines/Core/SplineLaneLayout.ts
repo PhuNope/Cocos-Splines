@@ -124,3 +124,38 @@ export function compileJunctionLaneMap(layouts:readonly JunctionLaneLayout[],
         }
     };
 }
+
+/** Detached lateral time/offset plan for an active transfer. Phase 5.10d1
+ * preserves both lane IDs so existing controller command identity is unchanged.
+ * Merges, permutations and missing rows require a different command policy. */
+export interface ActiveJunctionLanePlan {
+    start:number;end:number;offset:number;
+}
+export function planIdentityLaneTransfer(primary:JunctionLaneTransfer,secondary:JunctionLaneTransfer,
+    change:{from:number;to:number;start:number;end:number;elapsed:number;duration:number;returning:boolean}):
+    ActiveJunctionLanePlan|null{
+    const same=(a:JunctionLaneLayout,b:JunctionLaneLayout)=>a.laneCount===b.laneCount&&a.laneWidth===b.laneWidth;
+    if(primary.entryIndex!==secondary.entryIndex||primary.exitIndex!==secondary.exitIndex||
+        primary.fromLane!==change.from||secondary.fromLane!==change.to||
+        primary.toLane!==change.from||secondary.toLane!==change.to||
+        Math.abs(change.from-change.to)!==1||
+        !same(primary.sourceLayout,secondary.sourceLayout)||!same(primary.destinationLayout,secondary.destinationLayout)||
+        ![change.start,change.end,change.elapsed,change.duration].every(Number.isFinite)||
+        change.duration<=0||change.elapsed<0||change.elapsed>change.duration)return null;
+    try{
+        const from=laneLateralOffset({enabled:true,laneId:change.from,...primary.sourceLayout});
+        const to=laneLateralOffset({enabled:true,laneId:change.to,...primary.sourceLayout});
+        const nextFrom=laneLateralOffset({enabled:true,laneId:change.from,...primary.destinationLayout});
+        const nextTo=laneLateralOffset({enabled:true,laneId:change.to,...primary.destinationLayout});
+        if(primary.fromOffset!==from||secondary.fromOffset!==to||
+            primary.toOffset!==nextFrom||secondary.toOffset!==nextTo)return null;
+        const expectedEnd=change.returning?from:to;
+        if(Math.abs(change.end-expectedEnd)>1e-8)return null;
+        const fraction=(change.start-from)/(to-from);
+        if(!Number.isFinite(fraction)||fraction< -1e-8||fraction>1+1e-8||
+            (!change.returning&&Math.abs(fraction)>1e-8))return null;
+        const start=nextFrom+(nextTo-nextFrom)*Math.max(0,Math.min(1,fraction));
+        const end=change.returning?nextFrom:nextTo;
+        return {start,end,offset:laneChangeOffset(start,end,change.elapsed,change.duration)};
+    }catch{return null;}
+}

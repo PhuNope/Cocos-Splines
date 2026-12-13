@@ -4,7 +4,7 @@ const assert=require('node:assert/strict'),cp=require('node:child_process'),
 const root=path.resolve(__dirname,'..'),tmp=fs.mkdtempSync(path.join(os.tmpdir(),'spline-lane-proximity-'));
 try{
  cp.execFileSync('tsc',['-p',path.join(root,'tsconfig.runtime.json'),'--noEmit','false','--outDir',tmp],{stdio:'pipe'});
- const {laneLateralOffset,laneChangeOffset,buildLaneSweepSampler,compileJunctionLaneMap}=require(path.join(tmp,'Core/SplineLaneLayout.js'));
+ const {laneLateralOffset,laneChangeOffset,buildLaneSweepSampler,compileJunctionLaneMap,planIdentityLaneTransfer}=require(path.join(tmp,'Core/SplineLaneLayout.js'));
  const {SplineHeadwayRegistry}=require(path.join(tmp,'Core/SplineHeadway.js'));
  const {SplineProximityRegistry,planSplineProximity}=
    require(path.join(tmp,'Core/SplineProximity.js'));
@@ -62,6 +62,25 @@ try{
    assert.deepEqual(forward.resolve(0,1,i),reordered.resolve(0,1,i));
    assert.equal(forward.resolve(0,1,i).toLane,31-i);
   }
+ }
+ // Identity-pair transfer keeps normalized lateral phase, including return.
+ {
+  const layouts=[{laneCount:3,laneWidth:3.5},{laneCount:2,laneWidth:4}];
+  const row=(fromLane,toLane)=>({entryIndex:0,exitIndex:1,fromLane,toLane});
+  const table=compileJunctionLaneMap(layouts,[row(0,0),row(1,1)]);
+  const a=table.resolve(0,1,0),b=table.resolve(0,1,1);
+  const change={from:0,to:1,start:-3.5,end:0,elapsed:.5,duration:1,returning:false};
+  assert.deepEqual(planIdentityLaneTransfer(a,b,change),{start:-2,end:2,offset:0});
+  assert.deepEqual(planIdentityLaneTransfer(a,b,{...change,start:-1.75,end:-3.5,returning:true}),
+   {start:0,end:-2,offset:-1});
+  const flipped=compileJunctionLaneMap(layouts,[row(0,1),row(1,0)]);
+  assert.equal(planIdentityLaneTransfer(flipped.resolve(0,1,0),flipped.resolve(0,1,1),change),null);
+  const merged=compileJunctionLaneMap(layouts,[row(0,0),row(1,0)]);
+  assert.equal(planIdentityLaneTransfer(merged.resolve(0,1,0),merged.resolve(0,1,1),change),null);
+  for(const patch of [{elapsed:NaN},{elapsed:2},{start:1},{end:-1},{duration:0}])
+   assert.equal(planIdentityLaneTransfer(a,b,{...change,...patch}),null);
+  assert.deepEqual(planIdentityLaneTransfer(b,a,{from:1,to:0,start:0,end:-3.5,elapsed:.5,duration:1,returning:false}),
+   {start:2,end:-2,offset:0});
  }
  const seam=buildLaneSweepSampler([{from:.9,to:1,seconds:.1},{from:0,to:.2,seconds:.2}],.2,.4);
  near(seam(0),.9);near(seam(.125),.95);near(seam(.25),0);near(seam(.5),.1);near(seam(.9),.2);

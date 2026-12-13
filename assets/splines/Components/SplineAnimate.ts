@@ -15,7 +15,7 @@ import {headwayWorldArc} from '../Core/SplineHeadwayWorldArc';
 import {compileTrafficWorldArc,trafficArcSpan,forecastTrafficProximity,type TrafficArcSpan,type TrafficWorldArc} from '../Core/SplineTrafficLookahead';
 import {planTrafficMotion,reconcileTrafficMotion,sampleTrafficMotionPrefix} from '../Core/SplineTrafficMotion';
 import type {WorldArcSample} from '../Core/SplineWorldArcLength';
-import {laneLateralOffset,laneChangeOffset,buildLaneSweepSampler,type LaneSweepLeg,type JunctionLaneLayout,type JunctionLaneTransfer} from '../Core/SplineLaneLayout';
+import {laneLateralOffset,laneChangeOffset,buildLaneSweepSampler,planIdentityLaneTransfer,type ActiveJunctionLanePlan,type LaneSweepLeg,type JunctionLaneLayout,type JunctionLaneTransfer} from '../Core/SplineLaneLayout';
 import {splineProximityRegistry,MAX_PRIMITIVE_PAIR_TESTS} from '../Core/SplineProximity';
 import {measuredPredictionAngularSpeed,measuredPredictionAngularVelocity,validPredictionAcceleration} from '../Core/SplineProximityPrediction';
 import {colliderProximityRadius,colliderWorldObb,colliderWorldCapsule,uniformColliderParentMatrix,rigidBoxProximityRadius,rigidCapsuleProximityRadius,type ColliderWorldBounds} from '../Core/SplineColliderBounds';
@@ -41,6 +41,7 @@ export interface SplineBoundaryEvent {
 export interface SplineRouteArrivalEvent extends SplineBoundaryEvent {
     stopped:boolean;
 }
+type MappedJunctionAdmission=JunctionLaneTransfer&{transition?:ActiveJunctionLanePlan};
 interface PhysicalJunctionStop {
     junction:SplineJunction;entryIndex:number;exitIndex:number;link:SplineJunctionLink;progress:number;
 }
@@ -1054,12 +1055,12 @@ export class SplineAnimate extends Component {
                 this.proximityRadius,this.proximitySafetyGap,this.proximitySweepSamples).limited;
         }catch{return false;}
     }
-    /** A settled physical lane may transfer through an explicitly mapped
-     * Junction. Preflight uses destination layout, without changing the source
+    /** A settled lane or identity-mapped adjacent lane pair may transfer.
+     * Preflight uses destination layout, without changing the source
      * registry or authored settings. Unsupported configurations hold at entry. */
     private mappedJunctionTransfer(junction:SplineJunction,entryIndex:number,
-        destination:{index:number;link:SplineJunctionLink},source:SplineContainer,progress:number):JunctionLaneTransfer|null{
-        if(this.laneTransition||this.enablePhysicalMotion||!this.enableHeadway||!this.enableProximityAvoidance||
+        destination:{index:number;link:SplineJunctionLink},source:SplineContainer,progress:number):MappedJunctionAdmission|null{
+        if(this.enablePhysicalMotion||!this.enableHeadway||!this.enableProximityAvoidance||
            this.proximityUseColliderBounds||!Number.isFinite(this.headwayWorldGap)||this.headwayWorldGap<0||
            !Number.isFinite(this.proximityRadius)||this.proximityRadius<=0||this.proximityRadius>100||
            !Number.isFinite(this.proximitySafetyGap)||this.proximitySafetyGap<0||this.proximitySafetyGap>100||
@@ -1077,17 +1078,28 @@ export class SplineAnimate extends Component {
             if(!Number.isFinite(p)||p<0||p>1)return null;
             const arc=headwayWorldArc(s);
             if(!splineHeadwayRegistry.laneClear(this,s,p,arc,!!s.closed,t.toLane,this.headwayWorldGap))return null;
-            const entry=this.blendedWorldPosition(source,progress),exit=this.pathWorldPosition(s,p,t.toOffset);
+            const change=this.laneTransition;
+            let transition:ActiveJunctionLanePlan|undefined;
+            if(change){
+                if(change.spline!==source||!this.laneChangeContextValid(s))return null;
+                const secondary=junction.queryLaneMapping(entryIndex,destination.index,change.to);
+                if(secondary.status!=='mapped')return null;
+                const plan=planIdentityLaneTransfer(t,secondary.transfer,change);
+                if(!plan||!splineHeadwayRegistry.laneClear(this,s,p,arc,!!s.closed,
+                    secondary.transfer.toLane,this.headwayWorldGap))return null;
+                transition=plan;
+            }
+            const entry=this.blendedWorldPosition(source,progress),exit=this.pathWorldPosition(s,p,transition?.offset??t.toOffset);
             const gap=Math.hypot(entry.x-exit.x,entry.y-exit.y,entry.z-exit.z);
             if(!Number.isFinite(gap)||(gap>1e-6&&!(this.junctionOffsetBlendDistance>0&&Number.isFinite(this.junctionOffsetBlendDistance))))return null;
             if(splineProximityRegistry.limit(this,u=>new Vec3(entry.x+(exit.x-entry.x)*u,
                 entry.y+(exit.y-entry.y)*u,entry.z+(exit.z-entry.z)*u),
                 this.proximityRadius,this.proximitySafetyGap,this.proximitySweepSamples).limited)return null;
-            return t;
+            return transition?{...t,transition}:t;
         }catch{return null;}
     }
     private admitJunctionTransfer(junction:SplineJunction,entryIndex:number,destination:{index:number;link:SplineJunctionLink},
-        source:SplineContainer,progress:number):false|{mapping:JunctionLaneTransfer|null}{
+        source:SplineContainer,progress:number):false|{mapping:MappedJunctionAdmission|null}{
         const mapped=junction.enableLaneMapping&&this.enableLanePlacement;
         const mapping=mapped?this.mappedJunctionTransfer(junction,entryIndex,destination,source,progress):null;
         if(mapped?!mapping:!this.laneTransferClear(source,progress,destination.link)){
@@ -1109,11 +1121,11 @@ export class SplineAnimate extends Component {
     }
     private commitJunctionSwitch(junction:SplineJunction,entryIndex:number,
         destination:{index:number;link:SplineJunctionLink},dir:Direction,
-        spline:SplineContainer,atProgress:number,physical=false,mapping:JunctionLaneTransfer|null=null):void{
+        spline:SplineContainer,atProgress:number,physical=false,mapping:MappedJunctionAdmission|null=null):void{
         const entryWorld=this.blendedWorldPosition(spline,atProgress);
         const nextSpline=destination.link.spline!;
         const nextProgress=destination.link.getProgress();
-        const nextWorld=this.pathWorldPosition(nextSpline,nextProgress,mapping?.toOffset);
+        const nextWorld=this.pathWorldPosition(nextSpline,nextProgress,mapping?.transition?.offset??mapping?.toOffset);
         const difference=new Vec3(entryWorld.x-nextWorld.x,entryWorld.y-nextWorld.y,entryWorld.z-nextWorld.z);
         const newDir=destination.link.exitDirection;
         const exitDir:Direction=newDir===JunctionExitDirection.Forward?1:newDir===JunctionExitDirection.Backward?-1:dir;
@@ -1121,7 +1133,14 @@ export class SplineAnimate extends Component {
         this.laneTransferSerial++;
         if(mapping){
             this.mappedLaneLayout={...mapping.destinationLayout};this.laneOverride=mapping.toLane;
-            this.laneChangeHeld=false;this.laneRevision++;
+            if(mapping.transition&&this.laneTransition){
+                // Preserve command revision and elapsed time. The blend
+                // correction is calculated from the remapped interpolated
+                // offset, not either lane center.
+                const change=this.laneTransition;
+                change.start=mapping.transition.start;change.end=mapping.transition.end;
+                change.count=mapping.destinationLayout.laneCount;change.width=mapping.destinationLayout.laneWidth;
+            }else{this.laneChangeHeld=false;this.laneRevision++;}
         }
         if(this.laneTransition){this.laneTransition.spline=nextSpline;this.laneChangeHeld=true;}
         this.resetJunctionBlend();
