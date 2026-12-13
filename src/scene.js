@@ -151,7 +151,7 @@ function querySvgGeometry(rootUuid){
 }
 /** Read-only, versioned JSON export of the exact natural cubic geometry.
  * Transforms are local to the root's parent, never absolute World coordinates. */
-function restoreAuthoringComponentArrays(wrapperUuid,nodeUuid,type,arrays,splineUuids){
+function restoreAuthoringComponentArrays(wrapperUuid,nodeUuid,type,arrays,splineUuids,laneSchema){
     try{
         const wrapper=resolve(wrapperUuid),node=resolve(nodeUuid);
         if(!wrapper||!node||wrapper===node||wrapper.isValid===false||wrapper.name!=='Imported Authoring Group')
@@ -171,7 +171,9 @@ function restoreAuthoringComponentArrays(wrapperUuid,nodeUuid,type,arrays,spline
             targets=splineUuids.map(resolve);
             if(!targets.every(inside))throw Error('Junction target is outside authoring transaction wrapper.');
         }else if(splineUuids!==undefined)throw Error('Unexpected spline target table.');
-        require('./SplineJsonInterop').restorePortableArrays(node,type,arrays,require('cc'),classOf,targets,type==='Splines.SplineLengthMonitor'?30:29);
+        if(laneSchema!==undefined&&(type!=='Splines.SplineJunction'||laneSchema!==32))
+            throw Error('Unsupported typed array schema.');
+        require('./SplineJsonInterop').restorePortableArrays(node,type,arrays,require('cc'),classOf,targets,laneSchema??(type==='Splines.SplineLengthMonitor'?30:29));
         return {ok:true};
     }catch(error){return {ok:false,error:String(error?.message||error)};}
 }

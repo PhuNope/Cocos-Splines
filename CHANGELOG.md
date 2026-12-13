@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add Portable Authoring V32 for Junction lane layouts and directed mappings with typed restoration and legacy loss guards.
+
 - Expose mapped follower wait reasons and LaneChanger diagnostics; shorten Junction tooltip to satisfy Inspector compact-copy checks.
 
 - Add selected Junction Lane Mapping authoring reports and bounded 3D mapping/merge/uncovered/invalid Gizmos.

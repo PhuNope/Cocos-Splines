@@ -306,13 +306,13 @@ const changedEvent=JSON.parse(groupV5Text);changedEvent.roots[0].children[0].chi
 assert.throws(()=>assertAuthoringGroupParity(groupV5,changedEvent),/typed array readback mismatch/);
 root.components.pop();childConfig.components.pop();
 // V6 portable network: Junction-only sibling can precede both target splines.
-class JunctionLink{constructor(){Object.assign(this,{kind:'Splines.SplineJunctionLink',spline:null,positionMode:0,progress:0,distance:0,maxFollowers:0,trafficSignal:0,exitDirection:0});}}
+class JunctionLink{constructor(){Object.assign(this,{kind:'Splines.SplineJunctionLink',spline:null,positionMode:0,progress:0,distance:0,maxFollowers:0,trafficSignal:0,exitDirection:0,laneCount:2,laneWidth:3.5});}}
 constructors['Splines.SplineJunctionLink']=JunctionLink;
 const junctionType='Splines.SplineJunction';
 const linkA=Object.assign(new JunctionLink(),{spline:sideSpline,progress:.25,trafficSignal:1,maxFollowers:3,exitDirection:2});
 const linkB=Object.assign(new JunctionLink(),{spline:mainSpline,positionMode:1,distance:2,trafficSignal:2,exitDirection:1});
 const linkC=Object.assign(new JunctionLink(),{spline:sideSpline,positionMode:2,progress:1});
-const junctionComp={kind:junctionType,enabled:false,connections:[linkA,linkB,linkC],onReach:[],onSwitch:[]};
+const junctionComp={kind:junctionType,enabled:false,connections:[linkA,linkB,linkC],enableLaneMapping:false,laneMappings:[],onReach:[],onSwitch:[]};
 const junctionNode={...asTransform(nodeTransform),name:'Junction',uuid:'J',parent:groupNode,children:[],components:[junctionComp]};
 groupNode.children.unshift(junctionNode);
 root.components.push(triggerComp);childConfig.components.push(trackComp);
@@ -1133,6 +1133,38 @@ const positionerComp31={kind:positioner31,enabled:false,spline:otherRoot.compone
  followOnUpdate:true,target:marker31,followTarget:source31};
 root.components.push(projectorComp31,positionerComp31);root.children.push(source31,marker31);
 const groupV31=captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,31),groupV31Text=serializeSplineAuthoringGroupJSON(groupV31);
+// V32 captures the complete directed lane table, including disabled drafts.
+class LaneMapping{constructor(){Object.assign(this,{kind:'Splines.SplineJunctionLaneMapping',entryIndex:0,exitIndex:1,fromLane:0,toLane:0});}}
+constructors['Splines.SplineJunctionLaneMapping']=LaneMapping;
+junctionComp.enableLaneMapping=true;linkA.laneCount=3;linkA.laneWidth=4;
+junctionComp.laneMappings=[new LaneMapping(),Object.assign(new LaneMapping(),{fromLane:2,toLane:1}),
+ Object.assign(new LaneMapping(),{entryIndex:1,exitIndex:0,fromLane:1,toLane:2})];
+const groupV32=captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,32),groupV32Text=serializeSplineAuthoringGroupJSON(groupV32);
+const laneRecord32=model=>{let hit;const walk=n=>{hit=hit||n.components.find(c=>c.type===junctionType);n.children.forEach(walk);};model.roots.forEach(walk);return hit;};
+const mapped32=laneRecord32(groupV32);
+assert.equal(mapped32.settings.enableLaneMapping,true);
+assert.equal(mapped32.arrays.connections[0].laneCount,3);assert.equal(mapped32.arrays.connections[0].laneWidth,4);
+assert.equal(mapped32.arrays.laneMappings.length,3);
+assert(assertAuthoringGroupParity(groupV32,parseSplineAuthoringGroupJSON(groupV32Text)));
+junctionComp.enableLaneMapping=false;
+const disabled32=laneRecord32(captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,32));
+assert.equal(disabled32.settings.enableLaneMapping,false);assert.deepEqual(disabled32.arrays,mapped32.arrays);
+assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,31),/Lane Mapping/);
+for(const edit of [c=>c.settings.enableLaneMapping=1,c=>delete c.arrays.laneMappings,c=>c.arrays.connections[0].laneWidth=0,
+ c=>c.arrays.connections[0].laneCount=33,c=>c.arrays.laneMappings[0].entryIndex=3,
+ c=>c.arrays.laneMappings[0].exitIndex=0,c=>c.arrays.laneMappings[0].fromLane=3,c=>c.arrays.laneMappings[0].toLane=2,
+ c=>c.arrays.laneMappings.push({...c.arrays.laneMappings[0]})]){
+ const bad=JSON.parse(groupV32Text);edit(laneRecord32(bad));assert.throws(()=>parseSplineAuthoringGroupJSON(JSON.stringify(bad)));
+}
+const altered32=JSON.parse(groupV32Text);laneRecord32(altered32).arrays.laneMappings[0].toLane=1;
+assert.throws(()=>assertAuthoringGroupParity(groupV32,altered32),/typed array readback mismatch/);
+const fresh32={kind:junctionType,enableLaneMapping:true,connections:[],laneMappings:[]};
+assert(restorePortableArrays({components:[fresh32]},junctionType,mapped32.arrays,fakeCC,classOfRecord,[newA,newB],32));
+assert(fresh32.laneMappings.every(r=>r instanceof LaneMapping));
+assert.deepEqual(fresh32.connections.map(l=>l.spline),[freshB,freshA,freshB]);
+assert.equal(fresh32.connections[0].laneWidth,4);
+assert.equal(fresh32.laneMappings[1].fromLane,2);
+junctionComp.laneMappings=[];linkA.laneCount=2;linkA.laneWidth=3.5;
 const records31=model=>{const rows=[];const walk=n=>{rows.push(...n.components.filter(c=>[projector31,positioner31].includes(c.type)));n.children.forEach(walk);};model.roots.forEach(walk);return rows;};
 const [pr31,ps31]=records31(groupV31);assert.equal(pr31.type,projector31);assert.equal(ps31.type,positioner31);
 assert.equal(pr31.nodeBindings.sourceNode,ps31.nodeBindings.followTarget);assert.equal(pr31.nodeBindings.projectedNode,ps31.nodeBindings.target);
@@ -1254,7 +1286,7 @@ global.Editor={
      if(payload.method==='querySpline')return {found:true,rootUuid:'source',parentUuid:'parent',knots:[]};
      if(payload.method==='queryJsonGeometry')return {ok:true,...scene};
      if(payload.method==='querySplineAuthoringGroup'){
-       const model=JSON.parse(payload.args[1]===31?groupV31Text:payload.args[1]===30?groupV30Text:payload.args[1]===29?groupV29Text:payload.args[1]===28?groupV28Text:payload.args[1]===27?groupV27Text:payload.args[1]===26?groupV26Text:payload.args[1]===25?groupV25Text:payload.args[1]===24?groupV24Text:payload.args[1]===23?groupV23Text:payload.args[1]===22?groupV22Text:payload.args[1]===21?groupV21Text:payload.args[1]===20?groupV20Text:payload.args[1]===19?groupV19Text:payload.args[1]===18?groupV18Text:payload.args[1]===17?groupV17Text:payload.args[1]===16?groupV16Text:payload.args[1]===15?(mappedReadback?JSON.stringify(mappedGroup):groupV15Text):payload.args[1]===14?groupV14Text:payload.args[1]===13?groupV13Text:payload.args[1]===12?groupV12Text:payload.args[1]===11?groupV11Text:payload.args[1]===10?groupV10Text:payload.args[1]===9?groupV9Text:payload.args[1]===8?groupV8Text:payload.args[1]===7?groupV7Text:payload.args[1]===6?groupV6Text:payload.args[1]===5?groupV5Text:payload.args[1]===4?groupV4Text:payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
+       const model=JSON.parse(payload.args[1]===32?groupV32Text:payload.args[1]===31?groupV31Text:payload.args[1]===30?groupV30Text:payload.args[1]===29?groupV29Text:payload.args[1]===28?groupV28Text:payload.args[1]===27?groupV27Text:payload.args[1]===26?groupV26Text:payload.args[1]===25?groupV25Text:payload.args[1]===24?groupV24Text:payload.args[1]===23?groupV23Text:payload.args[1]===22?groupV22Text:payload.args[1]===21?groupV21Text:payload.args[1]===20?groupV20Text:payload.args[1]===19?groupV19Text:payload.args[1]===18?groupV18Text:payload.args[1]===17?groupV17Text:payload.args[1]===16?groupV16Text:payload.args[1]===15?(mappedReadback?JSON.stringify(mappedGroup):groupV15Text):payload.args[1]===14?groupV14Text:payload.args[1]===13?groupV13Text:payload.args[1]===12?groupV12Text:payload.args[1]===11?groupV11Text:payload.args[1]===10?groupV10Text:payload.args[1]===9?groupV9Text:payload.args[1]===8?groupV8Text:payload.args[1]===7?groupV7Text:payload.args[1]===6?groupV6Text:payload.args[1]===5?groupV5Text:payload.args[1]===4?groupV4Text:payload.args[1]===3?groupV3Text:payload.args[1]===true?groupV2Text:groupText);
        if(projectionReadback31&&model.version===31){const c=records31(model)[0];[c.nodeBindings.sourceNode,c.nodeBindings.projectedNode]=[c.nodeBindings.projectedNode,c.nodeBindings.sourceNode];}
        if(lengthReadback30&&model.version===30)record29(model).arrays.thresholds.reverse();
        if(lengthReadback29&&model.version===29)record29(model).settings.lengthSpace=0;
@@ -1306,7 +1338,7 @@ global.Editor={
    }
    if(method==='query-node'&&portableByNode.has(payload)){
      return {__comps__:[{type:'Splines.SplineContainer',value:{}},...portableByNode.get(payload).map(type=>{
-       const value=Object.fromEntries(portableComponentFields(type,31).filter(f=>!lengthMissing29||f.key!=='lengthSpace').map(f=>[f.key,{type:f.dumpType}]));
+       const value=Object.fromEntries(portableComponentFields(type,32).filter(f=>!lengthMissing29||f.key!=='lengthSpace').map(f=>[f.key,{type:f.dumpType}]));
        value.enabled={type:'Boolean'};return {type,value};
      })]};
    }
@@ -1780,7 +1812,17 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
   result=await methods.importSplineAuthoringGroupJSON(groupV31Text);assert.equal(result.ok,false);assert.equal(removed,removed31+1);assert.equal(snapshots,shots31+1);failReferenceRestore=false;
   selected=['source'];projectionReadback31=true;
   result=await methods.importSplineAuthoringGroupJSON(groupV31Text);assert.equal(result.ok,false);assert.match(result.error,/Node binding readback mismatch/);assert.equal(removed,removed31+2);assert.equal(snapshots,shots31+1);projectionReadback31=false;
-  await require('./authoring-asset-package-integration.cjs')([groupText,groupV2Text,groupV3Text,groupV4Text,groupV5Text,groupV6Text,groupV7Text,groupV8Text,groupV9Text,groupV10Text,groupV11Text,groupV12Text,groupV13Text,groupV14Text,groupV15Text,groupV16Text,groupV17Text,groupV18Text,groupV19Text,groupV20Text,groupV21Text,groupV22Text,groupV23Text,groupV24Text,groupV25Text,groupV26Text,groupV27Text,groupV28Text,groupV29Text,groupV30Text,groupV31Text]);
+  selected=['source'];const start32=commands.length,shots32=snapshots,removed32=removed;
+  result=await methods.exportSplineAuthoringGroupJSON(32);assert(result.ok,result.error);assert.equal(result.json,groupV32Text);
+  result=await methods.importSplineAuthoringGroupJSON(groupV32Text);assert(result.ok,result.error);
+  assert.equal(snapshots,shots32+1);
+  const laneCall32=commands.slice(start32).find(c=>c.payload?.method==='restoreAuthoringComponentArrays'&&c.payload.args[2]===junctionType);
+  assert(laneCall32);assert.equal(laneCall32.payload.args[5],32);
+  assert.deepEqual(laneCall32.payload.args[3].laneMappings,mapped32.arrays.laneMappings);
+  failJunctionRestore=true;selected=['source'];
+  result=await methods.importSplineAuthoringGroupJSON(groupV32Text);assert.equal(result.ok,false);
+  assert.equal(removed,removed32+1);assert.equal(snapshots,shots32+1);failJunctionRestore=false;
+  await require('./authoring-asset-package-integration.cjs')([groupText,groupV2Text,groupV3Text,groupV4Text,groupV5Text,groupV6Text,groupV7Text,groupV8Text,groupV9Text,groupV10Text,groupV11Text,groupV12Text,groupV13Text,groupV14Text,groupV15Text,groupV16Text,groupV17Text,groupV18Text,groupV19Text,groupV20Text,groupV21Text,groupV22Text,groupV23Text,groupV24Text,groupV25Text,groupV26Text,groupV27Text,groupV28Text,groupV29Text,groupV30Text,groupV31Text,groupV32Text]);
   const cfg=require('../package.json').contributions.messages;
   assert.deepEqual(cfg['inspect-spline-authoring-group-assets'].methods,['inspectSplineAuthoringGroupAssets']);
   assert.deepEqual(cfg['import-spline-authoring-group-json'].methods,['importSplineAuthoringGroupJSON']);
@@ -1804,7 +1846,7 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
   assert(panel.template.includes('value="27"'),'Inspector missing V27 option');
   assert(panel.template.includes('value="28"'),'Inspector missing V28 option');
   assert(panel.template.includes('value="29"'),'Inspector missing V29 option');
-  assert(panel.template.includes('value="30"'),'Inspector missing V30 option');assert(panel.template.includes('value="31"'),'Inspector missing V31 option');
+  assert(panel.template.includes('value="30"'),'Inspector missing V30 option');assert(panel.template.includes('value="31"'),'Inspector missing V31 option');assert(panel.template.includes('value="32"'),'Inspector missing V32 option');
   const examplePath=path.resolve(__dirname,'../examples/installable/ObjectBender/PortableBenderV28.json');
   const example28=parseSplineAuthoringGroupJSON(require('node:fs').readFileSync(examplePath,'utf8'));
   assert.equal(example28.version,28);assert.deepEqual(groupAuthoringStats(example28),{nodes:6,splines:1,knots:3,components:1});
