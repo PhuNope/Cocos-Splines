@@ -2165,6 +2165,35 @@ try {
       const noBlend=laneFollower(.46,0);noBlend.laneCount=3;noBlend.setCurrentSpline(laneRoad,.46);
       noBlend.junctionMode=JunctionMode.FirstOther;noBlend.junctionOffsetBlendDistance=0;noBlend.update(.25);
       assert(noBlend.isWaitingForTraffic);assert.equal(noBlend.currentSpline,laneRoad);noBlend.onDisable();
+      // A mapped wait cannot fall through to a legacy lane transfer when
+      // authoring changes at the reached marker. Queue removal is not a
+      // source reservation release; restoring the exact links permits retry.
+      lj.setTrafficSignal(1,JunctionTrafficSignal.Red);
+      const guarded=laneFollower(.46,2);guarded.laneCount=3;guarded.setCurrentSpline(laneRoad,.46);
+      guarded.junctionMode=JunctionMode.FirstOther;guarded.enableTrafficCapacity=true;
+      guarded.junctionOffsetBlendDistance=1;guarded.update(.25);
+      assert(guarded.isWaitingForTraffic);assert.equal(guarded.trafficQueuePosition,1);
+      const guardedReach=laneReaches,guardedSwitch=laneSwitches,guardedProgress=guarded.currentProgress;
+      const held=()=>{
+        guarded.update(.25);assert(guarded.isWaitingForTraffic);assert(guarded.isLaneChangeBlocked);
+        assert.equal(guarded.currentSpline,laneRoad);near(guarded.currentProgress,guardedProgress);
+        assert.equal(guarded.currentLaneId,2);assert.equal(guarded.currentLaneCount,3);
+        assert.equal(guarded.trafficQueuePosition,0);assert.equal(guarded.trafficReservation,null);
+        assert.equal(splineHeadwayRegistry.get(guarded).track,laneRoad);
+        assert.equal(laneReaches,guardedReach);assert.equal(laneSwitches,guardedSwitch);
+      };
+      lj.setTrafficSignal(1,JunctionTrafficSignal.Green);
+      lj.enableLaneMapping=false;held();lj.enableLaneMapping=true;
+      guarded.enableLanePlacement=false;held();guarded.enableLanePlacement=true;
+      const replacement=Object.assign(Object.create(Object.getPrototypeOf(le)),le);
+      lj.connections[0]=replacement;held();lj.connections[0]=le;
+      lx.spline=laneRoad;held();lx.spline=laneDest;
+      const savedProgress=lx.progress;lx.progress=.25;held();lx.progress=savedProgress;
+      guarded.update(.25);
+      assert.equal(guarded.currentSpline,laneDest);assert.equal(guarded.currentLaneId,1);
+      assert(!guarded.isWaitingForTraffic);assert(!guarded.isLaneChangeBlocked);
+      assert.equal(laneReaches,guardedReach);assert.equal(laneSwitches,guardedSwitch+1);
+      guarded.onDisable();
       lj.enableLaneMapping=false;lj.laneMappings=[];le.laneCount=2;lx.laneWidth=3.5;lx.maxFollowers=0;
     }
     lj.onDisable();

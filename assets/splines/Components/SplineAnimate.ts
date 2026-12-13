@@ -235,7 +235,8 @@ export class SplineAnimate extends Component {
     private _headwayBlocked=false;
     private _proximityBlocked=false;
     private _trafficWait:{junction:SplineJunction;entryIndex:number;exitIndex:number;
-        link:SplineJunctionLink;source:SplineContainer;progress:number;direction:Direction;laneTransfer?:boolean;physicalRoute?:boolean;physicalManual?:boolean;physicalRoundRobin?:boolean}|null=null;
+        link:SplineJunctionLink;source:SplineContainer;progress:number;direction:Direction;laneTransfer?:boolean;
+        mappedWitness?:{entry:SplineJunctionLink;exitSpline:SplineContainer;exitProgress:number};physicalRoute?:boolean;physicalManual?:boolean;physicalRoundRobin?:boolean}|null=null;
     private elapsed=0;
     private playing=false;
     private trackStartPending=false;
@@ -1062,14 +1063,16 @@ export class SplineAnimate extends Component {
            !Number.isInteger(this.proximitySweepSamples)||this.proximitySweepSamples<2||this.proximitySweepSamples>64)return null;
         try{
             const s=destination.link.spline;
-            if(!s||s.enabled===false||s.node?.isValid===false||s.node?.activeInHierarchy===false||
-               (this.target||this.node)===s.node||junction.connections[entryIndex]?.spline!==source||
+            if(!s||s.count<2||s.enabled===false||s.node?.isValid===false||s.node?.activeInHierarchy===false||
+               (this.target||this.node).isValid===false||(this.target||this.node)===s.node||junction.connections[entryIndex]?.spline!==source||
                junction.connections[destination.index]!==destination.link)return null;
             const result=junction.queryLaneMapping(entryIndex,destination.index,this.currentLaneId);
             if(result.status!=='mapped')return null;
             const t=result.transfer;
             if(t.sourceLayout.laneCount!==this.currentLaneCount||t.sourceLayout.laneWidth!==this.currentLaneWidth)return null;
-            const p=destination.link.getProgress(),arc=headwayWorldArc(s);
+            const p=destination.link.getProgress();
+            if(!Number.isFinite(p)||p<0||p>1)return null;
+            const arc=headwayWorldArc(s);
             if(!splineHeadwayRegistry.laneClear(this,s,p,arc,!!s.closed,t.toLane,this.headwayWorldGap))return null;
             const entry=this.blendedWorldPosition(source,progress),exit=this.pathWorldPosition(s,p,t.toOffset);
             const gap=Math.hypot(entry.x-exit.x,entry.y-exit.y,entry.z-exit.z);
@@ -1132,6 +1135,28 @@ export class SplineAnimate extends Component {
     private retryTrafficWait():boolean{
         const wait=this._trafficWait;
         if(!wait)return false;
+        // A reached mapped marker must not silently degrade to a legacy
+        // same-layout transfer when mapping/placement is switched off, or
+        // bind an old queue to a replaced/reordered/retargeted connection.
+        // Keep the source occupancy; explicit seek/restart can abandon it.
+        if(wait.mappedWitness){
+            const witness=wait.mappedWitness;
+            const entry=wait.junction.connections[wait.entryIndex];
+            const exit=wait.junction.connections[wait.exitIndex];
+            let valid=false;
+            try{
+                valid=this.enableLanePlacement&&wait.junction.enableLaneMapping&&
+                    !!wait.junction.enabled&&SplineJunction.active.has(wait.junction)&&
+                    this.source()===wait.source&&this._travelDirection===wait.direction&&
+                    entry===witness.entry&&entry.spline===wait.source&&
+                    Number.isFinite(entry.getProgress())&&Math.abs(entry.getProgress()-wait.progress)<=1e-6&&
+                    exit===wait.link&&exit.spline===witness.exitSpline&&
+                    exit.getProgress()===witness.exitProgress;
+            }catch{/* Invalid authored geometry remains held. */}
+            if(!valid){
+                splineTrafficGate.cancelWait(this);this.laneChangeHeld=true;return true;
+            }
+        }
         if((!this.enableTrafficCapacity&&!wait.laneTransfer)||this.source()!==wait.source||
            !wait.junction.enabled||!SplineJunction.active.has(wait.junction)||
            this._travelDirection!==wait.direction||
@@ -1169,6 +1194,10 @@ export class SplineAnimate extends Component {
             // A newly chosen exit may replace the old FIFO queue.
             wait.exitIndex=destination.index;
             wait.link=destination.link;
+            if(wait.mappedWitness){
+                wait.mappedWitness={entry:wait.junction.connections[wait.entryIndex],
+                    exitSpline:destination.link.spline!,exitProgress:destination.link.getProgress()};
+            }
             return true;
         }
         this.cancelTrafficWait();
@@ -2269,7 +2298,9 @@ export class SplineAnimate extends Component {
         const admission=this.admitJunctionTransfer(junction,step.entryIndex,destination,spline,from);
         if(!admission){
             this._trafficWait={junction,entryIndex:step.entryIndex,exitIndex:destination.index,
-                link:destination.link,source:spline,progress:from,direction:dir,laneTransfer:!!this.laneTransition||(junction.enableLaneMapping&&this.enableLanePlacement)};
+                link:destination.link,source:spline,progress:from,direction:dir,laneTransfer:!!this.laneTransition||(junction.enableLaneMapping&&this.enableLanePlacement),
+                ...(junction.enableLaneMapping&&this.enableLanePlacement?{mappedWitness:{entry:junction.connections[step.entryIndex],
+                    exitSpline:destination.link.spline!,exitProgress:destination.link.getProgress()}}:{})};
             this.node.emit('spline-traffic-blocked',{follower:this,junction,entryIndex:step.entryIndex,
                 exitIndex:destination.index,progress:from,capacity:destination.link.maxFollowers,
                 trafficSignal:destination.link.trafficSignal,trafficPriority:this.trafficPriority,
@@ -2491,7 +2522,9 @@ export class SplineAnimate extends Component {
                     // remaining time, then retry admission in the next frame.
                     this._trafficWait={junction,entryIndex:e.entry,
                         exitIndex:destination.index,link:destination.link,
-                        source:spline,progress:hit.progress,direction:dir,laneTransfer:!!this.laneTransition||(junction.enableLaneMapping&&this.enableLanePlacement)};
+                        source:spline,progress:hit.progress,direction:dir,laneTransfer:!!this.laneTransition||(junction.enableLaneMapping&&this.enableLanePlacement),
+                        ...(junction.enableLaneMapping&&this.enableLanePlacement?{mappedWitness:{entry:junction.connections[e.entry],
+                            exitSpline:destination.link.spline!,exitProgress:destination.link.getProgress()}}:{})};
                     this._raw=rawAtMarker;
                     this.elapsed=this._raw*duration;
                     this.syncSpatialTraffic();this.apply(this._raw);

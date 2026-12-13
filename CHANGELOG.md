@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Guard mapped Junction waits against disabled mapping/placement and replaced, retargeted or moved links; preserve source occupancy and require fresh admission.
+
 - Integrate settled physical-lane follower Junction mapping with effective runtime layouts, destination clearance, traffic retry and offset blend.
 
 - Add opt-in Junction lane mapping authoring, per-connection layouts and read-only validation/lookup; reject lossy V2–V31 portable exports.
