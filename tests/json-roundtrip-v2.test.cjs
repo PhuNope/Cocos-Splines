@@ -363,6 +363,16 @@ assert.equal(trafficV7.junctionIndex,0);assert.equal(trafficV7.splineIndex,null)
 assert.deepEqual(trafficV7.arrays.phases[0].greenExits,[2,0]);assert.deepEqual(trafficV7.arrays.conflictRoadHalfWidths,[1,2,3]);
 assert.equal(assertAuthoringGroupParity(groupV7,JSON.parse(groupV7Text)),true);
 assert.equal(serializeSplineAuthoringGroupJSON(captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,6)),groupV6Text);
+for(const version of [6,31]){
+ junctionComp.enableLaneMapping=true;assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,version),/Lane Mapping requires a future schema/);
+ junctionComp.enableLaneMapping=false;junctionComp.laneMappings=[{entryIndex:0,exitIndex:1,fromLane:0,toLane:0}];
+ assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,version),/Lane Mapping requires a future schema/);
+ junctionComp.laneMappings=[];linkA.laneCount=3;
+ assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,version),/Lane Mapping requires a future schema/);
+ linkA.laneCount=2;linkA.laneWidth=4;
+ assert.throws(()=>captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,version),/Lane Mapping requires a future schema/);linkA.laneWidth=3.5;
+}
+assert.equal(serializeSplineAuthoringGroupJSON(captureSplineAuthoringGroup(['G'],resolveGroup,classOfRecord,6)),groupV6Text);
 for(const change of [c=>c.junctionIndex=1,c=>c.junctionIndex=null,c=>c.arrays.phases[0].greenExits=[0,1],c=>c.arrays.phases[0].greenExits=[0,0],c=>c.arrays.phases[0].greenExits=[3],c=>c.arrays.phases=[],c=>c.arrays.conflicts[0].secondExit=0,c=>c.settings.allRedSeconds=0,c=>c.settings.maxGreenSeconds=1,c=>c.settings.conflictAutoRoadWidths=true,c=>c.arrays.conflictRoadHalfWidths=[1],c=>c.arrays.conflictRoadHalfWidths[0]=-1]){
  const bad=JSON.parse(groupV7Text);change(bad.roots[0].children[0].components[0]);assert.throws(()=>parseSplineAuthoringGroupJSON(JSON.stringify(bad)));
 }

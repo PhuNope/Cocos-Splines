@@ -1012,6 +1012,12 @@ function capturePortableComponents(node,classOf,version=2,splineIndexOf,junction
     const list=[];
     for(const component of node.components||[]){
         const type=classOf(component);
+        // V2–V31 do not carry directed lane tables or per-link layouts.
+        // Reject even disabled non-default authoring instead of dropping it.
+        if(type===JUNCTION&&(component.enableLaneMapping!==undefined&&component.enableLaneMapping!==false||
+            component.laneMappings!==undefined&&(!Array.isArray(component.laneMappings)||component.laneMappings.length!==0)||
+            (component.connections||[]).some(link=>link&&(link.laneCount!==undefined&&link.laneCount!==2||link.laneWidth!==undefined&&link.laneWidth!==3.5))))
+            throw Error('Portable Junction Lane Mapping requires a future schema.');
         if(version>=26&&version<28&&type===BENDER&&component.useNoiseLayers===true)
             throw Error('Portable Noise Layers for Object Bender require a future schema.');
         if(version===26&&type===DEFORM&&component.useNoiseLayers===true)

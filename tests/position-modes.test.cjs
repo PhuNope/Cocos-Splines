@@ -107,7 +107,7 @@ try {
   }
   const {SplineAnimate,LoopMode,Easing,JunctionMode}=require(path.join(out,'Components','SplineAnimate.js'));
   const {SplineTrigger}=require(path.join(out,'Components','SplineTrigger.js'));
-  const {SplineJunction,SplineJunctionLink}=require(path.join(out,'Components','SplineJunction.js'));
+  const {SplineJunction,SplineJunctionLink,SplineJunctionLaneMapping}=require(path.join(out,'Components','SplineJunction.js'));
   const a={...spline,node:new Node('RoadA'),count:2,
     distanceAtT(t){return this.length*t*t;},
     evaluateWorldPosition:p=>new Vec3(20*p,0,0),tAtProgress:p=>Math.sqrt(p),getRevision:()=>String(spline.length)};
@@ -129,6 +129,42 @@ try {
   near(triggerPayload.progress,.25);near(triggerPayload.distance,5);near(triggerPayload.t,.5);
   trigger.positionMode=Mode.Distance;trigger.distance=10;
   near(trigger.getProgress(),.5);
+  // Junction authoring consumes the pure compiler without touching route
+  // choice, events, active registry or follower state.
+  {
+   const j=new SplineJunction();j.node=new Node('LaneMappingJunction');
+   const links=[a,b].map(spline=>Object.assign(new SplineJunctionLink(),{spline}));
+   j.connections=links;
+   assert.equal(links[0].laneCount,2);assert.equal(links[0].laneWidth,3.5);
+   assert.equal(j.enableLaneMapping,false);assert.deepEqual(j.laneMappings,[]);
+   assert.deepEqual(j.validateLaneMapping(),{status:'disabled'});
+   assert.deepEqual(j.queryLaneMapping(-1,99,NaN),{status:'disabled'});
+   j.enableLaneMapping=true;links[0].laneCount=3;links[1].laneWidth=4;
+   const row=(entryIndex,exitIndex,fromLane,toLane)=>Object.assign(new SplineJunctionLaneMapping(),{entryIndex,exitIndex,fromLane,toLane});
+   j.laneMappings=[row(0,1,0,0),row(0,1,1,0),row(0,1,2,1),row(1,0,0,2)];
+   assert.deepEqual(j.validateLaneMapping(),{status:'valid',connections:2,rows:4});
+   const before=SplineJunction.active.size;
+   const hit=j.queryLaneMapping(0,1,2);assert.equal(hit.status,'mapped');assert.equal(hit.transfer.toLane,1);
+   near(hit.transfer.fromOffset,3.5);near(hit.transfer.toOffset,2);
+   assert.equal(j.queryLaneMapping(1,0,1).status,'unmapped');
+   assert.equal(j.queryLaneMapping(1,0,0).transfer.toLane,2);
+   hit.transfer.destinationLayout.laneWidth=123;near(j.queryLaneMapping(0,1,2).transfer.toOffset,2);
+   links[1].laneWidth=6;near(j.queryLaneMapping(0,1,2).transfer.toOffset,3);
+   j.laneMappings[2].toLane=0;assert.equal(j.queryLaneMapping(0,1,2).transfer.toLane,0);
+   j.laneMappings.push(row(0,1,2,1));assert.equal(j.validateLaneMapping().status,'invalid');
+   assert.match(j.queryLaneMapping(0,1,0).error,/Duplicate/);j.laneMappings.pop();
+   const old=links[1].spline;links[1].spline=null;assert.equal(j.validateLaneMapping().status,'invalid');links[1].spline=old;
+   links[1].laneCount=1;assert.equal(j.validateLaneMapping().status,'valid');
+   links[0].laneCount=1;assert.equal(j.validateLaneMapping().status,'invalid');links[0].laneCount=3;links[1].laneCount=2;
+   assert.equal(j.queryLaneMapping(0,1,NaN).status,'invalid');
+   assert.equal(j.queryLaneMapping(0,0,0).status,'invalid');
+   j.connections=[links[0],null,links[1]];assert.equal(j.validateLaneMapping().status,'invalid');j.connections=links;
+   j.laneMappings=[];assert.equal(j.validateLaneMapping().status,'valid');assert.equal(j.queryLaneMapping(0,1,0).status,'unmapped');
+   assert.equal(j.pick(0,'first').link,links[1]);assert.equal(j.node.events.length,0);assert.equal(SplineJunction.active.size,before);
+   j.onDestroy();
+   const panel=require('../dist/contributions/inspector/Junction');
+   for(const field of ['enableLaneMapping','laneMappings'])assert(panel.template.includes('spl-field-'+field));
+  }
   const junction=new SplineJunction();junction.node=new Node('Junction');
   const entry=new SplineJunctionLink();entry.spline=a;entry.positionMode=Mode.Distance;entry.distance=10;
   const exit=new SplineJunctionLink();exit.spline=b;exit.positionMode=Mode.SplineT;exit.progress=.5;

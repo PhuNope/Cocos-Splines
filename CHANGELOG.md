@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add opt-in Junction lane mapping authoring, per-connection layouts and read-only validation/lookup; reject lossy V2–V31 portable exports.
+
 - Add pure directed Junction lane mapping table compiler with explicit per-connection layouts, merge support and detached validated lookup results (Core preview only).
 
 - Add manual step/restart controls and disable/re-enable cleanup to the Projection Tracking example.

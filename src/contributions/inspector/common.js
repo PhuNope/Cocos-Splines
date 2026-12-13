@@ -59,7 +59,7 @@ const configs={
       {title:'Adaptive queue demand (opt-in)',fields:['adaptiveTraffic','minGreenSeconds','maxGreenSeconds','maxDemandWaitSeconds']},
       {title:'Explicit forbidden Green pairs',fields:['conflicts']},
       {title:'Read-only 3D conflict probe',fields:['conflictProbeTolerance','conflictProbeLookahead','conflictProbeIgnoreOrigin','conflictUseRoadWidths','conflictAutoRoadWidths','conflictRoadSources','conflictRoadHalfWidths','conflictVerticalTolerance']}]},
-  junction:{title:'Spline Junction',groups:[{title:'Routes',fields:['connections']},{title:'Events',fields:['onReach','onSwitch']}]},
+  junction:{title:'Spline Junction',groups:[{title:'Routes',fields:['connections']},{title:'Lane Mapping (authoring preview)',fields:['enableLaneMapping','laneMappings']},{title:'Events',fields:['onReach','onSwitch']}]},
   instantiate:{title:'Spline Instantiate',groups:[{title:'Source',fields:['spline','prefab','parentNode']},{title:'Distribution',fields:['count','method','spacing','rangeMode','startProgress','endProgress','startDistance','endDistance','includeEndPoint','alignToSpline','positionOffset','rotationOffset','randomOffset','seed','scaleMultiplier','spawnOnStart','rebuildOnChange']},{title:'Runtime Pool · opt-in',fields:['useObjectPool','poolCapacity']}]},
   path2d:{title:'Spline 2D Path',groups:[{title:'Spline & appearance',fields:['spline','lineWidth','strokeColor','stepsPerCurve','rebuildOnChange']}]},
   deform:{title:'Spline Mesh Deform',groups:[{title:'Source mesh',fields:['spline','useNoiseLayers','sourceMesh','material']},{title:'Deform axis & distribution',fields:['axis','mode','repeatLayout','repeatCount','tileLength','flipFaces','widthScale','heightScale','rangeMode','startProgress','endProgress','startDistance','endDistance']},{title:'UV & rebuild',fields:['uvMode','uvTilesPerUnit','rebuildOnChange','showMeshGizmos','gizmoEdgeLimit']}]},
@@ -285,6 +285,7 @@ function makeInspector(type){
         if((type==='projector'||type==='positioner')&&['trackingSeedT','trackingHalfWidthT','trackingMaxSeparation','trackingAutoReacquire'].includes(field)&&v('continuousTracking')===false)return false;
         if((type==='projector'||type==='positioner')&&field==='trackingAutoReacquire'&&v('trackingMaxSeparation')===0)return false;
         if(type==='projector'&&['alignToSpline','splineOffset'].includes(field)&&!v('snapToSpline'))return false;
+        if(type==='junction'&&field==='laneMappings'&&v('enableLaneMapping')===false)return false;
         if(type==='noise'&&['gizmoSamples','showSourceGizmos','showDisplacementGizmos'].includes(field)&&v('showGizmos')===false)return false;
         if(type==='modifiers'){
             if(['gizmoSamples','showOffsetGizmos','showWidthGizmos','gizmoBaseWidth','showKeyGizmos','showFrameGizmos'].includes(field)&&v('showGizmos')===false)return false;

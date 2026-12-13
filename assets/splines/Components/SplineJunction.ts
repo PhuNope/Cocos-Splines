@@ -8,6 +8,8 @@ import { SplineContainer } from '../Core/SplineContainer';
 import { SplinePositionMode, toNormalizedDistance } from '../Core/SplinePosition';
 import type { SplineAnimate } from './SplineAnimate';
 import type { Direction } from '../Core/SplineTraversal';
+import {compileJunctionLaneMap} from '../Core/SplineLaneLayout';
+import type {JunctionLaneMap,JunctionLaneTransfer} from '../Core/SplineLaneLayout';
 const {ccclass,property,menu}= _decorator;
 
 export enum JunctionExitDirection { Preserve=0, Forward=1, Backward=2 }
@@ -32,9 +34,26 @@ export class SplineJunctionLink {
     maxFollowers=0;
     @property({type:Enum(JunctionTrafficSignal),tooltip:'Green (default): admit opted-in followers.'})
     trafficSignal:JunctionTrafficSignal=JunctionTrafficSignal.Green;
+    @property({min:1,max:32,step:1,tooltip:'Authored lane layout for Junction mapping only (not road mesh).'})
+    laneCount=2;
+    @property({min:.05,max:100,tooltip:'Lane spacing in spline frame X for Junction mapping.'})
+    laneWidth=3.5;
     public getProgress():number{return this.spline?toNormalizedDistance(this.spline,this.positionMode,this.progress,this.distance):0;}
     @property({type:Enum(JunctionExitDirection),tooltip:'Applied when this link is chosen as destination.'}) exitDirection:JunctionExitDirection=JunctionExitDirection.Preserve;
 }
+
+/** Directed mapping: indices refer to the authored Connections array. */
+@ccclass('Splines.SplineJunctionLaneMapping')
+export class SplineJunctionLaneMapping {
+    @property({min:0,max:31,step:1,tooltip:'Source connection index.'}) entryIndex=0;
+    @property({min:0,max:31,step:1,tooltip:'Destination connection index.'}) exitIndex=1;
+    @property({min:0,max:31,step:1,tooltip:'Source frame-X lane ID.'}) fromLane=0;
+    @property({min:0,max:31,step:1,tooltip:'Destination frame-X lane ID.'}) toLane=0;
+}
+export type JunctionLaneMappingValidation=
+    {status:'disabled'}|{status:'valid';connections:number;rows:number}|{status:'invalid';error:string};
+export type JunctionLaneMappingQuery=
+    {status:'disabled'}|{status:'unmapped'}|{status:'mapped';transfer:JunctionLaneTransfer}|{status:'invalid';error:string};
 
 export interface JunctionEvent {
     junction:SplineJunction;follower:SplineAnimate;target:import('cc').Node;
@@ -53,6 +72,37 @@ export class SplineJunction extends Component {
     static readonly active=new Set<SplineJunction>();
     @property({type:[SplineJunctionLink],tooltip:'At least two links. Each link supports normalized arc Progress, Distance units or Spline t.'})
     connections:SplineJunctionLink[]=[];
+    @property({tooltip:'Opt-in authoring preview for directed lane mappings. Followers do not consume these mappings yet.'})
+    enableLaneMapping=false;
+    @property({type:[SplineJunctionLaneMapping],tooltip:'Explicit directed mappings. Review indices after reordering Connections; no reverse fallback.'})
+    laneMappings:SplineJunctionLaneMapping[]=[];
+    private compileLaneMapping():JunctionLaneMap{
+        // Keep authored indices, including incomplete links. Never filter
+        // and accidentally shift a mapping to a different connection.
+        if(!Array.isArray(this.connections)||this.connections.length<2||this.connections.length>32)
+            throw Error('Lane mapping requires 2–32 authored connections.');
+        for(const link of this.connections){
+            if(!link?.spline||link.spline.node?.isValid===false||link.spline.count<2)
+                throw Error('Lane mapping requires valid spline references on every connection.');
+        }
+        return compileJunctionLaneMap(this.connections,this.laneMappings);
+    }
+    /** Read-only validation for authoring tools; disabled tables are not evaluated. */
+    public validateLaneMapping():JunctionLaneMappingValidation{
+        if(!this.enableLaneMapping)return {status:'disabled'};
+        try{
+            this.compileLaneMapping();
+            return {status:'valid',connections:this.connections.length,rows:this.laneMappings.length};
+        }catch(e){return {status:'invalid',error:e instanceof Error?e.message:String(e)};}
+    }
+    /** Read-only fresh snapshot. No picking, traffic admission or follower writes. */
+    public queryLaneMapping(entryIndex:number,exitIndex:number,fromLane:number):JunctionLaneMappingQuery{
+        if(!this.enableLaneMapping)return {status:'disabled'};
+        try{
+            const transfer=this.compileLaneMapping().resolve(entryIndex,exitIndex,fromLane);
+            return transfer?{status:'mapped',transfer}:{status:'unmapped'};
+        }catch(e){return {status:'invalid',error:e instanceof Error?e.message:String(e)};}
+    }
     @property({type:[EventHandler],tooltip:'Called when a follower arrives. Handler may call follower.requestJunctionExit(index).'})
     onReach:EventHandler[]=[];
     @property({type:[EventHandler],tooltip:'Called only after switching to another spline.'})
