@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add manual step/restart controls and disable/re-enable cleanup to the Projection Tracking example.
+
 - Fix V31 Editor component mock registration and add fixture-backed Projection integration QA with matching demo tangent parameterization and Node readback rollback.
 
 - Add installable Projection Tracking demo and V31 fixture; update stale unsupported-schema regression to reject V32.

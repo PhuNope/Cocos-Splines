@@ -20,6 +20,9 @@ const STEPS:readonly {t:number;reacquire:boolean;outcome:'tracked'|'lost'|'reacq
 @ccclass('CocosSplinesProjectionTrackingExampleV2')
 export class CocosSplinesProjectionTrackingExampleV2 extends Component{
     @property({min:.25,max:10,tooltip:'Seconds between deterministic Play-mode steps.'}) stepSeconds=1;
+    @property({tooltip:'Advance the demo automatically. Disable to inspect each step and call stepOnce() manually.'}) autoAdvance=true;
+    private started=false;
+    private destroyed=false;
     private root:Node|null=null;
     private spline:SplineContainer|null=null;
     private source:Node|null=null;
@@ -27,12 +30,16 @@ export class CocosSplinesProjectionTrackingExampleV2 extends Component{
     private positioner:SplinePositioner|null=null;
     private index=0;private elapsed=0;private error='';
     public get lastError():string{return this.error;}
-    public get completed():boolean{return !!this.root&&this.index===STEPS.length-1;}
+    /** -1 when the example does not own a live runtime tree. */
+    public get currentStep():number{return this.root?.isValid?this.index:-1;}
+    public get stepCount():number{return STEPS.length;}
+    public get completed():boolean{return this.currentStep===STEPS.length-1;}
     private child(parent:Node,name:string,p=new Vec3()):Node{
         const n=new Node(name);n.setParent(parent);n.setPosition(p);return n;
     }
     start():void{
-        if(EDITOR_NOT_IN_PREVIEW||this.root)return;
+        if(EDITOR_NOT_IN_PREVIEW||this.destroyed||this.enabled===false||!this.node?.isValid||this.node.activeInHierarchy===false||this.root)return;
+        this.started=true;
         this.error='';this.index=0;this.elapsed=0;
         try{
             const root=new Node('Projection Tracking Example (runtime)');root.active=false;this.root=root;root.setParent(this.node);
@@ -71,16 +78,34 @@ export class CocosSplinesProjectionTrackingExampleV2 extends Component{
         console.log('[ProjectionExample] step',this.index,'sourceT',step.t.toFixed(3),
             'projector',p.lastTrackingOutcome,'positioner',f.lastTrackingOutcome,'hitT',hit?hit.t.toFixed(3):'none');
     }
+    /** Advance exactly one authored step, even when autoAdvance is off. */
+    public stepOnce():boolean{
+        if(EDITOR_NOT_IN_PREVIEW||this.destroyed||this.enabled===false||this.node.activeInHierarchy===false||
+           !this.root?.isValid||this.completed)return false;
+        this.elapsed=0;
+        try{this.index++;this.applyStep();return true;}catch(e){this.fail(e);return false;}
+    }
+    /** Restart only the demo-owned runtime tree; user-authored siblings stay untouched. */
+    public restartDemo():boolean{
+        if(EDITOR_NOT_IN_PREVIEW||this.destroyed||this.enabled===false||!this.node?.isValid||this.node.activeInHierarchy===false)return false;
+        this.cleanup();this.start();return this.currentStep===0;
+    }
     update(dt:number):void{
-        if(EDITOR_NOT_IN_PREVIEW||!this.root||this.completed||!Number.isFinite(dt)||dt<=0)return;
+        if(EDITOR_NOT_IN_PREVIEW||!this.autoAdvance||!this.root?.isValid||this.completed||!Number.isFinite(dt)||dt<=0)return;
         const interval=Math.max(.25,Math.min(10,Number.isFinite(this.stepSeconds)?this.stepSeconds:1));
-        this.elapsed+=dt;if(this.elapsed<interval)return;this.elapsed=0;
-        try{this.index++;this.applyStep();}catch(e){this.fail(e);}
+        this.elapsed+=dt;if(this.elapsed<interval)return;
+        this.stepOnce();
     }
     private fail(e:unknown):void{this.error=String(e);this.cleanup();console.error('[ProjectionExample]',this.error);}
     private cleanup():void{
         const root=this.root;this.root=null;this.spline=null;this.source=null;this.projector=null;this.positioner=null;
         if(root?.isValid){root.active=false;root.removeFromParent();root.destroy();}
     }
-    onDestroy():void{this.cleanup();}
+    onEnable():void{
+        // Cocos calls start once per component lifetime. On subsequent
+        // activations recreate the owned fixture instead of leaving it empty.
+        if(this.started&&!this.destroyed&&!EDITOR_NOT_IN_PREVIEW)this.start();
+    }
+    onDisable():void{this.cleanup();}
+    onDestroy():void{this.destroyed=true;this.cleanup();}
 }

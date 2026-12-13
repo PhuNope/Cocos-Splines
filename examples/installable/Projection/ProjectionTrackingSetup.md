@@ -12,7 +12,7 @@ Install via **Cocos Splines → Install Examples**. Attach `CocosSplinesProjecti
 | 5 | .90 | on | tracked |
 | 6 | .85 | on | tracked |
 
-The open four-knot path uses Broken handles at one third of each edge, matching the portable fixture with linear geometric T. It crosses itself at T=1/6 and 5/6. Seed .12, half-width .08 and max world separation .5; follow offset +1 local unit. One step per interval, no replay. Check Console for [ProjectionExample]; lastError must remain empty. Nonidentity host transforms can change the world separation oracle.
+The open four-knot path uses Broken handles at one third of each edge, matching the portable fixture with linear geometric T. It crosses itself at T=1/6 and 5/6. Seed .12, half-width .08 and max world separation .5; follow offset +1 local unit. One step per interval, no automatic replay. Set Auto Advance off to inspect the runtime fixture: `stepOnce()` advances exactly one step and returns false after completion; `currentStep` is -1 before setup/after cleanup, `stepCount` is 7. `restartDemo()` recreates only the owned runtime subtree and begins at step 0. Disabling the component cleans up the subtree, and re-enabling after start recreates a fresh fixture. These APIs are Play-only, not Editor Inspector command buttons. Check Console for [ProjectionExample]; lastError must remain empty. Nonidentity host transforms can change the world separation oracle.
 
 ## Manual portable fixture
 
@@ -29,6 +29,6 @@ Select a Spline Container in an editable Scene, open Spline Authoring Group JSON
 | PT05 | Selected guide colors and next local window; no event/state mutation from drawing. |
 | PT06 | Import fixture, inspect all four Node bindings and two independent markers. |
 | PT07 | Save/reopen, Undo/Redo and V31 re-export preserve values and references. |
-| PT08 | Disable/destroy demo and leave Play; no duplicate owned runtime tree or Physics warnings. |
+| PT08 | Disable/destroy demo and leave Play; no duplicate owned runtime tree or Physics warnings. Re-enable and verify step 0 with fresh markers; test manual step/restart and completion. |
 
 Headless tests validate fixture, scripted orchestration and an integrated run of the real projection components, interop binding helper and Bezier/arc math against an independent polyline oracle. Cocos Node/TRS/frame and Gizmos backend remain mocks; native display, serialization and lifecycle require Creator 3.8.8 verification.
