@@ -2324,6 +2324,88 @@ try {
       remapped.seek(.2);assert.equal(remapped.laneCommandEndpoints,null);
       remapControl.lateUpdate(.25);assert.equal(remapControl.state,'failed');
       remapped.onDisable();remapControl.onDisable();
+      // Return across two successive mapped Junctions, including an
+      // overlapping correction and a second red signal. Exercise Cancel
+      // both before admission and during the first destination blend.
+      const laneThird={...laneDest,node:new Node('lane-third'),
+          evaluateWorldPosition:p=>new Vec3(0,0,6.25+10*p)};
+      const second=new SplineJunction();second.node=new Node('lane-second-junction');
+      const secondIn=new SplineJunctionLink();secondIn.spline=laneDest;secondIn.progress=.125;
+      secondIn.laneCount=4;secondIn.laneWidth=4;
+      const secondOut=new SplineJunctionLink();secondOut.spline=laneThird;secondOut.progress=0;
+      secondOut.laneCount=2;secondOut.laneWidth=3;secondOut.maxFollowers=1;
+      second.connections=[secondIn,secondOut];second.enableLaneMapping=true;
+      second.laneMappings=[{entryIndex:0,exitIndex:1,fromLane:2,toLane:1},
+          {entryIndex:0,exitIndex:1,fromLane:3,toLane:0}];
+      second.onEnable();
+      const samePose=(a,b)=>{near(a.x,b.x);near(a.y,b.y);near(a.z,b.z);};
+      for(const cancelAt of ['wait','blend']){
+        const f=laneFollower(.40,0);f.laneCount=3;f.setCurrentSpline(laneRoad,.40);
+        f.junctionMode=JunctionMode.FirstOther;f.enableTrafficCapacity=true;
+        f.junctionOffsetBlendDistance=2;
+        const command=new SplineLaneChanger();command.node=new Node('mapped-return-'+cancelAt);command.follower=f;
+        const previousSwitch=lj.onSwitch;let firstSwitches=0,secondSwitches=0,secondReaches=0;
+        let firstMarker,secondMarker;
+        lj.onSwitch=[()=>{firstSwitches++;samePose(f.target.worldPosition,firstMarker);
+          assert.equal(f.currentSpline,laneDest);
+          assert.equal(splineHeadwayRegistry.get(f).secondaryLaneId,3);}];
+        second.onReach=[()=>secondReaches++];
+        second.onSwitch=[()=>{secondSwitches++;samePose(f.target.worldPosition,secondMarker);
+          assert.equal(f.currentSpline,laneThird);
+          assert.equal(splineHeadwayRegistry.get(f).secondaryLaneId,0);}];
+        try{
+          lj.setTrafficSignal(1,JunctionTrafficSignal.Red);
+          second.setTrafficSignal(1,JunctionTrafficSignal.Red);
+          assert(command.request(1));f.update(.25);near(f.laneChangeProgress,.25);
+          f.update(.25);assert(f.isWaitingForTraffic);near(f.currentProgress,.5);
+          assert.equal(f.trafficQueuePosition,1);firstMarker=f.target.worldPosition.clone();
+          const cancelWithoutSnap=()=>{
+            const pose=f.target.worldPosition.clone(),p=f.currentProgress,offset=f.currentLateralOffset;
+            assert(command.cancel());assert.equal(command.state,'returning');
+            assert(f.isReturningLane&&f.isLaneChangeBlocked);near(f.laneChangeProgress,0);
+            near(f.currentProgress,p);near(f.currentLateralOffset,offset);samePose(f.target.worldPosition,pose);
+          };
+          if(cancelAt==='wait'){cancelWithoutSnap();f.update(.25);samePose(f.target.worldPosition,firstMarker);}
+          lj.setTrafficSignal(1,JunctionTrafficSignal.Green);f.update(.25);
+          assert.equal(firstSwitches,1);assert.equal(f.currentSpline,laneDest);
+          assert.equal(f.trafficReservation.junction,lj);
+          assert.equal(f.currentLaneId,2);assert.equal(f.reservedSecondaryLaneId,3);
+          if(cancelAt==='blend')cancelWithoutSnap();
+          assert.equal(command.pendingLaneId,2);
+          const revision=f.laneChangeRevision;
+          for(let i=0;i<4&&!f.isWaitingForTraffic;i++)f.update(.25);
+          assert(f.isWaitingForTraffic);assert.equal(f.currentSpline,laneDest);
+          near(f.currentProgress,.125);near(f.laneChangeProgress,0);
+          assert.equal(secondReaches,1);assert.equal(secondSwitches,0);
+          assert.equal(splineTrafficGate.count(lj,1),1);
+          assert.equal(splineTrafficGate.count(second,1),0);
+          secondMarker=f.target.worldPosition.clone();
+          f.update(.25);samePose(f.target.worldPosition,secondMarker);
+          assert.equal(secondReaches,1);
+          second.setTrafficSignal(1,JunctionTrafficSignal.Green);f.update(.25);
+          assert.equal(secondSwitches,1);assert.equal(f.currentSpline,laneThird);
+          assert.equal(f.laneChangeRevision,revision);near(f.laneChangeProgress,0);
+          assert.deepEqual(f.laneCommandEndpoints,{from:1,to:0});
+          assert.equal(command.pendingLaneId,1);assert.equal(f.targetLaneId,1);
+          assert.equal(splineHeadwayRegistry.get(f).laneId,1);
+          assert.equal(splineHeadwayRegistry.get(f).secondaryLaneId,0);
+          assert.equal(splineTrafficGate.count(lj,1),0);
+          assert.equal(splineTrafficGate.count(second,1),1);
+          for(let i=0;i<16&&f.isChangingLane;i++)f.update(.25);
+          command.lateUpdate(.25);assert.equal(command.state,'cancelled');
+          assert(!f.isChangingLane);assert.equal(f.currentLaneId,1);
+          near(f.currentLateralOffset,1.5);
+          assert.equal(splineHeadwayRegistry.get(f).secondaryLaneId,undefined);
+          assert.equal(secondReaches,1);assert.equal(secondSwitches,1);
+        }finally{
+          f.onDisable();command.onDisable();lj.onSwitch=previousSwitch;
+        }
+        assert.equal(splineTrafficGate.count(second,1),0);
+        assert.equal(splineTrafficGate.waiting(second,1),0);
+        assert.equal(splineHeadwayRegistry.get(f),null);
+        assert.equal(splineProximityRegistry.get(f),null);
+      }
+      second.onDisable();
       lx.laneCount=2;
       lj.enableLaneMapping=false;lj.laneMappings=[];le.laneCount=2;lx.laneWidth=3.5;lx.maxFollowers=0;
     }

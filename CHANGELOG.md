@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Preserve blocked status on lane cancellation during Junction wait/blend and publish the mapped Switch pose before callbacks; cover returning commands over successive shifted/reversed lane maps.
+
 - Remap active adjacent lane IDs across Junctions and synchronize LaneChanger command endpoints through transfer and completion.
 
 - Allow active adjacent identity-lane mapping through Junctions with explicit pair clearance, preserved lateral phase and command revision under width/count changes.

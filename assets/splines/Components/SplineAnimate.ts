@@ -467,7 +467,10 @@ export class SplineAnimate extends Component {
         try{
             const current=this.physicalLaneOffset(),original=c.start;
             this.laneTransition={...c,start:current,end:original,elapsed:0,duration,returning:true};
-            this.laneChangeHeld=false;this.laneRevision++;return true;
+            // Cancel changes the lateral command, not Junction admission.
+            // Keep the hold observable while the wait or correction remains.
+            this.laneChangeHeld=this.isWaitingForTraffic||!!this._junctionOffsetBlend;
+            this.laneRevision++;return true;
         }catch{return false;}
     }
     /** Predict other registered agents during the lateral sweep, using the
@@ -1165,7 +1168,9 @@ export class SplineAnimate extends Component {
         this._travelDirection=exitDir;
         this._raw=this.rawAtProgress(nextProgress,nextSpline);
         this.elapsed=this._raw*this.getDuration();
-        if(physical)this.apply(this._raw);
+        // A mapped Switch observes the committed destination marker and
+        // blended entry pose, rather than the previous frame's transform.
+        if(physical||mapping)this.apply(this._raw);
         this.syncSpatialTraffic();
         const revision=this.laneChangeRevision;
         junction.switched(this,entryIndex,destination.index,dir);
