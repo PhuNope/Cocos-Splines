@@ -36,7 +36,14 @@ export class SplineLaneChanger extends Component{
     public get state():LaneChangerState{return this.stateValue;}
     public get lastError():string{return this.error;}
     public get retryCount():number{return this.attempts;}
-    public get pendingLaneId():number|null{return this.command?.to??null;}
+    public get pendingLaneId():number|null{
+        const c=this.command;if(!c)return null;
+        if(this.stateValue==='waiting')return c.to;
+        if(c.follower!==this.follower||owners.get(c.follower)!==this||
+            c.follower.laneChangeRevision!==c.revision)return null;
+        const pair=c.follower.laneCommandEndpoints;
+        return pair?(c.returning?pair.from:pair.to):null;
+    }
     public get isBlocked():boolean{return this.stateValue==='waiting'||!!this.command?.follower.isLaneChangeBlocked;}
     private live(f:SplineAnimate|null):f is SplineAnimate{
         return !!f&&f.enabled!==false&&f.node?.isValid!==false&&f.node?.activeInHierarchy!==false&&
@@ -72,12 +79,22 @@ export class SplineLaneChanger extends Component{
         this.command=c;owners.set(f,this);this.attempts=0;this.error='';this.prior=null;
         this.attempt(c);return true;
     }
+    /** Read the follower's authoritative pair, never guess a remapped ID
+     * from its current lane. Revision/lease checks remain at the call sites. */
+    private syncCommandPair(c:Command):boolean{
+        const pair=c.follower.laneCommandEndpoints;
+        if(!pair)return false;
+        c.from=pair.from;c.to=c.returning?pair.from:pair.to;
+        c.spline=c.follower.currentSpline!;
+        return true;
+    }
     /** Cancel a waiting request, or smoothly return an active change to its source. */
     public cancel():boolean{
         const c=this.command;if(!c||EDITOR_NOT_IN_PREVIEW||this.stateValue==='returning')return false;
         if(this.stateValue==='waiting'){this.finish('cancelled');return true;}
         if(!this.live(c.follower)||c.follower!==this.follower||
-           c.follower.laneChangeRevision!==c.revision||!c.follower.returnFromLaneChange(c.duration))return false;
+           c.follower.laneChangeRevision!==c.revision||owners.get(c.follower)!==this||
+           !this.syncCommandPair(c)||!c.follower.returnFromLaneChange(c.duration))return false;
         c.returning=true;c.to=c.from;c.revision=c.follower.laneChangeRevision;
         this.stateValue='returning';return true;
     }
@@ -103,7 +120,9 @@ export class SplineLaneChanger extends Component{
         }
         // A valid runtime junction transfer preserves the command revision.
         // Explicit source changes/seek/restart still invalidate the command.
-        c.spline=f.currentSpline!;
+        if(!this.syncCommandPair(c)){
+            this.finish('failed','Lane command endpoints unavailable.');return;
+        }
         if(f.isChangingLane)return;
         if(f.currentLaneId!==c.to){this.finish('failed','Lane transition ended on an unexpected lane.');return;}
         if(!c.returning)this.prior={follower:f,spline:c.spline,lane:c.from,revision:c.revision};

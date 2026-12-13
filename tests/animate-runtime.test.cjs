@@ -2291,6 +2291,40 @@ try {
       near(active.currentLateralOffset,2);
       assert.equal(splineHeadwayRegistry.get(active).secondaryLaneId,undefined);
       active.onDisable();controller.onDisable();
+      // Shift both reserved IDs from 0/1 to 2/3. A controller that skips
+      // all lateUpdate calls until completion still observes the final pair.
+      lx.laneCount=4;
+      lj.laneMappings=[{entryIndex:0,exitIndex:1,fromLane:0,toLane:2},
+          {entryIndex:0,exitIndex:1,fromLane:1,toLane:3}];
+      const remapped=laneFollower(.40,0);remapped.laneCount=3;remapped.setCurrentSpline(laneRoad,.40);
+      remapped.junctionMode=JunctionMode.FirstOther;remapped.enableTrafficCapacity=true;
+      remapped.junctionOffsetBlendDistance=.5;
+      const remapControl=new SplineLaneChanger();remapControl.node=new Node('mapped-shift-controller');remapControl.follower=remapped;
+      assert(remapControl.request(1));const remapRevision=remapped.laneChangeRevision;
+      remapped.update(.25);
+      near(remapped.laneChangeProgress,.25);assert.equal(remapControl.pendingLaneId,1);
+      const occupiedPair={};splineHeadwayRegistry.set(occupiedPair,laneDest,.02,1,3);
+      remapped.update(.25);assert(remapped.isWaitingForTraffic);
+      assert.equal(remapped.currentLaneId,0);assert.equal(remapped.reservedSecondaryLaneId,1);
+      splineHeadwayRegistry.remove(occupiedPair);
+      remapped.update(.25);
+      assert.equal(remapped.currentSpline,laneDest);assert.equal(remapped.currentLaneCount,4);
+      assert.equal(remapped.currentLaneId,2);assert.equal(remapped.targetLaneId,3);
+      assert.equal(remapped.laneChangeRevision,remapRevision);near(remapped.laneChangeProgress,.25);
+      assert.equal(remapControl.pendingLaneId,3);
+      assert.equal(splineHeadwayRegistry.get(remapped).laneId,2);
+      assert.equal(splineHeadwayRegistry.get(remapped).secondaryLaneId,3);
+      const detached=remapped.laneCommandEndpoints;detached.from=99;
+      assert.deepEqual(remapped.laneCommandEndpoints,{from:2,to:3});
+      for(let i=0;i<10&&remapped.isChangingLane;i++)remapped.update(.25);
+      assert(!remapped.isChangingLane);assert.equal(remapped.currentLaneId,3);near(remapped.currentLateralOffset,6);
+      remapControl.lateUpdate(.25);assert.equal(remapControl.state,'completed');
+      assert(remapControl.returnToPreviousLane());assert.equal(remapControl.pendingLaneId,2);
+      assert.equal(remapped.targetLaneId,2);
+      remapped.seek(.2);assert.equal(remapped.laneCommandEndpoints,null);
+      remapControl.lateUpdate(.25);assert.equal(remapControl.state,'failed');
+      remapped.onDisable();remapControl.onDisable();
+      lx.laneCount=2;
       lj.enableLaneMapping=false;lj.laneMappings=[];le.laneCount=2;lx.laneWidth=3.5;lx.maxFollowers=0;
     }
     lj.onDisable();

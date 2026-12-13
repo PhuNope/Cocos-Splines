@@ -15,7 +15,7 @@ import {headwayWorldArc} from '../Core/SplineHeadwayWorldArc';
 import {compileTrafficWorldArc,trafficArcSpan,forecastTrafficProximity,type TrafficArcSpan,type TrafficWorldArc} from '../Core/SplineTrafficLookahead';
 import {planTrafficMotion,reconcileTrafficMotion,sampleTrafficMotionPrefix} from '../Core/SplineTrafficMotion';
 import type {WorldArcSample} from '../Core/SplineWorldArcLength';
-import {laneLateralOffset,laneChangeOffset,buildLaneSweepSampler,planIdentityLaneTransfer,type ActiveJunctionLanePlan,type LaneSweepLeg,type JunctionLaneLayout,type JunctionLaneTransfer} from '../Core/SplineLaneLayout';
+import {laneLateralOffset,laneChangeOffset,buildLaneSweepSampler,planActiveLaneTransfer,type ActiveJunctionLanePlan,type LaneSweepLeg,type JunctionLaneLayout,type JunctionLaneTransfer} from '../Core/SplineLaneLayout';
 import {splineProximityRegistry,MAX_PRIMITIVE_PAIR_TESTS} from '../Core/SplineProximity';
 import {measuredPredictionAngularSpeed,measuredPredictionAngularVelocity,validPredictionAcceleration} from '../Core/SplineProximityPrediction';
 import {colliderProximityRadius,colliderWorldObb,colliderWorldCapsule,uniformColliderParentMatrix,rigidBoxProximityRadius,rigidCapsuleProximityRadius,type ColliderWorldBounds} from '../Core/SplineColliderBounds';
@@ -166,6 +166,9 @@ export class SplineAnimate extends Component {
     private mappedLaneLayout:JunctionLaneLayout|null=null;
     private laneTransition:{spline:SplineContainer;from:number;to:number;start:number;end:number;
         elapsed:number;duration:number;count:number;width:number;authoredLane:number;returning:boolean;offsetSpeed:boolean}|null=null;
+    // Retain the last admitted command's endpoints through completion so
+    // orchestration may observe a remap even after multiple update ticks.
+    private laneCommandPair:{from:number;to:number}|null=null;
     private laneRevision=0;
     private laneTransferSerial=0;
     private laneChangeHeld=false;
@@ -383,6 +386,11 @@ export class SplineAnimate extends Component {
     public get currentLaneId():number{return this.laneTransition?.from??this.laneOverride??this.headwayLaneId;}
     public get targetLaneId():number|null{const c=this.laneTransition;return c?(c.returning?c.from:c.to):null;}
     public get laneChangeRevision():number{return this.laneRevision;}
+    /** Detached endpoints of the current/last completed lane command.
+     * Consumers must also match laneChangeRevision. Reset/settled remap clears it. */
+    public get laneCommandEndpoints():{from:number;to:number}|null{
+        return this.laneCommandPair?{...this.laneCommandPair}:null;
+    }
     public get isReturningLane():boolean{return this.laneTransition?.returning??false;}
     public get isChangingLane():boolean{return this.laneTransition!==null;}
     /** Runtime diagnostic values; no reservations or authored settings are changed. */
@@ -399,7 +407,7 @@ export class SplineAnimate extends Component {
     public get laneChangeProgress():number{return this.laneTransition?
         this.laneTransition.elapsed/this.laneTransition.duration:0;}
     private resetLaneChange():void{
-        this.mappedLaneLayout=null;this.laneOverride=null;this.laneTransition=null;this.laneChangeHeld=false;this.laneRevision++;
+        this.mappedLaneLayout=null;this.laneOverride=null;this.laneTransition=null;this.laneCommandPair=null;this.laneChangeHeld=false;this.laneRevision++;
     }
     private laneChangeContextValid(s:SplineContainer):boolean{
         return this.enableLaneChange&&this.enabled!==false&&this.enableLanePlacement&&this.enableHeadway&&
@@ -445,6 +453,7 @@ export class SplineAnimate extends Component {
                 try{this.syncSpatialTraffic();}catch{this.clearSpatialTraffic();}
                 return false;
             }
+            this.laneCommandPair={from,to:laneId};
             this.laneRevision++;return true;
         }catch{return false;}
     }
@@ -1055,7 +1064,7 @@ export class SplineAnimate extends Component {
                 this.proximityRadius,this.proximitySafetyGap,this.proximitySweepSamples).limited;
         }catch{return false;}
     }
-    /** A settled lane or identity-mapped adjacent lane pair may transfer.
+    /** A settled lane or explicitly mapped adjacent lane pair may transfer.
      * Preflight uses destination layout, without changing the source
      * registry or authored settings. Unsupported configurations hold at entry. */
     private mappedJunctionTransfer(junction:SplineJunction,entryIndex:number,
@@ -1084,7 +1093,7 @@ export class SplineAnimate extends Component {
                 if(change.spline!==source||!this.laneChangeContextValid(s))return null;
                 const secondary=junction.queryLaneMapping(entryIndex,destination.index,change.to);
                 if(secondary.status!=='mapped')return null;
-                const plan=planIdentityLaneTransfer(t,secondary.transfer,change);
+                const plan=planActiveLaneTransfer(t,secondary.transfer,change);
                 if(!plan||!splineHeadwayRegistry.laneClear(this,s,p,arc,!!s.closed,
                     secondary.transfer.toLane,this.headwayWorldGap))return null;
                 transition=plan;
@@ -1138,9 +1147,11 @@ export class SplineAnimate extends Component {
                 // correction is calculated from the remapped interpolated
                 // offset, not either lane center.
                 const change=this.laneTransition;
+                change.from=mapping.transition.from;change.to=mapping.transition.to;
                 change.start=mapping.transition.start;change.end=mapping.transition.end;
                 change.count=mapping.destinationLayout.laneCount;change.width=mapping.destinationLayout.laneWidth;
-            }else{this.laneChangeHeld=false;this.laneRevision++;}
+                this.laneCommandPair={from:change.from,to:change.to};
+            }else{this.laneCommandPair=null;this.laneChangeHeld=false;this.laneRevision++;}
         }
         if(this.laneTransition){this.laneTransition.spline=nextSpline;this.laneChangeHeld=true;}
         this.resetJunctionBlend();
