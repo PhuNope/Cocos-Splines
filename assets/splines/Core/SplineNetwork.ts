@@ -9,7 +9,7 @@ import { SplineJunction, JunctionTrafficSignal } from '../Components/SplineJunct
 import { findNetworkRoute, type NetworkJunction, type NetworkRoute,
     type NetworkRouteOptions, type NetworkSpline, type NetworkLink,
     type NetworkDirection, type NetworkLaneTable, type NetworkLaneState } from './SplineNetworkGraph';
-import {laneLateralOffset} from './SplineLaneLayout';
+import {normalizeNetworkLaneState} from './SplineNetworkGraph';
 import { SplineNetworkMemo, type NetworkCacheStats } from './SplineNetworkCache';
 import { buildWorldArcLength } from './SplineWorldArcLength';
 import {splineTrafficGate} from './SplineTrafficGate';
@@ -169,13 +169,7 @@ export function planSplineRoute(startSpline:SplineContainer,startProgress:number
     const costSpace=options.costSpace??'local';
     if(costSpace!=='local'&&costSpace!=='world')
         throw Error('Invalid Network route cost space.');
-    let startLane:NetworkLaneState|undefined;
-    if(options.startLane!==undefined){
-        if(!options.startLane)throw Error('Invalid Network start lane.');
-        const {laneId,laneCount,laneWidth}=options.startLane;
-        laneLateralOffset({enabled:true,laneId,laneCount,laneWidth});
-        startLane={laneId,laneCount,laneWidth};
-    }
+    const startLane:NetworkLaneState|undefined=options.startLane===undefined?undefined:normalizeNetworkLaneState(options.startLane);
     if(options.goalLaneId!==undefined&&(!startLane||!Number.isInteger(options.goalLaneId)||
         options.goalLaneId<0||options.goalLaneId>31))throw Error('Invalid Network goal lane.');
     const laneTables=startLane?snapshotLaneTables(registry):undefined;

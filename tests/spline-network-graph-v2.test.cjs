@@ -51,6 +51,14 @@ try{
   assert.deepEqual(findNetworkRoute(L,legacy,start,anchor('C',1),options).arrivalLane,options.startLane);
   assert.throws(()=>findNetworkRoute(L,junctions,start,goal,{...options,startLane:{...options.startLane,laneId:3}}),/lane layout/);
   route.arrivalLane.laneId=99;assert.equal(findNetworkRoute(L,junctions,start,goal,options).arrivalLane.laneId,1);
+  const pair={...options,startLane:{...options.startLane,secondaryLaneId:2}};
+  assert.equal(findNetworkRoute(L,junctions,start,goal,pair),null);
+  junctions[1].laneTable.rows[1].toLane=3;
+  junctions[2].laneTable.rows.push(row(0,1,3,0));
+  const pairRoute=findNetworkRoute(L,junctions,start,goal,pair);
+  assert(pairRoute);assert.deepEqual(pairRoute.arrivalLane,{laneId:1,laneCount:2,laneWidth:5,secondaryLaneId:0});
+  assert.equal(pairRoute.steps.filter(x=>x.kind==='switch')[0].toLane.secondaryLaneId,3);
+  assert.throws(()=>findNetworkRoute(L,junctions,start,goal,{...options,startLane:{...options.startLane,laneId:0,secondaryLaneId:2}}),/adjacent lane pair/);
  }
  // A forward-only follower cannot jump backwards to reach a marker it passed.
  assert.equal(findNetworkRoute(S,J,anchor('A',.8),anchor('C',.95),{startDirection:1}),null);

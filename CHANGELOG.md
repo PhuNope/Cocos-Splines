@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Use effective lane state in follower ShortestRoute, conservatively plan active adjacent pairs and retain mapped waits on route loss.
+
 - Connect opt-in settled lane routes to Junction snapshots and partition route caches; deep-copy lane results and repair stale V32 rejection regression.
 
 - Add bounded pure lane-aware network route search; fix V32 round-trip fixture hierarchy.

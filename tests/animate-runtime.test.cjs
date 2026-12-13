@@ -2450,6 +2450,39 @@ try {
         assert(draws.every(x=>x.color[0]===250));
         assert.deepEqual(splineTrafficGate.getTelemetry(),gateSnapshot);
       }finally{globalThis.Gizmos3D=backend;}
+      // Lane-aware ShortestRoute holds the reached marker if the mapping is removed.
+      lj.enableLaneMapping=true;
+      lj.laneMappings=[{entryIndex:0,exitIndex:1,fromLane:1,toLane:0}];
+      lx.maxFollowers=1;lj.setTrafficSignal(1,JunctionTrafficSignal.Red);
+      const routed=laneFollower(.46,1);routed.laneCount=3;routed.setCurrentSpline(laneRoad,.46);
+      routed.enableTrafficCapacity=true;routed.junctionOffsetBlendDistance=1;
+      assert.equal(routed.planRouteTo(laneDest,.6).arrivalLane.laneId,0);
+      routed.followRouteTo(laneDest,.6,true);routed.update(.25);
+      assert(routed.isWaitingForTraffic);assert.equal(routed.trafficQueuePosition,1);
+      const routeReaches=laneReaches;
+      lj.laneMappings=[];routed.update(.25);
+      assert(routed.isWaitingForTraffic);near(routed.currentProgress,.5);
+      assert.equal(routed.mappedJunctionWaitDiagnostic.reason,'route-unavailable');
+      assert.equal(routed.trafficQueuePosition,0);assert.equal(laneReaches,routeReaches);
+      lj.laneMappings=[{entryIndex:0,exitIndex:1,fromLane:1,toLane:1}];
+      lj.setTrafficSignal(1,JunctionTrafficSignal.Green);routed.update(.25);
+      assert.equal(routed.currentSpline,laneDest);assert.equal(routed.currentLaneId,1);
+      assert.equal(routed.currentLaneCount,2);
+      assert.equal(routed.planRouteTo(laneDest,.6).arrivalLane.laneWidth,4);
+      for(let i=0;i<20&&!routed.routeArrived;i++)routed.update(.25);
+      assert(routed.routeArrived);near(routed.currentProgress,.6);routed.onDisable();
+      const pairFollower=laneFollower(.5,0);pairFollower.laneCount=3;pairFollower.setCurrentSpline(laneRoad,.5);
+      pairFollower.junctionOffsetBlendDistance=1;pairFollower.enableTrafficCapacity=true;
+      lj.laneMappings=[{entryIndex:0,exitIndex:1,fromLane:0,toLane:1},
+        {entryIndex:0,exitIndex:1,fromLane:1,toLane:1}];
+      assert(pairFollower.requestLaneChange(1,1));
+      assert.equal(pairFollower.planRouteTo(laneDest,.6),null);
+      lj.laneMappings[1].toLane=0;
+      assert.equal(pairFollower.planRouteTo(laneDest,.6).arrivalLane.secondaryLaneId,0);
+      pairFollower.followRouteTo(laneDest,.6,true);pairFollower.update(.25);
+      assert.equal(pairFollower.currentSpline,laneDest);assert.equal(pairFollower.currentLaneId,1);
+      assert.equal(pairFollower.reservedSecondaryLaneId,0);
+      pairFollower.onDisable();
       lj.enableLaneMapping=false;lj.laneMappings=[];le.laneCount=2;lx.laneWidth=3.5;lx.maxFollowers=0;
     }
     lj.onDisable();

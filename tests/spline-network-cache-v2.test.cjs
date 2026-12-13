@@ -187,6 +187,13 @@ try{
    assert.equal(detached.steps.find(s=>s.kind==='switch').toLane.laneId,0);
    assert.equal(laneQuery({startLane:{...laneOptions.startLane,laneId:0}}),null);
    assert.equal(laneQuery({goalLaneId:1}),null);assert(laneQuery({goalLaneId:0}));
+   const activeOptions={startLane:{...laneOptions.startLane,secondaryLaneId:2}};
+   assert.equal(laneQuery(activeOptions),null);assert(laneQuery());
+   J.laneMappings.push({entryIndex:0,exitIndex:1,fromLane:2,toLane:1});
+   const pairRoute=laneQuery(activeOptions);assert(pairRoute);assert.equal(pairRoute.arrivalLane.secondaryLaneId,1);
+   pairRoute.arrivalLane.secondaryLaneId=99;
+   assert.equal(laneQuery(activeOptions).arrivalLane.secondaryLaneId,1);
+   J.laneMappings.pop();laneQuery();
    assert.throws(()=>laneQuery({goalLaneId:null}),/goal lane/);
    assert.throws(()=>laneQuery({startLane:{...laneOptions.startLane,laneWidth:NaN}}),/lane layout/);
    assert.throws(()=>laneQuery({startLane:{...laneOptions.startLane,laneId:99,enabled:false}}),/lane layout/);

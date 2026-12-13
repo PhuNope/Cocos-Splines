@@ -21,7 +21,18 @@ export interface NetworkLink {
     exitDirection?:0|1|2;
     world?:{x:number;y:number;z:number};
 }
-export interface NetworkLaneState extends JunctionLaneLayout {laneId:number}
+export interface NetworkLaneState extends JunctionLaneLayout {laneId:number;secondaryLaneId?:number}
+/** Validate and detach the physical lane or adjacent reserved pair. */
+export function normalizeNetworkLaneState(value:NetworkLaneState):NetworkLaneState{
+    if(!value)throw Error('Invalid Network start lane.');
+    const {laneId,laneCount,laneWidth,secondaryLaneId}=value;
+    laneLateralOffset({enabled:true,laneId,laneCount,laneWidth});
+    if(secondaryLaneId!==undefined){
+        laneLateralOffset({enabled:true,laneId:secondaryLaneId,laneCount,laneWidth});
+        if(Math.abs(secondaryLaneId-laneId)!==1)throw Error('Invalid Network adjacent lane pair.');
+    }
+    return {laneId,laneCount,laneWidth,...(secondaryLaneId!==undefined?{secondaryLaneId}:{})};
+}
 /** Layouts retain authored connection indices; graph links may be filtered. */
 export interface NetworkLaneTable {layouts:readonly JunctionLaneLayout[];rows:readonly JunctionLaneMapping[]}
 export interface NetworkJunction {id:string;links:readonly NetworkLink[];laneTable?:NetworkLaneTable}
@@ -119,11 +130,7 @@ export function findNetworkRoute(
        (options.startDirection!==undefined&&options.startDirection!==1&&options.startDirection!==-1)||
        (options.goalDirection!==undefined&&options.goalDirection!==1&&options.goalDirection!==-1))
         throw Error('Invalid Network route options.');
-    if(options.startLane!==undefined){
-        if(!options.startLane)throw Error('Invalid Network start lane.');
-        const {laneId,laneCount,laneWidth}=options.startLane;
-        laneLateralOffset({enabled:true,laneId,laneCount,laneWidth});
-    }
+    const startLane=options.startLane===undefined?undefined:normalizeNetworkLaneState(options.startLane);
     if(options.goalLaneId!==undefined&&(!options.startLane||!Number.isInteger(options.goalLaneId)||
         options.goalLaneId<0||options.goalLaneId>31))throw Error('Invalid Network goal lane.');
     const excluded=new Set<string>();
@@ -275,7 +282,7 @@ export function findNetworkRoute(
         :'T:'+e.step.splineId+':'+e.step.toProgress;
     for(const edges of adj)edges.sort((a,b)=>a.cost-b.cost||
         edgeKey(a).localeCompare(edgeKey(b))||a.to-b.to);
-    if(options.startLane){
+    if(startLane){
         const tables=new Map<string,JunctionLaneMap>();
         for(const j of orderedJunctions){
             if(j.laneTable!==undefined){
@@ -286,7 +293,7 @@ export function findNetworkRoute(
         }
         const starts=(options.startDirection?[options.startDirection]:[1,-1]) as NetworkDirection[];
         return findLaneRoute(adj,state,tables,starts.map(dir=>get(start.splineId,start.progress,dir)),
-            new Set([get(goal.splineId,goal.progress,1),get(goal.splineId,goal.progress,-1)]),options,options.startLane);
+            new Set([get(goal.splineId,goal.progress,1),get(goal.splineId,goal.progress,-1)]),options,startLane);
     }
     const dist=new Array<number>(state.length).fill(Infinity),
           changes=new Array<number>(state.length).fill(Infinity),
@@ -340,9 +347,9 @@ function findLaneRoute(adj:readonly Edge[][],states:readonly State[],
     type LaneNode={base:number;lane:NetworkLaneState;cost:number;switches:number;previous?:{id:number;step:NetworkRouteStep}};
     const nodes:LaneNode[]=[],ids=new Map<string,number>(),heap=new Heap();
     let examined=0;
-    const copy=(l:NetworkLaneState):NetworkLaneState=>({laneId:l.laneId,laneCount:l.laneCount,laneWidth:l.laneWidth});
+    const copy=(l:NetworkLaneState):NetworkLaneState=>({...l});
     const locate=(base:number,lane:NetworkLaneState)=>{
-        const key=JSON.stringify([base,lane.laneId,lane.laneCount,lane.laneWidth]);
+        const key=JSON.stringify([base,lane.laneId,lane.laneCount,lane.laneWidth,lane.secondaryLaneId??null]);
         let id=ids.get(key);
         if(id===undefined){
             if(nodes.length>=32768)throw Error('Network exceeds 32768 reachable lane states.');
@@ -386,7 +393,15 @@ function findLaneRoute(adj:readonly Edge[][],states:readonly State[],
                     try{transfer=table.resolve(step.entryIndex,step.exitIndex,lane.laneId);}catch{continue;}
                     if(!transfer||transfer.sourceLayout.laneCount!==lane.laneCount||
                         transfer.sourceLayout.laneWidth!==lane.laneWidth)continue;
-                    lane={...transfer.destinationLayout,laneId:transfer.toLane};
+                    let secondaryLaneId:number|undefined;
+                    if(lane.secondaryLaneId!==undefined){
+                        let secondary;
+                        try{secondary=table.resolve(step.entryIndex,step.exitIndex,lane.secondaryLaneId);}catch{continue;}
+                        if(!secondary||Math.abs(secondary.toLane-transfer.toLane)!==1)continue;
+                        secondaryLaneId=secondary.toLane;
+                    }
+                    lane={...transfer.destinationLayout,laneId:transfer.toLane,
+                        ...(secondaryLaneId!==undefined?{secondaryLaneId}:{})};
                 }
                 step={...step,fromLane:copy(node.lane),toLane:copy(lane)};
             }
