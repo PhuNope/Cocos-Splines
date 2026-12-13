@@ -121,7 +121,8 @@ export function findNetworkRoute(
         throw Error('Invalid Network route options.');
     if(options.startLane!==undefined){
         if(!options.startLane)throw Error('Invalid Network start lane.');
-        laneLateralOffset({enabled:true,...options.startLane});
+        const {laneId,laneCount,laneWidth}=options.startLane;
+        laneLateralOffset({enabled:true,laneId,laneCount,laneWidth});
     }
     if(options.goalLaneId!==undefined&&(!options.startLane||!Number.isInteger(options.goalLaneId)||
         options.goalLaneId<0||options.goalLaneId>31))throw Error('Invalid Network goal lane.');

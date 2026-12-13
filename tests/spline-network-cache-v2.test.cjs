@@ -166,6 +166,48 @@ try{
    assert.equal(getSplineNetworkCacheStats().snapshots,0);
    assert(query(),'Manual invalidation rebuilds valid network');
    assert(getSplineNetworkCacheStats().graphBuilds>prior);
+   // Lane-aware snapshots retain authored indices, validate enabled
+   // tables, and never share mutable nested route state with a caller.
+   Object.setPrototypeOf(J,SplineJunction.prototype);
+   J.enableLaneMapping=true;
+   Object.assign(J.connections[0],{laneCount:3,laneWidth:3});
+   Object.assign(J.connections[1],{laneCount:2,laneWidth:4});
+   J.laneMappings=[{entryIndex:0,exitIndex:1,fromLane:1,toLane:0}];
+   const laneOptions={startLane:{laneId:1,laneCount:3,laneWidth:3}};
+   const laneQuery=(options={})=>query(.1,.8,{...laneOptions,...options});
+   const laneRoute=laneQuery();
+   assert(laneRoute);assert.deepEqual(laneRoute.arrivalLane,{laneId:0,laneCount:2,laneWidth:4});
+   const laneSwitch=laneRoute.steps.find(s=>s.kind==='switch');
+   assert.equal(laneSwitch.fromLane.laneId,1);assert.equal(laneSwitch.toLane.laneId,0);
+   const laneHits=getSplineNetworkCacheStats().routeHits;
+   laneSwitch.toLane.laneId=99;laneSwitch.fromLane.laneWidth=99;laneRoute.arrivalLane.laneId=99;
+   const detached=laneQuery();assert.equal(getSplineNetworkCacheStats().routeHits,laneHits+1);
+   assert.equal(detached.arrivalLane.laneId,0);
+   assert.equal(detached.steps.find(s=>s.kind==='switch').fromLane.laneWidth,3);
+   assert.equal(detached.steps.find(s=>s.kind==='switch').toLane.laneId,0);
+   assert.equal(laneQuery({startLane:{...laneOptions.startLane,laneId:0}}),null);
+   assert.equal(laneQuery({goalLaneId:1}),null);assert(laneQuery({goalLaneId:0}));
+   assert.throws(()=>laneQuery({goalLaneId:null}),/goal lane/);
+   assert.throws(()=>laneQuery({startLane:{...laneOptions.startLane,laneWidth:NaN}}),/lane layout/);
+   assert.throws(()=>laneQuery({startLane:{...laneOptions.startLane,laneId:99,enabled:false}}),/lane layout/);
+   const laneBuilds=getSplineNetworkCacheStats().graphBuilds;
+   J.laneMappings[0].toLane=1;
+   assert.equal(laneQuery().arrivalLane.laneId,1);
+   assert.equal(getSplineNetworkCacheStats().graphBuilds,laneBuilds+1);
+   assert.equal(laneQuery({goalLaneId:0}),null);
+   J.connections[1].laneWidth=5;
+   assert.equal(laneQuery().arrivalLane.laneWidth,5);
+   J.laneMappings[0].toLane=99;
+   assert.throws(()=>laneQuery(),/Invalid Network lane mapping/);
+   assert(query(),'Legacy routing ignores invalid enabled lane tables');
+   J.enableLaneMapping=false;
+   assert.deepEqual(laneQuery().arrivalLane,laneOptions.startLane);
+   J.enableLaneMapping=true;J.laneMappings[0].toLane=0;
+   assert.equal(nextShortestJunctionExit(J,0,A,.5,1,B,.8,laneOptions),1);
+   J.laneMappings=[];
+   assert.equal(laneQuery(),null);
+   assert.equal(nextShortestJunctionExit(J,0,A,.5,1,B,.8,laneOptions),null);
+   assert(query(),'Lane-specific negative route cannot poison legacy cache');
    SplineJunction.active.clear();
    console.log('NETWORK CACHE PASS: snapshot/route LRU, shared followers, negative results, revisions, transform, links and active Junction invalidation.');
  }finally{Module._load=original;}

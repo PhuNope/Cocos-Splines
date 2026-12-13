@@ -11,7 +11,11 @@ export interface NetworkCacheStats {
 type Snapshot<T>={value:T;routes:Map<string,NetworkRoute|null>};
 function copyRoute(route:NetworkRoute|null):NetworkRoute|null{
     return route?{cost:route.cost,distance:route.distance,
-        switchCount:route.switchCount,steps:route.steps.map(s=>({...s}))}:null;
+        switchCount:route.switchCount,
+        ...(route.arrivalLane?{arrivalLane:{...route.arrivalLane}}:{}),
+        steps:route.steps.map(s=>s.kind==='switch'?{...s,
+            ...(s.fromLane?{fromLane:{...s.fromLane}}:{}),
+            ...(s.toLane?{toLane:{...s.toLane}}:{})}:{...s})}:null;
 }
 export class SplineNetworkMemo<T>{
     private readonly entries=new Map<string,Snapshot<T>>();

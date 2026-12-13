@@ -8,7 +8,8 @@ import { SplineContainer } from './SplineContainer';
 import { SplineJunction, JunctionTrafficSignal } from '../Components/SplineJunction';
 import { findNetworkRoute, type NetworkJunction, type NetworkRoute,
     type NetworkRouteOptions, type NetworkSpline, type NetworkLink,
-    type NetworkDirection } from './SplineNetworkGraph';
+    type NetworkDirection, type NetworkLaneTable, type NetworkLaneState } from './SplineNetworkGraph';
+import {laneLateralOffset} from './SplineLaneLayout';
 import { SplineNetworkMemo, type NetworkCacheStats } from './SplineNetworkCache';
 import { buildWorldArcLength } from './SplineWorldArcLength';
 import {splineTrafficGate} from './SplineTrafficGate';
@@ -80,8 +81,25 @@ function snapshotSignature(start:SplineContainer,goal:SplineContainer,
     linksData.sort((a,b)=>Number(a[0])-Number(b[0]));
     return JSON.stringify([splinesData,linksData]);
 }
+/** Detached authored tables for the opt-in lane graph. Validate before
+ * cache lookup: malformed/nonfinite values must never alias a cached key.
+ * A disabled table is legacy regardless of its draft rows. */
+function snapshotLaneTables(registry:readonly SplineJunction[]):Map<SplineJunction,NetworkLaneTable>{
+    const tables=new Map<SplineJunction,NetworkLaneTable>();
+    for(const j of registry){
+        if(!j||!j.enabled||j.node?.isValid===false||!j.enableLaneMapping)continue;
+        const validation=j.validateLaneMapping();
+        if(validation.status!=='valid')throw Error('Invalid Network lane mapping: '+(validation.status==='invalid'?validation.error:'disabled'));
+        tables.set(j,{
+            layouts:j.connections.map(l=>({laneCount:l.laneCount,laneWidth:l.laneWidth})),
+            rows:j.laneMappings.map(r=>({entryIndex:r.entryIndex,exitIndex:r.exitIndex,fromLane:r.fromLane,toLane:r.toLane}))
+        });
+    }
+    return tables;
+}
 function compileNetwork(startSpline:SplineContainer,targetSpline:SplineContainer,
-    registry:readonly SplineJunction[],costSpace:'local'|'world'):NetworkSnapshot{
+    registry:readonly SplineJunction[],costSpace:'local'|'world',
+    laneTables?:ReadonlyMap<SplineJunction,NetworkLaneTable>):NetworkSnapshot{
     const splineMap=new Map<string,SplineContainer>();
     const junctionMap=new Map<string,SplineJunction>();
     const add=(spline:SplineContainer|null):void=>{
@@ -113,7 +131,8 @@ function compileNetwork(startSpline:SplineContainer,targetSpline:SplineContainer
                 world:{x:position.x,y:position.y,z:position.z}});
         }
         if(links.length<2)continue;
-        graphJunctions.push({id,links});junctionMap.set(id,junction);
+        const laneTable=laneTables?.get(junction);
+        graphJunctions.push({id,links,...(laneTable?{laneTable}:{})});junctionMap.set(id,junction);
     }
     const graphSplines:NetworkSpline[]=[...splineMap.entries()].map(([id,s])=>{
         if(costSpace!=='world')return {id,length:s.length,closed:s.closed};
@@ -150,9 +169,22 @@ export function planSplineRoute(startSpline:SplineContainer,startProgress:number
     const costSpace=options.costSpace??'local';
     if(costSpace!=='local'&&costSpace!=='world')
         throw Error('Invalid Network route cost space.');
+    let startLane:NetworkLaneState|undefined;
+    if(options.startLane!==undefined){
+        if(!options.startLane)throw Error('Invalid Network start lane.');
+        const {laneId,laneCount,laneWidth}=options.startLane;
+        laneLateralOffset({enabled:true,laneId,laneCount,laneWidth});
+        startLane={laneId,laneCount,laneWidth};
+    }
+    if(options.goalLaneId!==undefined&&(!startLane||!Number.isInteger(options.goalLaneId)||
+        options.goalLaneId<0||options.goalLaneId>31))throw Error('Invalid Network goal lane.');
+    const laneTables=startLane?snapshotLaneTables(registry):undefined;
+    const laneSignature=laneTables?JSON.stringify([...laneTables].map(([j,table])=>[token(j),table] as const)
+        .sort((a,b)=>a[0]-b[0])):'';
     const rawSignature=snapshotSignature(startSpline,targetSpline,registry);
-    // World/local snapshots are separate: world requires sampling, local does not.
-    const signature=rawSignature===null?null:costSpace+':'+rawSignature;
+    // Lane-aware and legacy snapshots are separate. Lane edits invalidate
+    // only the lane graph; start and goal lanes partition its route queries.
+    const signature=rawSignature===null?null:JSON.stringify([costSpace,rawSignature,!!startLane,laneSignature]);
     // Never memoize invalid inputs: delegate exact validation to graph planner.
     // Route filters are per-query; the shared graph snapshot remains unchanged.
     const excluded=(options.excludedExits??[]).map(x=>[x.junctionId,x.exitIndex] as const)
@@ -161,9 +193,9 @@ export function planSplineRoute(startSpline:SplineContainer,startProgress:number
         throw Error('Invalid Network goal direction.');
     const queryKey=JSON.stringify([startId,startProgress,endId,targetProgress,
         options.startDirection??null,options.goalDirection??null,options.transferPenalty??0,
-        options.maxWorldGap??null,costSpace,excluded]);
-    const graph=signature===null?compileNetwork(startSpline,targetSpline,registry,costSpace):
-        memo.snapshot(signature,()=>compileNetwork(startSpline,targetSpline,registry,costSpace));
+        options.maxWorldGap??null,costSpace,excluded,startLane??null,options.goalLaneId??null]);
+    const graph=signature===null?compileNetwork(startSpline,targetSpline,registry,costSpace,laneTables):
+        memo.snapshot(signature,()=>compileNetwork(startSpline,targetSpline,registry,costSpace,laneTables));
     const route=signature===null?
         computeRoute(graph,startId,startProgress,endId,targetProgress,options):
         memo.route(signature,queryKey,()=>
@@ -209,6 +241,7 @@ export function inspectSplineRoute(startSpline:SplineContainer,startProgress:num
         const route=planSplineRoute(startSpline,startProgress,targetSpline,targetProgress,options);
         return {status:route?'reachable':'unreachable',
             message:route?'Route available.':
+                options.startLane?'No lane- and direction-compatible path exists with current Junction mappings and filters.':
                 'No direction-compatible path exists with current Junction links and filters.',
             route,junctionCount,linkCount,saturatedExits,waitingFollowers,redExits,yellowExits};
     }catch(error){
