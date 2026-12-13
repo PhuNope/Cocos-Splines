@@ -6,8 +6,8 @@ import {SplineContainer} from '../Core/SplineContainer';
 import {SplinePositionMode,toNormalizedDistance} from '../Core/SplinePosition';
 import {SplineAnimate,JunctionMode,RouteCostSpace} from './SplineAnimate';
 import type {SplineRouteDiagnosis} from '../Core/SplineNetwork';
-import {previewSplineItinerary,previewOptimizedSplineItinerary} from '../Core/SplineRouteItineraryMath';
-import type {ItineraryPreview,OptimizedItineraryPreview} from '../Core/SplineRouteItineraryMath';
+import {previewSplineItinerary,previewOptimizedSplineItinerary,copyItineraryRoute} from '../Core/SplineRouteItineraryMath';
+import type {ItineraryPreview,OptimizedItineraryPreview,ItineraryAnchor} from '../Core/SplineRouteItineraryMath';
 import {SplineRouteTraceRecorder} from '../Core/SplineRouteTraceRecorder';
 import type {RouteTraceSnapshot} from '../Core/SplineRouteTraceRecorder';
 const {ccclass,property,menu}=_decorator;
@@ -80,6 +80,7 @@ export type WaypointOrderApplyResult={status:'applied'|'unchanged'|'rejected';me
 interface OrderSnapshot{
     follower:SplineAnimate;source:SplineContainer;progress:number;direction:1|-1;
     repeat:boolean;policy:readonly unknown[];rows:readonly (readonly unknown[])[];
+    lane?:ReturnType<SplineAnimate['routeLaneState']>;
 }
 let authoredOrderSerial=0;
 const FIXED_GUIDE_PAGE_SIZE=8,MAX_FIXED_GUIDE_STEPS=4096;
@@ -100,13 +101,13 @@ function orderSignature(report:OrderPreview):string{
     return JSON.stringify([report.status,report.alternativeArrivalDirections,report.fixedFirst,report.requiresCycleClosure,report.preservesAuthoredOrder??false,report.order,
         p&&[p.status,p.costSpace,p.cost,p.distance,p.switchCount,p.dwellSeconds,p.legs.map(l=>[
             l.waypointIndex,l.repeatReturn,l.startDirection,l.arrivalDirection,l.status,
-            l.from?.progress,l.to.progress,l.route&&[l.route.cost,l.route.distance,l.route.switchCount,l.route.steps]
+            l.from?.progress,l.from?.lane,l.to.progress,l.route&&[l.route.cost,l.route.distance,l.route.switchCount,l.route.arrivalLane,l.route.steps]
         ])]]);
 }
 function equalOrderSnapshot(a:OrderSnapshot,b:OrderSnapshot):boolean{
     const same=(x:readonly unknown[],y:readonly unknown[])=>x.length===y.length&&x.every((v,i)=>Object.is(v,y[i]));
     return a.follower===b.follower&&a.source===b.source&&a.progress===b.progress&&a.direction===b.direction&&
-        a.repeat===b.repeat&&same(a.policy,b.policy)&&a.rows.length===b.rows.length&&a.rows.every((r,i)=>same(r,b.rows[i]));
+        a.repeat===b.repeat&&JSON.stringify(a.lane)===JSON.stringify(b.lane)&&same(a.policy,b.policy)&&a.rows.length===b.rows.length&&a.rows.every((r,i)=>same(r,b.rows[i]));
 }
 import {followerControllerOwner,claimFollowerController,releaseFollowerController} from '../Core/SplineFollowerControlRegistry';
 const active=(s:SplineContainer|null|undefined):s is SplineContainer=>!!s&&s.enabled!==false&&s.node?.isValid!==false&&s.node?.activeInHierarchy!==false&&s.count>=2&&Number.isFinite(s.length)&&s.length>1e-8;
@@ -273,7 +274,7 @@ export class SplineRouteController extends Component {
         const source=f.currentSpline,progress=f.currentProgress,direction=f.travelDirection;
         const dwell=this.remaining,retry=this.retryRemaining,waiting=!!f.isWaitingForTraffic;
         const arrived=f.routeArrived,playing=f.isPlaying,costSpace=f.routeCostSpace===RouteCostSpace.World?'world':'local';
-        const execution=this.executionOrder,repeat=this.repeatSnapshot,policy=[f.routeCostSpace,f.routeTransferPenalty,f.routeMaxWorldGap];
+        const execution=this.executionOrder,repeat=this.repeatSnapshot,policy=[f.routeCostSpace,f.routeTransferPenalty,f.routeMaxWorldGap],lane=f.routeLaneState?.();
         if(!w||!Number.isFinite(progress)||progress<0||progress>1||(direction!==1&&direction!==-1))
             throw Error('Invalid active itinerary pose.');
         if(phase==='dwelling'&&(!arrived||playing||source!==w.spline||Math.abs(progress-w.progress)>1e-8||
@@ -284,10 +285,10 @@ export class SplineRouteController extends Component {
         const requiredArrivalDirections=suffix.map(row=>row.arrivalDirection??null);
         let queryIndex=0;
         const preview:ItineraryPreview<SplineContainer>=suffix.length?
-            previewSplineItinerary({spline:source,progress},direction,suffix,0,false,costSpace,(from,dir,to)=>{
+            previewSplineItinerary({spline:source,progress,lane},direction,suffix,0,false,costSpace,(from,dir,to)=>{
                 const row=suffix[queryIndex++];
                 if(!active(to.spline))return {status:'invalid',message:'Committed waypoint is no longer available.',route:null};
-                const d=f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress,row.arrivalDirection);
+                const d=f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress,row.arrivalDirection,from.lane);
                 if(d.status==='reachable'&&d.route&&row.arrivalDirection!==undefined&&
                     (d.route.steps[d.route.steps.length-1]?.direction??dir)!==row.arrivalDirection)
                     return {status:'invalid',message:'Planner returned wrong committed arrival direction.',route:null};
@@ -297,7 +298,7 @@ export class SplineRouteController extends Component {
            this.index!==index||this.stateValue!==state||this.repeatSnapshot!==repeat||(state==='paused'&&this.pausedFrom!==phase)||
            f.currentSpline!==source||f.currentProgress!==progress||f.travelDirection!==direction||
            f.routeArrived!==arrived||f.isPlaying!==playing||!!f.isWaitingForTraffic!==waiting||
-           this.remaining!==dwell||this.retryRemaining!==retry||
+           this.remaining!==dwell||this.retryRemaining!==retry||JSON.stringify(lane)!==JSON.stringify(f.routeLaneState?.())||
            !policy.every((v,i)=>Object.is(v,[f.routeCostSpace,f.routeTransferPenalty,f.routeMaxWorldGap][i])))
             throw Error('Active itinerary changed during remaining preview.');
         preview.legs.forEach((leg,i)=>{leg.waypointIndex=waypointIndices[i];});
@@ -311,10 +312,10 @@ export class SplineRouteController extends Component {
         const f=this.follower;
         if(!this.live(f)||!active(f.spline)||!Array.isArray(this.waypoints)||this.waypoints.length<1||this.waypoints.length>8)
             throw Error('Itinerary guide requires a valid authored source and 1–8 waypoints.');
-        return previewSplineItinerary({spline:f.spline,progress:this.gizmoPreviewProgress},this.gizmoReverse?-1:1,
+        return previewSplineItinerary({spline:f.spline,progress:this.gizmoPreviewProgress,lane:f.routeLaneState?.(true)},this.gizmoReverse?-1:1,
             Array.from(this.waypoints,w=>this.readWaypoint(w)),0,this.repeat,
             f.routeCostSpace===RouteCostSpace.World?'world':'local',
-            (from,dir,to)=>f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress));
+            (from,dir,to)=>f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress,undefined,from.lane));
     }
     private authoredOrderSnapshot(maxWaypoints=8):OrderSnapshot{
         const f=this.follower;
@@ -325,16 +326,16 @@ export class SplineRouteController extends Component {
            typeof this.gizmoReverse!=='boolean'||typeof this.repeat!=='boolean')
             throw Error('Authored optimization requires Edit Mode, an active source and 1–'+maxWaypoints+' waypoints.');
         return {follower:f,source:f.spline,progress:this.gizmoPreviewProgress,direction:this.gizmoReverse?-1:1,repeat:this.repeat,
-            policy:[f.routeCostSpace,f.routeTransferPenalty,f.routeMaxWorldGap],
+            lane:f.routeLaneState?.(true),policy:[f.routeCostSpace,f.routeTransferPenalty,f.routeMaxWorldGap],
             rows:this.waypoints.map(w=>[w,w.spline,w.positionMode,w.progress,w.distance,w.dwellSeconds,this.readWaypoint(w).progress])};
     }
     private optimizeAuthored(before:OrderSnapshot,directional=false):OrderPreview{
         const f=before.follower;
-        return previewOptimizedSplineItinerary({spline:before.source,progress:before.progress},before.direction,
+        return previewOptimizedSplineItinerary({spline:before.source,progress:before.progress,lane:before.lane},before.direction,
             this.waypoints.map(w=>this.readWaypoint(w)),0,before.repeat,
             f.routeCostSpace===RouteCostSpace.World?'world':'local',
-            (from,dir,to)=>f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress),
-            directional?(from,dir,to,arrival)=>f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress,arrival):undefined,
+            (from,dir,to)=>f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress,undefined,from.lane),
+            directional?(from,dir,to,arrival)=>f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress,arrival,from.lane):undefined,
             directional&&before.repeat);
     }
     /** Only an explicit Inspector action runs subset optimization. The
@@ -355,12 +356,12 @@ export class SplineRouteController extends Component {
         this.clearAuthoredWaypointOrder();
         const before=this.authoredOrderSnapshot(128),f=before.follower;
         const rows=this.waypoints.map(w=>this.readWaypoint(w));
-        const start={spline:before.source,progress:before.progress};
+        const start={spline:before.source,progress:before.progress,lane:before.lane};
         const space=f.routeCostSpace===RouteCostSpace.World?'world':'local';
-        const inspect=(from:typeof start,dir:1|-1,to:typeof start)=>f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress);
+        const inspect=(from:ItineraryAnchor<SplineContainer>,dir:1|-1,to:ItineraryAnchor<SplineContainer>)=>f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress,undefined,from.lane);
         const greedy=previewSplineItinerary(start,before.direction,rows,0,before.repeat,space,inspect);
         const optimized=previewOptimizedSplineItinerary(start,before.direction,rows,0,before.repeat,space,inspect,
-            (from,dir,to,arrival)=>f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress,arrival),before.repeat,true);
+            (from,dir,to,arrival)=>f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress,arrival,from.lane),before.repeat,true);
         if(!equalOrderSnapshot(before,this.authoredOrderSnapshot(128)))throw Error('Authored configuration changed during optimization.');
         const preview=optimized.preview;
         if(optimized.status==='reachable'&&preview&&preview.legs.reduce((n,l)=>n+(l.route?.steps.length??0),0)<=MAX_FIXED_GUIDE_STEPS){
@@ -368,7 +369,7 @@ export class SplineRouteController extends Component {
             // not used for drawing until the visible legs are revalidated.
             const report:OrderPreview={...optimized,order:[...optimized.order],
                 preview:{...preview,legs:preview.legs.map(l=>({...l,from:l.from?{...l.from}:null,to:{...l.to},
-                    route:l.route?{...l.route,steps:l.route.steps.map(s=>({...s}))}:null}))}};
+                    route:l.route?copyItineraryRoute(l.route):null}))}};
             this.fixedGuide={token:++authoredOrderSerial,page:0,snapshot:before,report,signature:orderSignature(report)};
         }
         return {greedy,optimized,waypointCount:rows.length,repeat:before.repeat,startDirection:before.direction,
@@ -404,16 +405,16 @@ export class SplineRouteController extends Component {
         let cost=0,distance=0,switchCount=0,dwellSeconds=0;
         const legs=expected.map(l=>{
             if(!l.from||!l.route||l.startDirection===null||l.arrivalDirection===null)throw Error('Invalid fixed-order guide leg.');
-            const d=f.inspectRouteFrom(l.from.spline,l.from.progress,l.startDirection,l.to.spline,l.to.progress,l.arrivalDirection);
+            const d=f.inspectRouteFrom(l.from.spline,l.from.progress,l.startDirection,l.to.spline,l.to.progress,l.arrivalDirection,l.from.lane);
             const route=d.route,prior=l.route;
             if(d.status!=='reachable'||!route||
                 (route.steps[route.steps.length-1]?.direction??l.startDirection)!==l.arrivalDirection||
                 route.cost!==prior.cost||route.distance!==prior.distance||route.switchCount!==prior.switchCount||
-                JSON.stringify(route.steps)!==JSON.stringify(prior.steps))
+                JSON.stringify(route.steps)!==JSON.stringify(prior.steps)||JSON.stringify(route.arrivalLane)!==JSON.stringify(prior.arrivalLane))
                 throw Error('Fixed-order guide page geometry is stale. Compare Fixed Order again.');
             cost+=route.cost;distance+=route.distance;switchCount+=route.switchCount;
             if(!l.repeatReturn)dwellSeconds+=this.readWaypoint(this.waypoints[l.waypointIndex]).dwellSeconds;
-            return {...l,from:{...l.from},to:{...l.to},route:{...route,steps:route.steps.map(s=>({...s}))}};
+            return {...l,from:{...l.from},to:{...l.to},route:copyItineraryRoute(route)};
         });
         if(!equalOrderSnapshot(before,this.authoredOrderSnapshot(128)))throw Error('Fixed-order guide changed during validation.');
         return {status:'reachable',message:'Validated visible fixed-order page only.',costSpace:p.costSpace,cost,distance,switchCount,dwellSeconds,legs};
@@ -431,7 +432,7 @@ export class SplineRouteController extends Component {
             throw Error('Optimized itinerary is stale. Optimize or clear preview.');
         const f=before.follower,order=saved.report.order,expected=saved.report.preview!.legs;
         let legIndex=0;
-        const preview=previewSplineItinerary({spline:before.source,progress:before.progress},before.direction,
+        const preview=previewSplineItinerary({spline:before.source,progress:before.progress,lane:before.lane},before.direction,
             order.map(i=>this.readWaypoint(this.waypoints[i])),0,before.repeat,
             f.routeCostSpace===RouteCostSpace.World?'world':'local',
             (from,dir,to)=>{
@@ -439,7 +440,7 @@ export class SplineRouteController extends Component {
                 if(saved.report.alternativeArrivalDirections&&(arrival!==1&&arrival!==-1))
                     throw Error('Missing optimized arrival direction.');
                 return f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress,
-                    saved.report.alternativeArrivalDirections?arrival!:undefined);
+                    saved.report.alternativeArrivalDirections?arrival!:undefined,from.lane);
             });
         for(const leg of preview.legs)leg.waypointIndex=order[leg.waypointIndex];
         if(orderSignature({...saved.report,preview})!==saved.signature)
@@ -476,10 +477,10 @@ export class SplineRouteController extends Component {
     public previewOptimizedItinerary(startIndex=0,considerArrivalDirections=false,requireCycleClosure=false,preserveAuthoredOrder=false):OptimizedItineraryPreview<SplineContainer>{
         const f=this.follower;if(!this.live(f)||!active(f.currentSpline))throw Error('Route preview requires an active follower source.');
         const itinerary=Array.from(this.waypoints,w=>this.readWaypoint(w));
-        return previewOptimizedSplineItinerary({spline:f.currentSpline!,progress:f.currentProgress},f.travelDirection,
+        return previewOptimizedSplineItinerary({spline:f.currentSpline!,progress:f.currentProgress,lane:f.routeLaneState?.()},f.travelDirection,
             itinerary,startIndex,this.repeat,f.routeCostSpace===RouteCostSpace.World?'world':'local',
-            (from,dir,to)=>f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress),
-            considerArrivalDirections?(from,dir,to,arrival)=>f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress,arrival):undefined,requireCycleClosure,preserveAuthoredOrder);
+            (from,dir,to)=>f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress,undefined,from.lane),
+            considerArrivalDirections?(from,dir,to,arrival)=>f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress,arrival,from.lane):undefined,requireCycleClosure,preserveAuthoredOrder);
     }
     /** Optimize arrival directions across the authored suffix, without
      * changing order. Up to 128 waypoints, direction-closed repeat by default. */
@@ -496,7 +497,7 @@ export class SplineRouteController extends Component {
         if(!Array.isArray(this.waypoints)||this.waypoints.length<1||this.waypoints.length>128)
             throw Error('Invalid waypoint order configuration.');
         return {follower:f,source:f.currentSpline,progress:f.currentProgress,direction:f.travelDirection,repeat:this.repeat,
-            policy:[f.routeCostSpace,f.routeTransferPenalty,f.routeMaxWorldGap,this.maxRouteRetries,this.retryDelay],
+            lane:f.routeLaneState?.(),policy:[f.routeCostSpace,f.routeTransferPenalty,f.routeMaxWorldGap,this.maxRouteRetries,this.retryDelay],
             rows:Array.from(this.waypoints,w=>{
                 const normalized=this.readWaypoint(w);
                 return [w,w.spline,w.positionMode,w.progress,w.distance,w.dwellSeconds,normalized.progress];
@@ -604,9 +605,9 @@ export class SplineRouteController extends Component {
         }catch(error){return rejected(String(error));}
     }
     private preview(f:SplineAnimate,itinerary:Waypoint[],index:number,repeat:boolean):ItineraryPreview<SplineContainer>{
-        return previewSplineItinerary({spline:f.currentSpline!,progress:f.currentProgress},f.travelDirection,itinerary,index,repeat,
+        return previewSplineItinerary({spline:f.currentSpline!,progress:f.currentProgress,lane:f.routeLaneState?.()},f.travelDirection,itinerary,index,repeat,
             f.routeCostSpace===RouteCostSpace.World?'world':'local',
-            (from,dir,to)=>f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress));
+            (from,dir,to)=>f.inspectRouteFrom(from.spline,from.progress,dir,to.spline,to.progress,undefined,from.lane));
     }
     private ownsCommand():boolean{
         const f=this.driven,w=this.itinerary[this.index];

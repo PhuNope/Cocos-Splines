@@ -750,10 +750,15 @@ export class SplineAnimate extends Component {
         return this.enableLanePlacement&&!this.enablePhysicalMotion&&
             (!!this.mappedLaneLayout||[...SplineJunction.active].some(j=>j.enabled&&j.enableLaneMapping));
     }
+    /** Detached lane seed for itinerary planning; authored guides ignore live remaps. */
+    public routeLaneState(authored=false):SplineRouteOptions['startLane']{
+        if(!this.usesLaneRoute())return undefined;
+        return authored?{laneId:this.headwayLaneId,laneCount:this.laneCount,laneWidth:this.laneWidth}:
+            {laneId:this.currentLaneId,laneCount:this.currentLaneCount,laneWidth:this.currentLaneWidth,
+             ...(this.laneTransition?{secondaryLaneId:this.laneTransition.to}:{})};
+    }
     private laneRouteOptions():Pick<SplineRouteOptions,'startLane'>{
-        if(!this.usesLaneRoute())return {};
-        return {startLane:{laneId:this.currentLaneId,laneCount:this.currentLaneCount,laneWidth:this.currentLaneWidth,
-            ...(this.laneTransition?{secondaryLaneId:this.laneTransition.to}:{})}};
+        const startLane=this.routeLaneState();return startLane?{startLane}:{};
     }
     public planRouteTo(destination:SplineContainer,progress=1,goalDirection?:Direction):SplineRoute|null{
         const current=this.source();
@@ -768,9 +773,9 @@ export class SplineAnimate extends Component {
         return this.inspectRouteFrom(this.source()!,this.currentProgress,this._travelDirection,destination,progress,goalDirection);
     }
     /** Read-only hypothetical leg using the same routing policy as this follower. */
-    public inspectRouteFrom(source:SplineContainer,sourceProgress:number,direction:Direction,destination:SplineContainer,progress=1,goalDirection?:Direction):SplineRouteDiagnosis{
+    public inspectRouteFrom(source:SplineContainer,sourceProgress:number,direction:Direction,destination:SplineContainer,progress=1,goalDirection?:Direction,startLane=this.routeLaneState()):SplineRouteDiagnosis{
         return inspectSplineRoute(source,sourceProgress,destination,progress,{
-            ...this.laneRouteOptions(),startDirection:direction,goalDirection,transferPenalty:this.routeTransferPenalty,
+            startLane,startDirection:direction,goalDirection,transferPenalty:this.routeTransferPenalty,
             costSpace:this.routeCostSpace===RouteCostSpace.World?'world':'local',
             ...(this.routeMaxWorldGap>0?{maxWorldGap:this.routeMaxWorldGap}:{})
         });

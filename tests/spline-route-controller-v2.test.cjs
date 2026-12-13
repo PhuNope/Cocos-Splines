@@ -62,6 +62,40 @@ try{
   pf.arrive();pr.lateUpdate(0);b.unreachable=true;pr.lateUpdate(0);assert.equal(pr.state,'retrying');assert.equal(pr.routeRetryCount,0);pr.lateUpdate(100);assert.equal(pr.routeRetryCount,1);pr.lateUpdate(100);assert.equal(pr.state,'failed');assert.match(pr.lastError,/No route/);assert.equal(pf.routeDestination,null);
   b.unreachable=false;assert(pr.startRoute());pf.pause();pr.lateUpdate(0);assert.equal(pr.state,'retrying');pr.lateUpdate(.5);assert.equal(pr.state,'traveling');assert(pf.isPlaying);pr.stopRoute();
 
+  // Lane state must propagate across every preview leg, including an
+  // empty leg, and distinguish DP states at the same waypoint/direction.
+  {
+   const {previewSplineItinerary:greedy,previewOptimizedSplineItinerary:opt}=require(dir+'/Core/SplineRouteItineraryMath.js');
+   const lane=(id)=>({laneId:id,laneCount:3,laneWidth:4});
+   const start={spline:99,progress:0,lane:lane(0)};
+   const rows=[1,2,3].map(spline=>({spline,progress:.5,dwellSeconds:0}));
+   const no={status:'unreachable',message:'blocked',route:null};
+   const ok=(id,cost=1,dir=1)=>({status:'reachable',message:'OK',route:{steps:cost?[{kind:'travel',direction:dir,distance:cost}]:[],cost,distance:cost,switchCount:0,arrivalLane:lane(id)}});
+   const inspect=(from,dir,to)=>{
+    const id=from.lane?.laneId;
+    if(from.spline===99&&to.spline===1)return ok(1);
+    if(from.spline===1&&to.spline===2&&id===1)return ok(1,0);
+    if(from.spline===2&&to.spline===3&&id===1)return ok(2);
+    return no;
+   };
+   const seq=greedy(start,1,rows,0,false,'local',inspect);
+   assert.equal(seq.status,'reachable');assert.deepEqual(seq.legs.map(l=>l.from.lane.laneId),[0,1,1]);
+   assert.equal(seq.legs[2].route.arrivalLane.laneId,2);
+   seq.legs[0].route.arrivalLane.laneId=99;assert.equal(seq.legs[1].from.lane.laneId,1);
+   assert.equal(greedy(start,1,rows,0,false,'local',()=>({status:'reachable',message:'bad',route:{steps:[],cost:0,distance:0,switchCount:0}})).status,'invalid');
+   const ordered=opt(start,1,rows,0,false,'local',inspect);
+   assert.equal(ordered.status,'reachable');assert.deepEqual(ordered.order,[0,1,2]);
+   assert.deepEqual(ordered.preview.legs.map(l=>l.from.lane.laneId),[0,1,1]);
+   // Same first arrival direction, different returning layout: closure fails.
+   const repeat=(from,dir,to,arrival)=>arrival===-1?no:ok(from.spline===99?1:2);
+   assert.equal(opt(start,1,rows.slice(0,1),0,true,'local',repeat,repeat,true).status,'unreachable');
+   const laneFollower=new SplineAnimate(),controller=new SplineRouteController();
+   controller.follower=laneFollower;controller.waypoints=[w(a),w(b)];
+   laneFollower.routeLaneState=()=>lane(0);
+   laneFollower.inspectRouteFrom=(from,p,dir,to,q,arrival,seed)=>to===a&&seed?.laneId===0?ok(1):to===b&&seed?.laneId===1?ok(2):no;
+   assert.equal(controller.previewItinerary().status,'reachable');
+   assert.deepEqual(controller.previewOptimizedItinerary().order,[0,1]);
+  }
   // Optimized order is read-only and carries arrival direction. Compare
   // the subset DP against an independent exhaustive permutation oracle.
   {
