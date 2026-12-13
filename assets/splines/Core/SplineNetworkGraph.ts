@@ -280,7 +280,7 @@ export function findNetworkRoute(
             if(j.laneTable!==undefined){
                 const {layouts,rows}=j.laneTable;
                 tables.set(j.id,compileJunctionLaneMap(layouts,rows));
-                if(j.links.some(l=>l.linkIndex>=layouts.length))throw Error('Invalid Network lane link index.');
+                if(j.links.some((l:NetworkLink)=>l.linkIndex>=layouts.length))throw Error('Invalid Network lane link index.');
             }
         }
         const starts=(options.startDirection?[options.startDirection]:[1,-1]) as NetworkDirection[];
