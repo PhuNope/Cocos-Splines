@@ -91,7 +91,7 @@ export class SplineLaneChangerGizmos{
             const blocked=!editor&&(c.isBlocked||f.isLaneChangeBlocked||f.isWaitingForTraffic);
             const plan=buildLaneGuide({progress,direction:editor?(c.gizmoReverse?-1:1):f.travelDirection,
                 closed:!!s.closed,currentLane:current,targetLane:target,
-                reservedLane:editor?null:f.reservedSecondaryLaneId,laneCount:f.laneCount,laneWidth:f.laneWidth,
+                reservedLane:editor?null:f.reservedSecondaryLaneId,laneCount:editor?f.laneCount:f.currentLaneCount,laneWidth:editor?f.laneWidth:f.currentLaneWidth,
                 currentOffset:offset,distance:c.gizmoPreviewDistance,gap:f.headwayWorldGap,
                 samples:c.gizmoSamples,blocked},headwayWorldArc(s));
             // Stage geometry first so invalid points never leave partial guides.

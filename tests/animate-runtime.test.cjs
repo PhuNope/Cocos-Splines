@@ -2118,7 +2118,56 @@ try {
     noBlendCar.junctionOffsetBlendDistance=0;
     assert(noBlendCar.requestLaneChange(1,1));noBlendCar.update(.25);
     assert.equal(noBlendCar.currentSpline,laneRoad);assert(noBlendCar.isWaitingForTraffic);
-    noBlendCar.onDisable();lj.onDisable();
+    noBlendCar.onDisable();
+    // Settled mapped Junction: wait in source lane, respect destination
+    // occupancy and signal, commit detached effective layout, blend pose.
+    {
+      lj.enableLaneMapping=true;le.laneCount=3;lx.laneCount=2;lx.laneWidth=4;
+      lx.spline=laneDest;lx.maxFollowers=1;lj.setTrafficSignal(1,JunctionTrafficSignal.Red);
+      lj.laneMappings=[{entryIndex:0,exitIndex:1,fromLane:2,toLane:1}];
+      const mapped=laneFollower(.46,2);mapped.laneCount=3;mapped.setCurrentSpline(laneRoad,.46);
+      mapped.junctionMode=JunctionMode.FirstOther;mapped.enableTrafficCapacity=true;mapped.junctionOffsetBlendDistance=1;
+      const occupied={};splineHeadwayRegistry.set(occupied,laneDest,.02,1,1);
+      const beforeSwitch=laneSwitches;
+      mapped.update(.25);assert(mapped.isWaitingForTraffic);assert.equal(mapped.currentSpline,laneRoad);
+      near(mapped.currentProgress,.5);near(mapped.target.worldPosition.x,3.5);
+      assert.equal(mapped.currentLaneCount,3);assert.equal(mapped.currentLaneId,2);assert.equal(mapped.trafficQueuePosition,0);
+      assert.equal(mapped.trafficReservation,null);assert.equal(laneSwitches,beforeSwitch);
+      splineHeadwayRegistry.remove(occupied);
+      mapped.update(.25);assert(mapped.isWaitingForTraffic);assert.equal(mapped.trafficQueuePosition,1);
+      assert.equal(mapped.currentLaneCount,3);near(mapped.target.worldPosition.x,3.5);
+      lj.setTrafficSignal(1,JunctionTrafficSignal.Green);mapped.update(.25);
+      assert.equal(mapped.currentSpline,laneDest);assert.equal(mapped.currentLaneId,1);assert.equal(mapped.currentLaneCount,2);
+      assert.equal(mapped.currentLaneWidth,4);near(mapped.currentLateralOffset,2);
+      assert.equal(mapped.laneCount,3);assert.equal(mapped.laneWidth,3.5);assert.equal(mapped.headwayLaneId,2);
+      assert.equal(laneSwitches,beforeSwitch+1);assert(mapped.trafficReservation);
+      assert.equal(splineHeadwayRegistry.get(mapped).track,laneDest);assert.equal(splineHeadwayRegistry.get(mapped).laneId,1);
+      assert(mapped.target.worldPosition.x>=2&&mapped.target.worldPosition.x<=3.5);
+      mapped.update(1);near(mapped.target.worldPosition.x,2);
+      // The committed layout is detached from later authored changes.
+      lx.laneWidth=6;assert.equal(mapped.currentLaneWidth,4);near(mapped.currentLateralOffset,2);
+      mapped.setCurrentSpline(laneRoad,.25);assert.equal(mapped.currentLaneCount,3);assert.equal(mapped.currentLaneId,2);
+      near(mapped.target.worldPosition.x,3.5);mapped.onDisable();
+      lx.laneWidth=4;
+      // Missing mapping holds even with traffic gate disabled; adding a row
+      // permits retry without another Reach or an implicit nearest-lane choice.
+      const missing=laneFollower(.46,0);missing.laneCount=3;missing.setCurrentSpline(laneRoad,.46);
+      missing.junctionMode=JunctionMode.FirstOther;missing.junctionOffsetBlendDistance=1;
+      missing.enableTrafficCapacity=false;missing.update(.25);assert(missing.isWaitingForTraffic);
+      assert.equal(missing.currentSpline,laneRoad);assert.equal(missing.currentLaneId,0);
+      const reachCount=laneReaches;missing.update(.25);assert.equal(laneReaches,reachCount);
+      lj.laneMappings.push({entryIndex:0,exitIndex:1,fromLane:0,toLane:0});
+      missing.update(.25);assert.equal(missing.currentSpline,laneDest);assert.equal(missing.currentLaneId,0);assert.equal(laneReaches,reachCount);
+      missing.onDisable();
+      // Invalid source layout and missing blend fail closed.
+      const mismatch=laneFollower(.46,0);mismatch.junctionMode=JunctionMode.FirstOther;
+      mismatch.junctionOffsetBlendDistance=1;mismatch.update(.25);assert(mismatch.isWaitingForTraffic);assert.equal(mismatch.currentSpline,laneRoad);mismatch.onDisable();
+      const noBlend=laneFollower(.46,0);noBlend.laneCount=3;noBlend.setCurrentSpline(laneRoad,.46);
+      noBlend.junctionMode=JunctionMode.FirstOther;noBlend.junctionOffsetBlendDistance=0;noBlend.update(.25);
+      assert(noBlend.isWaitingForTraffic);assert.equal(noBlend.currentSpline,laneRoad);noBlend.onDisable();
+      lj.enableLaneMapping=false;lj.laneMappings=[];le.laneCount=2;lx.laneWidth=3.5;lx.maxFollowers=0;
+    }
+    lj.onDisable();
     {
     // Selected-only lane guide: preview and live states never mutate movement.
     const {buildLaneGuide}=require(path.join(out,'Editor','SplineLaneChangerGizmos.js'));
