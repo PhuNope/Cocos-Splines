@@ -46,9 +46,9 @@ const cross=(a:ProximityVec3,b:ProximityVec3):ProximityVec3=>({x:a.y*b.z-a.z*b.y
 const clamp=(v:number,lo:number,hi:number)=>Math.max(lo,Math.min(hi,v));
 
 /** Search left-first using a midpoint distance and a Lipschitz bound:
- * relative linear speed + max acceleration speed + angular speed times
- * maximum distance of the obstacle from its pivot. This bounds the change
- * of distance to the entire solid, not only the sampled surface.
+ * interval-local relative translation + maximum rotational chord displacement
+ * about the known axis. This bounds the change of distance to the entire
+ * solid, not only the sampled surface.
  * Small positive numerical padding protects ordinary bounded inputs; this
  * is not a formally outward-rounded floating-point certificate.
  */
@@ -67,11 +67,25 @@ export function sweepRotatingProximity(
         !Number.isInteger(maxIntervals)||maxIntervals<1||maxIntervals>65536||
         !Number.isInteger(maxMeshWork)||maxMeshWork<1||maxMeshWork>1048576)
         throw Error('Invalid rotating proximity motion or search budget.');
-    let orbit:number,distance:((p:ProximityVec3)=>number)|null=null,mesh:ProximityTriangleMesh|null=null;
+    const omega=norm(motion.angularVelocity);
+    // Scale before normalizing: 1/omega may overflow and a subnormal
+    // rounded magnitude can distort the direction.
+    const w=motion.angularVelocity,scale=Math.max(Math.abs(w.x),Math.abs(w.y),Math.abs(w.z));
+    const scaled=scale>0?{x:w.x/scale,y:w.y/scale,z:w.z/scale}:ZERO;
+    const scaledNorm=norm(scaled),axis=scaledNorm>0?mul(scaled,1/scaledNorm):ZERO;
+    const radial=(p:ProximityVec3)=>norm(cross(axis,p));
+    let orbit:number,axisOrbit:number,distance:((p:ProximityVec3)=>number)|null=null,mesh:ProximityTriangleMesh|null=null;
     // Work in initial pivot-relative coordinates to reduce cancellation.
     if(shape?.kind==='obb'&&validProximityObb(shape.box)&&bounded(shape.box.center)&&bounded(shape.box.half)){
         const b=shape.box,center=sub(b.center,motion.pivot),h=b.half;
         orbit=norm(center)+norm(h)*(1+1e-7);
+        // The perpendicular distance is convex, so its maximum over
+        // the box occurs at a corner. Retain full orbit for numeric padding.
+        axisOrbit=0;
+        for(const x of [-h.x,h.x])for(const y of [-h.y,h.y])for(const z of [-h.z,h.z]){
+            const corner=add(add(add(center,mul(b.axes[0],x)),mul(b.axes[1],y)),mul(b.axes[2],z));
+            axisOrbit=Math.max(axisOrbit,radial(corner));
+        }
         distance=p=>{
             const d=sub(p,center);
             return Math.hypot(
@@ -82,6 +96,7 @@ export function sweepRotatingProximity(
     }else if(shape?.kind==='capsule'&&validProximityCapsule(shape.capsule)&&bounded(shape.capsule.a)&&bounded(shape.capsule.b)){
         const c=shape.capsule,a=sub(c.a,motion.pivot),b=sub(c.b,motion.pivot),ab=sub(b,a),length2=dot(ab,ab);
         orbit=Math.max(norm(a),norm(b)); // spherical caps are rotationally invariant
+        axisOrbit=Math.max(radial(a),radial(b));
         distance=p=>{
             const ap=sub(p,a),u=length2>0?clamp(dot(ap,ab)/length2,0,1):0;
             return Math.max(0,norm(sub(ap,mul(ab,u)))-c.radius);
@@ -94,15 +109,28 @@ export function sweepRotatingProximity(
         const lo=sub(mesh.bounds.min,motion.pivot),hi=sub(mesh.bounds.max,motion.pivot);
         orbit=Math.hypot(Math.max(Math.abs(lo.x),Math.abs(hi.x)),
             Math.max(Math.abs(lo.y),Math.abs(hi.y)),Math.max(Math.abs(lo.z),Math.abs(hi.z)));
+        // AABB corners bound every triangle in the original immutable BVH.
+        axisOrbit=0;
+        for(const x of [lo.x,hi.x])for(const y of [lo.y,hi.y])for(const z of [lo.z,hi.z])
+            axisOrbit=Math.max(axisOrbit,radial({x,y,z}));
     }else throw Error('Invalid rotating proximity shape.');
     const startTime=motion.seconds*from,dt=motion.seconds*(to-from),
-        acc=motion.acceleration??ZERO,omega=norm(motion.angularVelocity),
-        axis=omega>0?mul(motion.angularVelocity,1/omega):ZERO;
+        acc=motion.acceleration??ZERO;
     const relativeStart=sub(sub(sub(start,motion.pivot),mul(motion.velocity,startTime)),mul(acc,.5*startTime*startTime)),
         linear=sub(sub(end,start),mul(add(motion.velocity,mul(acc,startTime)),dt)),
         quadratic=mul(acc,-.5*dt*dt);
-    // Lipschitz constant per normalized fraction, including remote-pivot orbit.
-    const speed=norm(linear)+2*norm(quadratic)+omega*dt*orbit;
+    // For t=mid+s, relative translation differs by
+    // (linear+2*quadratic*mid)*s + quadratic*s*s.
+    // Rotation displacement is 2*r*sin(angle/2), maximized at pi
+    // even if the interval spans multiple turns (never just endpoint angle).
+    // The small radial allowance covers axis/basis and corner rounding;
+    // full orbit remains in the existing numerical padding below.
+    const radialBound=axisOrbit+1e-7*(1+orbit),quadraticNorm=norm(quadratic);
+    const displacement=(mid:number,half:number)=>{
+        const translation=norm(add(linear,mul(quadratic,2*mid)))*half+quadraticNorm*half*half;
+        const rotation=2*radialBound*Math.sin(Math.min(Math.PI/2,omega*dt*half/2));
+        return translation+rotation;
+    };
     // Orthonormal validation admits small basis error. Inflate clearance
     // tests accordingly, rather than treating numerically near contact as clear.
     const padding=1e-7*(1+norm(relativeStart)+norm(linear)+norm(quadratic)+orbit+radius);
@@ -115,7 +143,7 @@ export function sweepRotatingProximity(
     let intervals=0;
     if(mesh){
         // Inverse rigid transform into the original WORLD BVH. The
-        // distance-to-surface Lipschitz bound is identical to the solid case.
+        // distance-to-surface displacement bound is identical to the solid case.
         // Prune only if the inflated midpoint sphere misses ALL triangles.
         const budget={remaining:maxMeshWork,triangleTests:0,visitedNodes:0};
         const query=(t:number,r:number)=>boundedSphereMeshContact(add(localAt(t),motion.pivot),mesh!,r,budget);
@@ -141,7 +169,7 @@ export function sweepRotatingProximity(
             if(intervals>=maxIntervals)return unresolved(lo,hi,'budget');
             intervals++;
             const mid=(lo+hi)/2;
-            const possible=query(mid,radius+speed*(hi-lo)/2+padding);
+            const possible=query(mid,radius+displacement(mid,(hi-lo)/2)+padding);
             if(possible==='clear')continue;
             if(possible==='uncertain')return unresolved(lo,hi,'budget');
             if(hi-lo<=tolerance){
@@ -168,7 +196,7 @@ export function sweepRotatingProximity(
         if(intervals>=maxIntervals)return {status:'uncertain',lower:lo,upper:hi,witness:null,intervals,reason:'budget'};
         intervals++;
         const mid=(lo+hi)/2,middle=gap(mid);
-        if(middle>speed*(hi-lo)/2+padding)continue;
+        if(middle>displacement(mid,(hi-lo)/2)+padding)continue;
         // An interior sample with margin is evidence of overlap. A near-zero
         // grazing sample is deliberately uncertain rather than a proven hit.
         if(left<=-padding)return {status:'contact',lower:lo,upper:lo,witness:lo,intervals,reason:'sample'};

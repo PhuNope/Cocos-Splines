@@ -53,6 +53,37 @@ try{
  for(const invalid of [{...motion,angularVelocity:p(31)},{...motion,seconds:2},{...motion,pivot:p(Infinity)},{...motion,acceleration:p(81)}])
    assert.throws(()=>run(p(),p(),.2,box,invalid),/Invalid/);
  assert.throws(()=>run(p(),p(),.2,box,motion,{maxIntervals:0}),/Invalid/);
+ // Axis-aware displacement: a long axial offset is not an orbit.
+ // With a one-interval budget, these are provably clear even at 30 rad/s.
+ const axialMotion={...motion,angularVelocity:p(0,0,30)};
+ const axialBox={kind:'obb',box:{center:p(0,0,50000),half:p(.1,.1,3),axes}};
+ const axialCapsule={kind:'capsule',capsule:{a:p(0,0,49997),b:p(0,0,50003),radius:.1}};
+ for(const shape of [axialBox,axialCapsule]){
+   const r=run(p(2,0,50000),p(2,0,50000),.2,shape,axialMotion,{maxIntervals:1});
+   assert.deepEqual(r,{status:'clear',intervals:1});
+ }
+ // Multi-turn rotation: endpoint and midpoint may coincide, but the
+ // maximum chord displacement must still cover intermediate contact.
+ const turns={...motion,angularVelocity:p(0,0,8*Math.PI)};
+ const intermediate=run(p(0,2),p(0,2),.2,box,turns);
+ const earliest=(Math.PI/2-Math.asin(.3/2))/(8*Math.PI);
+ block(intermediate,earliest,1e-8);assert(intermediate.lower>earliest-.001);
+ // Oblique axis: a degenerate capsule is a sphere orbiting around (1,1,1).
+ // Rodrigues rotation by 120 degrees maps (3,0,0) to (0,3,0).
+ const oblique={...motion,angularVelocity:p(2*Math.PI/(3*Math.sqrt(3)),2*Math.PI/(3*Math.sqrt(3)),2*Math.PI/(3*Math.sqrt(3)))};
+ const obliqueHit=run(p(0,3),p(0,3),.2,sphere,oblique);
+ const obliqueTime=1-2*Math.asin(.4/(2*Math.sqrt(6)))/(2*Math.PI/3);
+ block(obliqueHit,obliqueTime,1e-8);assert(obliqueHit.lower>obliqueTime-.001);
+ // Tiny nonzero angular components must not poison the inverse transform.
+ assert.deepEqual(run(p(0,2),p(0,2),.2,box,{...motion,angularVelocity:p(Number.MIN_VALUE,Number.MIN_VALUE,0)}),
+   {status:'clear',intervals:1});
+ // Relative velocity reverses at the midpoint. Equal endpoints do not
+ // imply stationary relative motion; an interior collision is retained.
+ const reversing={...fixed,velocity:p(-4),acceleration:p(8)};
+ const reversingHit=run(p(1),p(1),.2,{kind:'capsule',capsule:{a:p(2),b:p(2),radius:.2}},reversing);
+ // Relative query x=1+4t-4t², first reaches x=1.6.
+ const reversingTime=(1-Math.sqrt(.4))/2;
+ block(reversingHit,reversingTime,1e-8);assert(reversingHit.lower>reversingTime-.001);
  // A later polyline segment starts from the absolute motion time,
  // including both angular phase and pivot acceleration.
  const later=run(p(0,2),p(0,2),.2,box,motion,{fromFraction:.5,toFraction:1});
@@ -98,6 +129,10 @@ try{
  const {buildProximityTriangleMesh,sphereMeshContact,boundedSphereMeshContact}=require(path.join(out,'Core/SplineProximityMesh.js'));
  const vertices=[p(3,-1,-1),p(3,1,-1),p(3,0,1)];
  const frozenMesh=buildProximityTriangleMesh(vertices,[0,1,2]),shapeMesh={kind:'mesh',mesh:frozenMesh};
+ const axialMesh={kind:'mesh',mesh:buildProximityTriangleMesh(
+   [p(.1,-.1,49999),p(.1,.1,49999),p(.1,0,50001)],[0,1,2])};
+ assert.deepEqual(run(p(2,0,50000),p(2,0,50000),.2,axialMesh,axialMotion,{maxIntervals:1}),
+   {status:'clear',intervals:1});
  const oldRoot=frozenMesh.root,oldJSON=JSON.stringify(frozenMesh);
  const hitMesh=run(p(0,3),p(0,3),.2,shapeMesh,motion);
  // Independently rotate the triangle and evaluate static contact, rather

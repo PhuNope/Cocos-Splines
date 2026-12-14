@@ -276,3 +276,7 @@ Core bounds normalized local Bézier derivatives and ideal constant-up frames ag
 ### Combined fixed-up pose envelope (3.6d4e4c2)
 
 SplineContainer.planProgressPoseEnvelope returns ordered frozen-midpoint-frame chord pieces with totalPadding, combining continuous position and rigid orientation displacement at the supplied pivot radius. Adaptive subdivision shares work caps; unresolved returns only the certified piece prefix. Explicit zero-width knot-side samples cover the selected frame at exact endpoints, but do not certify rotational interpolation across a discontinuous knot. Validate actual engine frame convention, rigid metric, geometry and extra native rounding allowance before narrowing clearance. Runtime still uses orbit sphere. Native NOT RUN.
+
+### Axis-aware rotating narrowphase (Q2a)
+
+The existing opt-in sphere-vs-rotating OBB/Capsule/Mesh query now excludes intervals using maximum perpendicular orbit radius and interval-local relative quadratic translation, plus the maximum angular chord displacement over the interval (saturates at a half-turn, not endpoint displacement). Axial offsets no longer inflate the geometric orbit bound. Full orbit remains in numerical padding; unresolved intervals still block, and shared caps/fallbacks are unchanged. Test high angular rates, long axial offsets, oblique/remote pivots, multiple revolutions and acceleration reversal. This is a tighter conservative model in ordinary bounded floating-point inputs, not exact TOI, a formal floating-point certificate, or a native CPU/physics guarantee. Native NOT RUN.

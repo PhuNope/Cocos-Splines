@@ -168,3 +168,4 @@ Danh mục là index có chủ đích, không thay thế từng case checklist h
 
 API Lane Mapping, cache và lifecycle: [Network guide](SPLINE_NETWORK_V2_VI.md#lane-mapping--hướng-dẫn-api-hợp-nhất-phase-510--q1).
 
+Q2a: Q1d CI 49208052130 PASS. Existing opt-in rotating proximity uses an axis-aware interval displacement bound, with full-orbit numerical padding and existing fail-closed budget handling. No schema change, default unchanged. Regression added for axial offset, multi-turn/oblique motion, subnormal angular velocity and acceleration reversal. New CI pending, native NOT RUN; exact rotating primitive-pair collision and native performance remain open.
