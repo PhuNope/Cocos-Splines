@@ -1037,6 +1037,11 @@ try {
       assert.equal(moving.nativeCertified,false);
       assert(Object.isFrozen(moving.proposal.phases[0].motion.pivot));
       assert(f.isMovingMotionProposalCurrent(moving));
+      const groupReport=SplineAnimate.inspectMovingMotionGroup([moving],
+        {maxDispatches:2,maxPairTests:32,maxRigidIntervals:256,maxBroadphaseCells:4096,maxBroadphaseCandidates:1024});
+      assert.equal(groupReport.status,'candidate-clear',groupReport.reason);
+      assert.equal(groupReport.phases.length,2);
+      assert.equal(groupReport.nativeCertified,false);
       assert.equal(splineProximityRegistry.staticRevision,beforeProposalRevision);
       assert.equal(splineProximityRegistry.getExplicitMotion(f),null);
       assert.equal(f.target.worldPosition.x,0);assert.equal(f.currentProgress,0);

@@ -1010,6 +1010,25 @@ export class SplineProximityRegistry {
             ...(value.angularVelocity?{angularVelocity:{...value.angularVelocity}}:{}),
             ...(value.rotationPivot?{rotationPivot:{...value.rotationPivot}}:{})}:null;
     }
+    /** Bounded detached geometry-only copy for two-phase shadow admission.
+     * No prediction, profiles, explicit models or native writes are copied.
+     * Reject active/unscoped motion rather than quietly treating it as static.
+     * Immutable mesh BVHs are shared; every other geometry value is copied. */
+    public snapshotMovingAdmission(maxOccupants=4096):SplineProximityRegistry|null{
+        if(!Number.isInteger(maxOccupants)||maxOccupants<1||maxOccupants>16384)
+            throw Error('Invalid moving admission snapshot cap.');
+        if(this.activeMovingHorizon||this.explicitMotions.size||this.occupants.size>maxOccupants)return null;
+        const snapshot=new SplineProximityRegistry();
+        for(const id of this.occupants.keys()){
+            const state=this.get(id)!;
+            snapshot.set(id,state.position,state.radius,state.bounds);
+            const copy=snapshot.occupants.get(id)!;
+            if(state.obb)copy.obb=state.obb;
+            if(state.capsule)copy.capsule=state.capsule;
+            if(state.mesh)copy.mesh=state.mesh;
+        }
+        return snapshot;
+    }
     public get size():number{return this.occupants.size;}
     public limit(owner:object,points:(fraction:number)=>ProximityPoint,
         radius:number,safetyGap:number,samples=16,predictionSeconds=0,

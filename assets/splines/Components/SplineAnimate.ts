@@ -18,6 +18,8 @@ import type {WorldArcSample} from '../Core/SplineWorldArcLength';
 import {laneLateralOffset,laneChangeOffset,buildLaneSweepSampler,planActiveLaneTransfer,type ActiveJunctionLanePlan,type LaneSweepLeg,type JunctionLaneLayout,type JunctionLaneTransfer} from '../Core/SplineLaneLayout';
 import {splineProximityRegistry,MAX_PRIMITIVE_PAIR_TESTS} from '../Core/SplineProximity';
 import {compileMovingRuntimeProposal,sameMovingPrimitiveSnapshot} from '../Core/SplineMovingRuntimeProposal';
+import {inspectMovingRuntimeGroup} from '../Core/SplineMovingRuntimeAdmission';
+import type {FrameQueryBudgetLimits} from '../Core/SplineProximity';
 import {measuredPredictionAngularSpeed,measuredPredictionAngularVelocity,validPredictionAcceleration} from '../Core/SplineProximityPrediction';
 import {colliderProximityRadius,colliderWorldObb,colliderWorldCapsule,uniformColliderParentMatrix,rigidBoxProximityRadius,rigidCapsuleProximityRadius,type ColliderWorldBounds} from '../Core/SplineColliderBounds';
 import {meshColliderWorldBvh} from '../Core/SplineMeshColliderAdapter';
@@ -2949,6 +2951,20 @@ export class SplineAnimate extends Component {
                         old.motion.displacement.x,old.motion.displacement.y,old.motion.displacement.z,
                         old.motion.axis.x,old.motion.axis.y,old.motion.axis.z,old.motion.angle]);
             });
+    }
+
+    /** Common-phase shadow admission of prepared runtime proposals.
+     * All participants must be supplied. No pose/progress writes or
+     * authorization to commit; current runtime admission stays authoritative. */
+    public static inspectMovingMotionGroup(candidates:readonly ReturnType<SplineAnimate['captureMovingMotionProposal']>[],
+        limits:FrameQueryBudgetLimits,maxOccupants=4096){
+        if(candidates.some(c=>c.status!=='prepared'))
+            return inspectMovingRuntimeGroup(splineProximityRegistry,[],limits,maxOccupants);
+        return inspectMovingRuntimeGroup(splineProximityRegistry,candidates.map(c=>{
+            if(c.status!=='prepared')throw Error('Unprepared moving candidate.');
+            return {owner:c.owner,proposal:c.proposal,staticRevision:c.staticRevision,
+                isCurrent:()=>c.owner.isMovingMotionProposalCurrent(c)};
+        }),limits,maxOccupants);
     }
 
     /** Explicit shadow diagnostic; not called by update(), does not

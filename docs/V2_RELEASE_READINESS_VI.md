@@ -187,3 +187,5 @@ Q2g2: explicit moving queries share existing frame rigid interval budget, with r
 Q2g3: Q2g1 and Q2g2 full CI PASS. Exclusive explicit horizon lifecycle with declared roster, complete seal, static/motion revision checks, scoped shared budget and cleanup. Missing/unsealed/stale queries hold zero, no invented obstacle. Independent partial admissions cannot authorize combined motion; runtime commit protocol remains open. New CI pending, native NOT RUN.
 
 Q2g4a: Q2g3 full CI PASS. Read-only SplineAnimate proposal adapter with immutable two-phase motion model, strict registered geometry match and revision/witness checks. Existing runtime authority unchanged. No coordinated admission/commit, no native certificate, new CI pending. Native NOT RUN.
+
+Q2g4b: Q2g4a full CI PASS. Detached bounded geometry snapshot and common two-phase shadow admission, remaining frame caps carried across phases, combined allowance and stale witness checks. SplineAnimate group diagnostic only, no real pose or registry mutation. New CI pending; native NOT RUN. Coordinated commit and sequential-write safety remain open.
