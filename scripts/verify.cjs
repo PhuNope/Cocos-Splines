@@ -208,7 +208,7 @@ assert(pkg.contributions.menu.some(m=>m.message==='create-example-gallery'&&
 assert.deepEqual(pkg.contributions.messages['install-examples']?.methods,['installExamples']);
 assert(pkg.contributions.menu.some(m=>m.message==='install-examples'&&
     m.label==='Install Examples'),'Missing Install Examples menu item');assert.equal(pkg.panels?.['json-settings']?.main,'./dist/panels/json-settings.js');
-checkRel('dist/panels/json-settings.js');checkRel('dist/SplineJsonSettings.js');
+checkRel('dist/panels/json-settings.js');checkRel('dist/SplineJsonSettings.js');checkRel('dist/SplineJsonSettingsProperties.js');
 assert(pkg.contributions.menu.some(m=>m.message==='open-json-settings-panel'),'Missing JSON settings panel menu');
 checkRel(pkg.contributions['asset-db'].mount.path);
 for(const p of Object.values(pkg.contributions.inspector.section.node))checkRel(p);

@@ -18,6 +18,8 @@ Insert `JSON/` immediately before the filename in older setup instructions. Pack
 
 Open **Extension → Cocos Splines → JSON Settings Editor**. Open JSON, auto detect or select schema, Validate, Format JSON, then Save. Invalid syntax/schema, external disk edits, unknown formats and paths outside project assets are rejected. Save updates the selected project JSON only, not Scene component settings or live asset references.
 
+The **Properties** tab presents existing scalar values with searchable JSON Pointer paths, paginated rows, typed numeric/boolean inputs and supported enum selectors. Each change is checked against the entire selected schema before replacing the draft. Format/version/type identities are read-only. For structural changes (nodes, array entries, new fields) or interdependent edits, use JSON mode. Save remains explicit.
+
 ## Cocos Creator 3.8.8 Train script fix
 
 Run Install Examples again to upgrade unmodified TrainSingleSpline.ts and TrainRouteConsist.ts in place. For customized copies, import `CCBoolean` from `cc` and use `@property({ type: CCBoolean })` on `wrapClosed`, `backwards`, `loopRoute` and `playOnStart`, preserving their defaults and existing `.meta` files.

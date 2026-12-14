@@ -1,6 +1,6 @@
 const fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'..');
-for(const rel of ['src/main.js','src/scene.js','src/SplineJsonSettings.js','src/panels/json-settings.js',
+for(const rel of ['src/main.js','src/scene.js','src/SplineJsonSettings.js','src/SplineJsonSettingsProperties.js','src/panels/json-settings.js',
  'src/contributions/inspector/common.js','src/contributions/inspector/Container.js',
  'src/contributions/inspector/Knot.js','src/contributions/inspector/Road.js','src/contributions/inspector/Trigger.js','src/contributions/inspector/Junction.js','src/contributions/inspector/TrafficController.js','src/contributions/inspector/Animate.js',
  'src/contributions/inspector/Extrude.js','src/contributions/inspector/Instantiate.js','src/contributions/inspector/Path2D.js','src/contributions/inspector/MeshDeform.js','src/contributions/inspector/Positioner.js','src/contributions/inspector/Projector.js','src/contributions/inspector/LengthMonitor.js',

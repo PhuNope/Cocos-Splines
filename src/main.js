@@ -4,6 +4,7 @@ const {parseSvg,parseSvgPaths,exportSvg}=require('./SplineSvgConverter');
 const {parseSplineJSON,serializeSplineJSON,parseSplineAuthoringJSON,serializeSplineAuthoringJSON,assertAuthoringParity,AUTHORING_GROUP_FORMAT,GROUP_WRAPPER,identityTransform,parseSplineAuthoringGroupJSON,serializeSplineAuthoringGroupJSON,groupAuthoringStats,assertAuthoringGroupParity,portableComponentFields}=require('./SplineJsonInterop');
 const {installSplineExamples}=require('./SplineExampleInstaller');
 const {validateJsonSettings,readJsonSettings,saveJsonSettings}=require('./SplineJsonSettings');
+const {listJsonProperties,editJsonProperty}=require('./SplineJsonSettingsProperties');
 const {stagePortableBenderHierarchy}=require('./SplineBenderAuthoringStaging');
 const path=require('node:path');
 function placementCapture(nodeUuid){
@@ -594,6 +595,14 @@ const methods={
         catch(e){return {ok:false,error:String(e?.message||e)};}
     },
     validateJsonSettings(text,mode){return {ok:true,validation:validateJsonSettings(text,mode)};},
+    listJsonProperties(text,mode,filter,page){
+        try{return {ok:true,...listJsonProperties(text,mode,filter,page)};}
+        catch(e){return {ok:false,error:String(e?.message||e)};}
+    },
+    editJsonProperty(text,mode,fieldPath,value){
+        try{return {ok:true,...editJsonProperty(text,mode,fieldPath,value)};}
+        catch(e){return {ok:false,error:String(e?.message||e)};}
+    },
     saveJsonSettings(file,revision,text,mode){
         try{
             const result=saveJsonSettings(Editor.Project?.path,file,revision,text,mode);
