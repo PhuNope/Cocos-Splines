@@ -7,6 +7,7 @@
 import {SplineSpatialHash3D,type SpatialWorkMeter} from './SplineSpatialHash3D';
 import {sweepRotatingProximity,type RotatingProximityShape} from './SplineRotatingProximity';
 import {SplineOwnerMaximum} from './SplineOwnerMaximum';
+import {sweepMovingPrimitivePair,MAX_MOVING_PAIR_INTERVALS} from './SplineMovingPrimitivePair';
 import {SplineProximityProfileSession,type ProximityProfileSummary} from './SplineProximityProfile';
 import {MAX_ROTATING_QUERY_DISPATCHES,MAX_ROTATING_QUERY_INTERVALS,MAX_ROTATING_QUERY_MESH_WORK,relativePredictionSegment,relativeAcceleratedPredictionSegment,accelerationEnvelopeChords,validPredictionVelocity,validPredictionAcceleration,validPredictionAngularSpeed,validPredictionAngularVelocity,validPredictionSeconds,predictionMagnitude,type PredictionPoint,type PredictionOptions} from './SplineProximityPrediction';
 import {buildProximityTriangleMesh,sweptSphereMeshEntry,type ProximityTriangleMesh} from './SplineProximityMesh';
@@ -69,6 +70,9 @@ export interface ProximityPlan {
      * possible contact, not a proven overlap. Budget holds the entire move. */
     rigidShapeSweep?:Readonly<{status:'clear'|'uncertain'|'budget';intervals:number;
         pairTests:number;fallbackIntervals:number;fallbackCandidates:number}>;
+    /** Explicit synchronized motion query only. Uncertain is not a contact witness. */
+    movingShapeSweep?:Readonly<{status:'clear'|'uncertain'|'budget';intervals:number;
+        pairTests:number;fallbackIntervals:number;fallbackCandidates:number;movingCandidates:number}>;
 }
 const finite=(x:number)=>Number.isFinite(x);
 const ownValid=(o:object)=>!!o&&typeof o==='object';
@@ -450,8 +454,96 @@ function planRigidPrimitiveProximity(query:RigidPrimitiveQuery,
     }
     return finish(false);
 }
+/** Explicit common-fraction query. No inference from velocity telemetry. */
+export const MAX_MOVING_QUERY_INTERVALS=4096;
+interface ExplicitMovingQuery{
+    readonly shape:ProximityPrimitive;
+    readonly motion:PrimitiveRigidMotion;
+    readonly models:ReadonlyMap<object,PrimitiveRigidMotion>;
+    readonly maxIntervals:number;
+    readonly fractionTolerance:number;
+}
+const zeroPoint=()=>({x:0,y:0,z:0});
+const copyMotion=(m:PrimitiveRigidMotion):PrimitiveRigidMotion=>({pivot:{...m.pivot},
+    displacement:{...m.displacement},axis:{...m.axis},angle:m.angle});
+const staticMotion=(pivot:ProximityPoint):PrimitiveRigidMotion=>({pivot:{...pivot},
+    displacement:zeroPoint(),axis:{x:0,y:0,z:1},angle:0});
+function occupantPrimitive(state:ProximityOccupant):ProximityPrimitive{
+    if(state.obb)return {kind:'obb',box:state.obb};
+    if(state.capsule)return {kind:'capsule',capsule:state.capsule};
+    const b=state.mesh?.bounds??state.bounds;
+    if(b)return {kind:'obb',box:{center:{x:b.min.x/2+b.max.x/2,y:b.min.y/2+b.max.y/2,z:b.min.z/2+b.max.z/2},
+        half:{x:b.max.x/2-b.min.x/2,y:b.max.y/2-b.min.y/2,z:b.max.z/2-b.min.z/2},
+        axes:[{x:1,y:0,z:0},{x:0,y:1,z:0},{x:0,y:0,z:1}]}};
+    return {kind:'sphere',center:state.position,radius:state.radius};
+}
+function orbitRadius(shape:ProximityPrimitive,motion:PrimitiveRigidMotion):number{
+    const e=primitiveEnclosure(shape);
+    return (e.radius+Math.sqrt(d2(e.center,motion.pivot)))*(1+1e-7);
+}
+function movingBudgetReport():NonNullable<ProximityPlan['movingShapeSweep']>{
+    return Object.freeze({status:'budget',intervals:0,pairTests:0,fallbackIntervals:0,
+        fallbackCandidates:0,movingCandidates:0});
+}
+/** Query-local budget; unmodeled occupants are STATIC by contract.
+ * Meshes use enclosing AABB; unsupported static geometry uses conservative
+ * pivot-sphere vs original geometry. Explicit motion is validated on publish.
+ * A failed moving-pair dispatch cannot silently omit an obstacle. */
+function planExplicitMoving(query:ExplicitMovingQuery,occupants:ReadonlyMap<object,ProximityOccupant>,
+    radius:number,gap:number,metrics:{segmentTests:number}):ProximityPlan{
+    let first=1,obstacle:object|null=null,intervals=0,pairTests=0,fallbackIntervals=0,
+        fallbackCandidates=0,movingCandidates=0;
+    const start=query.motion.pivot,end={x:start.x+query.motion.displacement.x,
+        y:start.y+query.motion.displacement.y,z:start.z+query.motion.displacement.z};
+    const finish=(budget:boolean):ProximityPlan=>{
+        const fraction=budget||first<=1e-3?0:first;
+        return {fraction,limited:fraction<1-1e-8,stopped:fraction===0,
+            obstacle:budget?null:obstacle,nearestWorldDistance:null,
+            movingShapeSweep:Object.freeze({status:budget?'budget':obstacle?'uncertain':'clear',
+                intervals,pairTests,fallbackIntervals,fallbackCandidates,movingCandidates})};
+    };
+    for(const [id,state] of occupants){
+        const remaining=query.maxIntervals-intervals;
+        if(remaining<=0)return finish(true);
+        const model=query.models.get(id),shape=occupantPrimitive(state);
+        if(model)movingCandidates++;
+        const cap=Math.min(remaining,MAX_MOVING_PAIR_INTERVALS);
+        pairTests++;
+        let hit:number|null=null;
+        try{
+            // Static pivot is geometric center, not necessarily the indexed anchor.
+            const other=model??staticMotion(primitiveEnclosure(shape).center);
+            const r=sweepMovingPrimitivePair(query.shape,query.motion,shape,other,gap,
+                {maxIntervals:cap,fractionTolerance:query.fractionTolerance});
+            intervals+=r.intervals;metrics.segmentTests+=r.intervals;
+            fallbackIntervals+=r.fallbackIntervals;
+            if(state.mesh)fallbackCandidates++;
+            if(r.status==='uncertain'){
+                if(r.reason==='budget')return finish(true);
+                hit=r.lower;
+            }
+        }catch{
+            // Charge reserved work. Explicit model failure holds at zero:
+            // a static fallback would be invalid for a moving obstacle.
+            intervals+=cap;metrics.segmentTests+=cap;fallbackCandidates++;
+            if(model)return finish(true);
+            const bounds=state.mesh?.bounds??state.bounds,r=radius+gap;
+            try{
+                metrics.segmentTests++;
+                hit=bounds?sweptSphereAabbEntry(start,end,bounds,r):state.obb?
+                    sweptSphereObbEntry(start,end,state.obb,r):state.capsule?
+                    sweptSphereCapsuleEntry(start,end,state.capsule,r):
+                    segmentEntry(start,end,state.position,r+state.radius);
+            }catch{return finish(true);}
+        }
+        if(hit!==null&&hit<=first){first=Math.max(0,hit-1e-5);obstacle=id;}
+    }
+    return finish(false);
+}
 export class SplineProximityRegistry {
     private readonly occupants=new Map<object,ProximityOccupant>();
+    private readonly explicitMotions=new Map<object,PrimitiveRigidMotion>();
+    private readonly explicitMotionMargins=new SplineOwnerMaximum();
     /** Explicit caller-owned frame scope. All participants must share
      * the same session; ordinary registry calls are not charged. */
     public createFrameQueryBudget(limits:FrameQueryBudgetLimits,options:FrameQueryBudgetOptions={}):SplineFrameQueryBudget{
@@ -546,6 +638,7 @@ export class SplineProximityRegistry {
         if(!finite(indexedRadius))throw Error('Invalid proximity indexed bounds.');
         const previous=this.occupants.get(owner);
         this.touchStaticRevision();
+        this.clearExplicitMotion(owner);
         this.occupants.set(owner,{position:{x:position.x,y:position.y,z:position.z},radius,
             ...(bounds?{bounds:{min:{...bounds.min},max:{...bounds.max}}}:{}),
             ...(previous?.velocity?{velocity:{...previous.velocity}}:{}),
@@ -720,11 +813,57 @@ export class SplineProximityRegistry {
         this.pivotOffsets.remove(owner);
         this.speeds.remove(owner);this.accelerations.remove(owner);
     }
+    /** Publish one explicit common-fraction motion against the current
+     * registered primitive. All participants must describe the same time
+     * window; no inferred velocity, mesh deformation or native authority.
+     * Any subsequent geometry publication invalidates this contract. */
+    public setExplicitMotion(owner:object,motion:PrimitiveRigidMotion):boolean{
+        if(!ownValid(owner))throw Error('Invalid explicit motion owner.');
+        const state=this.occupants.get(owner);
+        if(!state)return false;
+        if(state.mesh||state.bounds)throw Error('Explicit motion requires a registered primitive.');
+        const shape=occupantPrimitive(state);
+        sweepMovingPrimitivePair(shape,motion,shape,motion,0,{maxIntervals:0});
+        const copy=copyMotion(motion);
+        // From the indexed center, cover the entire moving pivot sphere
+        // over the horizon, not merely the current geometric center.
+        const margin=Math.sqrt(d2(state.position,copy.pivot))+orbitRadius(shape,copy)+
+            Math.hypot(copy.displacement.x,copy.displacement.y,copy.displacement.z);
+        if(!finite(margin))throw Error('Invalid explicit motion margin.');
+        this.explicitMotions.set(owner,copy);
+        this.explicitMotionMargins.set(owner,margin);
+        return true;
+    }
+    public getExplicitMotion(owner:object):PrimitiveRigidMotion|null{
+        const model=this.explicitMotions.get(owner);
+        return model?copyMotion(model):null;
+    }
+    public clearExplicitMotion(owner:object):void{
+        this.explicitMotions.delete(owner);this.explicitMotionMargins.remove(owner);
+    }
+    /** Indexed admission for one explicit common-fraction moving pair
+     * model per occupant. Unmodeled occupants are static. No mutation or
+     * reservation: caller must coordinate a shared horizon and commits. */
+    public limitMovingPrimitive(owner:object,shape:ProximityPrimitive,motion:PrimitiveRigidMotion,
+        safetyGap:number,options:{maxIntervals?:number;fractionTolerance?:number}={},meter?:SpatialWorkMeter):ProximityPlan{
+        const maxIntervals=options.maxIntervals??MAX_MOVING_QUERY_INTERVALS,
+            fractionTolerance=options.fractionTolerance??1e-3;
+        if(!Number.isInteger(maxIntervals)||maxIntervals<0||maxIntervals>MAX_MOVING_QUERY_INTERVALS)
+            throw Error('Invalid moving primitive query budget.');
+        sweepMovingPrimitivePair(shape,motion,shape,motion,safetyGap,{maxIntervals:0,fractionTolerance});
+        const snapshot=translateProximityPrimitive(shape,zeroPoint()),copy=copyMotion(motion);
+        const radius=orbitRadius(snapshot,copy);
+        return this.limitIndexed(owner,f=>({x:copy.pivot.x+f*copy.displacement.x,
+            y:copy.pivot.y+f*copy.displacement.y,z:copy.pivot.z+f*copy.displacement.z}),
+            radius,safetyGap,2,0,{},undefined,undefined,meter,
+            {shape:snapshot,motion:copy,models:this.explicitMotions,maxIntervals,fractionTolerance});
+    }
     public remove(owner:object):void{
         const previous=this.occupants.get(owner);
         if(!previous)return;
         this.touchStaticRevision();
         this.occupants.delete(owner);
+        this.clearExplicitMotion(owner);
         this.index.remove(owner);
         this.radii.remove(owner);this.speeds.remove(owner);this.accelerations.remove(owner);this.pivotOffsets.remove(owner);
     }
@@ -838,7 +977,8 @@ export class SplineProximityRegistry {
     }
     private limitIndexed(owner:object,points:(fraction:number)=>ProximityPoint,
         radius:number,safetyGap:number,samples:number,predictionSeconds:number,
-        options:PredictionOptions,primitive?:PrimitiveQuery,rigid?:RigidPrimitiveQuery,meter?:SpatialWorkMeter):ProximityPlan{
+        options:PredictionOptions,primitive?:PrimitiveQuery,rigid?:RigidPrimitiveQuery,meter?:SpatialWorkMeter,
+        moving?:ExplicitMovingQuery):ProximityPlan{
         if(!ownValid(owner)||typeof points!=='function'||!finite(radius)||
            radius<=0||radius>100||!finite(safetyGap)||safetyGap<0||
            safetyGap>100||!Number.isInteger(samples)||samples<2||samples>64||
@@ -860,7 +1000,7 @@ export class SplineProximityRegistry {
             min.x=Math.min(min.x,pt.x);min.y=Math.min(min.y,pt.y);min.z=Math.min(min.z,pt.z);
             max.x=Math.max(max.x,pt.x);max.y=Math.max(max.y,pt.y);max.z=Math.max(max.z,pt.z);
         }
-        const margin=radius+safetyGap+this.radii.maximum+
+        const margin=radius+safetyGap+(moving?Math.max(this.radii.maximum,this.explicitMotionMargins.maximum):this.radii.maximum)+
             this.speeds.maximum*predictionSeconds+
             (options.acceleration===true||options.accelerationEnvelope===true?
                 .5*this.accelerations.maximum*predictionSeconds*predictionSeconds:0)+
@@ -914,8 +1054,10 @@ export class SplineProximityRegistry {
             broadphaseBudgetExhausted:true,
             ...(rigid?{rigidShapeSweep:Object.freeze({status:'budget' as const,intervals:0,pairTests:0,
                 fallbackIntervals:0,fallbackCandidates:0})}:{}),
-            ...(primitive?{shapeSweep:Object.freeze({pairTests:0,fallbackTests:0,budgetExhausted:true})}:{})
-        }:rigid?planRigidPrimitiveProximity(rigid,selected,radius,safetyGap,metrics):
+            ...(primitive?{shapeSweep:Object.freeze({pairTests:0,fallbackTests:0,budgetExhausted:true})}:{}),
+            ...(moving?{movingShapeSweep:movingBudgetReport()}:{})
+        }:moving?planExplicitMoving(moving,selected,radius,safetyGap,metrics):
+            rigid?planRigidPrimitiveProximity(rigid,selected,radius,safetyGap,metrics):
             primitive?planPrimitiveProximity(primitive,sampled,selected,radius,safetyGap,metrics):
             planSplineProximity(owner,
                 fraction=>sampled[Math.min(samples,Math.max(0,Math.round(fraction*samples)))],
@@ -952,6 +1094,7 @@ export class SplineProximityRegistry {
     public clear():void{
         this.touchStaticRevision();
         this.occupants.clear();this.index.clear();
+        this.explicitMotions.clear();this.explicitMotionMargins.clear();
         this.radii.clear();this.speeds.clear();this.accelerations.clear();this.pivotOffsets.clear();
         this._lastPredictedCandidates=0;this._lastPredictionSeconds=0;
         this._lastAcceleratedCandidates=0;this._lastRotationEnvelopeCandidates=0;
