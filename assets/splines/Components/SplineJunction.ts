@@ -8,8 +8,8 @@ import { SplineContainer } from '../Core/SplineContainer';
 import { SplinePositionMode, toNormalizedDistance } from '../Core/SplinePosition';
 import type { SplineAnimate } from './SplineAnimate';
 import type { Direction } from '../Core/SplineTraversal';
-import {JunctionLaneMapMemo,inspectJunctionLaneMap} from '../Core/SplineLaneLayout';
-import type {JunctionLaneMap,JunctionLaneTransfer,JunctionLaneReport,JunctionLaneMapCacheStats} from '../Core/SplineLaneLayout';
+import {JunctionLaneMapMemo,inspectJunctionLaneMap,getJunctionLaneTableMap} from '../Core/SplineLaneLayout';
+import type {JunctionLaneMap,JunctionLaneTransfer,JunctionLaneReport,JunctionLaneMapCacheStats,JunctionLaneTable} from '../Core/SplineLaneLayout';
 const {ccclass,property,menu}= _decorator;
 // Weak ownership avoids serialized/cache lifetime coupling, including prototype adapters.
 const laneMapMemos=new WeakMap<SplineJunction,JunctionLaneMapMemo>();
@@ -81,7 +81,7 @@ export class SplineJunction extends Component {
     enableLaneMapping=false;
     @property({type:[SplineJunctionLaneMapping],tooltip:'Explicit directed mappings. Review indices after reordering Connections; no reverse fallback.'})
     laneMappings:SplineJunctionLaneMapping[]=[];
-    private compileLaneMapping():JunctionLaneMap{
+    private snapshotLaneMapping():JunctionLaneTable{
         // Keep authored indices, including incomplete links. Never filter
         // and accidentally shift a mapping to a different connection.
         if(!Array.isArray(this.connections)||this.connections.length<2||this.connections.length>32)
@@ -92,7 +92,13 @@ export class SplineJunction extends Component {
         }
         let memo=laneMapMemos.get(this);
         if(!memo){memo=new JunctionLaneMapMemo();laneMapMemos.set(this,memo);}
-        return memo.read(this.connections,this.laneMappings);
+        return memo.readSnapshot(this.connections,this.laneMappings);
+    }
+    private compileLaneMapping():JunctionLaneMap{return getJunctionLaneTableMap(this.snapshotLaneMapping());}
+    /** Immutable detached authoring witness for the Network adapter.
+     * Revalidate live references/content every call; disabled tables are ignored. */
+    public getLaneMappingSnapshot():JunctionLaneTable|null{
+        return this.enableLaneMapping?this.snapshotLaneMapping():null;
     }
     /** Detached operation counters; no geometry or mapping evaluation. */
     public get laneMappingCacheStats():JunctionLaneMapCacheStats{

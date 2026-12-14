@@ -10,6 +10,7 @@ import { findNetworkRoute, type NetworkJunction, type NetworkRoute,
     type NetworkRouteOptions, type NetworkSpline, type NetworkLink,
     type NetworkDirection, type NetworkLaneTable, type NetworkLaneState } from './SplineNetworkGraph';
 import {normalizeNetworkLaneState} from './SplineNetworkGraph';
+import {isPreparedJunctionLaneTable} from './SplineLaneLayout';
 import { SplineNetworkMemo, type NetworkCacheStats } from './SplineNetworkCache';
 import { buildWorldArcLength } from './SplineWorldArcLength';
 import {splineTrafficGate} from './SplineTrafficGate';
@@ -88,12 +89,22 @@ function snapshotLaneTables(registry:readonly SplineJunction[]):Map<SplineJuncti
     const tables=new Map<SplineJunction,NetworkLaneTable>();
     for(const j of registry){
         if(!j||!j.enabled||j.node?.isValid===false||!j.enableLaneMapping)continue;
-        const validation=j.validateLaneMapping();
-        if(validation.status!=='valid')throw Error('Invalid Network lane mapping: '+(validation.status==='invalid'?validation.error:'disabled'));
-        tables.set(j,{
-            layouts:j.connections.map(l=>({laneCount:l.laneCount,laneWidth:l.laneWidth})),
-            rows:j.laneMappings.map(r=>({entryIndex:r.entryIndex,exitIndex:r.exitIndex,fromLane:r.fromLane,toLane:r.toLane}))
-        });
+        try{
+            if(typeof j.getLaneMappingSnapshot==='function'){
+                const table=j.getLaneMappingSnapshot();
+                if(!table||!isPreparedJunctionLaneTable(table))throw Error('Expected validated lane snapshot.');
+                tables.set(j,table);
+            }else{
+                // Preserve structural adapters. Unprepared data never uses
+                // identity-only signatures or skips the graph compiler.
+                const validation=j.validateLaneMapping();
+                if(validation.status!=='valid')throw Error(validation.status==='invalid'?validation.error:'disabled');
+                tables.set(j,{
+                    layouts:j.connections.map(l=>({laneCount:l.laneCount,laneWidth:l.laneWidth})),
+                    rows:j.laneMappings.map(r=>({entryIndex:r.entryIndex,exitIndex:r.exitIndex,fromLane:r.fromLane,toLane:r.toLane}))
+                });
+            }
+        }catch(e){throw Error('Invalid Network lane mapping: '+(e instanceof Error?e.message:String(e)));}
     }
     return tables;
 }
@@ -173,7 +184,10 @@ export function planSplineRoute(startSpline:SplineContainer,startProgress:number
     if(options.goalLaneId!==undefined&&(!startLane||!Number.isInteger(options.goalLaneId)||
         options.goalLaneId<0||options.goalLaneId>31))throw Error('Invalid Network goal lane.');
     const laneTables=startLane?snapshotLaneTables(registry):undefined;
-    const laneSignature=laneTables?JSON.stringify([...laneTables].map(([j,table])=>[token(j),table] as const)
+    // Prepared tables are immutable and receive a new identity only after
+    // a validated content change. Serialize tokens rather than all rows.
+    const laneSignature=laneTables?JSON.stringify([...laneTables].map(([j,table])=>
+        [token(j),isPreparedJunctionLaneTable(table)?['prepared',token(table)]:['raw',table]] as const)
         .sort((a,b)=>a[0]-b[0])):'';
     const rawSignature=snapshotSignature(startSpline,targetSpline,registry);
     // Lane-aware and legacy snapshots are separate. Lane edits invalidate

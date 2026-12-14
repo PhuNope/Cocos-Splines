@@ -1,5 +1,5 @@
 import {worldArcDistanceAt,type WorldArcSample} from './SplineWorldArcLength';
-import {compileJunctionLaneMap,laneLateralOffset,type JunctionLaneLayout,type JunctionLaneMapping,type JunctionLaneMap} from './SplineLaneLayout';
+import {getJunctionLaneTableMap,laneLateralOffset,type JunctionLaneLayout,type JunctionLaneTable,type JunctionLaneMap} from './SplineLaneLayout';
 
 /** Deterministic, direction-aware shortest path over SplineJunction links.
  *
@@ -34,13 +34,13 @@ export function normalizeNetworkLaneState(value:NetworkLaneState):NetworkLaneSta
     return {laneId,laneCount,laneWidth,...(secondaryLaneId!==undefined?{secondaryLaneId}:{})};
 }
 /** Layouts retain authored connection indices; graph links may be filtered. */
-export interface NetworkLaneTable {layouts:readonly JunctionLaneLayout[];rows:readonly JunctionLaneMapping[]}
+export type NetworkLaneTable=JunctionLaneTable;
 export interface NetworkJunction {id:string;links:readonly NetworkLink[];laneTable?:NetworkLaneTable}
 export interface NetworkAnchor {splineId:string;progress:number}
 export interface NetworkRouteOptions {
     startDirection?:NetworkDirection;
-    /** Opt-in settled lane search. Goal accepts any lane unless constrained.
-     * No implicit lateral changes; legacy Junctions preserve layout and ID. */
+    /** Opt-in lane search. Active pairs remain reserved throughout the plan.
+     * Goal lane refers to primary ID; no implicit lateral changes. */
     startLane?:NetworkLaneState;
     goalLaneId?:number;
     /** Optional first-arrival direction constraint (preview/planning only). */
@@ -286,8 +286,8 @@ export function findNetworkRoute(
         const tables=new Map<string,JunctionLaneMap>();
         for(const j of orderedJunctions){
             if(j.laneTable!==undefined){
-                const {layouts,rows}=j.laneTable;
-                tables.set(j.id,compileJunctionLaneMap(layouts,rows));
+                const {layouts}=j.laneTable;
+                tables.set(j.id,getJunctionLaneTableMap(j.laneTable));
                 if(j.links.some((l:NetworkLink)=>l.linkIndex>=layouts.length))throw Error('Invalid Network lane link index.');
             }
         }

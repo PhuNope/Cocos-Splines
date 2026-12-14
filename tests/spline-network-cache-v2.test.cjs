@@ -258,6 +258,57 @@ try{
    J.connections[0].spline.count=2;assert.equal(J.queryLaneMapping(0,1,1).status,'mapped');
    J.laneMappings[0].toLane=1;assert.equal(J.queryLaneMapping(0,1,1).transfer.toLane,1);
    assert.equal(laneQuery().arrivalLane.laneId,1);
+   // Q1c2: opaque immutable witnesses are shared with graph search.
+   const laneCore=require(path.join(tmp,'Core/SplineLaneLayout.js'));
+   const {findNetworkRoute}=require(path.join(tmp,'Core/SplineNetworkGraph.js'));
+   const witness=J.getLaneMappingSnapshot();
+   assert(Object.isFrozen(witness)&&Object.isFrozen(witness.layouts)&&Object.isFrozen(witness.rows));
+   assert(Object.isFrozen(witness.layouts[0])&&Object.isFrozen(witness.rows[0]));
+   assert.throws(()=>{witness.rows[0].toLane=0;},TypeError);
+   const compiled=laneCore.getJunctionLaneTableMap(witness);
+   assert(Object.isFrozen(compiled));
+   assert.equal(J.getLaneMappingSnapshot(),witness);
+   assert.equal(laneCore.getJunctionLaneTableMap(witness),compiled);
+   const plain=structuredClone(witness);
+   assert.equal(laneCore.isPreparedJunctionLaneTable(plain),false);
+   assert.notEqual(laneCore.getJunctionLaneTableMap(plain),compiled);
+   plain.rows[0].toLane=99;plain.map=compiled;
+   assert.throws(()=>laneCore.getJunctionLaneTableMap(plain),/lane layout/);
+   // Instrument the graph boundary: distinct progress keys force Dijkstra
+   // misses but all must consume the exact prepared compiler.
+   const getMap=laneCore.getJunctionLaneTableMap;
+   let graphReads=0;
+   laneCore.getJunctionLaneTableMap=table=>{
+    const map=getMap(table);
+    if(laneCore.isPreparedJunctionLaneTable(table)){assert.equal(map,compiled);graphReads++;}
+    return map;
+   };
+   try{
+    const before=getSplineNetworkCacheStats(),stableBuilds=J.laneMappingCacheStats.builds;
+    for(let i=0;i<128;i++){
+     const start=.001+i*.002;
+     const route=query(start,.8,laneOptions);assert(route);assert.equal(route.arrivalLane.laneId,1);
+    }
+    assert.equal(getSplineNetworkCacheStats().graphBuilds,before.graphBuilds);
+    assert.equal(J.laneMappingCacheStats.builds,stableBuilds);
+    assert(graphReads>=120,'Distinct route misses must reuse prepared compiler');
+   }finally{laneCore.getJunctionLaneTableMap=getMap;}
+   // Pure raw and prepared paths must produce the same route; raw edits
+   // cannot borrow a compiler by including a map-shaped property.
+   const graph=[{id:'A',length:10},{id:'B',length:40}];
+   const links=[{splineId:'A',progress:.5,linkIndex:0},{splineId:'B',progress:0,linkIndex:1}];
+   const start={splineId:'A',progress:.1},goal={splineId:'B',progress:.8};
+   const pureOptions={startDirection:1,...laneOptions};
+   const raw={layouts:structuredClone(witness.layouts),rows:structuredClone(witness.rows)};
+   assert.deepEqual(findNetworkRoute(graph,[{id:'J',links,laneTable:witness}],start,goal,pureOptions),
+      findNetworkRoute(graph,[{id:'J',links,laneTable:raw}],start,goal,pureOptions));
+   raw.rows[0].toLane=99;
+   assert.throws(()=>findNetworkRoute(graph,[{id:'J',links,laneTable:{...raw,map:compiled}}],start,goal,pureOptions),/lane layout/);
+   J.laneMappings[0].toLane=0;
+   const edited=J.getLaneMappingSnapshot();assert.notEqual(edited,witness);
+   assert.equal(laneCore.getJunctionLaneTableMap(witness).resolve(0,1,1).toLane,1);
+   assert.equal(laneCore.getJunctionLaneTableMap(edited).resolve(0,1,1).toLane,0);
+   assert.equal(laneQuery().arrivalLane.laneId,0);
    J.onDisable();assert.equal(J.laneMappingCacheStats.retained,false);
    SplineJunction.active.clear();
    console.log('LANE MAP MEMO GATE: 1024 stable pure lookups / 1 compile; 1024 shared runtime reads / 0 additional compiles.');

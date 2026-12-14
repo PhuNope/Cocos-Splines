@@ -125,6 +125,21 @@ export function compileJunctionLaneMap(layouts:readonly JunctionLaneLayout[],
     };
 }
 
+/** A detached table can be passed to the pure Network planner. Only tables
+ * registered in the private WeakMap below are eligible for compiler reuse.
+ * Freezing the nested rows/layouts prevents callers from changing a witness. */
+export interface JunctionLaneTable {
+    readonly layouts:readonly Readonly<JunctionLaneLayout>[];
+    readonly rows:readonly Readonly<JunctionLaneMapping>[];
+}
+const preparedLaneTables=new WeakMap<JunctionLaneTable,JunctionLaneMap>();
+export function isPreparedJunctionLaneTable(table:JunctionLaneTable):boolean{
+    return preparedLaneTables.has(table);
+}
+/** Plain/untrusted tables always take the original validation path. */
+export function getJunctionLaneTableMap(table:JunctionLaneTable):JunctionLaneMap{
+    return preparedLaneTables.get(table)??compileJunctionLaneMap(table.layouts,table.rows);
+}
 export interface JunctionLaneMapCacheStats {
     requests:number;hits:number;builds:number;failures:number;retained:boolean;
 }
@@ -133,13 +148,16 @@ export interface JunctionLaneMapCacheStats {
  * allocates no layout/row snapshots or Map; resolution remains detached.
  * Invalid inputs never use the previous compiled table. */
 export class JunctionLaneMapMemo {
-    private cached:{layouts:JunctionLaneLayout[];rows:JunctionLaneMapping[];map:JunctionLaneMap}|null=null;
+    private cached:JunctionLaneTable|null=null;
     private requests=0;private hits=0;private builds=0;private failures=0;
     public get stats():JunctionLaneMapCacheStats{
         return {requests:this.requests,hits:this.hits,builds:this.builds,failures:this.failures,retained:this.cached!==null};
     }
     public clear():void{this.cached=null;}
     public read(layouts:readonly JunctionLaneLayout[],rows:readonly JunctionLaneMapping[]):JunctionLaneMap{
+        return getJunctionLaneTableMap(this.readSnapshot(layouts,rows));
+    }
+    public readSnapshot(layouts:readonly JunctionLaneLayout[],rows:readonly JunctionLaneMapping[]):JunctionLaneTable{
         this.requests++;
         const old=this.cached;
         try{
@@ -158,7 +176,7 @@ export class JunctionLaneMapMemo {
                             a.fromLane!==b.fromLane||a.toLane!==b.toLane){equal=false;break;}
                     }
                 }
-                if(equal){this.hits++;return old.map;}
+                if(equal){this.hits++;return old;}
             }
             this.cached=null;
             // Snapshot once so the witness and compiled result use the
@@ -171,9 +189,14 @@ export class JunctionLaneMapMemo {
                 if(!a)throw Error('Invalid junction lane mapping row.');
                 return {entryIndex:a.entryIndex,exitIndex:a.exitIndex,fromLane:a.fromLane,toLane:a.toLane};
             });
-            const map=compileJunctionLaneMap(savedLayouts,savedRows);
-            this.cached={layouts:savedLayouts,rows:savedRows,map};this.builds++;
-            return map;
+            const map=Object.freeze(compileJunctionLaneMap(savedLayouts,savedRows));
+            const table:JunctionLaneTable=Object.freeze({
+                layouts:Object.freeze(savedLayouts.map(a=>Object.freeze(a))),
+                rows:Object.freeze(savedRows.map(a=>Object.freeze(a)))
+            });
+            preparedLaneTables.set(table,map);
+            this.cached=table;this.builds++;
+            return table;
         }catch(e){this.cached=null;this.failures++;throw e;}
     }
 }
