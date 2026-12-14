@@ -109,19 +109,9 @@ class Heap {
         return top;
     }
 }
-/**
- * Link switches are bidirectional as in SplineJunction.pick(). Destination
- * exitDirection controls the direction of the resulting traversal state.
- * No arbitrary mid-spline U-turns; a follower can reverse only where a
- * junction's selected exit explicitly permits it.
- */
-export function findNetworkRoute(
-    splines:readonly NetworkSpline[],junctions:readonly NetworkJunction[],
-    start:NetworkAnchor,goal:NetworkAnchor,options:NetworkRouteOptions={},
-):NetworkRoute|null {
-    if(!Array.isArray(splines)||!Array.isArray(junctions)||
-       splines.length>512||junctions.length>512)
-        throw Error('Network exceeds 512 splines/junctions.');
+/** Validate options before either graph search or adapter cache lookup.
+ * In particular, JSON would alias null/NaN/Infinity with omitted fields. */
+export function validateNetworkRouteOptions(options:NetworkRouteOptions){
     const penalty=options.transferPenalty??0;
     const maxGap=options.maxWorldGap;
     if(!finite(penalty)||penalty<0||penalty>1e9||
@@ -144,6 +134,22 @@ export function findNetworkRoute(
             throw Error('Invalid Network excluded exit.');
         excluded.add(JSON.stringify([exit.junctionId,exit.exitIndex]));
     }
+    return {penalty,maxGap,startLane,excluded};
+}
+/**
+ * Link switches are bidirectional as in SplineJunction.pick(). Destination
+ * exitDirection controls the direction of the resulting traversal state.
+ * No arbitrary mid-spline U-turns; a follower can reverse only where a
+ * junction's selected exit explicitly permits it.
+ */
+export function findNetworkRoute(
+    splines:readonly NetworkSpline[],junctions:readonly NetworkJunction[],
+    start:NetworkAnchor,goal:NetworkAnchor,options:NetworkRouteOptions={},
+):NetworkRoute|null {
+    if(!Array.isArray(splines)||!Array.isArray(junctions)||
+       splines.length>512||junctions.length>512)
+        throw Error('Network exceeds 512 splines/junctions.');
+    const {penalty,maxGap,startLane,excluded}=validateNetworkRouteOptions(options);
     const worldMode=options.costSpace==='world';
     const bySpline=new Map<string,NetworkSpline>();
     for(const s of splines){

@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add multi-Junction lane cache stress and LRU regression; validate route options before cache lookup to prevent invalid-key aliasing.
+
 - Share immutable compiled lane table snapshots between Junction and Network routing; use identity tokens for prepared table signatures and retain raw input validation.
 
 - Reuse bounded compiled Junction lane mappings with exact authored-content validation; guard follower Inspector when Editor selection is unavailable.

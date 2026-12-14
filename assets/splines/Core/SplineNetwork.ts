@@ -8,8 +8,8 @@ import { SplineContainer } from './SplineContainer';
 import { SplineJunction, JunctionTrafficSignal } from '../Components/SplineJunction';
 import { findNetworkRoute, type NetworkJunction, type NetworkRoute,
     type NetworkRouteOptions, type NetworkSpline, type NetworkLink,
-    type NetworkDirection, type NetworkLaneTable, type NetworkLaneState } from './SplineNetworkGraph';
-import {normalizeNetworkLaneState} from './SplineNetworkGraph';
+    type NetworkDirection, type NetworkLaneTable } from './SplineNetworkGraph';
+import {validateNetworkRouteOptions} from './SplineNetworkGraph';
 import {isPreparedJunctionLaneTable} from './SplineLaneLayout';
 import { SplineNetworkMemo, type NetworkCacheStats } from './SplineNetworkCache';
 import { buildWorldArcLength } from './SplineWorldArcLength';
@@ -180,9 +180,12 @@ export function planSplineRoute(startSpline:SplineContainer,startProgress:number
     const costSpace=options.costSpace??'local';
     if(costSpace!=='local'&&costSpace!=='world')
         throw Error('Invalid Network route cost space.');
-    const startLane:NetworkLaneState|undefined=options.startLane===undefined?undefined:normalizeNetworkLaneState(options.startLane);
-    if(options.goalLaneId!==undefined&&(!startLane||!Number.isInteger(options.goalLaneId)||
-        options.goalLaneId<0||options.goalLaneId>31))throw Error('Invalid Network goal lane.');
+    if(options.goalDirection!==undefined&&options.goalDirection!==1&&options.goalDirection!==-1)
+        throw Error('Invalid Network goal direction.');
+    const {penalty,maxGap,startLane,excluded}=validateNetworkRouteOptions(options);
+    if(!Number.isFinite(startProgress)||startProgress<0||startProgress>1||
+        !Number.isFinite(targetProgress)||targetProgress<0||targetProgress>1)
+        throw Error('Network anchor must reference a known spline at progress 0..1.');
     const laneTables=startLane?snapshotLaneTables(registry):undefined;
     // Prepared tables are immutable and receive a new identity only after
     // a validated content change. Serialize tokens rather than all rows.
@@ -193,15 +196,11 @@ export function planSplineRoute(startSpline:SplineContainer,startProgress:number
     // Lane-aware and legacy snapshots are separate. Lane edits invalidate
     // only the lane graph; start and goal lanes partition its route queries.
     const signature=rawSignature===null?null:JSON.stringify([costSpace,rawSignature,!!startLane,laneSignature]);
-    // Never memoize invalid inputs: delegate exact validation to graph planner.
-    // Route filters are per-query; the shared graph snapshot remains unchanged.
-    const excluded=(options.excludedExits??[]).map(x=>[x.junctionId,x.exitIndex] as const)
-        .sort((a,b)=>a[0].localeCompare(b[0])||a[1]-b[1]);
-    if(options.goalDirection!==undefined&&options.goalDirection!==1&&options.goalDirection!==-1)
-        throw Error('Invalid Network goal direction.');
+    // Already validated above, including cache hits. Deduplicate and sort
+    // temporary exit filters; their order has no graph semantics.
     const queryKey=JSON.stringify([startId,startProgress,endId,targetProgress,
-        options.startDirection??null,options.goalDirection??null,options.transferPenalty??0,
-        options.maxWorldGap??null,costSpace,excluded,startLane??null,options.goalLaneId??null]);
+        options.startDirection??null,options.goalDirection??null,penalty,
+        maxGap??null,costSpace,[...excluded].sort(),startLane??null,options.goalLaneId??null]);
     const graph=signature===null?compileNetwork(startSpline,targetSpline,registry,costSpace,laneTables):
         memo.snapshot(signature,()=>compileNetwork(startSpline,targetSpline,registry,costSpace,laneTables));
     const route=signature===null?

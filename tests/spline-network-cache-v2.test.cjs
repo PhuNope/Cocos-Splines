@@ -311,6 +311,104 @@ try{
    assert.equal(laneQuery().arrivalLane.laneId,0);
    J.onDisable();assert.equal(J.laneMappingCacheStats.retained,false);
    SplineJunction.active.clear();
+   // Q1c2b: actual Junction instances, many independent route requests and
+   // direct authoring mutations. Operation counts, not wall-clock thresholds.
+   invalidateSplineNetworkCache();
+   const chain=Array.from({length:13},(_,i)=>makeSpline('Chain'+i,10,i*10));
+   const junctions=chain.slice(0,-1).map((source,i)=>{
+    const j=new SplineJunction();j.node=new Node('Gate'+i);j.enableLaneMapping=true;
+    j.connections=[connection(source,1),connection(chain[i+1],0)].map(l=>Object.assign(l,{laneCount:4,laneWidth:3.5}));
+    j.laneMappings=Array.from({length:4},(_,fromLane)=>({entryIndex:0,exitIndex:1,fromLane,toLane:3-fromLane}));
+    SplineJunction.active.add(j);return j;
+   });
+   const routeAt=(progress,extra={})=>planSplineRoute(chain[0],progress,chain[12],.8,
+      {startDirection:1,startLane:{laneId:1,laneCount:4,laneWidth:3.5},...extra});
+   const opts=i=>({startLane:{laneId:1,laneCount:4,laneWidth:3.5,...(i%2?{secondaryLaneId:2}:{})}});
+   const rawSplines=chain.map(s=>({id:s.node.uuid,length:s.length}));
+   const rawGraph=()=>junctions.map(j=>({id:j.node.uuid,links:j.connections.map((l,linkIndex)=>({
+      splineId:l.spline.node.uuid,progress:l.progress,linkIndex,exitDirection:l.exitDirection})),
+      laneTable:j.enableLaneMapping?{layouts:j.connections.map(l=>({laneCount:l.laneCount,laneWidth:l.laneWidth})),
+      rows:j.laneMappings.map(r=>({...r}))}:undefined}));
+   const strip=route=>{if(!route)return null;const {splines,junctions,...plain}=route;return plain;};
+   const pureAt=(progress,extra={})=>findNetworkRoute(rawSplines,rawGraph(),
+      {splineId:chain[0].node.uuid,progress},{splineId:chain[12].node.uuid,progress:.8},
+      {startDirection:1,startLane:{laneId:1,laneCount:4,laneWidth:3.5},...extra});
+   const chainBefore=getSplineNetworkCacheStats(),sampleBefore=evaluations;
+   for(let i=0;i<64;i++){
+    const progress=.01+i*.005,extra=opts(i),actual=routeAt(progress,extra);
+    assert(actual);assert.equal(actual.switchCount,12);assert.equal(actual.arrivalLane.laneId,1);
+    assert.equal(actual.arrivalLane.secondaryLaneId,i%2?2:undefined);
+    assert.deepEqual(strip(actual),pureAt(progress,extra));
+    actual.arrivalLane.laneId=99;
+    actual.steps.find(s=>s.kind==='switch').toLane.laneId=99;
+   }
+   const cold=getSplineNetworkCacheStats();
+   assert.equal(cold.graphBuilds-chainBefore.graphBuilds,1);
+   assert.equal(cold.routeComputes-chainBefore.routeComputes,64);
+   assert.equal(cold.paths,64);assert.equal(evaluations-sampleBefore,24);
+   for(let i=0;i<64;i++){
+    const actual=routeAt(.01+i*.005,opts(i));assert.equal(actual.arrivalLane.laneId,1);
+    assert.equal(actual.steps.find(s=>s.kind==='switch').toLane.laneId,2);
+   }
+   const warm=getSplineNetworkCacheStats();
+   assert.equal(warm.routeHits-cold.routeHits,64);assert.equal(warm.routeComputes,cold.routeComputes);
+   assert.equal(evaluations-sampleBefore,24);
+   for(const j of junctions)assert.deepEqual(j.laneMappingCacheStats,
+      {requests:128,hits:127,builds:1,failures:0,retained:true});
+   // Exact LRU behavior: touch the oldest key, insert one, then verify
+   // the second-oldest key was evicted rather than the touched key.
+   routeAt(.01,opts(0));routeAt(.45);
+   const evicted=getSplineNetworkCacheStats();assert.equal(evicted.paths,64);
+   routeAt(.01,opts(0));assert.equal(getSplineNetworkCacheStats().routeHits,evicted.routeHits+1);
+   routeAt(.015,opts(1));assert.equal(getSplineNetworkCacheStats().routeComputes,evicted.routeComputes+1);
+   const beforeNegative=getSplineNetworkCacheStats();
+   assert.equal(routeAt(.01,{goalLaneId:0}),null);assert.equal(routeAt(.01,{goalLaneId:0}),null);
+   assert.equal(getSplineNetworkCacheStats().routeComputes,beforeNegative.routeComputes+1);
+   assert.equal(getSplineNetworkCacheStats().routeHits,beforeNegative.routeHits+1);
+   // Cache hits must not swallow invalid options which JSON previously
+   // collapsed into the same key as omitted/default options.
+   routeAt(.01,{startDirection:undefined});
+   const guardBefore=getSplineNetworkCacheStats();
+   for(const extra of [{startDirection:null},{maxWorldGap:NaN},{maxWorldGap:Infinity},
+      {maxWorldGap:null},{costSpace:null},{transferPenalty:NaN},{excludedExits:Array(2049).fill({junctionId:'Gate0',exitIndex:1})}]){
+    assert.throws(()=>routeAt(.01,extra),/Network route options|Network excluded exits/);
+   }
+   assert.throws(()=>routeAt(NaN),/Network anchor/);
+   assert.deepEqual(getSplineNetworkCacheStats(),guardBefore);
+   // One changed table invalidates the graph, not the other 11 compilers.
+   const last=junctions.at(-1),priorTables=junctions.map(j=>j.getLaneMappingSnapshot());
+   const originalBuilds=junctions.map(j=>j.laneMappingCacheStats.builds);
+   last.laneMappings[2].toLane=0;
+   assert.equal(routeAt(.01).arrivalLane.laneId,0);
+   assert.equal(routeAt(.01,opts(1)),null);
+   assert.deepEqual(strip(routeAt(.01)),pureAt(.01));
+   junctions.slice(0,-1).forEach((j,i)=>assert.equal(j.laneMappingCacheStats.builds,originalBuilds[i]));
+   assert.equal(last.laneMappingCacheStats.builds,originalBuilds.at(-1)+1);
+   assert.equal(laneCore.getJunctionLaneTableMap(priorTables.at(-1)).resolve(0,1,2).toLane,1);
+   last.laneMappings[2].toLane=1;
+   for(let i=0;i<6;i++){
+    last.connections[1].laneWidth=4+i;
+    assert.equal(routeAt(.01).arrivalLane.laneWidth,4+i);
+    assert(getSplineNetworkCacheStats().snapshots<=4);
+    assert(getSplineNetworkCacheStats().paths<=256);
+   }
+   assert.equal(getSplineNetworkCacheStats().snapshots,4);
+   last.connections[1].laneWidth=3.5;
+   const restored=routeAt(.01);assert.equal(restored.arrivalLane.laneWidth,3.5);
+   assert.deepEqual(strip(restored),pureAt(.01));
+   last.laneMappings[2].toLane=99;
+   assert.throws(()=>routeAt(.01),/Invalid Network lane mapping/);
+   assert.equal(last.laneMappingCacheStats.retained,false);
+   assert(routeAt(.01,{startLane:undefined}),'Legacy ignores invalid lane authoring');
+   last.laneMappings[2].toLane=1;
+   assert(routeAt(.01));
+   last.enabled=false;last.onDisable();assert.equal(routeAt(.01),null);
+   assert.equal(last.laneMappingCacheStats.retained,false);
+   last.enabled=true;SplineJunction.active.add(last);assert(routeAt(.01));
+   for(const j of junctions){j.onDisable();assert.equal(j.laneMappingCacheStats.retained,false);}
+   invalidateSplineNetworkCache();assert.equal(getSplineNetworkCacheStats().paths,0);
+   assert.equal(getSplineNetworkCacheStats().snapshots,0);assert.equal(SplineJunction.active.size,0);
+   console.log('MULTI-JUNCTION LANE CACHE GATE: 13 splines / 12 Junctions / 128 cold+warm route requests; 12 compiles, 1 graph, 64 computes, 64 hits, LRU and mutation parity.');
    console.log('LANE MAP MEMO GATE: 1024 stable pure lookups / 1 compile; 1024 shared runtime reads / 0 additional compiles.');
    console.log('NETWORK CACHE PASS: snapshot/route LRU, shared followers, negative results, revisions, transform, links and active Junction invalidation.');
  }finally{Module._load=original;}
