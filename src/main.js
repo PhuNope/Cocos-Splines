@@ -3,6 +3,7 @@ const NAME='cocos-splines';
 const {parseSvg,parseSvgPaths,exportSvg}=require('./SplineSvgConverter');
 const {parseSplineJSON,serializeSplineJSON,parseSplineAuthoringJSON,serializeSplineAuthoringJSON,assertAuthoringParity,AUTHORING_GROUP_FORMAT,GROUP_WRAPPER,identityTransform,parseSplineAuthoringGroupJSON,serializeSplineAuthoringGroupJSON,groupAuthoringStats,assertAuthoringGroupParity,portableComponentFields}=require('./SplineJsonInterop');
 const {installSplineExamples}=require('./SplineExampleInstaller');
+const {validateJsonSettings,readJsonSettings,saveJsonSettings}=require('./SplineJsonSettings');
 const {stagePortableBenderHierarchy}=require('./SplineBenderAuthoringStaging');
 const path=require('node:path');
 function placementCapture(nodeUuid){
@@ -575,6 +576,36 @@ async function commitGraphCopy(uuid,before,content){
     return true;
 }
 const methods={
+    openJsonSettingsPanel(){return Editor.Panel.open(NAME+'.json-settings');},
+    async openJsonSettings(){
+        try{
+            const root=Editor.Project?.path;
+            if(typeof root!=='string'||!path.isAbsolute(root))throw Error('Open a Cocos project.');
+            const fs=require('node:fs'),examples=path.join(root,'assets','CocosSplinesExamples');
+            const result=await Editor.Dialog.select({title:'Open Spline JSON Settings',
+                path:fs.existsSync(examples)?examples:path.join(root,'assets'),
+                filters:[{name:'JSON settings',extensions:['json']}]});
+            if(result?.canceled||!result?.filePaths?.[0])return {ok:false,canceled:true};
+            return {ok:true,...readJsonSettings(root,result.filePaths[0])};
+        }catch(e){return {ok:false,error:String(e?.message||e)};}
+    },
+    readJsonSettings(file){
+        try{return {ok:true,...readJsonSettings(Editor.Project?.path,file)};}
+        catch(e){return {ok:false,error:String(e?.message||e)};}
+    },
+    validateJsonSettings(text,mode){return {ok:true,validation:validateJsonSettings(text,mode)};},
+    saveJsonSettings(file,revision,text,mode){
+        try{
+            const result=saveJsonSettings(Editor.Project?.path,file,revision,text,mode);
+            let refreshWarning='';
+            if(result.changed)try{
+                if(typeof Editor.Message?.send==='function')
+                    Editor.Message.send('asset-db','refresh-asset','db://assets/'+result.file);
+                else refreshWarning='Refresh Assets manually.';
+            }catch(e){refreshWarning='Refresh Assets manually: '+String(e?.message||e);}
+            return {ok:true,...result,refreshWarning};
+        }catch(e){return {ok:false,error:String(e?.message||e)};}
+    },
     /** Installs bundled project-owned examples only after explicit menu action. */
     async installExamples(){
         try{

@@ -4,6 +4,20 @@ Installed from **Extension → Cocos Splines → Install Examples**.
 
 These are **project-owned scripts** (not linked to the extension package). You can edit or remove them freely. Re-running Install Examples skips existing files except known, byte-identical legacy Gallery, Train and Lane Mapping example files. It never overwrites user changes or existing .meta UUIDs. The installer does not create a Scene. It copies a dependency-free test Prefab asset for the Population benchmark; Creator imports it and assigns project-owned metadata. Create your own empty scene first.
 
+## JSON settings layout and editor
+
+New installations place JSON files in a `JSON` subfolder of their feature/example directory, e.g.:
+
+- `GeometryGraph/JSON/BasicRibbonGraph.json`
+- `GeometryGraph/Profiles/JSON/UVAtlasProfile.json`
+- `GeometryGraph/RollLOD/Compatibility/JSON/MixedBranch.json`
+- `Population/Diagnostics/JSON/DiagnosticsPopulationGraph.json`
+- `Traffic/JSON/PortableLaneMappingV32.json`
+
+Insert `JSON/` immediately before the filename in older setup instructions. Package source fixture paths are unchanged. Existing files and .meta UUIDs are never moved, deleted or overwritten; reinstalling creates grouped presets while leaving prior copies intact. Move existing assets through Creator's Assets panel to retain their UUID references.
+
+Open **Extension → Cocos Splines → JSON Settings Editor**. Open JSON, auto detect or select schema, Validate, Format JSON, then Save. Invalid syntax/schema, external disk edits, unknown formats and paths outside project assets are rejected. Save updates the selected project JSON only, not Scene component settings or live asset references.
+
 ## Cocos Creator 3.8.8 Train script fix
 
 Run Install Examples again to upgrade unmodified TrainSingleSpline.ts and TrainRouteConsist.ts in place. For customized copies, import `CCBoolean` from `cc` and use `@property({ type: CCBoolean })` on `wrapClosed`, `backwards`, `loopRoute` and `playOnStart`, preserving their defaults and existing `.meta` files.

@@ -59,6 +59,13 @@ function upgradePristineScript(filesystem,target,source,knownBlobs){
  }
 }
 const FOLDER='CocosSplinesExamples';
+// Keep package source fixtures stable; group installed JSON by example.
+function groupedExamplePath(relative){
+ const parts=relative.split('/');
+ if(!relative.endsWith('.json')||parts[parts.length-2]==='JSON')return relative;
+ parts.splice(parts.length-1,0,'JSON');
+ return parts.join('/');
+}
 const FILES=Object.freeze([
  ['README.md','examples/installable/README.md'],
  ['CREATE_GALLERY_IN_SCENE.md','examples/installable/CREATE_GALLERY_IN_SCENE.md'],
@@ -232,7 +239,7 @@ const FILES=Object.freeze([
  ['GeometryGraph/SourceLengthTrimGraph.json','examples/installable/GeometryGraph/SourceLengthTrimGraph.json'],
  ['GeometryGraph/SubMeshSelectionGraph.json','examples/installable/GeometryGraph/SubMeshSelectionGraph.json'],
  ['GeometryGraph/MultiMaterialOutputsGraph.json','examples/installable/GeometryGraph/MultiMaterialOutputsGraph.json'],
-]);
+].map(([target,source])=>Object.freeze([groupedExamplePath(target),source])));
 function directory(fsApi,location,create=false){
  if(create&&!fsApi.existsSync(location))fsApi.mkdirSync(location);
  const st=fsApi.lstatSync(location);
@@ -308,4 +315,4 @@ function installSplineExamples({projectPath,extensionRoot=path.resolve(__dirname
    installed:installed.length,skipped:skipped.length,updated:updated.length,
    files:installed,updatedFiles:updated,total:FILES.length};
 }
-module.exports={installSplineExamples,EXAMPLE_FILES:FILES,EXAMPLE_FOLDER:FOLDER};
+module.exports={installSplineExamples,EXAMPLE_FILES:FILES,EXAMPLE_FOLDER:FOLDER,groupedExamplePath};
