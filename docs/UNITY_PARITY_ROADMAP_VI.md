@@ -1375,6 +1375,6 @@ Baseline 069c9d1, CI 49196931616 PASS, flat ZIP artifact 16711471584. Treat hist
 This is a targeted reconciliation, not a full Unity plugin parity audit. Exact rotating shape collision, animated/skinned footprints, native backend evidence and multiplayer authority remain separate scope; do not close these gates based on mock CI.
 
 - [x] Q1a — Junction Lane Mapping Inspector read-only authoring diagnostics: manual refresh, scalar validation, merge/uncovered summary and bounded 24-row previews, Edit Mode/selection guards, no serialized changes or scene writes. Correct stale authoring-preview label. New CI pending; native NOT RUN.
-- [ ] Q1b — follower mapped wait Inspector runtime diagnostics with runtime mode guard; distinguish recorded admission from live clearance.
+- [x] Q1b — Follower Lane Runtime Inspector: manual scalar-only snapshot of effective layout, lateral offset, active/returning pair, hold, queue, held previous slot and last mapped rejection; disabled/invalid layout handling, running Scene only, selection/close and IPC validation. No geometry queries or runtime mutation. Regression added; Q1a CI 49200937981 typecheck/build/structure PASS, regression pending at review. New CI pending; native NOT RUN.
 - [ ] Q1c — profile repeated lane route snapshots/compiled tables and cache validation work; optimize only with parity and operation-count evidence.
 - [ ] Q1d — consolidate API guide, remaining scope and native evidence inventory; no tag/release until explicit approval.
