@@ -125,6 +125,59 @@ export function compileJunctionLaneMap(layouts:readonly JunctionLaneLayout[],
     };
 }
 
+export interface JunctionLaneMapCacheStats {
+    requests:number;hits:number;builds:number;failures:number;retained:boolean;
+}
+/** One bounded compiled table per owner. Compare authored scalar content
+ * directly on each request, including in-place array/row edits. A hit
+ * allocates no layout/row snapshots or Map; resolution remains detached.
+ * Invalid inputs never use the previous compiled table. */
+export class JunctionLaneMapMemo {
+    private cached:{layouts:JunctionLaneLayout[];rows:JunctionLaneMapping[];map:JunctionLaneMap}|null=null;
+    private requests=0;private hits=0;private builds=0;private failures=0;
+    public get stats():JunctionLaneMapCacheStats{
+        return {requests:this.requests,hits:this.hits,builds:this.builds,failures:this.failures,retained:this.cached!==null};
+    }
+    public clear():void{this.cached=null;}
+    public read(layouts:readonly JunctionLaneLayout[],rows:readonly JunctionLaneMapping[]):JunctionLaneMap{
+        this.requests++;
+        const old=this.cached;
+        try{
+            if(!Array.isArray(layouts)||layouts.length<2||layouts.length>32||
+                !Array.isArray(rows)||rows.length>1024)throw Error('Invalid junction lane map size.');
+            if(old&&layouts.length===old.layouts.length&&rows.length===old.rows.length){
+                let equal=true;
+                for(let i=0;i<layouts.length;i++){
+                    const a=layouts[i],b=old.layouts[i];
+                    if(!a||a.laneCount!==b.laneCount||a.laneWidth!==b.laneWidth){equal=false;break;}
+                }
+                if(equal){
+                    for(let i=0;i<rows.length;i++){
+                        const a=rows[i],b=old.rows[i];
+                        if(!a||a.entryIndex!==b.entryIndex||a.exitIndex!==b.exitIndex||
+                            a.fromLane!==b.fromLane||a.toLane!==b.toLane){equal=false;break;}
+                    }
+                }
+                if(equal){this.hits++;return old.map;}
+            }
+            this.cached=null;
+            // Snapshot once so the witness and compiled result use the
+            // same values, even when supplied by accessor-based adapters.
+            const savedLayouts=Array.from(layouts,(a:JunctionLaneLayout)=>{
+                if(!a)throw Error('Invalid junction lane layout.');
+                return {laneCount:a.laneCount,laneWidth:a.laneWidth};
+            });
+            const savedRows=Array.from(rows,(a:JunctionLaneMapping)=>{
+                if(!a)throw Error('Invalid junction lane mapping row.');
+                return {entryIndex:a.entryIndex,exitIndex:a.exitIndex,fromLane:a.fromLane,toLane:a.toLane};
+            });
+            const map=compileJunctionLaneMap(savedLayouts,savedRows);
+            this.cached={layouts:savedLayouts,rows:savedRows,map};this.builds++;
+            return map;
+        }catch(e){this.cached=null;this.failures++;throw e;}
+    }
+}
+
 /** Detached lateral time/offset plan for an active transfer. Both explicitly
  * mapped destination lanes must be distinct and adjacent. Lane IDs may shift
  * or reverse; the normalized lateral phase is independent of their ordering. */

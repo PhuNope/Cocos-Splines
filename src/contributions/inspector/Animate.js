@@ -8,7 +8,7 @@ const template=base.template+`
  <div class="spl-placement-results spl-follower-lanes-results" role="status">${initial}</div>
 </details>`;
 const $={...base.$,runtimeRefresh:'.spl-follower-lanes-refresh',runtimeResults:'.spl-follower-lanes-results'};
-function selection(){const ids=Editor.Selection.getSelected('node')||[];return ids.length===1?ids[0]:null;}
+function selection(){const ids=globalThis.Editor?.Selection?.getSelected?.('node')||[];return ids.length===1?ids[0]:null;}
 function multi(dump){return [dump?.values,...Object.values(dump?.value||{}).map(v=>v?.values)].some(a=>Array.isArray(a)&&a.length>1);}
 function key(dump){return JSON.stringify([selection(),multi(dump)]);}
 function buttons(p){p.$.runtimeRefresh.disabled=!p._splineDump||!selection()||multi(p._splineDump)||!!p._followerLanesBusy;}

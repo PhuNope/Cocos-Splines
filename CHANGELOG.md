@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Reuse bounded compiled Junction lane mappings with exact authored-content validation; guard follower Inspector when Editor selection is unavailable.
+
 - Expose read-only effective follower lane state and recorded traffic rejection in SplineAnimate Inspector.
 
 - Add read-only Junction Lane Mapping Inspector diagnostics and reconcile selected historical roadmap gaps.

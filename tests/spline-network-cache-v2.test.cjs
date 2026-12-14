@@ -215,7 +215,52 @@ try{
    assert.equal(laneQuery(),null);
    assert.equal(nextShortestJunctionExit(J,0,A,.5,1,B,.8,laneOptions),null);
    assert(query(),'Lane-specific negative route cannot poison legacy cache');
+   // Q1c1: shared compiled table, full scalar mutation witness, detached
+   // lookups, invalid data fail closed, bounded retained table per owner.
+   const {JunctionLaneMapMemo,compileJunctionLaneMap}=require(path.join(tmp,'Core/SplineLaneLayout.js'));
+   const layouts=[{laneCount:32,laneWidth:3.5},{laneCount:32,laneWidth:4}];
+   const rows=Array.from({length:64},(_,i)=>({entryIndex:i<32?0:1,exitIndex:i<32?1:0,fromLane:i%32,toLane:(31-i%32)}));
+   const mapMemo=new JunctionLaneMapMemo(),oracle=compileJunctionLaneMap(layouts,rows);
+   for(let i=0;i<1024;i++){
+    const e=i%2,lane=i%32;
+    const mapped=mapMemo.read(layouts,rows).resolve(e,1-e,lane);
+    assert.deepEqual(mapped,oracle.resolve(e,1-e,lane));
+    mapped.destinationLayout.laneWidth=99;
+   }
+   assert.deepEqual(mapMemo.stats,{requests:1024,hits:1023,builds:1,failures:0,retained:true});
+   rows[0].toLane=0;
+   assert.equal(mapMemo.read(layouts,rows).resolve(0,1,0).toLane,0);
+   layouts[1].laneWidth=5;
+   assert.equal(mapMemo.read(layouts,rows).resolve(0,1,0).destinationLayout.laneWidth,5);
+   const stable=mapMemo.stats.builds;
+   assert.equal(mapMemo.read(layouts.map(l=>({...l})),rows.map(r=>({...r}))).resolve(0,1,0).toLane,0);
+   assert.equal(mapMemo.stats.builds,stable,'Equal content replacement is safe to reuse');
+   rows[0].toLane=NaN;
+   assert.throws(()=>mapMemo.read(layouts,rows),/lane layout/);assert.equal(mapMemo.stats.retained,false);
+   rows[0].toLane=0;assert(mapMemo.read(layouts,rows));assert.equal(mapMemo.stats.builds,stable+1);
+   assert.throws(()=>mapMemo.read(layouts,Array(2)),/mapping row/);
+   assert.throws(()=>mapMemo.read(layouts,[rows[0],rows[0]]),/Duplicate/);
+   mapMemo.read(layouts,rows);mapMemo.clear();assert.equal(mapMemo.stats.retained,false);
+   // Runtime adapter and admission/query share one Junction memo.
+   J.laneMappings=[{entryIndex:0,exitIndex:1,fromLane:1,toLane:0}];
+   assert(laneQuery());const stats=J.laneMappingCacheStats,networkHits=getSplineNetworkCacheStats().routeHits;
+   for(let i=0;i<256;i++){
+    assert.equal(J.queryLaneMapping(0,1,1).status,'mapped');
+    assert.equal(J.validateLaneMapping().status,'valid');
+    assert.equal(J.inspectLaneMapping().status,'valid');
+    assert(laneQuery());
+   }
+   assert.equal(J.laneMappingCacheStats.builds,stats.builds);
+   assert.equal(J.laneMappingCacheStats.hits,stats.hits+1024);
+   assert.equal(getSplineNetworkCacheStats().routeHits,networkHits+256);
+   J.connections[0].spline.count=1;
+   assert.equal(J.queryLaneMapping(0,1,1).status,'invalid');
+   J.connections[0].spline.count=2;assert.equal(J.queryLaneMapping(0,1,1).status,'mapped');
+   J.laneMappings[0].toLane=1;assert.equal(J.queryLaneMapping(0,1,1).transfer.toLane,1);
+   assert.equal(laneQuery().arrivalLane.laneId,1);
+   J.onDisable();assert.equal(J.laneMappingCacheStats.retained,false);
    SplineJunction.active.clear();
+   console.log('LANE MAP MEMO GATE: 1024 stable pure lookups / 1 compile; 1024 shared runtime reads / 0 additional compiles.');
    console.log('NETWORK CACHE PASS: snapshot/route LRU, shared followers, negative results, revisions, transform, links and active Junction invalidation.');
  }finally{Module._load=original;}
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

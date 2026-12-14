@@ -8,9 +8,11 @@ import { SplineContainer } from '../Core/SplineContainer';
 import { SplinePositionMode, toNormalizedDistance } from '../Core/SplinePosition';
 import type { SplineAnimate } from './SplineAnimate';
 import type { Direction } from '../Core/SplineTraversal';
-import {compileJunctionLaneMap,inspectJunctionLaneMap} from '../Core/SplineLaneLayout';
-import type {JunctionLaneMap,JunctionLaneTransfer,JunctionLaneReport} from '../Core/SplineLaneLayout';
+import {JunctionLaneMapMemo,inspectJunctionLaneMap} from '../Core/SplineLaneLayout';
+import type {JunctionLaneMap,JunctionLaneTransfer,JunctionLaneReport,JunctionLaneMapCacheStats} from '../Core/SplineLaneLayout';
 const {ccclass,property,menu}= _decorator;
+// Weak ownership avoids serialized/cache lifetime coupling, including prototype adapters.
+const laneMapMemos=new WeakMap<SplineJunction,JunctionLaneMapMemo>();
 
 export enum JunctionExitDirection { Preserve=0, Forward=1, Backward=2 }
 /** Manual, per-exit signal; Green is default for existing scenes. */
@@ -75,7 +77,7 @@ export class SplineJunction extends Component {
     static readonly active=new Set<SplineJunction>();
     @property({type:[SplineJunctionLink],tooltip:'At least two links. Each link supports normalized arc Progress, Distance units or Spline t.'})
     connections:SplineJunctionLink[]=[];
-    @property({tooltip:'Directed lane mapping for physical followers; select Junction to inspect Gizmos.'})
+    @property({tooltip:'Directed mapping for lane-placed followers; select Junction to inspect Gizmos.'})
     enableLaneMapping=false;
     @property({type:[SplineJunctionLaneMapping],tooltip:'Explicit directed mappings. Review indices after reordering Connections; no reverse fallback.'})
     laneMappings:SplineJunctionLaneMapping[]=[];
@@ -88,7 +90,13 @@ export class SplineJunction extends Component {
             if(!link?.spline||link.spline.node?.isValid===false||link.spline.count<2)
                 throw Error('Lane mapping requires valid spline references on every connection.');
         }
-        return compileJunctionLaneMap(this.connections,this.laneMappings);
+        let memo=laneMapMemos.get(this);
+        if(!memo){memo=new JunctionLaneMapMemo();laneMapMemos.set(this,memo);}
+        return memo.read(this.connections,this.laneMappings);
+    }
+    /** Detached operation counters; no geometry or mapping evaluation. */
+    public get laneMappingCacheStats():JunctionLaneMapCacheStats{
+        return laneMapMemos.get(this)?.stats??{requests:0,hits:0,builds:0,failures:0,retained:false};
     }
     /** Read-only validation for authoring tools; disabled tables are not evaluated. */
     public validateLaneMapping():JunctionLaneMappingValidation{
@@ -155,8 +163,8 @@ export class SplineJunction extends Component {
             link.trafficSignal===JunctionTrafficSignal.Red||
             link.trafficSignal===JunctionTrafficSignal.Yellow)?link.trafficSignal:null;
     }
-    onDisable():void{SplineJunction.active.delete(this);splineTrafficGate.releaseJunction(this);}
-    onDestroy():void{SplineJunction.active.delete(this);splineTrafficGate.releaseJunction(this);this._reachCallbacks.clear();this._switchCallbacks.clear();}
+    onDisable():void{laneMapMemos.get(this)?.clear();SplineJunction.active.delete(this);splineTrafficGate.releaseJunction(this);}
+    onDestroy():void{laneMapMemos.delete(this);SplineJunction.active.delete(this);splineTrafficGate.releaseJunction(this);this._reachCallbacks.clear();this._switchCallbacks.clear();}
     /** Valid links for runtime; entries retain their serialized index. */
     public entries():Array<{index:number;link:SplineJunctionLink}> {
         return this.connections.map((link,index)=>({index,link})).filter(x=>!!x.link?.spline&&x.link.spline.count>1);
