@@ -1358,3 +1358,23 @@ Chỉ xóa khi đã xác định call sites, API thay thế, tests và migration
 - [x] Phase 5.10f2a — merge/capacity integration QA and visual markers: optional second settled follower merges into same exit, lead dwells at B before transferring to J2, peer stops before J2, observe capacity/queue/slot owners, colored runtime boxes with owned mesh/material cleanup. Runtime regression tests red FIFO, out-of-order retry, capacity after leader reaches destination, cancel/requeue, release and cleanup. Update readiness and LM checklist. Existing installed customized example preserved; reinstall skips existing non-pristine scripts. Prior example CI typecheck/build/structure PASS, regression pending; new CI pending. Native NOT RUN. Next 5.10f2b evidence collection/review and roadmap reconciliation.
 
 - [x] Phase 5.10f2b — native LM01–LM10 evidence handoff: strict manifest, independent bounded files and SHA-256, duplicate/path/overwrite guards, Creator 3.8.8 environment, before/after V32 authoring fixture parity and CLI regression. CI 49121827915 PASS; fix 49122806149 regression by explicitly calling play() after cancel and followRouteTo (cancel pauses, followRouteTo does not play). New CI pending. Native acceptance remains NOT RUN and release not granted. Remaining roadmap entries include native serialization/Undo/Prefab/Gizmos/physics/performance; historical unchecked feature bullets require reconciliation against subsequent implementation entries before choosing new scope.
+
+## Phase 6 — Reconciliation checkpoint Q1 (after 5.10f2b)
+
+Baseline 069c9d1, CI 49196931616 PASS, flat ZIP artifact 16711471584. Treat historical checklist entries as chronology, not current gaps.
+
+| Historical follow-up | Current implementation entry | Remaining scope |
+| --- | --- | --- |
+| Single-knot tangent/rotate serialized history | 2.13–2.15 | Native Undo/Redo, Prefab and scene lifecycle |
+| Adaptive Inspector / continuous proof | 2.24c2b2 and 2.25b–e2 | Native AR01–AR10; no universal error/performance claim |
+| Noise preview and geometry consumer | 3.8a2, 4.4b2 | Native renderer and authoring evidence |
+| Density masks / material and terrain | 4.8f1–f3c2a | Native terrain paint and mesh readback |
+| Candidate histogram/index/CSV | 3.8d2a–e | Native PD01–PD10 |
+| Lane Mapping 5.10b–e | 5.10b–5.10f2b | Native LM01–LM10 and Inspector polish |
+
+This is a targeted reconciliation, not a full Unity plugin parity audit. Exact rotating shape collision, animated/skinned footprints, native backend evidence and multiplayer authority remain separate scope; do not close these gates based on mock CI.
+
+- [x] Q1a — Junction Lane Mapping Inspector read-only authoring diagnostics: manual refresh, scalar validation, merge/uncovered summary and bounded 24-row previews, Edit Mode/selection guards, no serialized changes or scene writes. Correct stale authoring-preview label. New CI pending; native NOT RUN.
+- [ ] Q1b — follower mapped wait Inspector runtime diagnostics with runtime mode guard; distinguish recorded admission from live clearance.
+- [ ] Q1c — profile repeated lane route snapshots/compiled tables and cache validation work; optimize only with parity and operation-count evidence.
+- [ ] Q1d — consolidate API guide, remaining scope and native evidence inventory; no tag/release until explicit approval.

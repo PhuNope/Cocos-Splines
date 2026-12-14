@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add read-only Junction Lane Mapping Inspector diagnostics and reconcile selected historical roadmap gaps.
+
 - Add LM01–LM10 offline native evidence review and V32 round-trip parity; correct merge cancellation regression playback lifecycle.
 
 - Add settled merge-peer capacity demo, optional colored markers and FIFO/cancellation/cleanup integration regression.

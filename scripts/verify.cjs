@@ -194,6 +194,7 @@ checkRel('docs/native-qa/review-native-population.cjs');
 checkRel('docs/native-qa/gate-native-population.cjs');
 checkRel('docs/native-qa/review-population-acceptance.cjs');
 checkRel('docs/native-qa/review-lane-mapping.cjs');
+checkRel('dist/SplineJunctionLaneDiagnostics.js');
 checkRel('docs/native-qa/POPULATION_ACCEPTANCE.md');
 checkRel('docs/native-qa/POPULATION_PERFORMANCE.md');
 checkRel('docs/native-qa/POPULATION_QA_REVIEW.md');
