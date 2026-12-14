@@ -18,7 +18,7 @@ import type {WorldArcSample} from '../Core/SplineWorldArcLength';
 import {laneLateralOffset,laneChangeOffset,buildLaneSweepSampler,planActiveLaneTransfer,type ActiveJunctionLanePlan,type LaneSweepLeg,type JunctionLaneLayout,type JunctionLaneTransfer} from '../Core/SplineLaneLayout';
 import {splineProximityRegistry,MAX_PRIMITIVE_PAIR_TESTS} from '../Core/SplineProximity';
 import {compileMovingRuntimeProposal,sameMovingPrimitiveSnapshot} from '../Core/SplineMovingRuntimeProposal';
-import {inspectMovingRuntimeGroup} from '../Core/SplineMovingRuntimeAdmission';
+import {inspectMovingRuntimeGroup,inspectMovingRuntimeWriteOrder} from '../Core/SplineMovingRuntimeAdmission';
 import type {FrameQueryBudgetLimits} from '../Core/SplineProximity';
 import {measuredPredictionAngularSpeed,measuredPredictionAngularVelocity,validPredictionAcceleration} from '../Core/SplineProximityPrediction';
 import {colliderProximityRadius,colliderWorldObb,colliderWorldCapsule,uniformColliderParentMatrix,rigidBoxProximityRadius,rigidCapsuleProximityRadius,type ColliderWorldBounds} from '../Core/SplineColliderBounds';
@@ -2961,6 +2961,20 @@ export class SplineAnimate extends Component {
         if(candidates.some(c=>c.status!=='prepared'))
             return inspectMovingRuntimeGroup(splineProximityRegistry,[],limits,maxOccupants);
         return inspectMovingRuntimeGroup(splineProximityRegistry,candidates.map(c=>{
+            if(c.status!=='prepared')throw Error('Unprepared moving candidate.');
+            return {owner:c.owner,proposal:c.proposal,staticRevision:c.staticRevision,
+                isCurrent:()=>c.owner.isMovingMotionProposalCurrent(c)};
+        }),limits,maxOccupants);
+    }
+
+    /** Owner-major serial write preflight, in caller-supplied order.
+     * Requires the common-phase checks too, and still grants no runtime
+     * authority. Never calls apply(), setWorldPosition or setWorldRotation. */
+    public static inspectMovingMotionWriteOrder(candidates:readonly ReturnType<SplineAnimate['captureMovingMotionProposal']>[],
+        limits:FrameQueryBudgetLimits,maxOccupants=4096){
+        if(candidates.some(c=>c.status!=='prepared'))
+            return inspectMovingRuntimeWriteOrder(splineProximityRegistry,[],limits,maxOccupants);
+        return inspectMovingRuntimeWriteOrder(splineProximityRegistry,candidates.map(c=>{
             if(c.status!=='prepared')throw Error('Unprepared moving candidate.');
             return {owner:c.owner,proposal:c.proposal,staticRevision:c.staticRevision,
                 isCurrent:()=>c.owner.isMovingMotionProposalCurrent(c)};

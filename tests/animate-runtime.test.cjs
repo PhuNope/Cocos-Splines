@@ -1042,6 +1042,12 @@ try {
       assert.equal(groupReport.status,'candidate-clear',groupReport.reason);
       assert.equal(groupReport.phases.length,2);
       assert.equal(groupReport.nativeCertified,false);
+      const orderedReport=SplineAnimate.inspectMovingMotionWriteOrder([moving],
+        {maxDispatches:4,maxPairTests:32,maxRigidIntervals:256,maxBroadphaseCells:8192,maxBroadphaseCandidates:2048});
+      assert.equal(orderedReport.status,'candidate-clear',orderedReport.reason);
+      assert.equal(orderedReport.sequential.steps.length,2);
+      assert.equal(orderedReport.sequential.status,'clear');
+      assert.equal(f.target.worldPosition.x,0);
       assert.equal(splineProximityRegistry.staticRevision,beforeProposalRevision);
       assert.equal(splineProximityRegistry.getExplicitMotion(f),null);
       assert.equal(f.target.worldPosition.x,0);assert.equal(f.currentProgress,0);

@@ -189,3 +189,5 @@ Q2g3: Q2g1 and Q2g2 full CI PASS. Exclusive explicit horizon lifecycle with decl
 Q2g4a: Q2g3 full CI PASS. Read-only SplineAnimate proposal adapter with immutable two-phase motion model, strict registered geometry match and revision/witness checks. Existing runtime authority unchanged. No coordinated admission/commit, no native certificate, new CI pending. Native NOT RUN.
 
 Q2g4b: Q2g4a full CI PASS. Detached bounded geometry snapshot and common two-phase shadow admission, remaining frame caps carried across phases, combined allowance and stale witness checks. SplineAnimate group diagnostic only, no real pose or registry mutation. New CI pending; native NOT RUN. Coordinated commit and sequential-write safety remain open.
+
+Q2g4c1: Q2g4b full CI PASS. Owner-major sequential shadow preflight after common-phase admission, with remaining shared budget, maximum group gap, exact requested order and revision checks. No live commit; sequential model not native certification. New CI pending. Next guarded commit/readback protocol; native NOT RUN.

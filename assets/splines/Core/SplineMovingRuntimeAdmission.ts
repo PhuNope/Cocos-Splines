@@ -6,7 +6,7 @@ import {SplineProximityRegistry,MAX_MOVING_HORIZON_PARTICIPANTS,
     type FrameQueryBudgetLimits,type FrameQueryBudgetSnapshot,type ProximityOccupant} from './SplineProximity';
 import {sameMovingPrimitiveSnapshot,type MovingRuntimeProposal} from './SplineMovingRuntimeProposal';
 import {translateProximityPrimitive,type ProximityPrimitive,type ProximityVec3} from './SplineProximityShapes';
-import {sweepMovingPrimitivePair} from './SplineMovingPrimitivePair';
+import {sweepMovingPrimitivePair,sampleMovingPrimitivePose} from './SplineMovingPrimitivePair';
 export interface MovingRuntimeAdmissionRequest{
     readonly owner:object;
     readonly proposal:MovingRuntimeProposal;
@@ -22,10 +22,23 @@ export interface MovingAdmissionPhaseReport{
     readonly blockedOwner:object|null;
     readonly budget:FrameQueryBudgetSnapshot;
 }
+export interface MovingSequentialWriteStep{
+    readonly owner:object;
+    readonly phase:'translation'|'rotation';
+    readonly status:'clear'|'uncertain'|'budget'|'stale'|'failed';
+    readonly possibleObstacle:object|null;
+}
+export interface MovingSequentialWriteReport{
+    readonly order:'owner-major';
+    readonly status:'clear'|'uncertain'|'budget'|'stale'|'failed';
+    readonly steps:readonly MovingSequentialWriteStep[];
+    readonly budget:FrameQueryBudgetSnapshot;
+}
 export interface MovingRuntimeAdmissionReport{
     readonly status:'candidate-clear'|'candidate-limited'|'inconclusive'|'unavailable'|'stale';
     readonly reason:string;
     readonly phases:readonly MovingAdmissionPhaseReport[];
+    readonly sequential?:MovingSequentialWriteReport;
     readonly participants:number;
     readonly staticRevision:number;
     readonly nativeCertified:false;
@@ -65,13 +78,15 @@ function remaining(l:FrameQueryBudgetLimits,b:FrameQueryBudgetSnapshot):FrameQue
  * Snapshot creation is separately capped, not charged as interval work. */
 export function inspectMovingRuntimeGroup(registry:SplineProximityRegistry,
     requests:readonly MovingRuntimeAdmissionRequest[],limits:FrameQueryBudgetLimits,
-    maxOccupants=4096):MovingRuntimeAdmissionReport{
+    maxOccupants=4096,checkSequentialWrites=false):MovingRuntimeAdmissionReport{
     const revision=registry.staticRevision,motionRevision=registry.explicitMotionRevision;
     const reports:MovingAdmissionPhaseReport[]=[];
+    let sequential:MovingSequentialWriteReport|undefined;
     const count=Array.isArray(requests)?requests.length:0;
     const finish=(status:MovingRuntimeAdmissionReport['status'],reason:string):MovingRuntimeAdmissionReport=>
         Object.freeze({status,reason,phases:Object.freeze(reports.slice()),participants:count,staticRevision:revision,
-            nativeCertified:false,runtimeAuthority:'existing-admission'});
+            nativeCertified:false,runtimeAuthority:'existing-admission',
+            ...(sequential?{sequential}:{})});
     const stable=()=>registry.staticRevision===revision&&registry.explicitMotionRevision===motionRevision;
     try{
         if(!count||count>MAX_MOVING_HORIZON_PARTICIPANTS)return finish('unavailable','roster');
@@ -134,6 +149,65 @@ export function inspectMovingRuntimeGroup(registry:SplineProximityRegistry,
             if(status==='budget'||status==='failed')return finish('inconclusive',status);
             if(status==='uncertain')return finish('candidate-limited','possible-contact');
         }
+        if(checkSequentialWrites){
+            // The common-phase test leaves scratch at the translation seam.
+            // Restore exact initial geometry on the scratch registry only.
+            // For an offset sphere the anchored setter represents it as an
+            // equivalent degenerate capsule, preserving the solid.
+            for(const r of entries){
+                const p=r.proposal.phases[0];
+                scratch.setAnchoredPrimitive(r.owner,p.motion.pivot,p.shape);
+            }
+            const budget=scratch.createFrameQueryBudget(caps);
+            const steps:MovingSequentialWriteStep[]=[];
+            let status:MovingSequentialWriteReport['status']='clear';
+            // A stationary peer may have a higher requested gap. Use the
+            // largest group gap plus peer allowance for ALL ordered writes.
+            const gap=Math.max(...entries.map(r=>r.proposal.gap))+maxAllowance;
+            try{
+                outer:for(const r of entries)for(const p of r.proposal.phases){
+                    if(!current()){status='stale';break outer;}
+                    let obstacle:object|null=null;
+                    try{
+                        // No explicit motion on scratch: all other owners
+                        // occupy their most recently completed shadow pose.
+                        const report=budget.limitMovingPrimitive(r.owner,p.shape,p.motion,gap);
+                        if(report.movingShapeSweep?.status==='budget')status='budget';
+                        else if(report.movingShapeSweep?.status!=='clear'||report.fraction!==1||
+                            report.obstacle!==null){
+                            status='uncertain';obstacle=report.obstacle;
+                        }else{
+                            const end=sampleMovingPrimitivePose(p.shape,p.motion,1);
+                            const anchor=plus(p.motion.pivot,p.motion.displacement);
+                            // At the translation seam use the compiler's
+                            // exact continuation snapshot (already validated).
+                            scratch.setAnchoredPrimitive(r.owner,anchor,
+                                p.kind==='translation'?r.proposal.phases[1].shape:end);
+                        }
+                    }catch{status='failed';}
+                    if(!current())status='stale';
+                    steps.push(Object.freeze({owner:r.owner,phase:p.kind,status,possibleObstacle:obstacle}));
+                    if(status!=='clear')break outer;
+                }
+            }finally{
+                sequential=Object.freeze({order:'owner-major',status,steps:Object.freeze(steps),
+                    budget:budget.close()});
+            }
+            if(status==='stale'||!current())return finish('stale','sequential-witness');
+            if(status==='budget'||status==='failed')return finish('inconclusive','sequential-'+status);
+            if(status==='uncertain')return finish('candidate-limited','sequential-possible-contact');
+            return finish('candidate-clear','common-and-sequential-clear');
+        }
         return finish('candidate-clear','both-phases-clear');
     }catch{return finish(stable()?'unavailable':'stale','admission-unavailable');}
+}
+
+/** Explicit order preflight for a future owner-major pose writer.
+ * Requires common-phase clearance AND each serial write to clear.
+ * The supplied order is never rearranged, and no live commit is allowed.
+ * Shares the same total logical budget with the common-phase checks. */
+export function inspectMovingRuntimeWriteOrder(registry:SplineProximityRegistry,
+    requests:readonly MovingRuntimeAdmissionRequest[],limits:FrameQueryBudgetLimits,
+    maxOccupants=4096):MovingRuntimeAdmissionReport{
+    return inspectMovingRuntimeGroup(registry,requests,limits,maxOccupants,true);
 }
