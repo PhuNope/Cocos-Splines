@@ -409,3 +409,47 @@ Select one active Route Controller in Edit Mode and click Compare Fixed Order. B
 ### Long itinerary Gizmos (Phase 5.2b7c)
 
 Compare Fixed Order now retains a reachable plan (at most 4096 route steps) in nonserialized memory for selected-only Gizmos v3. With Show Gizmos enabled, Previous/Next 8 Legs selects a page (1–17 including a possible Repeat return), and the Inspector displays its exact leg range. Page-local ordinal ticks, not global waypoint labels, are intentional. No full-route DP on redraw; only the visible ≤8 constrained legs are replanned to compare their saved route signatures, and positions are sampled freshly. Existing per-page 256 route-step, 2048 point-evaluation and 4096 line budgets remain; over-budget/invalid pages draw nothing. A changed visible route or authored settings suppresses the guide until comparison is refreshed; edits outside the visible page are not proof of global freshness. The page token is not an Apply token. Clear Preview, new comparisons, disable/stop and destruction clear the cached plan. No geometry cache or native GPU performance claim; Creator acceptance NOT RUN.
+
+## Lane Mapping — hướng dẫn API hợp nhất (Phase 5.10 / Q1)
+
+### Authoring và runtime
+
+1. Trên SplineJunction bật `enableLaneMapping`; khai báo 2–32 `connections` hợp lệ, đặt `laneCount` và `laneWidth` cho từng link. Lane ID bắt đầu từ 0; lane width là khoảng cách trong frame-X của spline, không tự tạo road mesh.
+2. Khai báo các `SplineJunctionLaneMapping` trong `laneMappings` bằng `entryIndex`, `exitIndex`, `fromLane`, `toLane`. Chỉ số giữ nguyên theo Connections đã serialize, không theo danh sách link lọc. Kiểm tra lại khi đổi thứ tự Connections. Mapping có hướng, không tự sinh chiều ngược.
+3. Trên SplineAnimate bật `enableLanePlacement`, cấu hình `laneCount`, `laneWidth`, `headwayLaneId` khớp layout nguồn; nếu cần đổi làn bật `enableLaneChange`. SplineLaneChanger cung cấp `request(laneId)` và `returnToPreviousLane()`. Bật `enableTrafficCapacity` khi cần signal/capacity theo cấu hình gate của ví dụ.
+4. Với active pair, cả hai lane phải có mapping tương thích và giữ cặp kề nhau ở đích; không coi merge hai lane đang chuyển làn thành một lane là hợp lệ. Mapping settled có thể nhiều nguồn vào một lane đích nhưng không cấp reservation trước.
+5. Dùng `currentLaneId`, `currentLaneCount`, `currentLaneWidth`, `currentLateralOffset`, `reservedSecondaryLaneId` để quan sát layout runtime, thay vì đọc các default authoring sau khi qua Junction. Không ghi đè authored layout chỉ để phản ánh trạng thái mapped.
+
+### Query và điều khiển
+
+Ví dụ TypeScript trong script đã có các biến `junction: SplineJunction`, `follower: SplineAnimate`, `destination: SplineContainer` hợp lệ (đường dẫn import phụ thuộc project):
+
+```ts
+const validation = junction.validateLaneMapping();
+const report = junction.inspectLaneMapping();
+const transfer = junction.queryLaneMapping(0, 1, 0);
+const preview = follower.inspectRouteTo(destination, 0.8);
+if (preview.status === 'reachable') {
+    follower.followRouteTo(destination, 0.8, true);
+    follower.play();
+}
+```
+
+- `validateLaneMapping()` / `inspectLaneMapping()`: disabled, valid hoặc invalid; không sửa Scene, không chọn exit hay reserve slot.
+- `queryLaneMapping()`: disabled, unmapped, mapped (transfer detached) hoặc invalid. `getLaneMappingSnapshot()` là immutable witness cho adapter, trả null khi tắt và có thể throw nếu bảng bật nhưng không hợp lệ; ưu tiên API report cho UI.
+- `planSplineRoute(source, sourceProgress, destination, destinationProgress, options)` nhận progress theo normalized arc 0..1. Mặc định legacy không xét lane; truyền `startLane: {laneId: 0, laneCount: 3, laneWidth: 3.5}` để opt-in, tùy chọn `secondaryLaneId` kề primary và `goalLaneId` (primary ở đích). Không tự lập hành động đổi làn. `startDirection` / `goalDirection` là 1 hoặc -1; `costSpace` local mặc định hoặc world sampled arc. Trả route hoặc null; input sai có thể throw. `inspectSplineRoute` chuyển lỗi thành status invalid, tách unreachable và reachable.
+- Route lane-aware có `fromLane` / `toLane` trên switch và `arrivalLane`; active pair được giữ trong toàn bộ plan để preview bảo thủ. Runtime có thể hoàn tất đổi làn trước điểm tới. Route reachable không phải cam kết Green, capacity, collision clearance hoặc giờ đến.
+- Follower `routeLaneState()` lấy trạng thái hiệu lực để lập tuyến khi hỗ trợ mapped routing; `inspectRouteTo()` và `planRouteTo()` chỉ lập tuyến. `followRouteTo()` cấu hình navigation, không tự play. `cancelRouteNavigation()` pause và hủy navigation; khi đặt lại tuyến cần gọi `play()` rõ ràng.
+- Quan sát `isWaitingForTraffic`, `trafficQueuePosition`, `trafficReservation`, `mappedJunctionWaitDiagnostic`, `isChangingLane` và `isReturningLane`. Đây là trạng thái tại thời điểm đọc, không dự báo clearance. Không tự mutate dữ liệu trả về để điều khiển follower.
+
+### Inspector / cache / portability
+
+- Junction: manual authoring diagnostics trong Edit Mode, summary merge/uncovered và tối đa 24 dòng preview; Gizmos chỉ thể hiện mapping authored.
+- Follower: manual runtime snapshot trong running Scene, không polling hoặc yêu cầu geometry; nếu Preview chạy process riêng không truy cập được, đọc getter trên script runtime.
+- `junction.laneMappingCacheStats` và `getSplineNetworkCacheStats()` là counter operation, không phải số đo FPS/GC. Junction memo giữ một compiler theo content; adapter dùng immutable prepared witness và graph LRU 4 snapshots / 64 route entries mỗi snapshot. Direct scalar edits được revalidate. `invalidateSplineNetworkCache()` dành cho reset bulk, không cần gọi mỗi frame. Không cache lane table do caller tự giả mạo bằng identity.
+- Portable Authoring V32 lưu bảng mapping và layout authored, không lưu queue, reservations hoặc trạng thái active pair. V31 từ chối lossy export; không giả định UUID Node giữ nguyên khi re-import.
+
+### Ví dụ và nghiệm thu
+
+Cài Install Examples, mở [LaneMappingSetup.md](../examples/installable/Traffic/LaneMappingSetup.md). Script runtime và PortableLaneMappingV32.json là hai fixture độc lập. Demo có ba spline, hai Junction, red/green, capacity 1 và hai waypoint. Dùng [Lane Mapping native evidence](native-qa/README.md#lane-mapping-acceptance-lm01lm10-not-run) để thu LM01–LM10; chưa có native PASS. Không suy ra collision-free trajectory, global deadlock freedom hoặc native performance từ CI.
+

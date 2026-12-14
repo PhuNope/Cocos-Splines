@@ -139,3 +139,32 @@ Q1c1: Q1a CI 49200937981 PASS; Q1b CI 49201424714 failed legacy Inspector mock w
 Q1c2a: d4eed75 CI 49203223731 PASS (includes Q1b fix and compiled-table operation gate). Shared immutable lane snapshot and private prepared-table registry allow Network adapter compact token signatures and graph compiler reuse on route misses. Direct mutation comparison and raw table validation remain; no routing/admission/serialization changes. 128 distinct route query regression added; CI pending. Multi-Junction complexity and native timing remain separate.
 
 Q1c2b: a58382c CI 49205518502 PASS. Added deterministic multi-Junction route-request workload (13 splines, 12 Junctions, 128 requests), raw planner parity, cache bounds, edits and cleanup. Shared route option validation now precedes cache lookup so malformed numeric/directional options cannot borrow a cached valid result; invalid progress rejected before graph build. This is an operation-count regression, not an actual live-follower or native CPU/GC benchmark. New CI pending; Creator acceptance NOT RUN.
+
+## Q1d — danh mục nghiệm thu và phạm vi còn mở
+
+Baseline code `898774e` (Q1c2b); CI 49205518502 của Q1c2a PASS, CI 49207550769 của baseline đang chạy tại thời điểm lập danh mục. Không dùng CI cũ để đánh dấu candidate mới PASS.
+
+| Nhóm | Fixture / quy trình | Evidence cần giữ | Native |
+| --- | --- | --- | --- |
+| Install, Gizmos, Scene, physics, build | [N01–N10](../examples/installable/Performance/NATIVE_QA.md) | Exact preview SHA, Creator/Gizmos versions, Console, thao tác Editor/Play, target build | NOT RUN |
+| Knot / adaptive / history | [AR01–AR10](../examples/installable/Topology/AdaptiveResample/AdaptiveResampleSetup.md); [Join QA](native-qa/README.md) | Source/copy geometry, Undo/Redo, Prefab overrides, save/reopen, rejection | NOT RUN |
+| Population | [PD01–PD10](../examples/installable/Population/Diagnostics/PopulationDiagnosticsSetup.md), [Population acceptance](native-qa/POPULATION_ACCEPTANCE.md) | Candidate CSV, generated roots, terrain/collider observations, native probe reports | NOT RUN |
+| Geometry / frozen frame / roll / LOD | [QA index](native-qa/README.md), [Frozen frame](native-qa/FROZEN_FRAME_ACCEPTANCE.md), [Roll LOD](native-qa/ROLL_LOD_COMPATIBILITY_QA.md) | Mesh/texture/readback, camera/LOD, persistence, GPU observations | NOT RUN |
+| Asset package | [Authoring package acceptance](native-qa/authoring-package-acceptance.md) | AssetDB and importer metadata, references, rollback/reinstall | NOT RUN |
+| Routing | [RO01–RO21](native-qa/ROUTE_OPTIMIZATION_ACCEPTANCE.md) | Route preview, committed itinerary, raw trace and runtime snapshots | NOT RUN |
+| Lane mapping | [LM01–LM10](../examples/installable/Traffic/LaneMappingSetup.md) | Independent per-case evidence, pristine V32 before/after, V31 refusal, Console | NOT RUN |
+| Train | [Dynamic Train](../examples/installable/Train/DynamicTrainExample.md), [Train acceptance](native-qa/TRAIN_ACCEPTANCE.md) | Runtime continuity, orientation, cleanup, independent reports and budget | NOT RUN |
+| Native performance | [Native profiling index](native-qa/README.md), [Proximity acceptance](PROXIMITY_NATIVE_ACCEPTANCE_VI.md) | Raw comparable runs, exact workload/device/clock and predeclared budgets | NOT RUN |
+
+Danh mục là index có chủ đích, không thay thế từng case checklist hoặc tự xác nhận đã đối chiếu toàn bộ Unity runtime. Các manifest/review offline chỉ kiểm tra evidence được báo cáo; không chứng minh nguồn native hoặc cấp quyền release. Không trộn SHA trong một acceptance pack, trừ phép so sánh baseline/candidate được reviewer hỗ trợ. Giữ cả kết quả fail/block và lý do; không tạo dữ liệu giả.
+
+### Thứ tự đề xuất sau Q1d
+
+1. Smoke N01–N10 trên preview chính xác (đặc biệt Console warning và lifecycle).
+2. LM01–LM10 với cả script demo và fixture V32; thu evidence bằng reviewer đã có.
+3. Các nhóm Undo/Redo, Prefab, AssetDB/serialization, geometry/GPU/physics và native benchmarks theo ma trận trên.
+4. Đối chiếu scope với chủ project: exact rotating collision, animated/skinned footprints, multiplayer authority và parity mở rộng vẫn là feature chưa cam kết. Các feature đã có nhưng giới hạn (ví dụ continuous plan/readback proof, texture/terrain import) không được diễn giải thành parity toàn phần.
+5. Chỉ chốt version, tag và Release sau khi chủ project yêu cầu; mọi preview hiện tại giữ manifest version và không publish Release.
+
+API Lane Mapping, cache và lifecycle: [Network guide](SPLINE_NETWORK_V2_VI.md#lane-mapping--hướng-dẫn-api-hợp-nhất-phase-510--q1).
+
