@@ -25,8 +25,30 @@ assert.throws(()=>math.planKnotPositions(raw,['foreign'],'snap',{step:1},0),/bel
 assert.throws(()=>math.planKnotPositions(raw,['a'],'foo',{},0),/Unknown/);
 assert.equal(math.planKnotPositions(raw,['a'],'align',{axis:'x'},0).length,0,'No-op is skipped');
 
+// World basis columns: rotated, scaled and sheared hierarchy.
+const basis={x:{x:0,y:2,z:0},y:{x:-3,y:1,z:0},z:{x:0,y:0,z:4}};
+const coord=(p,b,axis)=>['x','y','z'].reduce((s,k)=>s+p[k]*b[k][axis],0);
+const close=(a,b)=>assert(Math.abs(a-b)<1e-8,a+' != '+b);
+const worldOptions={axis:'x',space:'world',worldBasis:basis};
+const world=math.planKnotPositions(raw,['b','a'],'align',worldOptions,0);
+assert.equal(world.length,1);
+close(coord(world[0].after,basis,'x'),coord(raw[0].position,basis,'x'));
+for(const axis of ['y','z'])close(coord(world[0].after,basis,axis),coord(raw[1].position,basis,axis));
+const tilted={x:{x:1,y:0,z:1},y:{x:0,y:2,z:0},z:{x:0,y:0,z:1}};
+const planar=math.planKnotPositions(raw,['b','a'],'align',{axis:'z',space:'world',worldBasis:tilted},1);
+assert.equal(planar[0].after.z,raw[1].position.z);
+close(coord(planar[0].after,tilted,'z'),coord(raw[0].position,tilted,'z'));
+close(planar[0].after.y,raw[1].position.y);
+const xz=math.planKnotPositions(raw,['b','a'],'align',{axis:'y',space:'world',worldBasis:basis},2);
+assert.equal(xz[0].after.y,raw[1].position.y);
+close(coord(xz[0].after,basis,'y'),coord(raw[0].position,basis,'y'));
+assert.throws(()=>math.planKnotPositions(raw,['a','b'],'align',{...worldOptions,axis:'z'},1),/perpendicular/);
+assert.throws(()=>math.planKnotPositions(raw,['a','b'],'align',{...worldOptions,worldBasis:{...basis,z:basis.x}},0),/singular/);
+assert.throws(()=>math.planKnotPositions(raw,['a','b'],'align',{axis:'x',space:'world'},0),/unavailable/);
+assert.throws(()=>math.planKnotPositions(raw,['a','b'],'align',{axis:'x',space:'invalid'},0),/Unknown/);
+assert.equal(math.planKnotPositions(raw,['a'],'align',worldOptions,0).length,0);
 const state=raw.map(k=>({uuid:k.uuid,name:k.uuid,mode:4,position:clone(k.position)}));
-let current=['root'],records=[],snapshots=0,refreshes=0,failedUuid=null,dimension=1;
+let current=['root'],records=[],snapshots=0,refreshes=0,failedUuid=null,dimension=1,failSnapshot=false;
 global.Editor={
  Selection:{
   getSelected(){return [...current];},
@@ -37,7 +59,7 @@ global.Editor={
   if(channel!=='scene')throw new Error('Unexpected channel');
   if(method==='execute-scene-script'){
    if(payload.method==='querySpline')return {
-     found:true,rootUuid:'root',dimension,knots:state.map(k=>({...k,position:clone(k.position)})),
+     found:true,rootUuid:'root',dimension,worldBasis:basis,knots:state.map(k=>({...k,position:clone(k.position)})),
    };
    if(payload.method==='refreshPreview'){refreshes++;return {ok:true};}
    throw new Error('Unexpected method '+payload.method);
@@ -53,7 +75,7 @@ global.Editor={
     knot.position=clone(payload.dump.value);
     return true;
   }
-  if(method==='snapshot'){snapshots++;return true;}
+  if(method==='snapshot'){if(failSnapshot)return false;snapshots++;return true;}
   throw new Error('Unexpected scene operation '+method);
  }},
 };
@@ -90,8 +112,24 @@ const methods=require(path.join(__dirname,'../dist/main.js')).methods;
  dimension=2;current=['root'];
  r=await methods.snapSelectedKnots(['a'],.5);
  assert(r.ok,r.error);assert.equal(state[0].position.y,originals[0].y);
+ // The same transaction path is used for World alignment.
+ dimension=0;current=['root'];
+ const anchor=clone(state[0].position);
+ const prior=state.map(k=>clone(k.position));
+ const oldSnapshots=snapshots;
+ failSnapshot=true;
+ r=await methods.alignSelectedKnots(['a','b'],'x','world');
+ assert.equal(r.ok,false);assert.equal(snapshots,oldSnapshots);
+ assert.deepEqual(state.map(k=>k.position),prior,'Snapshot rejection rolls back edits');
+ failSnapshot=false;
+ r=await methods.alignSelectedKnots(['a','b'],'x','world');
+ assert(r.ok,r.error);assert.equal(r.count,1);assert.equal(snapshots,oldSnapshots+1);
+ close(coord(state[1].position,basis,'x'),coord(anchor,basis,'x'));
+ close(coord(state[1].position,basis,'y'),coord(prior[1],basis,'y'));
+ r=await methods.alignSelectedKnots(['a','b'],'x','world');
+ assert(r.ok);assert.equal(r.changed,false);assert.equal(snapshots,oldSnapshots+1);
  const inspector=require(path.join(__dirname,'../dist/contributions/inspector/Container.js'));
- for(const marker of ['spl-mark-all','spl-mark-none','spl-select-marked','spl-grid-step','spl-snap-marked','spl-align-axis','spl-align-marked'])
+ for(const marker of ['spl-mark-all','spl-mark-none','spl-select-marked','spl-grid-step','spl-snap-marked','spl-align-axis','spl-align-space','spl-align-marked'])
   assert(inspector.template.includes(marker),'Missing batch Inspector control '+marker);
  const pkg=require('../package.json');
  for(const msg of ['select-knot-ids','snap-selected-knots','align-selected-knots'])
