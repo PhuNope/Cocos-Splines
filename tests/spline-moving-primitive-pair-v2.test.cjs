@@ -61,7 +61,8 @@ try{
     const mixed=sweep(ba,ma,capsule(-2),mb);
     assert.equal(mixed.status,'uncertain');assert(mixed.lower<1);
     // Fallback for unsupported inflated gap, not an omitted pair.
-    const far=sweep(box(0),motion(p(),p(),Math.PI),box(400),motion(p(400),p(),Math.PI),100);
+    // Mixed sphere/box deliberately bypasses specialized OBB/Capsule pairs.
+    const far=sweep(box(0),motion(p(),p(),Math.PI),sphere(400),motion(p(400),p(),Math.PI),100);
     assert.equal(far.status,'clear');assert.equal(far.fallbackIntervals,1);
     const blocked=sweep(box(0),motion(p(),p(),Math.PI),box(2),motion(p(2),p(),Math.PI),100,{maxIntervals:1});
     assert.equal(blocked.status,'uncertain');assert.equal(blocked.reason,'budget');assert.equal(blocked.intervals,1);

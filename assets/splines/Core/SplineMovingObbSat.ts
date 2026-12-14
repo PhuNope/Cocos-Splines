@@ -4,6 +4,7 @@
  * All axes tested are fixed WORLD axes over this interval.
  * Returning false means not excluded, NOT overlap. */
 import type {ProximityObb,ProximityVec3 as V} from './SplineProximityShapes';
+import {angularProjectionTerms,projectionChange,type AngularProjectionTerms} from './SplineMovingProjection';
 const sub=(a:V,b:V):V=>({x:a.x-b.x,y:a.y-b.y,z:a.z-b.z});
 const dot=(a:V,b:V)=>a.x*b.x+a.y*b.y+a.z*b.z;
 const mul=(a:V,k:number):V=>({x:a.x*k,y:a.y*k,z:a.z*k});
@@ -15,27 +16,14 @@ interface AngularBox {
     readonly axis:V; // validated unit axis
     readonly halfAngle:number; // nonnegative maximum angle from midpoint
 }
-interface ProjectionTerms {
+interface ProjectionTerms extends AngularProjectionTerms {
     readonly center:V;
     readonly axes:readonly [V,V,V];
     readonly half:V;
-    readonly k:V;
-    readonly cosLoss:number;
-    readonly sinMax:number;
 }
 function terms(b:AngularBox):ProjectionTerms {
-    const h=b.halfAngle;
-    // For |theta| <= h, extrema of cos and sin saturate independently.
-    // Do not use endpoint trigonometric values after pi or pi/2.
-    return {center:sub(b.box.center,b.pivot),axes:b.box.axes,half:b.box.half,k:b.axis,
-        cosLoss:2*Math.sin(Math.min(h,Math.PI)/2)**2,
-        sinMax:Math.sin(Math.min(h,Math.PI/2))};
-}
-function projectionChange(v:V,n:V,t:ProjectionTerms):number {
-    // Rodrigues: R(theta)v-v = (cos(theta)-1)*v_perp + sin(theta)*(k x v).
-    // The component parallel to k is invariant.
-    const perpendicular=sub(v,mul(t.k,dot(t.k,v)));
-    return Math.abs(dot(n,perpendicular))*t.cosLoss+Math.abs(dot(n,cross(t.k,v)))*t.sinMax;
+    return {center:sub(b.box.center,b.pivot),axes:b.box.axes,half:b.box.half,
+        ...angularProjectionTerms(b.axis,b.halfAngle)};
 }
 function extent(n:V,t:ProjectionTerms):number {
     const bound=(v:V)=>Math.min(norm(v),Math.abs(dot(n,v))+projectionChange(v,n,t));

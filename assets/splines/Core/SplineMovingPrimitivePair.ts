@@ -5,6 +5,7 @@
 import {primitiveEnclosure,sweepTranslatedPrimitive,type ProximityPrimitive,
     type ProximityVec3,type PrimitiveRigidMotion,type PrimitiveSweepResult} from './SplineProximityShapes';
 import {movingObbIntervalSeparated} from './SplineMovingObbSat';
+import {movingCapsuleIntervalSeparated} from './SplineMovingCapsule';
 
 const DOMAIN=1e5;
 export const MAX_MOVING_PAIR_INTERVALS=256;
@@ -131,6 +132,10 @@ export function sweepMovingPrimitivePair(aShape:ProximityPrimitive,aMotion:Primi
         if(first.kind==='obb'&&second.kind==='obb'&&movingObbIntervalSeparated(
             {box:first.box,pivot:anchorAt(a,lo),axis:a.axis,halfAngle:Math.abs(a.angle)*width/2},
             {box:second.box,pivot:anchorAt(b,lo),axis:b.axis,halfAngle:Math.abs(b.angle)*width/2},
+            delta,safetyGap))continue;
+        if(first.kind==='capsule'&&second.kind==='capsule'&&movingCapsuleIntervalSeparated(
+            {capsule:first.capsule,pivot:anchorAt(a,lo),axis:a.axis,halfAngle:Math.abs(a.angle)*width/2},
+            {capsule:second.capsule,pivot:anchorAt(b,lo),axis:b.axis,halfAngle:Math.abs(b.angle)*width/2},
             delta,safetyGap))continue;
         let excluded=false,usedFallback=false;
         if(safetyGap+padding<=100){
