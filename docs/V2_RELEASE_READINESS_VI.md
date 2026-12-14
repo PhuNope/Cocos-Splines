@@ -185,3 +185,5 @@ Q2g1: Q2e/Q2f full CI PASS. New indexed explicit moving query and per-owner moti
 Q2g2: explicit moving queries share existing frame rigid interval budget, with reservation/refund and fail-closed denial; moving telemetry and rolling profile. Q2g1 CI 49237594261 still running at review; new CI pending. No automatic horizon publication, native authority or total CPU cap. Native NOT RUN.
 
 Q2g3: Q2g1 and Q2g2 full CI PASS. Exclusive explicit horizon lifecycle with declared roster, complete seal, static/motion revision checks, scoped shared budget and cleanup. Missing/unsealed/stale queries hold zero, no invented obstacle. Independent partial admissions cannot authorize combined motion; runtime commit protocol remains open. New CI pending, native NOT RUN.
+
+Q2g4a: Q2g3 full CI PASS. Read-only SplineAnimate proposal adapter with immutable two-phase motion model, strict registered geometry match and revision/witness checks. Existing runtime authority unchanged. No coordinated admission/commit, no native certificate, new CI pending. Native NOT RUN.

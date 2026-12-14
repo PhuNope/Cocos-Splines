@@ -17,6 +17,7 @@ import {planTrafficMotion,reconcileTrafficMotion,sampleTrafficMotionPrefix} from
 import type {WorldArcSample} from '../Core/SplineWorldArcLength';
 import {laneLateralOffset,laneChangeOffset,buildLaneSweepSampler,planActiveLaneTransfer,type ActiveJunctionLanePlan,type LaneSweepLeg,type JunctionLaneLayout,type JunctionLaneTransfer} from '../Core/SplineLaneLayout';
 import {splineProximityRegistry,MAX_PRIMITIVE_PAIR_TESTS} from '../Core/SplineProximity';
+import {compileMovingRuntimeProposal,sameMovingPrimitiveSnapshot} from '../Core/SplineMovingRuntimeProposal';
 import {measuredPredictionAngularSpeed,measuredPredictionAngularVelocity,validPredictionAcceleration} from '../Core/SplineProximityPrediction';
 import {colliderProximityRadius,colliderWorldObb,colliderWorldCapsule,uniformColliderParentMatrix,rigidBoxProximityRadius,rigidCapsuleProximityRadius,type ColliderWorldBounds} from '../Core/SplineColliderBounds';
 import {meshColliderWorldBvh} from '../Core/SplineMeshColliderAdapter';
@@ -2873,6 +2874,81 @@ export class SplineAnimate extends Component {
             next.collider===witness.collider&&next.alignment.revision===witness.alignment.revision&&
             next.nodes.length===witness.nodes.length&&next.nodes.every((n,i)=>n===witness.nodes[i])&&
             sameFrozenGeometryValues(next.values,witness.values);
+    }
+
+    /** Q2g4a read-only preparation for an explicitly proposed progress.
+     * Models position-then-rotation writes as TWO synchronized phases.
+     * Does not predict progress, publish a horizon, grant clearance or
+     * change update(), playback, traffic, or the native pose. */
+    public captureMovingMotionProposal(toProgress:number,seconds:number,modelAllowance:number,
+        dir:Direction=this._travelDirection){
+        const unavailable=(reason:string)=>Object.freeze({status:'unavailable' as const,reason,
+            runtimeAuthority:'existing-admission' as const,nativeCertified:false as const});
+        try{
+            const fromProgress=this.currentProgress,spline=this.source();
+            if(!Number.isFinite(seconds)||seconds<=0||seconds>1||
+                !Number.isFinite(modelAllowance)||modelAllowance<=0||modelAllowance>100||
+                !Number.isFinite(toProgress)||toProgress<0||toProgress>1||
+                !Number.isFinite(fromProgress)||fromProgress<0||fromProgress>1||
+                dir!==this._travelDirection||(dir!==1&&dir!==-1)||dir*(toProgress-fromProgress)<0)
+                return unavailable('settings');
+            if(EDITOR_NOT_IN_PREVIEW||!spline||this.physicalUpdating||
+                !this.enablePhysicalMotion||this.method!==AnimateMethod.Speed||
+                this.loopMode!==LoopMode.Once||this.enableHeadway||
+                this.proximityPredictAgents||this.proximityPredictAcceleration||
+                this.proximityPredictRotationEnvelope||this.proximityPredictRotatingNarrowphase||
+                this.proximityUseMeshCollider||this.speedProfile&&this.speedProfile.enabled!==false)
+                return unavailable('runtime-settings');
+            const revision=splineProximityRegistry.staticRevision;
+            const witness=this.captureFrozenFrameGeometry(fromProgress,toProgress,dir);
+            if(witness.status!=='eligible')return unavailable(witness.reason);
+            const shape=this.physicalPrimitive(),state=splineProximityRegistry.get(this);
+            if(!shape||!state||state.bounds||state.mesh||
+                state.position.x!==shape.anchor.x||state.position.y!==shape.anchor.y||
+                state.position.z!==shape.anchor.z)return unavailable('registered-start');
+            const registered:ProximityPrimitive|null=state.obb?{kind:'obb',box:state.obb}:
+                state.capsule?{kind:'capsule',capsule:state.capsule}:null;
+            if(!registered||!sameMovingPrimitiveSnapshot(shape.primitive,registered))
+                return unavailable('registered-geometry');
+            const q=witness.target.worldRotation,end=spline.evaluateWorldPosition(toProgress);
+            const final=this.alignedWorldRotation(spline,toProgress,0,dir);
+            const proposal=compileMovingRuntimeProposal(registered,
+                {position:shape.anchor,rotation:q},{position:end,rotation:final},
+                seconds,this.proximitySafetyGap,modelAllowance);
+            if(splineProximityRegistry.staticRevision!==revision||
+                this.currentProgress!==fromProgress||this._travelDirection!==dir||
+                !this.isFrozenFrameGeometryCurrent(witness))return unavailable('stale-context');
+            return Object.freeze({status:'prepared' as const,owner:this,witness,proposal,
+                staticRevision:revision,fromProgress,toProgress,direction:dir,
+                runtimeAuthority:'existing-admission' as const,nativeCertified:false as const});
+        }catch{return unavailable('proposal-unavailable');}
+    }
+    /** Rebuild instead of trusting mutable engine objects or a caller's
+     * old geometry. Exact revision, witness and phase model comparison.
+     * Still a diagnostic only; does not authorize a pose write. */
+    public isMovingMotionProposalCurrent(candidate:ReturnType<SplineAnimate['captureMovingMotionProposal']>):boolean{
+        if(!candidate||candidate.status!=='prepared'||candidate.owner!==this||
+            candidate.staticRevision!==splineProximityRegistry.staticRevision||
+            !this.isFrozenFrameGeometryCurrent(candidate.witness))return false;
+        const next=this.captureMovingMotionProposal(candidate.toProgress,candidate.proposal.seconds,
+            candidate.proposal.modelAllowance,candidate.direction);
+        return next.status==='prepared'&&next.staticRevision===candidate.staticRevision&&
+            next.fromProgress===candidate.fromProgress&&next.witness.spline===candidate.witness.spline&&
+            next.witness.target===candidate.witness.target&&next.witness.collider===candidate.witness.collider&&
+            next.witness.alignment.revision===candidate.witness.alignment.revision&&
+            sameFrozenGeometryValues(next.witness.values,candidate.witness.values)&&
+            next.proposal.gap===candidate.proposal.gap&&
+            next.proposal.phases.every((p,i)=>{
+                const old=candidate.proposal.phases[i];
+                return !!old&&p.kind===old.kind&&p.seconds===old.seconds&&
+                    sameMovingPrimitiveSnapshot(p.shape,old.shape)&&
+                    sameFrozenGeometryValues([p.motion.pivot.x,p.motion.pivot.y,p.motion.pivot.z,
+                        p.motion.displacement.x,p.motion.displacement.y,p.motion.displacement.z,
+                        p.motion.axis.x,p.motion.axis.y,p.motion.axis.z,p.motion.angle],
+                    [old.motion.pivot.x,old.motion.pivot.y,old.motion.pivot.z,
+                        old.motion.displacement.x,old.motion.displacement.y,old.motion.displacement.z,
+                        old.motion.axis.x,old.motion.axis.y,old.motion.axis.z,old.motion.angle]);
+            });
     }
 
     /** Explicit shadow diagnostic; not called by update(), does not

@@ -1019,6 +1019,43 @@ try {
       // adapter/registry handoff independently of the native alignment stub.
       const originalCompiler=road.compileProgressFrozenFramePieces;
       const {splineProximityRegistry}=require(path.join(out,'Core','SplineProximity.js'));
+      // Q2g4a: actual native-shape adapter with mocked alignment only.
+      // Preparation cannot publish motion or write pose/progress.
+      const oldMethod=f.method,oldHeadway=f.enableHeadway;
+      f.method=AnimateMethod.Speed;f.enableHeadway=false;
+      splineProximityRegistry.remove(f);
+      assert.equal(f.captureMovingMotionProposal(.2,.1,.001).reason,'registered-start');
+      const live=f.physicalPrimitive();
+      splineProximityRegistry.setAnchoredPrimitive(f,live.anchor,live.primitive);
+      const beforeProposalRevision=splineProximityRegistry.staticRevision;
+      const moving=f.captureMovingMotionProposal(.2,.1,.001);
+      assert.equal(moving.status,'prepared',moving.reason);
+      assert.equal(moving.proposal.model,'position-then-rotation');
+      assert.equal(moving.proposal.phases.length,2);
+      assert.equal(moving.proposal.phases[0].motion.displacement.x,2);
+      assert.equal(moving.proposal.phases[1].motion.displacement.x,0);
+      assert.equal(moving.nativeCertified,false);
+      assert(Object.isFrozen(moving.proposal.phases[0].motion.pivot));
+      assert(f.isMovingMotionProposalCurrent(moving));
+      assert.equal(splineProximityRegistry.staticRevision,beforeProposalRevision);
+      assert.equal(splineProximityRegistry.getExplicitMotion(f),null);
+      assert.equal(f.target.worldPosition.x,0);assert.equal(f.currentProgress,0);
+      f.proximityPredictAgents=true;
+      assert.equal(f.captureMovingMotionProposal(.2,.1,.001).reason,'runtime-settings');
+      assert(!f.isMovingMotionProposalCurrent(moving));f.proximityPredictAgents=false;
+      assert(f.isMovingMotionProposalCurrent(moving));
+      body.size.x=2;body.worldBounds.halfExtents.x=1;
+      assert(!f.isMovingMotionProposalCurrent(moving));
+      assert.equal(f.captureMovingMotionProposal(.2,.1,.001).reason,'registered-geometry');
+      body.size.x=1;body.worldBounds.halfExtents.x=.5;
+      splineProximityRegistry.setAnchoredPrimitive(f,live.anchor,live.primitive);
+      assert(!f.isMovingMotionProposalCurrent(moving));
+      assert.equal(f.captureMovingMotionProposal(.2,0,.001).reason,'settings');
+      const stationaryProposal=f.captureMovingMotionProposal(0,.1,.001);
+      assert.equal(stationaryProposal.status,'prepared',stationaryProposal.reason);
+      assert.equal(stationaryProposal.proposal.phases.length,2);
+      splineProximityRegistry.remove(f);
+      f.method=oldMethod;f.enableHeadway=oldHeadway;
       const registryBefore=splineProximityRegistry.size;
       road.compileProgressFrozenFramePieces=(_from,_to,shape)=>({
         status:'bounded',reason:'proved',visited:1,pieces:[{
