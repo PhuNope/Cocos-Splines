@@ -88,8 +88,11 @@ async function applyKnotPlacement(operation,ids,options){
     if(knotEditBusy)throw new Error('Another knot edit is in progress.');
     knotEditBusy=true;
     try {
-        const info=await selectedSpline();
+        const groupMove=operation==='move';
+        const info=groupMove?await invokeScene('querySpline',options.rootUuid):await selectedSpline();
         if(!info?.found)throw new Error(info?.message||'Select a SplineContainer or Knot.');
+        if(groupMove&&(info.rootUuid!==options.rootUuid||info.dimension!==options.dimension))
+            throw new Error('The spline changed before the move could be saved.');
         const selectedIds=selectedKnotIds(info,ids);
         const edits=planKnotPositions(info.knots,selectedIds,operation,{...options,worldBasis:info.worldBasis},info.dimension);
         if(!edits.length)return {ok:true,changed:false,count:0,message:'Knots are already in place.'};
@@ -113,7 +116,8 @@ async function applyKnotPlacement(operation,ids,options){
         try{await invokeScene('refreshPreview',info.rootUuid);}
         catch(error){warning='Positions saved, but preview refresh failed: '+String(error);}
         return {ok:true,changed:true,count:edits.length,warning,
-            message:operation==='snap'?'Snapped '+edits.length+' knot(s) to grid.':
+            message:groupMove?'Moved '+edits.length+' knot(s).':
+                operation==='snap'?'Snapped '+edits.length+' knot(s) to grid.':
                 'Aligned '+edits.length+' knot(s) along '+options.axis.toUpperCase()+' ('+(options.space||'local')+').'};
     }finally{knotEditBusy=false;}
 }
@@ -425,6 +429,12 @@ const methods={
     async alignSelectedKnots(ids,axis,space='local'){
         try{return await applyKnotPlacement('align',ids,{axis,space});}
         catch(error){return alertError('align-selected-knots',error);}
+    },
+    async commitKnotMove(rootUuid,dimension,starts,delta){
+        try{
+            if(!Array.isArray(starts))throw new Error('Missing knot positions from the drag.');
+            return await applyKnotPlacement('move',starts.map(start=>start?.uuid),{rootUuid,dimension,starts,delta});
+        }catch(error){return alertError('commit-knot-move',error);}
     },
     async deleteKnotId(uuid){
         try {const s=await selectedSpline();

@@ -317,6 +317,11 @@
         "methods": [
           "alignSelectedKnots"
         ]
+      },
+      "commit-knot-move": {
+        "methods": [
+          "commitKnotMove"
+        ]
       }
     },
     "inspector": {

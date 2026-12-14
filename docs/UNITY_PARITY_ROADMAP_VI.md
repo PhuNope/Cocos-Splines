@@ -36,8 +36,9 @@
 ### Phase 2 — Spline Editor
 
 - [x] Phase 2.1: Knot mark/select, local grid snap, axis align và batch snapshot (chưa smoke test Editor).
-- [ ] Phase 2.2: interactive multi-knot drag, rotate/tangent native Undo/Redo, surface snapping.
+- [ ] Phase 2.2: xoay nhóm Knot, native Undo/Redo cho rotation/tangent, surface snapping và kiểm chứng Scene.
 - [x] Phase 2.2a: World-space alignment (3D + giới hạn mặt phẳng 2D), regression tests; chưa smoke test Editor.
+- [x] Phase 2.2b: kéo nhóm Knot trong Scene, preview và hủy thao tác. Đã kiểm thử tự động, còn smoke test Editor.
 
 Multi-select, Move/Rotate knots, kéo tangent trực tiếp, insert/split/join, snap grid/surface, align và Undo transaction. **Exit:** curve continuity, knot rotation, 2D/3D drag, undo.
 

@@ -7,7 +7,7 @@ function api(spline:SplineContainer):{g:any;g3:any;is2D:boolean}|null{
     const is2D=spline.dimension===1&&!!g2,g=is2D?g2:g3;
     return g?.beginColor&&g?.drawLine?{g,g3,is2D}:null;
 }
-function worldKnot(spline:SplineContainer,knot:SplineKnot):Vec3{
+export function worldKnot(spline:SplineContainer,knot:SplineKnot):Vec3{
     const p=knot.node.position.clone();
     if(spline.dimension===1)p.z=0;
     if(spline.dimension===2)p.y=0;
