@@ -3,7 +3,7 @@
  * Bound the two segment endpoint projections; every intermediate spine
  * point is covered by convexity. False means not excluded, not contact. */
 import type {ProximityCapsule,ProximityVec3 as V} from './SplineProximityShapes';
-import {angularProjectionTerms,projectionChange} from './SplineMovingProjection';
+import {angularProjectionTerms,spineProjectionRange} from './SplineMovingProjection';
 const add=(a:V,b:V):V=>({x:a.x+b.x,y:a.y+b.y,z:a.z+b.z});
 const sub=(a:V,b:V):V=>({x:a.x-b.x,y:a.y-b.y,z:a.z-b.z});
 const dot=(a:V,b:V)=>a.x*b.x+a.y*b.y+a.z*b.z;
@@ -28,10 +28,10 @@ function pointSegmentVector(p:V,a:V,b:V):V {
 export function movingCapsuleIntervalSeparated(a:AngularCapsule,b:AngularCapsule,
     relativeDelta:V,gap:number):boolean {
     const A=a.capsule,B=b.capsule,origin=A.a;
-    const ar=[sub(A.a,a.pivot),sub(A.b,a.pivot)],
-        br=[sub(B.a,b.pivot),sub(B.b,b.pivot)];
-    const ap=[sub(A.a,origin),sub(A.b,origin)],
-        bp=[sub(B.a,origin),sub(B.b,origin)];
+    const ar=[sub(A.a,a.pivot),sub(A.b,a.pivot)] as const,
+        br=[sub(B.a,b.pivot),sub(B.b,b.pivot)] as const;
+    const ap=[sub(A.a,origin),sub(A.b,origin)] as const,
+        bp=[sub(B.a,origin),sub(B.b,origin)] as const;
     const at=angularProjectionTerms(a.axis,a.halfAngle),bt=angularProjectionTerms(b.axis,b.halfAngle);
     const padding=1e-7*(1+norm(relativeDelta)+gap+A.radius+B.radius+
         [...ar,...br,...ap,...bp].reduce((s,v)=>s+norm(v),0));
@@ -39,16 +39,10 @@ export function movingCapsuleIntervalSeparated(a:AngularCapsule,b:AngularCapsule
         const length=norm(raw);
         if(length<=1e-8)return false;
         const n=mul(raw,1/length),d=dot(relativeDelta,n);
-        let amin=Infinity,amax=-Infinity,bmin=Infinity,bmax=-Infinity;
-        for(let i=0;i<2;i++){
-            const av=dot(ap[i],n),ae=projectionChange(ar[i],n,at);
-            const bv=dot(bp[i],n),be=projectionChange(br[i],n,bt);
-            amin=Math.min(amin,av-ae);amax=Math.max(amax,av+ae);
-            bmin=Math.min(bmin,bv-be);bmax=Math.max(bmax,bv+be);
-        }
-        amin+=Math.min(0,d);amax+=Math.max(0,d);
+        const a=spineProjectionRange(n,ap,ar,at),b=spineProjectionRange(n,bp,br,bt);
+        const amin=a.min+Math.min(0,d),amax=a.max+Math.max(0,d);
         const r=A.radius+B.radius+gap+padding;
-        return amin>bmax+r||bmin>amax+r;
+        return amin>b.max+r||b.min>amax+r;
     };
     const midA=mul(add(ap[0],ap[1]),.5),midB=mul(add(bp[0],bp[1]),.5);
     const u=sub(ap[1],ap[0]),v=sub(bp[1],bp[0]);

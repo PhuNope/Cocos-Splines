@@ -4,7 +4,7 @@
  * All axes tested are fixed WORLD axes over this interval.
  * Returning false means not excluded, NOT overlap. */
 import type {ProximityObb,ProximityVec3 as V} from './SplineProximityShapes';
-import {angularProjectionTerms,projectionChange,type AngularProjectionTerms} from './SplineMovingProjection';
+import {angularProjectionTerms,projectionChange,boxProjectionExtent,type AngularProjectionTerms} from './SplineMovingProjection';
 const sub=(a:V,b:V):V=>({x:a.x-b.x,y:a.y-b.y,z:a.z-b.z});
 const dot=(a:V,b:V)=>a.x*b.x+a.y*b.y+a.z*b.z;
 const mul=(a:V,k:number):V=>({x:a.x*k,y:a.y*k,z:a.z*k});
@@ -24,10 +24,6 @@ interface ProjectionTerms extends AngularProjectionTerms {
 function terms(b:AngularBox):ProjectionTerms {
     return {center:sub(b.box.center,b.pivot),axes:b.box.axes,half:b.box.half,
         ...angularProjectionTerms(b.axis,b.halfAngle)};
-}
-function extent(n:V,t:ProjectionTerms):number {
-    const bound=(v:V)=>Math.min(norm(v),Math.abs(dot(n,v))+projectionChange(v,n,t));
-    return t.half.x*bound(t.axes[0])+t.half.y*bound(t.axes[1])+t.half.z*bound(t.axes[2]);
 }
 /** A positive result proves one fixed separating projection throughout the
  * modeled interval (within ordinary bounded floating-point tolerance).
@@ -49,7 +45,7 @@ export function movingObbIntervalSeparated(a:AngularBox,b:AngularBox,relativeDel
         const n=mul(raw,1/length),travel=dot(relativeDelta,n);
         const midpoint=dot(difference,n)+travel/2;
         const uncertainty=Math.abs(travel)/2+projectionChange(A.center,n,A)+projectionChange(B.center,n,B);
-        return Math.abs(midpoint)>extent(n,A)+extent(n,B)+uncertainty+gap+padding;
+        return Math.abs(midpoint)>boxProjectionExtent(n,A.axes,A.half,A)+boxProjectionExtent(n,B.axes,B.half,B)+uncertainty+gap+padding;
     };
     for(const n of A.axes)if(separates(n))return true;
     for(const n of B.axes)if(separates(n))return true;
