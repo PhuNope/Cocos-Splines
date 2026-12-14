@@ -91,7 +91,7 @@ async function applyKnotPlacement(operation,ids,options){
         const info=await selectedSpline();
         if(!info?.found)throw new Error(info?.message||'Select a SplineContainer or Knot.');
         const selectedIds=selectedKnotIds(info,ids);
-        const edits=planKnotPositions(info.knots,selectedIds,operation,options,info.dimension);
+        const edits=planKnotPositions(info.knots,selectedIds,operation,{...options,worldBasis:info.worldBasis},info.dimension);
         if(!edits.length)return {ok:true,changed:false,count:0,message:'Knots are already in place.'};
         const applied=[];
         try{
@@ -101,7 +101,7 @@ async function applyKnotPlacement(operation,ids,options){
                 await writeKnotPosition(edit.uuid,edit.after);
             }
             // One native snapshot for the complete batch (not one per Knot).
-            await snapshot();
+            if(await Editor.Message.request('scene','snapshot')===false)throw new Error('Knot batch snapshot failed.');
         }catch(error){
             const rollbacks=await Promise.allSettled(applied.slice().reverse()
                 .map(edit=>writeKnotPosition(edit.uuid,edit.before)));
@@ -114,7 +114,7 @@ async function applyKnotPlacement(operation,ids,options){
         catch(error){warning='Positions saved, but preview refresh failed: '+String(error);}
         return {ok:true,changed:true,count:edits.length,warning,
             message:operation==='snap'?'Snapped '+edits.length+' knot(s) to grid.':
-                'Aligned '+edits.length+' knot(s) along '+options.axis.toUpperCase()+'.'};
+                'Aligned '+edits.length+' knot(s) along '+options.axis.toUpperCase()+' ('+(options.space||'local')+').'};
     }finally{knotEditBusy=false;}
 }
 const methods={
@@ -422,8 +422,8 @@ const methods={
         try{return await applyKnotPlacement('snap',ids,{step});}
         catch(error){return alertError('snap-selected-knots',error);}
     },
-    async alignSelectedKnots(ids,axis){
-        try{return await applyKnotPlacement('align',ids,{axis});}
+    async alignSelectedKnots(ids,axis,space='local'){
+        try{return await applyKnotPlacement('align',ids,{axis,space});}
         catch(error){return alertError('align-selected-knots',error);}
     },
     async deleteKnotId(uuid){

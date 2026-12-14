@@ -16,7 +16,7 @@ XY2D chỉ thao tác X/Y, giữ Z. XZ2D chỉ thao tác X/Z, giữ Y. 3D cho ph�
 
 - `Editor.Message.request('cocos-splines','select-knot-ids',uuids)`
 - `Editor.Message.request('cocos-splines','snap-selected-knots',uuids,gridStep)`
-- `Editor.Message.request('cocos-splines','align-selected-knots',uuids,'x'|'y'|'z')`
+- `Editor.Message.request('cocos-splines','align-selected-knots',uuids,'x'|'y'|'z', 'local'|'world')` (mặc định `local`).
 
 Khi không truyền `uuids`, Snap/Align dùng các Knot được chọn trong native Scene selection. Các UUID cung cấp phải thuộc một spline; ID lạ hoặc trùng lặp bị từ chối. Phép toán đặt lại thứ tự chọn theo Hierarchy để Anchor nhất quán.
 
@@ -29,3 +29,9 @@ Trước khi ghi, phép toán tính tất cả vị trí mới và kiểm tra đ
 ## Giới hạn
 
 Chưa có surface raycast/snap theo World, drag nhiều knots như một nhóm, hoặc chỉnh tangent/rotation hàng loạt trong Scene. Những tính năng này nằm ở Phase 2 tiếp theo. Không thay đổi cấu trúc dữ liệu scene và không xóa tangent handle nodes đã serialize.
+
+## Phase 2.2a — World-space alignment
+
+Chọn **Space → World** trong Batch Knot Tools, rồi chọn Axis và Align marked. Grid snap vẫn luôn Local. World alignment khớp tọa độ world trên trục chọn với Knot mốc. 3D giữ hai tọa độ world còn lại; XY2D/XZ2D giữ nguyên local depth và dùng dịch chuyển world ngắn nhất trong mặt phẳng spline. Trục world vuông góc với mặt phẳng 2D, hoặc world transform suy biến, bị từ chối trước khi ghi. Dùng toàn bộ linear basis của world matrix (kể cả parent rotation, non-uniform scale và shear), không thay đổi tangent, rotation hay schema serialize. AutoSmooth có thể tự tính lại theo vị trí mới.
+
+Các thay đổi vẫn lưu local Node.position qua một batch snapshot. Nếu snapshot bị Scene API từ chối, rollback các vị trí. Cần smoke test Creator 3.8.8: nested transforms, cả hai mặt phẳng 2D, no-op, Undo/Redo và save/reopen. Chưa hoàn thành multi-knot drag, surface snap hoặc native tangent/rotation Undo.

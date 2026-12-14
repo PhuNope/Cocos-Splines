@@ -25,6 +25,10 @@ function query(uuid){
     const {js}=require('cc');
     const containerIndex=root.components.findIndex(c=>js.getClassName(c)==='Splines.SplineContainer');
     const component=root.components[containerIndex];
+    // Linear columns of the full world matrix preserve parent rotation, scale
+    // and shear. Do not approximate with worldRotation/worldScale.
+    const m=root.worldMatrix;
+    const worldBasis=m?{x:{x:m.m00,y:m.m01,z:m.m02},y:{x:m.m04,y:m.m05,z:m.m06},z:{x:m.m08,y:m.m09,z:m.m10}}:undefined;
     const knots=[];
     for(const child of root.children){
         const i=child.components.findIndex(c=>js.getClassName(c)==='Splines.SplineKnot');
@@ -39,10 +43,10 @@ function query(uuid){
     let length=0,segments=0;
     if(component && typeof component.evaluateByDistance==='function') {
         try{length=component.length;segments=component.segmentCount;}
-        catch(err){return {found:true,rootUuid:root.uuid,rootName:root.name,parentUuid:root.parent?.uuid,containerIndex,knots,warning:String(err)};}
+        catch(err){return {found:true,rootUuid:root.uuid,rootName:root.name,parentUuid:root.parent?.uuid,containerIndex,dimension:component.dimension,worldBasis,knots,warning:String(err)};}
     }
     return {found:true,rootUuid:root.uuid,rootName:root.name,parentUuid:root.parent?.uuid,containerIndex,closed:component.closed,dimension:component.dimension,
-      reversed:component.reversed,length,segments,knots};
+      reversed:component.reversed,length,segments,worldBasis,knots};
 }
 function refreshPreview(uuid){
     const root=resolve(uuid);if(!root)return {ok:false,error:'Spline not found'};
