@@ -719,3 +719,9 @@ Trace viewer: `node docs/native-qa/view-route-trace.cjs TRACE.json > report.html
 Trace comparison: `node docs/native-qa/compare-route-traces.cjs BEFORE.json AFTER.json` (RO20). Descriptive equal-window deltas only; no native or performance verdict.
 
 Route diagnostics end-to-end: RO21 in [ROUTE_OPTIMIZATION_ACCEPTANCE.md](ROUTE_OPTIMIZATION_ACCEPTANCE.md) covers actual runtime exports through offline CLI analysis/view/comparison. Headless only; native NOT RUN.
+
+## Lane Mapping acceptance (LM01–LM10, NOT RUN)
+
+Use the standalone Traffic/LaneMappingExample.ts and PortableLaneMappingV32.json from Install Examples. Follow Traffic/LaneMappingSetup.md. On the actual candidate build, record Creator 3.8.8, Gizmos version, OS, device and operator; execute all ten cases. Save independent logs/notes/screenshots for each reported PASS/FAIL. For LM09, export the imported pristine five-root fixture as V32 in its original order before the round-trip and again after re-import; save both raw JSON files separately (identical bytes are permitted). Record V31 refusal, Undo/Redo and Console behavior separately in LM09 notes/evidence. Do not fabricate evidence or use CI logs as a native run.
+
+Create a manifest: `node docs/native-qa/review-lane-mapping.cjs init FULL_BUILD_SHA manifest.json`. Fill environment, cases and roundTrip.before/after with paths relative to the manifest folder; NOT RUN must have empty notes/evidence, BLOCKED needs notes. Review: `node docs/native-qa/review-lane-mapping.cjs review manifest.json result.json`. No output overwrite; exit 0 = REPORTED_READY_FOR_MANUAL_REVIEW, 1 = INCOMPLETE_OR_INCONSISTENT, 2 = malformed or I/O error. Review checks fixture parity and before/after V32 parity, path safety, bounded inputs and SHA-256; it cannot authenticate native origin or certify gameplay, visual continuity or release readiness. All ten native cases remain NOT RUN until performed.

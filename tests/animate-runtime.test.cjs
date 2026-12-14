@@ -2511,7 +2511,7 @@ try {
         assert.equal(tail.trafficQueuePosition,1);
         tail.cancelRouteNavigation();assert.equal(splineTrafficGate.waiting(lj,1),0);
         assert.equal(splineTrafficGate.count(lj,1),1);
-        tail.followRouteTo(laneDest,.60,true);tail.update(.25);
+        tail.followRouteTo(laneDest,.60,true);tail.play();tail.update(.25);
         assert(tail.isWaitingForTraffic);assert.equal(tail.trafficQueuePosition,1);
         lead.onDisable();assert.equal(splineTrafficGate.count(lj,1),0);
         tail.update(.25);assert.equal(tail.currentSpline,laneDest);

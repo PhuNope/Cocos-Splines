@@ -1,5 +1,7 @@
 # Unreleased — V2 quality and distribution readiness
 
+- Add LM01–LM10 offline native evidence review and V32 round-trip parity; correct merge cancellation regression playback lifecycle.
+
 - Add settled merge-peer capacity demo, optional colored markers and FIFO/cancellation/cleanup integration regression.
 
 - Install Lane Mapping runtime example, Portable V32 fixture and native acceptance checklist.
