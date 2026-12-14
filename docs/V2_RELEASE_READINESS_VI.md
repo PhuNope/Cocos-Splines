@@ -181,3 +181,5 @@ Q2e: Q2c CI 49219855054 PASS. Q2d CI 49220341059 failed old fallback-count expec
 Q2f: mixed rotating OBB/capsule directional interval exclusion, shared support/spine projection helpers and canonical reverse-order travel. Independent segment/AABB distance oracle, 144 seeded cases in both orders. Q2e CI 49234423128 regression in progress at review; new CI pending. Native NOT RUN; next staged explicit registry admission rather than automatic prediction of unknown simultaneous motion.
 
 Q2g1: Q2e/Q2f full CI PASS. New indexed explicit moving query and per-owner motion publication with geometry invalidation, separate broadphase maximum and query-local budget. All applicable models must share a caller-coordinated horizon; unmodeled obstacles static. No automatic SplineAnimate integration or simultaneous commit authority. New CI pending, native NOT RUN.
+
+Q2g2: explicit moving queries share existing frame rigid interval budget, with reservation/refund and fail-closed denial; moving telemetry and rolling profile. Q2g1 CI 49237594261 still running at review; new CI pending. No automatic horizon publication, native authority or total CPU cap. Native NOT RUN.

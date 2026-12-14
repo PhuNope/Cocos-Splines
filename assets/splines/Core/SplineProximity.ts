@@ -23,6 +23,13 @@ export interface RotatingProximityCounters {
 }
 const emptyRotating=():RotatingProximityCounters=>({candidates:0,segments:0,clear:0,contact:0,
     uncertain:0,budgetExhausted:0,fallback:0,intervals:0,queryBudgetFallback:0,meshWork:0});
+export interface MovingProximityCounters {
+    queries:number;clear:number;uncertain:number;budget:number;
+    candidates:number;movingCandidates:number;pairTests:number;
+    intervals:number;fallbackIntervals:number;fallbackCandidates:number;
+}
+const emptyMoving=():MovingProximityCounters=>({queries:0,clear:0,uncertain:0,budget:0,
+    candidates:0,movingCandidates:0,pairTests:0,intervals:0,fallbackIntervals:0,fallbackCandidates:0});
 export interface ProximityTelemetry {
     occupants:number;spatialCells:number;queries:number;fallbackQueries:number;
     lastCandidates:number;lastSegmentTests:number;lastSamplePoints:number;
@@ -33,6 +40,7 @@ export interface ProximityTelemetry {
     lastPredictedCandidates:number;lastPredictionSeconds:number;
     lastAcceleratedCandidates:number;lastRotationEnvelopeCandidates:number;
     lastRotating?:RotatingProximityCounters;totalRotating?:RotatingProximityCounters;
+    lastMoving?:MovingProximityCounters;totalMoving?:MovingProximityCounters;
 }
 export interface ProximityOccupant {
     position:ProximityPoint;radius:number;
@@ -573,6 +581,8 @@ export class SplineProximityRegistry {
     private _lastRotationEnvelopeCandidates=0;
     private _lastRotating=emptyRotating();
     private _totalRotating=emptyRotating();
+    private _lastMoving=emptyMoving();
+    private _totalMoving=emptyMoving();
     private _profileClock:(()=>number)|null=null;
     private _profileSession:SplineProximityProfileSession|null=null;
     private _lastPredictedCandidates=0;
@@ -622,6 +632,7 @@ export class SplineProximityRegistry {
             lastAcceleratedCandidates:this._lastAcceleratedCandidates,
             lastRotationEnvelopeCandidates:this._lastRotationEnvelopeCandidates,
             lastRotating:{...this._lastRotating},totalRotating:{...this._totalRotating},
+            lastMoving:{...this._lastMoving},totalMoving:{...this._totalMoving},
             totalSegmentTests:this._totalSegmentTests};
     }
     public set(owner:object,position:ProximityPoint,radius:number,bounds?:ProximityAabb):void{
@@ -1069,6 +1080,17 @@ export class SplineProximityRegistry {
         this._lastPredictionSeconds=predictionSeconds;
         this._lastAcceleratedCandidates=acceleratedCandidates;
         this._lastRotationEnvelopeCandidates=rotationCandidates;
+        this._lastMoving=emptyMoving();
+        const movingWork=report.movingShapeSweep;
+        if(movingWork){
+            const m=this._lastMoving;
+            m.queries=1;m[movingWork.status]=1;m.candidates=selected.size;
+            m.movingCandidates=movingWork.movingCandidates;m.pairTests=movingWork.pairTests;
+            m.intervals=movingWork.intervals;m.fallbackIntervals=movingWork.fallbackIntervals;
+            m.fallbackCandidates=movingWork.fallbackCandidates;
+            for(const key of Object.keys(m) as (keyof MovingProximityCounters)[])
+                this._totalMoving[key]+=m[key];
+        }
         this._lastRotating=metrics.rotating;
         for(const key of Object.keys(this._totalRotating) as (keyof RotatingProximityCounters)[])
             this._totalRotating[key]+=metrics.rotating[key];
@@ -1099,6 +1121,7 @@ export class SplineProximityRegistry {
         this._lastPredictedCandidates=0;this._lastPredictionSeconds=0;
         this._lastAcceleratedCandidates=0;this._lastRotationEnvelopeCandidates=0;
         this._lastRotating=emptyRotating();this._totalRotating=emptyRotating();
+        this._lastMoving=emptyMoving();this._totalMoving=emptyMoving();
         this._queries=0;this._fallbackQueries=0;this._totalCandidates=0;
         this._totalSegmentTests=0;this._totalTriangleTests=0;this._lastTriangleTests=0;
         this._lastBvhNodes=0;this._totalBvhNodes=0;this._lastCandidates=0;
@@ -1114,6 +1137,7 @@ export class SplineProximityRegistry {
 export interface FrameQueryBudgetLimits{
     readonly maxDispatches:number;
     readonly maxPairTests:number;
+    /** Shared rigid + explicit moving interval pool. */
     readonly maxRigidIntervals:number;
     readonly maxBroadphaseCells?:number;
     readonly maxBroadphaseCandidates?:number;
@@ -1126,6 +1150,8 @@ export interface FrameQueryBudgetSnapshot{
     readonly dispatches:number;
     readonly pairTests:number;
     readonly rigidIntervals:number;
+    /** Moving work is a subset of rigidIntervals, not an additional pool. */
+    readonly movingIntervals?:number;
     readonly remainingDispatches:number;
     readonly remainingPairTests:number;
     readonly remainingRigidIntervals:number;
@@ -1148,6 +1174,8 @@ export class SplineFrameQueryBudget{
     private dispatches=0;
     private pairTests=0;
     private rigidIntervals=0;
+    private movingIntervals=0;
+    private movingUsed=false;
     private denied=0;
     private failed=0;
     private closed=false;
@@ -1181,6 +1209,7 @@ export class SplineFrameQueryBudget{
     public snapshot():FrameQueryBudgetSnapshot{
         return Object.freeze({closed:this.closed,busy:this.busy,dispatches:this.dispatches,
             pairTests:this.pairTests,rigidIntervals:this.rigidIntervals,
+            ...(this.movingUsed?{movingIntervals:this.movingIntervals}:{}),
             remainingDispatches:this.caps.maxDispatches-this.dispatches,
             remainingPairTests:this.caps.maxPairTests-this.pairTests,
             remainingRigidIntervals:this.caps.maxRigidIntervals-this.rigidIntervals,
@@ -1234,6 +1263,41 @@ export class SplineFrameQueryBudget{
             if(!work||!Number.isInteger(work.intervals)||work.intervals<0||work.intervals>cap)
                 throw Error('Invalid shared rigid work report.');
             this.rigidIntervals-=cap-work.intervals;
+            if(r.broadphaseBudgetExhausted)this.broadphaseExhaustedQueries++;
+            return r;
+        }catch(e){this.failed++;throw e;}finally{this.busy=false;}
+    }
+    /** Explicit moving pairs share the existing rigid interval pool.
+     * Reservation before dispatch, refund only verified unused intervals.
+     * A denied session never queries the registry or invents an obstacle. */
+    public limitMovingPrimitive(owner:object,shape:ProximityPrimitive,motion:PrimitiveRigidMotion,
+        safetyGap:number,options:FrameRigidQueryOptions={}):ProximityPlan{
+        const requested=options.maxIntervals??MAX_MOVING_QUERY_INTERVALS;
+        if(!ownValid(owner)||!Number.isInteger(requested)||requested<0||requested>MAX_MOVING_QUERY_INTERVALS||
+            !finite(safetyGap)||safetyGap<0||safetyGap>100)throw Error('Invalid shared moving query.');
+        // Validate the complete model even for denied requests.
+        sweepMovingPrimitivePair(shape,motion,shape,motion,safetyGap,
+            {maxIntervals:0,fractionTolerance:options.fractionTolerance});
+        this.movingUsed=true;
+        const cap=Math.min(requested,this.caps.maxRigidIntervals-this.rigidIntervals);
+        if(this.closed||this.busy||this.dispatches>=this.caps.maxDispatches||cap===0){
+            this.denied++;
+            return Object.freeze({fraction:0,limited:true,stopped:true,obstacle:null,nearestWorldDistance:null,
+                movingShapeSweep:movingBudgetReport()});
+        }
+        this.busy=true;this.dispatches++;this.rigidIntervals+=cap;this.movingIntervals+=cap;
+        try{
+            const r=this.registry.limitMovingPrimitive(owner,shape,motion,safetyGap,
+                {...options,maxIntervals:cap},this.meter);
+            const w=r.movingShapeSweep;
+            if(!w||!['clear','uncertain','budget'].includes(w.status)||
+                ![w.intervals,w.pairTests,w.fallbackIntervals,w.fallbackCandidates,w.movingCandidates]
+                    .every(n=>Number.isSafeInteger(n)&&n>=0)||
+                w.intervals>cap||w.pairTests>w.intervals||w.fallbackIntervals>w.intervals||
+                w.fallbackCandidates>w.pairTests||w.movingCandidates>w.pairTests||
+                (w.status==='budget'&&(r.fraction!==0||r.obstacle!==null)))
+                throw Error('Invalid shared moving work report.');
+            this.rigidIntervals-=cap-w.intervals;this.movingIntervals-=cap-w.intervals;
             if(r.broadphaseBudgetExhausted)this.broadphaseExhaustedQueries++;
             return r;
         }catch(e){this.failed++;throw e;}finally{this.busy=false;}

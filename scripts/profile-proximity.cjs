@@ -101,6 +101,23 @@ try {
  assert(r.telemetry.lastRotating.meshWork>0&&r.telemetry.lastRotating.meshWork<=65536);
  assert(r.telemetry.lastRotating.intervals<=4096&&r.telemetry.lastRotating.segments<=1024);
  assert(r.telemetry.lastBvhNodes>0);
+ // Explicit moving pairs under a shared frame cap. Timings observational.
+ const explicit=new SplineProximityRegistry(),movingOwner={};
+ explicit.set(movingOwner,p(2),.2);
+ explicit.setExplicitMotion(movingOwner,{pivot:p(2),displacement:p(-2),axis:p(0,0,1),angle:0});
+ const sample=new SplineProximityProfileSession(64),frame=explicit.createFrameQueryBudget(
+     {maxDispatches:64,maxPairTests:64,maxRigidIntervals:16});
+ const ownShape={kind:'sphere',center:p(0),radius:.2},ownMotion={pivot:p(0),displacement:p(0),axis:p(0,0,1),angle:0};
+ let holds=0,dispatched=0;
+ for(let i=0;i<64;i++){
+     const start=performance.now(),q=frame.limitMovingPrimitive({i},ownShape,ownMotion,0);
+     if(q.movingShapeSweep.status==='budget')holds++;
+     else {dispatched++;sample.record(performance.now()-start,explicit.getTelemetry());}
+ }
+ assert.equal(dispatched,16);assert.equal(holds,48);
+ assert.equal(frame.snapshot().movingIntervals,16);
+ report.explicit_moving_64_shared_frame={...sample.summary(),occupants:explicit.size,
+     limited:true,fraction:0,frame:frame.snapshot(),holds,dispatched};
  const result={schema:'cocos-splines/proximity-profile/v1',
      environment:'node-headless-not-native-cocos',
      generatedAt:new Date().toISOString(),

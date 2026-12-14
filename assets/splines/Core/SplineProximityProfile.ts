@@ -3,7 +3,7 @@
  * measurement is desired. No hot-path timers, global hooks or allocations are
  * installed merely by importing this module.
  */
-import type {ProximityTelemetry,RotatingProximityCounters} from './SplineProximity';
+import type {ProximityTelemetry,RotatingProximityCounters,MovingProximityCounters} from './SplineProximity';
 
 export interface ProximityProfileLatency {
     minMs:number;meanMs:number;p50Ms:number;p95Ms:number;maxMs:number;
@@ -24,14 +24,17 @@ export interface ProximityProfileSummary {
     totalPredictedCandidates:number;
     maxVisitedCells:number;
     rotating:RotatingProximityCounters;
+    moving:MovingProximityCounters;
 }
 interface Reading {
     elapsedMs:number;occupants:number;candidates:number;segments:number;
     triangles:number;nodes:number;fallback:boolean;predicted:number;
-    predictionSeconds:number;visitedCells:number;rotating:RotatingProximityCounters;
+    predictionSeconds:number;visitedCells:number;rotating:RotatingProximityCounters;moving:MovingProximityCounters;
 }
 const valid=(n:number)=>Number.isFinite(n)&&n>=0;
 const emptyRotating=():RotatingProximityCounters=>({candidates:0,segments:0,clear:0,contact:0,uncertain:0,budgetExhausted:0,fallback:0,intervals:0,queryBudgetFallback:0,meshWork:0});
+const emptyMoving=():MovingProximityCounters=>({queries:0,clear:0,uncertain:0,budget:0,
+    candidates:0,movingCandidates:0,pairTests:0,intervals:0,fallbackIntervals:0,fallbackCandidates:0});
 const percentile=(sorted:readonly number[],quantile:number):number=>
     sorted.length?sorted[Math.min(sorted.length-1,Math.ceil(quantile*sorted.length)-1)]:0;
 const average=(values:readonly number[]):number=>
@@ -58,12 +61,18 @@ export class SplineProximityProfileSession {
             if(!Number.isSafeInteger(n)||n<0)throw Error('Invalid rotating profiling sample.');
             rotating[key]=n;
         }
+        const moving=emptyMoving();
+        if(telemetry.lastMoving)for(const key of Object.keys(moving) as (keyof MovingProximityCounters)[]){
+            const n=telemetry.lastMoving[key];
+            if(!Number.isSafeInteger(n)||n<0)throw Error('Invalid moving profiling sample.');
+            moving[key]=n;
+        }
         const sample:Reading={elapsedMs,occupants:telemetry.occupants,
             candidates:telemetry.lastCandidates,segments:telemetry.lastSegmentTests,
             triangles:telemetry.lastTriangleTests,nodes:telemetry.lastBvhNodes,
             fallback:telemetry.lastFallback,predicted:telemetry.lastPredictedCandidates,
             predictionSeconds:telemetry.lastPredictionSeconds,
-            visitedCells:telemetry.lastVisitedCells,rotating};
+            visitedCells:telemetry.lastVisitedCells,rotating,moving};
         if(this.readings.length<this.capacity)this.readings.push(sample);
         else this.readings[this.next]=sample;
         this.next=(this.next+1)%this.capacity;
@@ -81,7 +90,10 @@ export class SplineProximityProfileSession {
         const rotating=emptyRotating();
         for(const sample of samples)for(const key of Object.keys(rotating) as (keyof RotatingProximityCounters)[])
             rotating[key]+=sample.rotating[key];
-        return {samples:samples.length,capacity:this.capacity,rotating,
+        const moving=emptyMoving();
+        for(const sample of samples)for(const key of Object.keys(moving) as (keyof MovingProximityCounters)[])
+            moving[key]+=sample.moving[key];
+        return {samples:samples.length,capacity:this.capacity,rotating,moving,
             latency:{minMs:times[0]??0,meanMs:average(times),
                 p50Ms:percentile(times,.5),p95Ms:percentile(times,.95),
                 maxMs:times[times.length-1]??0},
