@@ -548,10 +548,42 @@ function planExplicitMoving(query:ExplicitMovingQuery,occupants:ReadonlyMap<obje
     }
     return finish(false);
 }
+export const MAX_MOVING_HORIZON_PARTICIPANTS=4096;
+export type MovingHorizonStatus='collecting'|'sealed'|'stale'|'closed';
+export interface MovingHorizonSnapshot{
+    readonly status:MovingHorizonStatus;
+    readonly seconds:number;
+    readonly participants:number;
+    readonly published:number;
+    readonly staticRevision:number;
+    readonly motionRevision:number;
+    readonly budget:FrameQueryBudgetSnapshot|null;
+}
+export type MovingHorizonQueryResult=
+    {readonly status:'queried';readonly fraction:number;readonly plan:ProximityPlan}|
+    {readonly status:'collecting'|'stale'|'closed'|'busy'|'not-participant';
+        readonly fraction:0;readonly plan:null};
+/** Caller owns the physical horizon, complete participant roster and pose
+ * commits. Queries use only the registered start geometry and published
+ * motion for that owner. Not an atomic simultaneous movement solver. */
+export interface MovingMotionHorizon{
+    publish(owner:object,motion:PrimitiveRigidMotion):boolean;
+    seal():boolean;
+    limit(owner:object,safetyGap:number,options?:FrameRigidQueryOptions):MovingHorizonQueryResult;
+    snapshot():MovingHorizonSnapshot;
+    close():MovingHorizonSnapshot;
+}
 export class SplineProximityRegistry {
     private readonly occupants=new Map<object,ProximityOccupant>();
     private readonly explicitMotions=new Map<object,PrimitiveRigidMotion>();
     private readonly explicitMotionMargins=new SplineOwnerMaximum();
+    private _explicitMotionRevision=0;
+    private activeMovingHorizon:object|null=null;
+    private touchExplicitMotionRevision():void{
+        this._explicitMotionRevision=(this._explicitMotionRevision+1)%Number.MAX_SAFE_INTEGER;
+    }
+    /** Changes to explicit models only. Inferred velocity remains independent. */
+    public get explicitMotionRevision():number{return this._explicitMotionRevision;}
     /** Explicit caller-owned frame scope. All participants must share
      * the same session; ordinary registry calls are not charged. */
     public createFrameQueryBudget(limits:FrameQueryBudgetLimits,options:FrameQueryBudgetOptions={}):SplineFrameQueryBudget{
@@ -829,6 +861,10 @@ export class SplineProximityRegistry {
      * window; no inferred velocity, mesh deformation or native authority.
      * Any subsequent geometry publication invalidates this contract. */
     public setExplicitMotion(owner:object,motion:PrimitiveRigidMotion):boolean{
+        if(this.activeMovingHorizon)throw Error('Explicit motion horizon owns publication.');
+        return this.publishExplicitMotion(owner,motion);
+    }
+    private publishExplicitMotion(owner:object,motion:PrimitiveRigidMotion):boolean{
         if(!ownValid(owner))throw Error('Invalid explicit motion owner.');
         const state=this.occupants.get(owner);
         if(!state)return false;
@@ -843,6 +879,7 @@ export class SplineProximityRegistry {
         if(!finite(margin))throw Error('Invalid explicit motion margin.');
         this.explicitMotions.set(owner,copy);
         this.explicitMotionMargins.set(owner,margin);
+        this.touchExplicitMotionRevision();
         return true;
     }
     public getExplicitMotion(owner:object):PrimitiveRigidMotion|null{
@@ -850,13 +887,95 @@ export class SplineProximityRegistry {
         return model?copyMotion(model):null;
     }
     public clearExplicitMotion(owner:object):void{
-        this.explicitMotions.delete(owner);this.explicitMotionMargins.remove(owner);
+        if(this.explicitMotions.delete(owner))this.touchExplicitMotionRevision();
+        this.explicitMotionMargins.remove(owner);
+    }
+    /** Exclusive caller-owned horizon. No old unscoped models are imported.
+     * Geometry publication is forbidden by contract between open and close:
+     * an observed mutation invalidates the whole horizon, even a no-op set.
+     * Unlisted occupants are assumed stationary. Seal requires the entire
+     * roster, including explicitly stationary participants. */
+    public openMovingHorizon(seconds:number,participants:readonly object[],
+        limits?:FrameQueryBudgetLimits):MovingMotionHorizon{
+        if(this.activeMovingHorizon||this.explicitMotions.size)
+            throw Error('Existing explicit motions must be closed or cleared before opening a horizon.');
+        if(!finite(seconds)||seconds<=0||seconds>1||!Array.isArray(participants)||
+            participants.length<1||participants.length>MAX_MOVING_HORIZON_PARTICIPANTS)
+            throw Error('Invalid moving horizon duration or roster.');
+        const roster=new Set<object>();
+        for(const id of participants){
+            const state=this.occupants.get(id);
+            if(!ownValid(id)||roster.has(id)||!state||state.bounds||state.mesh)
+                throw Error('Invalid moving horizon participant.');
+            roster.add(id);
+        }
+        const budget=limits===undefined?null:this.createFrameQueryBudget(limits);
+        const token={},startRevision=this.staticRevision;
+        let expectedMotionRevision=this.explicitMotionRevision,closed=false,sealed=false,busy=false;
+        const published=new Set<object>();
+        this.activeMovingHorizon=token;
+        const status=():MovingHorizonStatus=>closed?'closed':
+            this.activeMovingHorizon!==token||this.staticRevision!==startRevision||
+            this.explicitMotionRevision!==expectedMotionRevision?'stale':sealed?'sealed':'collecting';
+        const snapshot=():MovingHorizonSnapshot=>Object.freeze({status:status(),seconds,
+            participants:roster.size,published:published.size,staticRevision:startRevision,
+            motionRevision:expectedMotionRevision,budget:budget?.snapshot()??null});
+        const hold=(s:'collecting'|'stale'|'closed'|'busy'|'not-participant'):MovingHorizonQueryResult=>
+            Object.freeze({status:s,fraction:0,plan:null});
+        const handle:MovingMotionHorizon={
+            publish:(owner,motion)=>{
+                if(busy||status()!=='collecting'||!roster.has(owner))return false;
+                if(!this.publishExplicitMotion(owner,motion))return false;
+                published.add(owner);expectedMotionRevision=this.explicitMotionRevision;
+                return true;
+            },
+            seal:()=>{
+                const s=status();
+                if(busy||s==='stale'||s==='closed'||published.size!==roster.size)return false;
+                sealed=true;return true;
+            },
+            limit:(owner,safetyGap,options={})=>{
+                if(busy)return hold('busy');
+                const s=status();
+                if(s!=='sealed')return hold(s);
+                if(!roster.has(owner))return hold('not-participant');
+                const state=this.occupants.get(owner),motion=this.explicitMotions.get(owner);
+                if(!state||!motion)return hold('stale');
+                busy=true;
+                try{
+                    const shape=occupantPrimitive(state);
+                    const plan=budget?budget.limitMovingPrimitive(owner,shape,motion,safetyGap,options,token):
+                        this.limitMovingPrimitive(owner,shape,motion,safetyGap,options,undefined,token);
+                    // Injected profiling clocks may run user code. Never
+                    // expose a clearance computed across a changed snapshot.
+                    if(status()!=='sealed')return hold('stale');
+                    return Object.freeze({status:'queried' as const,fraction:plan.fraction,plan});
+                }finally{busy=false;}
+            },
+            snapshot,
+            close:()=>{
+                if(busy)throw Error('Cannot close a busy moving horizon.');
+                if(!closed){
+                    closed=true;
+                    if(this.activeMovingHorizon===token){
+                        for(const id of published)this.clearExplicitMotion(id);
+                        this.activeMovingHorizon=null;
+                    }
+                    budget?.close();
+                }
+                return snapshot();
+            }
+        };
+        return Object.freeze(handle);
     }
     /** Indexed admission for one explicit common-fraction moving pair
      * model per occupant. Unmodeled occupants are static. No mutation or
      * reservation: caller must coordinate a shared horizon and commits. */
     public limitMovingPrimitive(owner:object,shape:ProximityPrimitive,motion:PrimitiveRigidMotion,
-        safetyGap:number,options:{maxIntervals?:number;fractionTolerance?:number}={},meter?:SpatialWorkMeter):ProximityPlan{
+        safetyGap:number,options:{maxIntervals?:number;fractionTolerance?:number}={},meter?:SpatialWorkMeter,
+        horizonToken?:object):ProximityPlan{
+        if(this.activeMovingHorizon!== (horizonToken??null))
+            throw Error('Moving query requires the active horizon handle.');
         const maxIntervals=options.maxIntervals??MAX_MOVING_QUERY_INTERVALS,
             fractionTolerance=options.fractionTolerance??1e-3;
         if(!Number.isInteger(maxIntervals)||maxIntervals<0||maxIntervals>MAX_MOVING_QUERY_INTERVALS)
@@ -1116,6 +1235,7 @@ export class SplineProximityRegistry {
     public clear():void{
         this.touchStaticRevision();
         this.occupants.clear();this.index.clear();
+        if(this.explicitMotions.size)this.touchExplicitMotionRevision();
         this.explicitMotions.clear();this.explicitMotionMargins.clear();
         this.radii.clear();this.speeds.clear();this.accelerations.clear();this.pivotOffsets.clear();
         this._lastPredictedCandidates=0;this._lastPredictionSeconds=0;
@@ -1271,7 +1391,7 @@ export class SplineFrameQueryBudget{
      * Reservation before dispatch, refund only verified unused intervals.
      * A denied session never queries the registry or invents an obstacle. */
     public limitMovingPrimitive(owner:object,shape:ProximityPrimitive,motion:PrimitiveRigidMotion,
-        safetyGap:number,options:FrameRigidQueryOptions={}):ProximityPlan{
+        safetyGap:number,options:FrameRigidQueryOptions={},horizonToken?:object):ProximityPlan{
         const requested=options.maxIntervals??MAX_MOVING_QUERY_INTERVALS;
         if(!ownValid(owner)||!Number.isInteger(requested)||requested<0||requested>MAX_MOVING_QUERY_INTERVALS||
             !finite(safetyGap)||safetyGap<0||safetyGap>100)throw Error('Invalid shared moving query.');
@@ -1288,7 +1408,7 @@ export class SplineFrameQueryBudget{
         this.busy=true;this.dispatches++;this.rigidIntervals+=cap;this.movingIntervals+=cap;
         try{
             const r=this.registry.limitMovingPrimitive(owner,shape,motion,safetyGap,
-                {...options,maxIntervals:cap},this.meter);
+                {...options,maxIntervals:cap},this.meter,horizonToken);
             const w=r.movingShapeSweep;
             if(!w||!['clear','uncertain','budget'].includes(w.status)||
                 ![w.intervals,w.pairTests,w.fallbackIntervals,w.fallbackCandidates,w.movingCandidates]
