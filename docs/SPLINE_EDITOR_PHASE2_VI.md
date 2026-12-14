@@ -28,10 +28,20 @@ Trước khi ghi, phép toán tính tất cả vị trí mới và kiểm tra đ
 
 ## Giới hạn
 
-Chưa có surface raycast/snap theo World, drag nhiều knots như một nhóm, hoặc chỉnh tangent/rotation hàng loạt trong Scene. Những tính năng này nằm ở Phase 2 tiếp theo. Không thay đổi cấu trúc dữ liệu scene và không xóa tangent handle nodes đã serialize.
+Surface snapping và chỉnh tangent/rotation hàng loạt vẫn nằm trong Phase 2. Những tính năng này nằm ở Phase 2 tiếp theo. Không thay đổi cấu trúc dữ liệu scene và không xóa tangent handle nodes đã serialize.
 
 ## Phase 2.2a — World-space alignment
 
 Chọn **Space → World** trong Batch Knot Tools, rồi chọn Axis và Align marked. Grid snap vẫn luôn Local. World alignment khớp tọa độ world trên trục chọn với Knot mốc. 3D giữ hai tọa độ world còn lại; XY2D/XZ2D giữ nguyên local depth và dùng dịch chuyển world ngắn nhất trong mặt phẳng spline. Trục world vuông góc với mặt phẳng 2D, hoặc world transform suy biến, bị từ chối trước khi ghi. Dùng toàn bộ linear basis của world matrix (kể cả parent rotation, non-uniform scale và shear), không thay đổi tangent, rotation hay schema serialize. AutoSmooth có thể tự tính lại theo vị trí mới.
 
-Các thay đổi vẫn lưu local Node.position qua một batch snapshot. Nếu snapshot bị Scene API từ chối, rollback các vị trí. Cần smoke test Creator 3.8.8: nested transforms, cả hai mặt phẳng 2D, no-op, Undo/Redo và save/reopen. Chưa hoàn thành multi-knot drag, surface snap hoặc native tangent/rotation Undo.
+Các thay đổi vẫn lưu local Node.position qua một batch snapshot. Nếu snapshot bị Scene API từ chối, rollback các vị trí. Cần smoke test Creator 3.8.8: nested transforms, cả hai mặt phẳng 2D, no-op, Undo/Redo và save/reopen.
+
+## Phase 2.2b — Kéo nhóm Knot trong Scene
+
+Chọn từ hai Knot đang bật thuộc cùng một spline trong Hierarchy, hoặc đánh dấu chúng trong **SplineContainer Inspector → Batch Knot Tools** rồi chọn **Select in Scene**. Knot đầu tiên theo thứ tự Hierarchy đặt vị trí tay nắm Move của nhóm.
+
+- Với spline 3D, kéo một trục hoặc một ô mặt phẳng của tay nắm.
+- Với XY2D và XZ2D, kéo điểm màu vàng. Dịch chuyển được chiếu lên mặt phẳng spline để giữ độ sâu local của từng Knot.
+- Thả chuột để lưu vị trí cả nhóm. Nhấn **Esc** để trả các Knot về vị trí ban đầu.
+
+Mỗi Knot nhận cùng độ dịch chuyển local, giúp giữ khoảng cách tương đối giữa chúng. Khi thả chuột, extension gửi một batch cập nhật vị trí tới Scene. Kiểm thử tự động xác nhận một snapshot cho batch thành công và khôi phục vị trí nếu ghi lỗi. Smoke test trên Creator 3.8.8 vẫn cần xác nhận picking, Esc, Undo/Redo và lưu rồi mở lại Scene.

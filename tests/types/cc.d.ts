@@ -35,13 +35,13 @@ declare module 'cc' {
         static fromEuler(out:Quat,x:number,y:number,z:number):Quat;
     }
     export class Mat4 {
-        m00:number;m01:number;m02:number;m04:number;m05:number;m06:number;m08:number;m09:number;m10:number;m12:number;m13:number;m14:number;
+        m00:number;m01:number;m02:number;m04:number;m05:number;m06:number;m08:number;m09:number;m10:number;m12:number;m13:number;m14:number;m15:number;
         static invert(out:Mat4,a:Mat4):Mat4;
     }
     export class Node {
         constructor(name?:string);
         parent:Node|null;worldPosition:Vec3;
-        uuid:string;name:string;isValid:boolean;children:Node[];position:Vec3;rotation:Quat;scale:Vec3;worldMatrix:Mat4;worldRotation:Quat;
+        uuid:string;name:string;isValid:boolean;activeInHierarchy:boolean;children:Node[];position:Vec3;rotation:Quat;scale:Vec3;worldMatrix:Mat4;worldRotation:Quat;
         getComponent<T>(c:new (...args:any[])=>T):T|null;
         setPosition(v:Vec3):void;setWorldPosition(v:Vec3):void;setWorldRotation(v:Quat):void;setParent(n:Node|null):void;removeFromParent():void;setScale(v:Vec3):void;
         emit(event:string,payload?:any):void;

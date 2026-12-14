@@ -2,6 +2,7 @@ import { Vec3, Quat } from 'cc';
 import type { SplineKnot } from '../Core/SplineKnot';
 import type { SplineContainer } from '../Core/SplineContainer';
 import { drawSplineCurve, drawSplineKnot } from './SplineContainerGizmos';
+import { changeGroupMove, groupMoveHandles } from './SplineKnotGroupMove';
 
 interface Before {
     mode:number;
@@ -19,6 +20,8 @@ export class SplineKnotGizmos{
     onGizmoHandles():any[]{
         const spline=this.spline();
         if(!spline||spline.count<2)return [];
+        const groupHandles = groupMoveHandles(this.component, spline);
+        if (groupHandles) return groupHandles;
         const g2=(globalThis as any).Gizmos2D,g3=(globalThis as any).Gizmos3D;
         const g=spline.dimension===1&&g2?g2:g3;
         if(!g?.move)return [];
@@ -39,7 +42,8 @@ export class SplineKnotGizmos{
             drawSplineCurve(spline,true);
         drawSplineKnot(spline,this.component,true);
     }
-    onGizmoChanged(_property:string,phase:string):void{
+    onGizmoChanged(property:string,phase:string):void{
+        if (changeGroupMove(this.component, this.spline(), property, phase)) return;
         const k=this.component;
         if(phase==='begin'){
             this.before={mode:k.mode,inTangent:k.tangentIn.clone(),outTangent:k.tangentOut.clone(),

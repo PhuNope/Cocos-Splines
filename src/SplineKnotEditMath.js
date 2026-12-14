@@ -77,6 +77,7 @@ function worldAlignment(basis,axis,axes){
 function planKnotPositions(knots,ids,operation,options={},dimension=0){
     const selected=validatedKnots(knots,ids);
     const axes=dimensionAxes(dimension);
+    if(operation==='move')return planGroupMove(selected,axes,options);
     if(operation!=='snap'&&operation!=='align')throw new Error('Unknown knot operation.');
     if(operation==='snap')gridStep(options.step);
     const space=options.space===undefined?'local':options.space;
@@ -94,5 +95,18 @@ function planKnotPositions(knots,ids,operation,options={},dimension=0){
         const changed=AXES.some(axis=>Math.abs(next[axis]-old[axis])>1e-10);
         return {uuid:knot.uuid,before:old,after:next,changed};
     }).filter(item=>item.changed);
+}
+function planGroupMove(knots,axes,{starts,delta}){
+    if(knots.length<2||!validPoint(delta))throw new Error('Select at least two knots and provide a finite displacement.');
+    const originals=new Map(starts.map(start=>[start.uuid,start.position]));
+    return knots.flatMap(({uuid,position:before})=>{
+        const original=originals.get(uuid);
+        if(!validPoint(original)||AXES.some(axis=>original[axis]!==before[axis]))
+            throw new Error('Knot positions changed before the move could be saved.');
+        const after={...before};
+        for(const axis of axes)after[axis]+=delta[axis];
+        if(!validPoint(after))throw new Error('The knot move produces invalid positions.');
+        return AXES.some(axis=>after[axis]!==before[axis])?[{uuid,before,after}]:[];
+    });
 }
 module.exports={dimensionAxes,gridStep,validatedKnots,planKnotPositions};

@@ -49,6 +49,7 @@ assert.throws(()=>math.planKnotPositions(raw,['a','b'],'align',{axis:'x',space:'
 assert.equal(math.planKnotPositions(raw,['a'],'align',worldOptions,0).length,0);
 const state=raw.map(k=>({uuid:k.uuid,name:k.uuid,mode:4,position:clone(k.position)}));
 let current=['root'],records=[],snapshots=0,refreshes=0,failedUuid=null,dimension=1,failSnapshot=false;
+let lastQuery;
 global.Editor={
  Selection:{
   getSelected(){return [...current];},
@@ -58,9 +59,11 @@ global.Editor={
  Message:{request:async (channel,method,payload)=>{
   if(channel!=='scene')throw new Error('Unexpected channel');
   if(method==='execute-scene-script'){
-   if(payload.method==='querySpline')return {
-     found:true,rootUuid:'root',dimension,worldBasis:basis,knots:state.map(k=>({...k,position:clone(k.position)})),
-   };
+   if(payload.method==='querySpline'){
+    lastQuery=payload.args[0];
+    return {found:true,rootUuid:'root',dimension,worldBasis:basis,
+     knots:state.map(k=>({...k,position:clone(k.position)}))};
+   }
    if(payload.method==='refreshPreview'){refreshes++;return {ok:true};}
    throw new Error('Unexpected method '+payload.method);
   }
@@ -128,11 +131,38 @@ const methods=require(path.join(__dirname,'../dist/main.js')).methods;
  close(coord(state[1].position,basis,'y'),coord(prior[1],basis,'y'));
  r=await methods.alignSelectedKnots(['a','b'],'x','world');
  assert(r.ok);assert.equal(r.changed,false);assert.equal(snapshots,oldSnapshots+1);
+ // Drag commits use the captured root rather than reading the current selection.
+ current=['foreign'];dimension=1;
+ const getStarts=()=>state.map(({uuid,position})=>({uuid,position:clone(position)}));
+ const starts=getStarts();
+ const moveSnapshots=snapshots;
+ const moveRefreshes=refreshes;
+ const delta={x:2,y:-3,z:5};
+ failedUuid='b';
+ r=await methods.commitKnotMove('root',1,starts,delta);
+ assert.equal(r.ok,false);
+ assert.deepEqual(getStarts(),starts);
+ assert.equal(snapshots,moveSnapshots);
+ r=await methods.commitKnotMove('root',1,starts,delta);
+ assert(r.ok,r.error);assert.equal(r.count,3);
+ assert.equal(lastQuery,'root');
+ assert.equal(snapshots,moveSnapshots+1);
+ assert.equal(refreshes,moveRefreshes+1);
+ assert.deepEqual(state.map(k=>k.position),starts.map(({position:p})=>({x:p.x+2,y:p.y-3,z:p.z})));
+ const writesAfterMove=records.length;
+ r=await methods.commitKnotMove('root',1,starts,delta);
+ assert.equal(r.ok,false,'Stale drag replay cannot move the group twice');
+ r=await methods.commitKnotMove('root',2,getStarts(),delta);
+ assert.equal(r.ok,false,'Changing spline dimension invalidates the drag');
+ r=await methods.commitKnotMove('root',1,getStarts(),{x:0,y:0,z:5});
+ assert(r.ok,r.error);assert.equal(r.changed,false);
+ assert.equal(records.length,writesAfterMove);
+ assert.equal(snapshots,moveSnapshots+1);
  const inspector=require(path.join(__dirname,'../dist/contributions/inspector/Container.js'));
  for(const marker of ['spl-mark-all','spl-mark-none','spl-select-marked','spl-grid-step','spl-snap-marked','spl-align-axis','spl-align-space','spl-align-marked'])
   assert(inspector.template.includes(marker),'Missing batch Inspector control '+marker);
  const pkg=require('../package.json');
- for(const msg of ['select-knot-ids','snap-selected-knots','align-selected-knots'])
+ for(const msg of ['select-knot-ids','snap-selected-knots','align-selected-knots','commit-knot-move'])
   assert(pkg.contributions.messages[msg],'Missing manifest message '+msg);
  console.log('PHASE 2 KNOT EDIT PASS: multi-select, 2D grid, alignment, one snapshot, validation, no-op and rollback.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

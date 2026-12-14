@@ -1,6 +1,8 @@
 import { _decorator, Component, Enum, Vec3, Node, Quat } from 'cc';
 import { registerGizmos } from 'db://cocos-gizmos/RegisterGizmos';
 import { SplineKnotGizmos } from '../Editor/SplineKnotGizmos';
+import { cancelGroupMove, previewGroupMove } from '../Editor/SplineKnotGroupMove';
+import { worldKnot } from '../Editor/SplineContainerGizmos';
 const { ccclass, property, menu, executeInEditMode } = _decorator;
 
 /** Values equal UnityEngine.Splines.TangentMode. */
@@ -43,6 +45,14 @@ export class SplineKnot extends Component {
         return !!((this.tangentInHandle&&this.tangentInHandle.isValid)||
                   (this.tangentOutHandle&&this.tangentOutHandle.isValid));
     }
+    /** Cocos-Gizmos reads this port as the world-space group move handle. */
+    get editorGroupPosition():Vec3 {
+        const spline = this.editorSpline();
+        return spline ? worldKnot(spline, this) : this.node.position.clone();
+    }
+    set editorGroupPosition(value:Vec3) { previewGroupMove(this, value); }
+    protected onDisable():void { cancelGroupMove(this); }
+
     /** Read and write editor-only world orientation without duplicate serialized state. */
     get editorWorldEuler():Vec3 {return Quat.toEuler(new Vec3(),this.node.worldRotation);}
     set editorWorldEuler(euler:Vec3) {
