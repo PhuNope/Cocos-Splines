@@ -1065,6 +1065,34 @@ try {
       const stationaryProposal=f.captureMovingMotionProposal(0,.1,.001);
       assert.equal(stationaryProposal.status,'prepared',stationaryProposal.reason);
       assert.equal(stationaryProposal.proposal.phases.length,2);
+      const commitCaps={maxDispatches:4,maxPairTests:32,maxRigidIntervals:256,maxBroadphaseCells:8192,maxBroadphaseCandidates:2048};
+      const liveWriter={
+        isContextCurrent:()=>f.target.isValid&&f.currentProgress===0,
+        read(owner){
+          assert.equal(owner,f);
+          return {position:f.target.worldPosition,rotation:f.target.worldRotation,shape:f.physicalPrimitive().primitive};
+        },
+        writePosition(owner,p){
+          assert.equal(owner,f);
+          const value=new Vec3(p.x,p.y,p.z);
+          f.target.setWorldPosition(value);body.worldBounds.center=value;
+          f.target.worldMatrix=identity(p.x);
+        },
+        writeRotation(owner,q){
+          assert.equal(owner,f);f.target.setWorldRotation(new Quat(q.x,q.y,q.z,q.w));
+        },
+      };
+      const commitProposal=f.captureMovingMotionProposal(.2,.1,.001);
+      assert.equal(commitProposal.status,'prepared',commitProposal.reason);
+      const beforeCommitRevision=splineProximityRegistry.staticRevision;
+      const written=SplineAnimate.commitMovingMotionWriteOrder([commitProposal],commitCaps,liveWriter);
+      assert.equal(written.status,'committed',written.reason);
+      assert.equal(written.verified,2);
+      assert.equal(f.target.worldPosition.x,2);
+      assert.equal(f.currentProgress,0,'External scheduler owns progress reconciliation');
+      assert.equal(splineProximityRegistry.staticRevision,beforeCommitRevision);
+      assert.equal(SplineAnimate.commitMovingMotionWriteOrder([commitProposal],commitCaps,liveWriter).status,'held');
+      liveWriter.writePosition(f,new Vec3());
       splineProximityRegistry.remove(f);
       f.method=oldMethod;f.enableHeadway=oldHeadway;
       const registryBefore=splineProximityRegistry.size;

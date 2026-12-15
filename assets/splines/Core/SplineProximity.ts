@@ -584,6 +584,7 @@ export class SplineProximityRegistry {
     }
     /** Changes to explicit models only. Inferred velocity remains independent. */
     public get explicitMotionRevision():number{return this._explicitMotionRevision;}
+    public get hasActiveMovingHorizon():boolean{return this.activeMovingHorizon!==null;}
     /** Explicit caller-owned frame scope. All participants must share
      * the same session; ordinary registry calls are not charged. */
     public createFrameQueryBudget(limits:FrameQueryBudgetLimits,options:FrameQueryBudgetOptions={}):SplineFrameQueryBudget{

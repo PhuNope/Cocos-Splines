@@ -1857,8 +1857,11 @@ const methods=require(path.resolve(__dirname,'../dist/main.js')).methods;
   const exampleMap28=createPortableAssetMapping(example28);exampleMap28.entries.find(e=>e.type==='cc.Mesh').targetUuid=onlyMesh28.uuid;exampleMap28.entries.find(e=>e.type==='cc.Material').targetUuid=onlyMaterial28.uuid;
   const mappedExample28=remapPortableAuthoringAssets(example28,JSON.stringify(exampleMap28)).model;
   assert.deepEqual(collectPortableAssetReferences(mappedExample28).map(r=>r.uuid).sort(),[onlyMesh28.uuid,onlyMaterial28.uuid].sort());
-  const exampleFiles=require('../src/SplineExampleInstaller').EXAMPLE_FILES;
-  for(const name of ['PortableBenderV28.json','PortableBenderV28Setup.md'])assert(exampleFiles.some(([relative])=>relative==='ObjectBender/'+name));
+  const {EXAMPLE_FILES:exampleFiles,groupedExamplePath}=require('../src/SplineExampleInstaller');
+  for(const name of ['PortableBenderV28.json','PortableBenderV28Setup.md']){
+    const source='ObjectBender/'+name;
+    assert(exampleFiles.some(([target,path])=>target===groupedExamplePath(source)&&path==='examples/installable/'+source));
+  }
   assert(require('node:fs').readFileSync(path.resolve(__dirname,'../dist/contributions/inspector/Container.js'),'utf8').includes('schema>=3?schema:schema===2'));
   for(const selector of ['spl-native-json','spl-native-json-import','spl-native-json-export','spl-author-json','spl-author-json-import','spl-author-json-export','spl-author-group-json','spl-author-group-import','spl-author-group-export','spl-author-group-components','spl-author-group-mapping','spl-author-group-check-assets'])
     assert(panel.template.includes(selector),'Inspector missing JSON control '+selector);

@@ -19,6 +19,7 @@ import {laneLateralOffset,laneChangeOffset,buildLaneSweepSampler,planActiveLaneT
 import {splineProximityRegistry,MAX_PRIMITIVE_PAIR_TESTS} from '../Core/SplineProximity';
 import {compileMovingRuntimeProposal,sameMovingPrimitiveSnapshot} from '../Core/SplineMovingRuntimeProposal';
 import {inspectMovingRuntimeGroup,inspectMovingRuntimeWriteOrder} from '../Core/SplineMovingRuntimeAdmission';
+import {commitMovingRuntimeWriteOrder,type MovingRuntimeWriter,type MovingRuntimeCommitOptions} from '../Core/SplineMovingRuntimeCommit';
 import type {FrameQueryBudgetLimits} from '../Core/SplineProximity';
 import {measuredPredictionAngularSpeed,measuredPredictionAngularVelocity,validPredictionAcceleration} from '../Core/SplineProximityPrediction';
 import {colliderProximityRadius,colliderWorldObb,colliderWorldCapsule,uniformColliderParentMatrix,rigidBoxProximityRadius,rigidCapsuleProximityRadius,type ColliderWorldBounds} from '../Core/SplineColliderBounds';
@@ -2979,6 +2980,18 @@ export class SplineAnimate extends Component {
             return {owner:c.owner,proposal:c.proposal,staticRevision:c.staticRevision,
                 isCurrent:()=>c.owner.isMovingMotionProposalCurrent(c)};
         }),limits,maxOccupants);
+    }
+
+    /** Experimental, explicit scheduler only. The writer owns native I/O
+     * and must reconcile target pose, progress and registry before playback. */
+    public static commitMovingMotionWriteOrder(candidates:readonly ReturnType<SplineAnimate['captureMovingMotionProposal']>[],
+        limits:FrameQueryBudgetLimits,writer:MovingRuntimeWriter,options?:MovingRuntimeCommitOptions){
+        const entries=candidates.some(c=>c.status!=='prepared')?[]:candidates.map(c=>{
+            if(c.status!=='prepared')throw Error('Unprepared moving candidate.');
+            return {owner:c.owner,proposal:c.proposal,staticRevision:c.staticRevision,
+                isCurrent:()=>c.owner.isMovingMotionProposalCurrent(c)};
+        });
+        return commitMovingRuntimeWriteOrder(splineProximityRegistry,entries,limits,writer,options);
     }
 
     /** Explicit shadow diagnostic; not called by update(), does not

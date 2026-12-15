@@ -324,3 +324,18 @@ SplineAnimate.inspectMovingMotionGroup(preparedCandidates,frameLimits,maxOccupan
 ### Owner-major write-order preflight (Q2g4c1)
 
 SplineAnimate.inspectMovingMotionWriteOrder(candidates,frameLimits,maxOccupants) first requires Q2g4b common-phase clearance, then simulates the exact caller order: each owner translates, rotates, then the next owner. Others remain stationary at their most recently completed shadow pose. Uses maximum group gap plus peer allowance and the remaining common-phase budget; no sorting/retry or individual clipping. The optional sequential report contains ordered attempted steps, status, possible obstacle and stage budget. Candidate-clear requires all modeled serial writes as well as both common phases to clear; remains diagnostic. Example: two followers moving forward together may clear common motion but rear-first write can hit the leader's old pose, while leader-first clears. No live pose writes, native readback, rollback or runtime authority. Native NOT RUN.
+
+### Guarded owner-major commit protocol (Q2g4c2)
+
+An explicit external scheduler can call `SplineAnimate.commitMovingMotionWriteOrder(candidates, limits, writer, options?)`. The scheduler supplies four synchronous functions:
+
+| Function | Contract |
+| --- | --- |
+| `isContextCurrent()` | Verify exclusive scheduling, live targets, unchanged dependencies and stationary obstacles. This guard must remain valid after a participant writes. |
+| `read(owner)` | Read the actual World position, rotation and collider-derived primitive at the native pose. |
+| `writePosition(owner, value)` | Write World position only. |
+| `writeRotation(owner, value)` | Write World rotation only. |
+
+Each call performs fresh common-phase and serial preflight. It compares the whole roster before and after each write and rejects a changed registry revision or competing horizon. Non-writing participants must match their last verified snapshots. The writing participant's endpoint tolerance is capped at the smaller of one quarter of its model allowance and 0.00001 world units, with a corresponding quaternion-distance bound. The last observed pose becomes the next pre-write witness. The readback budget is planned before preflight with a default cap of 16,384 calls and a maximum of 65,536.
+
+If a writer throws, returns false, or has missing or divergent readback, the protocol stops. It reports attempted writes, the verified prefix, and the last observed checkpoint. It never guesses whether a throwing setter changed the pose or attempts a reverse write. After any attempt, the scheduler must reconcile native pose, playback progress and registry state before returning control to normal playback. Readers and other writers must stay outside that interval. No ordinary `update()` path invokes this protocol. Endpoint comparison is headless-verified, and native interpolation, transform callbacks, lifecycle and recovery still require Creator 3.8.8 evidence.
